@@ -11,11 +11,12 @@ Original report: issue #8 (closed). Hardware confirmation is tracked in issue #2
 
 | Component | Where | Status |
 |---|---|---|
-| HAP pair-setup (SRP-6a) | `airplay/srp.rs`, `hap_pairing.rs` | **Fixed**, untested against hardware |
-| HAP pair-verify | `airplay/hap_pairing.rs` | Implemented, unreachable until pairing is confirmed |
+| HAP pair-setup (SRP-6a) | `airplay/srp.rs`, `hap_pairing.rs` | **Fixed**; the cast still cannot send video afterwards (see below) |
+| HAP pair-verify | `airplay/hap_pairing.rs` | Implemented, **no callers** |
+| Encrypted control channel | `airplay/control_channel.rs` | Used for `POST /stream` after transient pairing; video over it is **not implemented** |
 | FairPlay | `airplay/fairplay.rs` | **Will not be implemented** (decision below), and not wired in — `fp_setup` has no callers |
 | TLS certificates | `openplay-crypto/certs.rs` | In use — the receiver generates one on first launch |
-| Signaling TLS config | `openplay-crypto/tls.rs` | In use both ends — fingerprint pinning, which is **not** peer authentication |
+| Signalling TLS config | `openplay-crypto/tls.rs` | In use at both ends — fingerprint pinning, which is **not** peer authentication |
 | OpenPlay pairing / auth | `openplay-protocol/message.rs` | **Not implemented.** Messages defined, nothing sends or handles them |
 
 ## HAP pair-setup — fixed
@@ -63,24 +64,22 @@ The test asserts both — `5^q == N-1` and `2^q == 1`.
 
 `client_and_reference_server_agree` runs the client against an independently
 written implementation of the SRP server side. That is the test that proves
-interoperability of the *math*.
+interoperability of the *maths*.
 
-**It is not sufficient on its own, and this matters.** When the old fabricated
-constant is restored, 6 of the 9 tests fail — but the round-trip tests still
-pass, because client and reference server share the same `N` and will agree on a
-wrong group just as happily as a right one.
-
-That is the same self-consistency trap the original issue identified in the
-FairPlay tests, which pass by checking that the seed decodes to its own ASCII
-string and that the cipher round-trips with the key it was handed. A round-trip
-test alone would have let this bug ship twice.
+**It is not sufficient on its own, and this matters.** If a wrong modulus were
+restored, a round-trip test would still pass, because client and reference server
+share the same `N` and will agree on a wrong group just as happily as a right
+one. That is the same self-consistency trap the FairPlay tests fall into, which
+pass by checking that the seed decodes to its own ASCII string and that the
+cipher round-trips with the key it was handed.
 
 So the constant's *properties* are pinned separately from the protocol
-round-trip. If you touch `SRP_N_HEX`, expect six tests to shout.
+round-trip, and `matches_an_srptools_known_answer_vector` checks the client
+against fixed values attributed to another implementation.
 
 ### Other changes made at the same time
 
-The rest of the SRP-6a math was audited against RFC 5054 and was already
+The rest of the SRP-6a maths was audited against RFC 5054 and was already
 correct: `u`, `x`, `k`, `S`, `K`, `M1` and `M2` all match, with SHA-512 as HAP
 requires. Two aborts RFC 5054 §2.5.3 mandates were missing and have been added —
 reject `B mod N == 0` and `u == 0`. Both indicate a broken or hostile server,
@@ -95,12 +94,18 @@ The private exponent was reduced from 2048 bits to 256. The old code called
 blocker is removed; that is not the same as proven working. No test in this
 repository can substitute for a real receiver.
 
-There is a probe for exactly this:
+There are two probes for this:
 
 ```console
 cargo run -p openplay-airplay --example pair_probe -- <ip>:7000        # transient
 cargo run -p openplay-airplay --example pair_probe -- <ip>:7000 1234   # with PIN
+cargo run -p openplay-airplay --example control_probe -- <ip>:7000     # pairing + encrypted channel
 ```
+
+Note that success here does not mean a cast will work: after transient pairing
+the sender sends `POST /stream` over the encrypted channel and then stops with an
+error, because the mirror stream cannot yet send video over that channel
+(`negotiate_with_auth` in `session.rs`).
 
 ### What a real attempt actually produced
 
@@ -118,7 +123,7 @@ same Apple ID, and it is enforced before any crypto runs. To test the SRP path
 the receiver must be set to "Anyone on the same network" in
 **System Settings → General → AirDrop & Handoff → AirPlay Receiver**.
 
-So the SRP question is still open. The attempt was not wasted, though: a 403 was
+That attempt left the SRP question open. A later comment in `hap_pairing.rs` records that a Mac running AirTunes/950.7.1 returned a valid M2 once the `X-Apple-HKP` header was sent, and the error text in `session.rs` says transient pairing succeeds; neither has been re-checked here. The first attempt was not wasted: a 403 was
 being reported as `Missing state TLV`, because `recv_response` never looked at
 the HTTP status line and an empty body failed TLV8 decoding. That is precisely
 the misleading-diagnostic problem this issue was filed about, one layer up. It
@@ -148,20 +153,14 @@ off the wire — the model-string check described below never had anything to do
 with it.
 
 `negotiate_with_auth` used to *refuse* `AppleTV2,*` / `AppleTV3,*` outright on
-the model string read from `/info`. It no longer does, because the premise was
-wrong: the string is self-reported and third-party receivers borrow it freely
-for client compatibility. A Vivitek NovoConnect on the test network advertises
-`AppleTV3,1` over mDNS and reports `AppleTV3,2` from `/info` while being neither
-Apple nor FairPlay-gated — it has no HomeKit pairing and a `/fp-setup` that
-answers 200 to an empty body. Refusing it meant never discovering that it
-authenticates fine and simply does not implement mirroring.
+the model string read from `/info`. It no longer does, because the string is
+self-reported and third-party receivers borrow it for client compatibility (the
+comment in `session.rs` records one such receiver).
 
-What replaced the refusal is a check on evidence rather than on a name: feature
-bit 48, the receiver's own statement about whether it supports transient
-pairing. A genuine Apple TV 2/3 does not set it and is turned away with a
-specific reason that names FairPlay and points here; a third-party box that
-merely reuses the model string is not. The model string now produces a warning
-only.
+What replaced the refusal is a check on feature bit 48, the receiver's own
+statement about whether it supports transient pairing. A receiver without it is
+turned away with a reason, which mentions FairPlay when the model string is an
+Apple TV 2 or 3. The model string alone produces a warning only.
 
 `fp_setup` does log a warning on entry (`fairplay.rs:94`) saying it cannot
 interoperate — but since nothing calls it, that warning never fires. Treat the
@@ -180,7 +179,7 @@ comparable to the SRP fix:
 2. The challenge-response transform
 
 RPiPlay and UxPlay both implement this and are GPL, so their *code* is
-license-compatible with this project. But the thing that would actually have to
+licence-compatible with this project. But the thing that would actually have to
 be copied is not really code — it is Apple's fixed key tables, and the transform
 exists to enforce FairPlay DRM. Vendoring it here is DRM circumvention
 regardless of which repository it is copied from, and GPL compatibility does not
@@ -195,10 +194,9 @@ we could not verify would be indistinguishable from the bug we just removed.
 
 **Consequences, stated plainly:**
 
-- Apple TV 2nd and 3rd generation will not be supported. They are refused up
-  front by model string, which is the honest failure.
-- Receivers that do not demand FairPlay — modern Apple TVs, AirPlay 2 TVs — are
-  unaffected. They were never blocked by this.
+- Apple TV 2nd and 3rd generation will not be supported. They are turned away
+  by the transient-pairing feature check, not by model string.
+- Receivers that do not demand FairPlay are not blocked by this decision. That does not mean they work today: see the encrypted-channel limitation above.
 - `fairplay.rs` stays in the tree as documented dead code rather than being
   deleted, because the `POST /fp-setup` framing is correct and useful as
   protocol documentation. It has no callers and must not acquire any.
@@ -213,12 +211,12 @@ own tests. Replacing them with different invented constants would reproduce the
 defect exactly. If you cannot verify the values against a working
 implementation, leave them and leave the warning in place.
 
-## TLS certificates and the signaling channel
+## TLS certificates and the signalling channel
 
 `openplay-crypto` implements a full self-signed ECDSA P-256 certificate
 lifecycle — `CertificateManager::load_or_generate`, `generate`, `cert_pem`,
 `key_pem`, `cert_der`, `fingerprint`, and path helpers — plus `tls.rs`, which
-builds the rustls configs the signaling channel uses.
+builds the rustls configs the signalling channel uses.
 
 Both now have callers. `receiver/src/net.rs` calls `load_or_generate` against
 the data directory before anything else, so a certificate **is** generated on the
@@ -241,12 +239,12 @@ neither end can use webpki's usual path — there is no CA to chain to and no
 hostname to match. The pin replaces both, which gives:
 
 - **Confidentiality against a passive eavesdropper.** Yes.
-- **Detection of a substituted certificate on a later connection.** Yes, for a
-  sender that has seen the real one before.
+- **Detection of a substituted certificate on a later connection.** **No.** The
+  sender takes the fingerprint from the mDNS record each time and stores none.
 - **Authentication of the receiver.** **No.** The TXT record is unauthenticated.
   An attacker on the same LAN can advertise a receiver carrying their own
-  fingerprint, and a sender meeting that receiver for the first time will pin
-  the attacker's certificate without complaint.
+  fingerprint, and the sender will pin the attacker's certificate without
+  complaint.
 
 Authentication needs the user to confirm a code shown on both screens, which is
 what `PairingChallenge` / `PairingResponse` / `PairingConfirm` in

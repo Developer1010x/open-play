@@ -1,16 +1,15 @@
 # openplay-protocol
 
-Defines the wire format and state machines for the OpenPlay WebRTC signaling
+Defines the wire format and state machines for the OpenPlay WebRTC signalling
 protocol.
 
-> **Status: no consumers yet.** This crate is implemented and well tested, but the
-> WebRTC path it describes is not wired to either binary, so nothing outside this
-> crate's tests uses it. See the [Status section of the root
-> README](../../README.md).
+> **Status:** both binaries and `openplay-signaling` use `SignalingMessage`. The
+> two state machines have no callers, and the pairing, authentication and
+> `BitrateHint` messages are never sent or handled.
 
 ## What it contains
 
-**`SignalingMessage`** — the single enum that covers every message exchanged over the WebSocket signaling channel. Tagged JSON with `"type": "snake_case_variant"`. Variants fall into five groups:
+**`SignalingMessage`** — the single enum that covers every message exchanged over the WebSocket signalling channel. Tagged JSON with `"type": "snake_case_variant"`. Variants fall into five groups:
 
 - Session negotiation: `SessionRequest`, `SessionAccept`, `SessionReject`
 - Pairing (first connection): `PairingChallenge`, `PairingResponse`, `PairingConfirm`

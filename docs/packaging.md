@@ -12,7 +12,7 @@ distribution packages and for making Wi-Fi Direct work on a developer machine.
 | `org.openplay.OpenPlay.metainfo.xml` | `/usr/share/metainfo/` | AppStream metadata for software centres |
 | `icons/hicolor/scalable/apps/org.openplay.OpenPlay.svg` | `/usr/share/icons/hicolor/scalable/apps/` | Application icon |
 | `dbus/org.openplay.wpa.conf` | `/etc/dbus-1/system.d/` | D-Bus policy for wpa_supplicant access |
-| `polkit/10-openplay-wpa.rules` | `/etc/polkit-1/rules.d/` | polkit rule for wpa_supplicant access |
+
 
 The desktop entry launches `openplay-sender`. There is no entry for
 `openplay-receiver`, which was correct when the receiver could not host a
@@ -36,13 +36,11 @@ through NetworkManager. An unprivileged user cannot do that by default, so
 `MiracastSession::start_wifi_direct` fails to start the P2P manager and no peers
 are ever found.
 
-Both shipped files grant access to the **`netdev`** group:
+The shipped policy file grants access to the **`netdev`** group:
 
 ```bash
 sudo install -Dm644 data/dbus/org.openplay.wpa.conf \
   /etc/dbus-1/system.d/org.openplay.wpa.conf
-sudo install -Dm644 data/polkit/10-openplay-wpa.rules \
-  /etc/polkit-1/rules.d/10-openplay-wpa.rules
 
 sudo usermod -aG netdev "$USER"      # log out and back in for this to take effect
 sudo systemctl reload dbus
@@ -55,11 +53,9 @@ groups | grep netdev
 busctl --system tree fi.w1.wpa_supplicant1     # should not be empty
 ```
 
-Note that `org.openplay.wpa.conf` also contains a permissive
-`<policy context="default">` fallback that allows any user to talk to
-wpa_supplicant. That is convenient for development and is **not** what a
-distribution package should ship — packagers should drop the fallback block and
-rely on the `netdev` policy alone.
+There is deliberately no `<policy context="default">` fallback in the file, and
+there is no polkit rule. The `.deb` installs the policy to
+`/usr/share/dbus-1/system.d/`.
 
 MICE (both devices on the same network) needs none of this. It is only Wi-Fi
 Direct that requires D-Bus access.
@@ -74,7 +70,7 @@ entry, metainfo and icon.
 above its `sources:` list — read that before spending time on it. In short: the
 build commands run `cargo --offline`, flatpak-builder gives the build no
 network, and nothing in the manifest supplies the crate sources offline, so the
-first dependency fetch fails and in a clean sandbox that is every dependency.
+first dependency fetch fails, and in a clean sandbox that is every dependency.
 Fixing it means either generating `cargo-sources.json` with
 `flatpak-cargo-generator.py` from flatpak-builder-tools and regenerating it
 whenever `Cargo.lock` changes, or committing a `cargo vendor` tree with the
@@ -133,7 +129,7 @@ build outputs for convenience, not a release channel.
 
 Homebrew, Winget and AUR are listed as areas where help is useful in
 [contributing.md](contributing.md). Note that macOS and Windows packaging is
-premature while neither platform has a screen capture backend — see
+premature while capture on both platforms is untested — see
 [install.md](install.md).
 
 Whatever the format, a package must pull in the **`nice` GStreamer plugin**

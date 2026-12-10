@@ -10,8 +10,9 @@ cargo run -p openplay-sender
 ./target/release/openplay-sender
 
 # Options:
-openplay-sender --name "My Laptop"   # override advertised display name
+openplay-sender --name "My Laptop"   # name shown to AirPlay and OpenPlay receivers
 openplay-sender --config /path/to/config.toml
+openplay-sender --pick-screen        # forget the remembered screen (Linux)
 ```
 
 ## Architecture
@@ -19,11 +20,12 @@ openplay-sender --config /path/to/config.toml
 The binary is structured in four modules (`main.rs`, `app.rs`, `casting.rs`,
 `receiver_list.rs`):
 
-**`main.rs`** — parses CLI arguments, initializes GStreamer and logging, loads `AppConfig`, and launches the egui window.
+**`main.rs`** — parses CLI arguments, initialises GStreamer and logging, loads `AppConfig`, and launches the egui window.
 
-**`app.rs`** (`SenderApp`) — the egui application. Runs three mDNS browsers (OpenPlay, AirPlay, Miracast) and maintains the receiver list. Handles UI state: bitrate/framerate sliders and the Start/Stop Casting button. There is no protocol selector — the protocol comes from each receiver's discovery record. Bridges the egui main thread to the tokio runtime for async casting operations.
+**`app.rs`** (`SenderApp`) — the egui application. Runs three mDNS browsers (OpenPlay, AirPlay, Miracast) and maintains the receiver list. Shows the configured bitrate and framerate (read-only), dialogs for adding AirPlay and Miracast receivers by address, and the Start/Stop Casting button. There is no protocol selector — the protocol comes from each receiver's discovery record. Bridges the egui main thread to the tokio runtime for async casting operations.
 
-**`casting.rs`** — the three async casting entry points:
+**`casting.rs`** — the async casting entry points:
+- `start_openplay_cast()` — starts `CaptureSession`, connects to the receiver with its pinned fingerprint, waits for consent, then builds `SenderPipeline` and exchanges SDP and ICE.
 - `start_airplay_cast()` — starts `CaptureSession`, builds `AirPlaySenderPipeline`, runs `AirPlaySession` handshake, then feeds NAL units frame-by-frame.
 - `start_miracast_cast()` — starts `CaptureSession`, runs RTSP WFD negotiation via `MiracastSession`, then builds `MiracastSenderPipeline` and streams RTP/UDP.
 - `start_miracast_p2p_cast()` (Linux only) — same as above but forms a Wi-Fi Direct group first.

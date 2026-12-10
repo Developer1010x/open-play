@@ -8,8 +8,7 @@ protocol value, not as a roadmap.
 
 The goal is the direction OpenPlay does not currently support: an iPhone, iPad
 or Mac casts **to** a Linux machine, which decodes and displays the stream. That
-is what UxPlay and RPiPlay do. Everything OpenPlay has today points the other
-way — Linux sending to an Apple device.
+is what UxPlay and RPiPlay do. OpenPlay's AirPlay code points the other way — sending to an AirPlay receiver.
 
 ## The gate, stated first
 
@@ -123,7 +122,7 @@ Respond to the sender's `fp-setup` rounds and derive the AES key protecting the
 media streams.
 
 `fairplay.rs` has the message framing, which is direction-agnostic. It does not
-have the key tables or the challenge-response transform, and cannot until the
+have the key tables or the challenge-response transform, and cannot while the
 decision in [crypto.md](crypto.md#fairplay--not-fixed) stands.
 
 **Do not attempt this by inventing constants.** That is precisely how the
@@ -148,10 +147,9 @@ needs to answer timing requests instead.
 
 ### 6. Display and UI — medium
 
-`openplay-receiver` currently shows a static waiting page. It would need to host
-the session, render decoded video, and handle connect/disconnect. Note this
-overlaps with wiring up the OpenPlay/WebRTC receiver path, which is also
-unfinished — doing both at once is probably cheaper than doing them separately.
+`openplay-receiver` already shows a consent prompt and renders decoded video for
+OpenPlay casts (`window.rs`, `net.rs`). An AirPlay mode would need its own
+session handling feeding the same window.
 
 ## Suggested order
 

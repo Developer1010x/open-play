@@ -1,8 +1,7 @@
 # Protocols
 
-Three casting paths. All three are connected to the binaries; none of them has a
-confirmed success against the hardware or second machine it is aimed at, so the
-"State" column below describes evidence, not confidence.
+Three casting paths. All three are connected to the binaries and none is
+finished, so the "State" column describes evidence, not confidence.
 
 All three are **video only**. Nothing in the workspace captures or transmits
 audio, even where the protocol layer advertises it — see
@@ -10,9 +9,9 @@ audio, even where the protocol layer advertises it — see
 
 | Protocol | Discovery | Session setup | Transport | State |
 |---|---|---|---|---|
-| OpenPlay | mDNS `_openplay._tcp` | TLS WebSocket signaling + consent prompt | WebRTC | Wired both ends, covered by loopback tests; never run between two machines |
+| OpenPlay | mDNS `_openplay._tcp` | TLS WebSocket signalling + consent prompt | WebRTC | Wired at both ends; no run between two machines on record; 120-second idle disconnect |
 | Miracast | mDNS + Wi-Fi Direct | RTSP M1–M7, then a control channel held open | RTP/MPEG2-TS over UDP | Wired end to end; never verified against a real sink |
-| AirPlay | mDNS `_airplay._tcp` | HTTP/plist + HAP | Mirror stream (TCP) | Pairing unconfirmed against hardware; FairPlay not wired in and will not be |
+| AirPlay | mDNS `_airplay._tcp` | HTTP/plist, then HAP if asked | Mirror stream (TCP) | Video only without authentication; unconfirmed against Apple hardware; no FairPlay |
 
 ---
 
@@ -41,7 +40,7 @@ which talks to wpa_supplicant over D-Bus rather than NetworkManager.
 
 **MICE (Miracast over Infrastructure).** Both machines are already on the same
 network. The user supplies or discovers the sink IP, and `MiracastSession::start`
-connects to it over TCP for RTSP negotiation. Available on all platforms.
+connects to it over TCP for RTSP negotiation. Not gated to any platform.
 
 **Wi-Fi Direct P2P.** Linux only. `MiracastSession::start_wifi_direct` drives
 wpa_supplicant to form a P2P group with GO intent 0 — preferring the client
@@ -72,7 +71,8 @@ stored or transitioned:
 Video format negotiation lives in `wfd_params.rs` (`WfdVideoFormats`). On
 success the session emits `SessionEvent::Ready` with the agreed resolution,
 framerate and RTP port, and `MiracastSenderPipeline` starts streaming
-H.264 in MPEG2-TS over RTP/UDP.
+H.264 in MPEG2-TS over RTP/UDP. Only the sink address and RTP port are used: the
+pipeline has no scaler, so it encodes at the capture size whatever was agreed.
 
 ### After M7: the control channel is the session
 
@@ -95,8 +95,9 @@ line after `Ready` and every cast died in milliseconds.
 ## AirPlay
 
 Sender only. Discovery, the session layer, TLV8, NTP, the mirror stream and HAP
-pairing are implemented. FairPlay is written but **not wired into the session
-flow at all** — see [crypto.md](crypto.md).
+transient pairing are implemented. Video reaches a receiver only if it accepts
+`POST /stream` without authentication. FairPlay is written but **not wired into
+the session flow at all** — see [crypto.md](crypto.md).
 
 ### Flow
 
@@ -105,13 +106,16 @@ flow at all** — see [crypto.md](crypto.md).
 3. `AirPlaySession::start` spawns `run_session`, which:
    - starts the **NTP server** on port 7010 (`ntp.rs`)
    - tries an unauthenticated `http_session::negotiate` — `GET /info`, then
-     `POST /stream`
-   - if that fails with **501 or 403**, falls back to `negotiate_with_auth`:
-     `GET /info` to identify the model, then HAP **transient** pair-setup
-     followed by pair-verify (`hap_pairing.rs`), then `POST /stream` on the
-     verified connection
-   - wraps the resulting connection in a `MirrorStream` and starts a 2-second
-     heartbeat
+     `POST /stream`. On success the connection becomes a `MirrorStream` with a
+     2-second heartbeat, and the session reports `Ready`
+   - if `POST /stream` answers **401, 403, 404, 470 or 501**, falls back to
+     `negotiate_with_auth`: `GET /info`, refuse unless feature bit 48 (transient
+     pairing) is set, HAP **transient** pair-setup (`hap_pairing.rs`), then
+     `POST /stream` over the encrypted control channel (`control_channel.rs`).
+     There is no pair-verify step
+   - **the fallback currently always ends in an error**, even when everything
+     above succeeds, because `MirrorStream` cannot write into the encrypted
+     channel. No video is sent on this path
 4. `AirPlaySenderPipeline` captures and encodes, emitting H.264 NAL units to an
    appsink
 5. The casting loop copies the SPS/PPS out of the first frame and sends them once
@@ -121,11 +125,8 @@ flow at all** — see [crypto.md](crypto.md).
 Two things this flow does **not** do, both worth knowing:
 
 - **There is no FairPlay phase.** `session.rs` never references `fairplay.rs`,
-  and `fp_setup` has no callers anywhere. Instead `negotiate_with_auth` inspects
-  the model string from `/info` and refuses `AppleTV2,*` / `AppleTV3,*` up front
-  with an explicit "requires FairPlay authentication which is not supported"
-  error. The comment in `run_session` about "optionally with FairPlay
-  encryption" describes an intention, not behaviour.
+  and `fp_setup` has no callers. `AppleTV2,*` / `AppleTV3,*` model strings only
+  produce a warning; what refuses a receiver is the missing feature bit.
 - **Only transient pairing is attempted.** The PIN flow (`pair_setup`) exists and
   is exercised by the `pair_probe` example, but the session path only ever calls
   `pair_setup_transient`.
@@ -137,21 +138,20 @@ treating a malformed value as "advertises nothing" rather than failing the whole
 `/info` parse.
 
 `ntp.rs` implements the timing channel; `mirror_header.rs` the per-frame header;
-`tlv8.rs` the TLV8 encoding HAP uses throughout. The mirror connection itself is
-established by `POST /stream` in `http_session.rs`; `mirror_stream.rs` then
+`tlv8.rs` the TLV8 encoding HAP uses throughout. The mirror connection itself is established by `POST /stream` in `http_session.rs`; `mirror_stream.rs` then
 frames video, codec data and heartbeats onto it.
 
 ### Pairing modes
 
 - `pair_setup_transient(addr)` — no PIN. Used when the receiver is set to
-  "Everyone on the Same Network". Sends flags `0x02` and uses the standard
-  transient PIN `3939`. **This is the only mode the session path uses.**
+  "Everyone on the Same Network". Sends flags `0x10`, the `X-Apple-HKP: 4` header, and the standard transient PIN `3939`. **This is the only mode the session path uses.**
 - `pair_setup(addr, pin)` — first-time pairing with a 4-digit PIN. Reachable via
   the `pair_probe` example, not from the session flow.
-- `pair_verify(...)` — subsequent connections, using stored Ed25519 keys.
+- `pair_verify(...)` — for later connections using stored Ed25519 keys.
+  Implemented, with no callers.
 
-Ed25519 signing and ChaCha20-Poly1305 are used in pair-setup M5/M6; X25519 ECDH
-is used separately in `pair_verify`.
+Ed25519 signing and ChaCha20-Poly1305 are used in pair-setup M5/M6 (PIN flow
+only); X25519 ECDH is used in `pair_verify`.
 
 `hap_pairing.rs` provides SQLite helpers for paired devices (`init_paired_db`,
 `store_paired_device`, `load_paired_device`), but nothing outside the module's
@@ -164,17 +164,18 @@ own unit tests calls them — pairings are not actually persisted between runs.
 The native protocol, and the only one where both ends are OpenPlay.
 
 Both binaries drive it: `receiver/src/net.rs` advertises, listens, prompts for
-consent and answers; `sender/src/casting.rs` browses, pins, requests a session
-and offers. `openplay-protocol` is well tested, `openplay-signaling` is covered
-by a loopback TLS test, and `openplay-pipeline` has a test in which two
-`webrtcbin`s negotiate and carry real decoded frames. What does **not** exist is
-a report of it working between two separate machines. See
+consent and answers; `sender/src/casting.rs` pins, requests a session and offers.
+Tests cover `openplay-protocol`, signalling over loopback TLS, and two
+`webrtcbin`s negotiating and carrying decoded frames. Nothing in the repository
+records a cast between two separate machines. The receiver also closes a
+connection that has been silent for 120 seconds, and the sender sends nothing
+after ICE gathering, so a cast is expected to end after about two minutes. See
 [architecture.md](architecture.md#the-openplaywebrtc-path) for the call path and
 for what the tests do and do not exercise.
 
 ### Message flow as implemented
 
-The design below has a pairing/authentication phase. The code does not.
+There is no pairing or authentication phase, although the message types for one exist.
 
 ```
 sender                                           receiver
@@ -201,8 +202,7 @@ Rejections a sender can receive: `VersionMismatch` (protocol versions differ),
 already showing another device), and `Denied` (the person pressed Deny).
 `NotPaired` is defined and never sent, because there is no pairing.
 
-Not shown, because they are implemented but incidental: `Ping`/`Pong`, where the
-receiver answers with a real clock reading rather than echoing the sender's
+Not shown: `Ping`/`Pong`. The sender never sends `Ping`; if one arrives, the receiver answers with a real clock reading rather than echoing the sender's
 timestamp — an echo would make every clock-offset calculation come out as
 exactly `-rtt/2`, a plausible-looking number that is always wrong and that no
 test would catch.
@@ -225,7 +225,7 @@ over a WebSocket.
 **Authentication** (subsequent connections)
 - `AuthChallenge { nonce }` / `AuthResponse { nonce, proof }` / `AuthConfirm { proof }`
 
-**WebRTC signaling**
+**WebRTC signalling**
 - `SdpOffer { sdp }` / `SdpAnswer { sdp }`
 - `IceCandidate { candidate, sdp_mid, sdp_mline_index }` / `IceComplete`
 
@@ -234,7 +234,7 @@ over a WebSocket.
 - `Ping { timestamp_ms }` / `Pong { timestamp_ms, receiver_timestamp_ms }`
 - `SessionEnd { reason }`
 
-`Capabilities` defaults to H.264 video, Opus audio, 60 fps and cursor support.
+`Capabilities` defaults to H.264 video, Opus audio, 60 fps and cursor support (the sender sends an empty audio list). `BitrateHint` is defined but neither sent nor handled.
 
 ### State machines
 
@@ -261,10 +261,10 @@ improvement, not a rewrite.
 
 ### Transport security
 
-The signaling channel is TLS from the first byte. The receiver serves
+The signalling channel is TLS from the first byte. The receiver serves
 `CertificateManager::server_config()`; the sender builds
 `client_config_pinned(fingerprint)` from the `fp` TXT key and refuses to connect
-at all if the receiver advertised no fingerprint.
+without a usable fingerprint.
 
 Both ends deviate from webpki's usual path because there is nothing to chain to:
 the certificate is self-signed and the address is a bare LAN IP, so there is no
@@ -272,10 +272,10 @@ CA and no hostname to match. The pin replaces both.
 
 **Pinning is not authentication**, and `openplay-crypto/src/tls.rs` says so in
 its own module docs. The TXT record is unauthenticated, so an attacker on the
-LAN can advertise a receiver carrying their own fingerprint, and a sender that
-has never seen the real one will pin the attacker's certificate quite happily.
-What pinning buys is confidentiality against a passive eavesdropper, and
-detection of a *substituted* certificate on any later connection.
+LAN can advertise a receiver carrying their own fingerprint and the sender will
+pin it. The sender takes the fingerprint from discovery every time and stores
+none, so it cannot notice a changed certificate either. What pinning gives is
+protection against a passive eavesdropper.
 
 Real authentication is what the `PairingChallenge` / `PairingResponse` /
 `PairingConfirm` messages above are for — a code confirmed on both screens.
@@ -292,5 +292,6 @@ stranger on the network and the screen; see
   ignored.
 - **Audio.** `Capabilities` advertises Opus by default; the pipelines are
   video-only, and the receiver negotiates `audio_codec: None`.
-- **A cross-machine run.** Everything above is exercised in one process, over
-  loopback, against a `videotestsrc` stand-in for the real capture pipeline.
+- **A keepalive.** Without one the 120-second idle timeout ends the session.
+- **A cross-machine run.** The tests run in one process, over loopback, against a
+  `videotestsrc` stand-in for the real capture pipeline.

@@ -3,10 +3,10 @@
 Self-signed ECDSA P-256 certificate lifecycle for the OpenPlay WebRTC connection:
 generate, persist, load and fingerprint.
 
-> **Status: never constructed.** `CertificateManager` has no callers outside this
-> crate's own tests, so no certificate is generated on first launch or at any
-> other time. The WebRTC path that would consume it is unwired. See
-> [docs/crypto.md](../../docs/crypto.md#tls-certificates).
+> **Status: in use.** The receiver calls `CertificateManager::load_or_generate`
+> and serves `server_config()`; the sender uses `client_config_pinned`. Pinning
+> is **not** authentication — see
+> [docs/crypto.md](../../docs/crypto.md#tls-certificates-and-the-signalling-channel).
 
 ## What it contains
 
@@ -17,17 +17,18 @@ generate, persist, load and fingerprint.
 - Accessors: `cert_pem()`, `key_pem()`, `cert_der()`, `fingerprint()`.
 - Static helpers: `cert_path(data_dir)`, `key_path(data_dir)`.
 
-**`certificate_fingerprint(der_bytes)`** — computes a SHA-256 fingerprint of DER-encoded cert bytes and returns it as a colon-separated uppercase hex string (e.g. `AA:BB:CC:...`). This fingerprint is exchanged during signaling so both sides can verify device identity.
+**`certificate_fingerprint(der_bytes)`** — computes a SHA-256 fingerprint of DER-encoded cert bytes and returns it as a colon-separated uppercase hex string (e.g. `AA:BB:CC:...`). The receiver publishes it in its mDNS `fp` TXT key and the sender pins it. Only the receiver is checked, and the record itself is unauthenticated.
+
+**`server_config()`** — builds the rustls server configuration from the certificate.
+
+**`client_config_pinned(fingerprint)`** (`tls.rs`) — builds a rustls client configuration that accepts only the certificate with that SHA-256 fingerprint.
 
 ## Why a dedicated crate
 
-The certificate is *intended* to be shared between the signaling server
-(receiver), the signaling client (sender), and the WebRTC DTLS layer. Isolating it
-avoids circular dependencies between `openplay-signaling` and `openplay-receiver`.
-
-Note this crate does not depend on `rustls` — it only produces the certificate and
-key; whoever wires up signaling is responsible for building the rustls config from
-them.
+It keeps certificate handling and the rustls configuration in one place:
+`openplay-signaling` takes a ready-made `ClientConfig` or `ServerConfig`, and the
+binaries get them from here. The WebRTC media encryption (DTLS) is handled inside
+`webrtcbin` and does not use this certificate.
 
 ## Tests
 

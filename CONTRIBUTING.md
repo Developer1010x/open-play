@@ -4,17 +4,18 @@ Thanks for looking. OpenPlay is a screen-casting stack in Rust — AirPlay,
 Miracast and a native WebRTC protocol — and it is early enough that there is
 plenty of well-defined work available.
 
-**New here? Start with [good first issues](https://github.com/Developer1010x/openplay/labels/good%20first%20issue).**
+**New here? Start with [good first issues](https://github.com/Developer1010x/open-play/labels/good%20first%20issue).**
 
 ## In 60 seconds
 
 ```bash
-git clone https://github.com/Developer1010x/openplay.git
-cd openplay
+git clone https://github.com/Developer1010x/open-play.git
+cd open-play
 sudo apt install libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
   libgstreamer-plugins-bad1.0-dev gstreamer1.0-plugins-good \
   gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav \
-  gstreamer1.0-pipewire libpipewire-0.3-dev        # Ubuntu/Debian
+  gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-nice \
+  libpipewire-0.3-dev                              # Ubuntu/Debian
 cargo build
 cargo test --all
 ```
@@ -48,8 +49,9 @@ are known-broken and why, which will stop you debugging the wrong layer.
 ## What this project needs
 
 Honest status lives in the [README](README.md#status). The short version is that
-Miracast sending works, AirPlay sending is partly working, and the native
-OpenPlay/WebRTC path is built as libraries but not connected to either binary.
+all three casting paths (AirPlay, Miracast and OpenPlay/WebRTC) are connected to
+the binaries, none is finished, and none has been confirmed against the hardware
+or second machine it is aimed at.
 
 Areas where help goes furthest:
 
@@ -57,10 +59,11 @@ Areas where help goes furthest:
 |---|---|---|
 | Testing against real hardware | No test in this repo can substitute for an Apple TV or a Miracast dongle. Even a failure report is valuable | Easy |
 | Documentation fixes | The docs are extensively cross-checked against source; keeping them true as code changes is ongoing | Easy |
-| Wiring the OpenPlay/WebRTC path | The libraries exist and are unreferenced; the receiver is close to greenfield | Medium |
+| Keeping the OpenPlay signalling connection alive | The receiver drops it after 120 seconds of silence | Easy |
+| Sending AirPlay video over the encrypted channel | Without it, receivers that require authentication cannot be cast to | Medium |
 | Audio support | There is none anywhere in the workspace, though the protocol layer advertises it | Medium |
-| macOS/Windows capture | Compiles, never verified | Medium |
-| [AirPlay receiver](docs/airplay-receiver-design.md) | Let iPhones cast *to* Linux. Designed, blocked on a licensing decision | Hard |
+| macOS/Windows capture | Written, never verified | Medium |
+| [AirPlay receiver](docs/airplay-receiver-design.md) | Let iPhones cast *to* Linux. Design only; FairPlay has been ruled out, so Apple senders would refuse it | Hard |
 
 ## Ground rules
 

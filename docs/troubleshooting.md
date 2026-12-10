@@ -3,7 +3,7 @@
 Start by raising the log level — most of these are diagnosable from `debug`:
 
 ```bash
-RUST_LOG=debug ./openplay-sender
+RUST_LOG=debug ./target/release/openplay-sender
 ```
 
 ## Before anything else: is it a known gap?
@@ -14,13 +14,15 @@ first.
 | Symptom | Cause |
 |---|---|
 | An OpenPlay cast fails immediately, with nothing useful in the log | Almost always the missing `nice` GStreamer plugin — see [below](#openplay-webrtc) |
-| Sender says "Casting..." and nothing happens for a long time | Expected. It is waiting for a human at the receiver to press **Allow**, with no timeout |
+| Sender stays on "Connecting to OpenPlay receiver..." | It is waiting for a human at the receiver to press **Allow** |
+| An OpenPlay cast, or an unanswered prompt, ends after about two minutes | Known defect: the receiver closes a signalling connection that has been silent for 120 seconds |
+| AirPlay pairing succeeds and the cast then fails | Not implemented: video cannot yet be sent over the encrypted connection |
 | Sender is told "The person at the receiver declined the cast" | Somebody pressed **Deny** |
-| Sender is told the receiver "did not publish a certificate fingerprint" | The receiver's mDNS TXT record had no `fp` key. The sender refuses to connect unpinned, by design |
+| "Casting failed: Receiver certificate is not usable" | The receiver's mDNS TXT record had no usable `fp` key. The sender refuses to connect unpinned, by design |
 | Video casts but there is no sound | There is no audio support at all, on any protocol |
 | A Miracast cast ends within moments of the handshake succeeding | Was a defect in the session lifecycle, fixed; if you still see it, that is a bug worth reporting — see [Miracast](#miracast) |
 | No `config.toml` appeared before commit c06e1f7 | Fixed — `AppConfig::load_or_create_at` writes the defaults on first launch |
-| AirPlay refuses an older Apple TV up front | `AppleTV2,*`/`AppleTV3,*` are rejected by model because FairPlay is unimplemented, see [crypto.md](crypto.md) |
+| AirPlay says a receiver "does not advertise transient pairing support" | Expected on Apple TV 2nd and 3rd generation, which need FairPlay; see [crypto.md](crypto.md) |
 | No screen capture on macOS | Capture there relies on GStreamer's `screencapturesrc`/`avfvideosrc` and has never been verified |
 | Windows build used to fail outright | `openplay-capture` used the `windows` crate without declaring it; fixed, but still untested |
 
@@ -162,10 +164,9 @@ Then confirm what it is publishing:
 avahi-browse -r _openplay._tcp
 ```
 
-The TXT record must carry an `fp` key. Without it the sender refuses the
-receiver outright with "did not publish a certificate fingerprint" — that is
-deliberate, because connecting without a pin would mean trusting whichever host
-answered.
+The TXT record must carry an `fp` key. Without it the sender fails the cast with
+"Receiver certificate is not usable" — that is deliberate, because connecting
+without a pin would mean trusting whichever host answered.
 
 ## OpenPlay (WebRTC)
 
@@ -188,16 +189,22 @@ nothing links and no error names the cause. See
 The same applies to `cargo test --all`: the WebRTC loopback test asserts the
 plugin is present and fails with that message rather than hanging.
 
-### The sender sits at "Casting..." forever
+### The sender stays on "Connecting to OpenPlay receiver..."
 
-Working as designed — it is waiting for consent, and there is deliberately no
-timeout, because somebody may have to walk across a room. Look at the receiver's
-screen: it should be showing an **Allow / Deny** prompt naming the sender. Press
-Stop on the sender if you want out; the stop flag is polled every 250 ms even
-while the connection is silent.
+It is waiting for consent, and the sender has no timeout of its own, because
+somebody may have to walk across a room. Look at the receiver's screen: it should
+be showing an **Allow / Deny** prompt naming the sender. Press Stop on the sender
+if you want out; the stop flag is polled every 250 ms even while the connection
+is silent.
 
 If the receiver is *not* showing a prompt, the session request never arrived —
 work back through TLS and discovery above.
+
+### The cast or prompt ends after about two minutes
+
+A known defect, not your network: `SignalingServer` closes a connection that has
+sent nothing for 120 seconds, and the sender sends nothing while waiting for
+consent or once ICE gathering has finished.
 
 ### "Receiver is already showing another device"
 
@@ -212,8 +219,8 @@ but before the first decoded frame. If it stays there, media is not arriving:
 check that the sender picked an encoder at all
 ([above](#no-hardware-encoder-is-selected)), and that nothing is filtering UDP
 between the two hosts. Only host ICE candidates are gathered — no
-STUN or TURN is contacted — so the two machines must have a direct route to each
-other on the LAN.
+STUN or TURN server is configured — so the two machines must have a direct route
+to each other on the LAN.
 
 ## AirPlay
 
@@ -224,12 +231,17 @@ fixed, but **has not been confirmed against physical hardware**. If you hit a
 pairing failure, `RUST_LOG=openplay_airplay=debug` will show which message it
 died on, and that result is worth adding to issue #27 either way.
 
-### "requires FairPlay authentication which is not supported"
+### "does not advertise transient pairing support (feature bit 48)"
 
-Expected on Apple TV 2nd and 3rd generation. OpenPlay reads the model string from
-`/info` and refuses those models up front rather than attempting FairPlay, which
-is unimplemented. No amount of network debugging will help. See
-[crypto.md](crypto.md#fairplay--not-fixed).
+The receiver asked for authentication but does not offer the no-PIN pairing that
+OpenPlay implements. This is expected on Apple TV 2nd and 3rd generation, which
+need FairPlay, and FairPlay will not be implemented. No amount of network
+debugging will help. See [crypto.md](crypto.md#fairplay--not-fixed).
+
+### "the mirror stream cannot yet send video over an encrypted connection"
+
+Pairing worked. The remaining step is not implemented, so this receiver cannot be
+cast to yet.
 
 ### "Receiver returned HTTP 403"
 

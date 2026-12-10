@@ -6,11 +6,11 @@ mDNS service advertisement and browsing for all three protocols supported by Ope
 
 ### OpenPlay receivers
 
-**`ReceiverAdvertiser`** — registers an `_openplay._tcp.local.` mDNS service. **Nothing constructs this yet** — the receiver binary does not call it, so no OpenPlay instance is currently discoverable. The sender does browse for the service.
+**`ReceiverAdvertiser`** — registers an `_openplay._tcp.local.` mDNS service. The receiver binary registers it at startup and the sender browses for it.
 
 **`ReceiverBrowser`** — browses for `_openplay._tcp.local.` services and sends `DiscoveryEvent::ReceiverFound` / `ReceiverLost` over a channel.
 
-**`TxtRecord`** — the mDNS TXT record for OpenPlay services. Carries: `display_name`, `fingerprint` (cert SHA-256), `video_codecs`, `max_width`, `max_height`, `max_fps`. Serialized with `to_properties()` / `from_properties()`.
+**`TxtRecord`** — the mDNS TXT record for OpenPlay services. Carries: `display_name`, `fingerprint` (cert SHA-256), `video_codecs`, `max_width`, `max_height`, `max_fps`. Serialised with `to_properties()` / `from_properties()`.
 
 ### AirPlay receivers
 

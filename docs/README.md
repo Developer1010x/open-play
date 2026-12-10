@@ -1,5 +1,11 @@
 # OpenPlay documentation
 
+## What it is
+
+- **[REQUIREMENTS.md](REQUIREMENTS.md)** — purpose, users and requirements with
+  their implementation status
+- **[DESIGN.md](DESIGN.md)** — short design overview and the main trade-offs
+
 ## Using it
 
 - **[install.md](install.md)** — prerequisites, building, running, and what
@@ -21,7 +27,7 @@
 - **[contributing.md](contributing.md)** — the commands CI runs, platform
   gating, and how to test crypto without fooling yourself
 - **[packaging.md](packaging.md)** — what lives in `data/` and `flatpak/`, and
-  the D-Bus and polkit setup Wi-Fi Direct needs
+  the D-Bus setup Wi-Fi Direct needs
 
 ## Planned work
 

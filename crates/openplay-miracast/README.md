@@ -4,7 +4,7 @@ Miracast / Wi-Fi Display (WFD) protocol implementation for the sender side. Supp
 
 ## Status: unverified against hardware
 
-**No part of this crate has ever been run against a real Miracast sink.** The M1–M7 code path is complete and it is exercised end to end by tests against a scripted fake sink, but a fake sink agrees with whatever the source does. Treat "Miracast sending works" as unproven until someone casts to an actual display and reports back.
+**No part of this crate has ever been run against a real Miracast sink.** The M1–M7 code path is complete and the negotiation and session lifecycle are exercised by tests against a scripted fake sink, but a fake sink agrees with whatever the source does. Treat "Miracast sending works" as unproven until someone casts to an actual display and reports back.
 
 What that gap has already hidden — each of these was found by reading the code, not by a failing cast, and each one alone was enough to make every cast fail:
 
@@ -18,7 +18,7 @@ What that gap has already hidden — each of these was found by reading the code
 | No read timeouts in the RTSP exchange | A sink that stalls hangs the cast permanently, UI stuck |
 | `disconnect()` named the root D-Bus interface | Every P2P teardown returned UnknownMethod, was swallowed, and was logged as a success |
 
-They are fixed. The point of the table is that a path nobody has run is not a path that works, and the next unverified assumption in here has not been found yet.
+Those are fixed. The point of the table is that a path nobody has run is not a path that works, and the next unverified assumption in here has not been found yet.
 
 Verified by tests: message framing (including a sink that pipelines SETUP and PLAY into one segment), `client_port` parsing, status-code parsing, the full M1–M7 exchange, keep-alive and teardown handling on the control channel, and the session lifecycle — Ready, staying alive, stop, sink teardown, sink disappearance.
 
@@ -29,13 +29,13 @@ Not verified by anything: that a real sink accepts our `wfd_video_formats`, that
 Miracast uses RTSP for capability negotiation (M1–M7 messages) and RTP/UDP for the actual media stream.
 
 1. **M1–M2** — OPTIONS exchange to confirm WFD support.
-2. **M3** — GET_PARAMETER: sender requests sink's supported video/audio formats.
-3. **M4** — SET_PARAMETER: sender announces its own capabilities and selects negotiated resolution.
-4. **M5** — SETUP trigger: sender tells sink to prepare for transport setup.
-5. **M6** — SETUP: establishes the RTP session; sink replies with the RTP destination port.
+2. **M3** — GET_PARAMETER: source asks for the sink's video formats, audio codecs and RTP ports.
+3. **M4** — SET_PARAMETER: source sends the chosen video format and RTP port line (no audio parameter).
+4. **M5** — SETUP trigger.
+5. **M6** — SETUP: the sink gives the RTP destination port.
 6. **M7** — PLAY: streaming begins.
 
-Once M7 completes, `MiracastSession` emits `SessionEvent::Ready` with the negotiated resolution, framerate, and RTP destination. The sender then builds a `MiracastSenderPipeline` and streams H.264 in MPEG-TS over RTP/UDP.
+Once M7 completes, `MiracastSession` emits `SessionEvent::Ready` with the negotiated resolution, framerate, and RTP destination. The sender then builds a `MiracastSenderPipeline` and streams H.264 in MPEG-TS over RTP/UDP. The negotiated resolution and framerate are not applied to that pipeline, which has no scaler.
 
 M7 is not the end of the RTSP conversation. The media leaves over UDP and tells the sink nothing about our liveness, so the session lives on the control connection: `serve_control_channel` holds it open for the whole cast, pings the sink every 10 seconds (`GET_PARAMETER` with no body, the RFC 2326 §10.8 ping), answers the sink's own requests, and returns only when the sink sends TEARDOWN, stops answering, or drops the connection.
 
@@ -47,7 +47,7 @@ M7 is not the end of the RTSP conversation. The media leaves over UDP and tells 
 
 **`WfdVideoFormats`** — encodes and parses the `wfd-video-formats` parameter string. Carries H.264 profile, level, and CEA/VESA/HH resolution bitmasks.
 
-**`CeaResolutions`** — u32 bitmask of supported CEA resolutions. `negotiate_resolution()` finds the highest common resolution between source and sink.
+**`CeaResolutions`** — u32 bitmask of supported CEA resolutions. The function `negotiate_resolution()` picks the highest common resolution, falling back to 1280x720 at 30 fps.
 
 **`WfdAudioCodecs`** — LPCM, AAC, AC3 codec bitmasks formatted for WFD parameter exchange.
 

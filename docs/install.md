@@ -10,43 +10,31 @@ Worth knowing before you spend time on the build:
 
 | Platform | Sender | Receiver |
 |---|---|---|
-| Linux | OpenPlay/WebRTC and Miracast wired end to end but unverified in the field; AirPlay partly (see below) | Advertises, listens, prompts for consent and displays video — never verified against a separate machine |
-| macOS | Capture untested, and not built by CI | Not built by CI; untested |
-| Windows | Capture untested, and not built by CI | Not built by CI; untested |
+| Linux | All three protocols wired, none complete (see the README Status section) | Advertises, listens, prompts for consent and displays video — no cross-machine run on record |
+| macOS | Capture untested; compile-checked by CI | Compile-checked by CI; untested |
+| Windows | Capture untested; not built by CI | Not built by CI; untested |
 
-"Wired" here means every call path exists and in-process tests exercise it. It
-does **not** mean anyone has reported a successful cast between two machines, or
-against a real Miracast sink. If you run one, say so in an issue either way —
-that report is currently the missing piece.
+"Wired" means the call path exists. It does **not** mean anyone has reported a
+successful cast between two machines, or against a real receiver. If you run one,
+say so in an issue either way.
 
-Note what the macOS and Windows rows do *not* say. CI's cross-platform job
-checks only the crates that build without GStreamer or PipeWire, and
-`openplay-sender`, `openplay-receiver` and `openplay-pipeline` are explicitly
-excluded from it — they are built on Linux and nowhere else, so on those
-platforms even compilation is unattested. See
-[contributing.md](contributing.md#ci-jobs).
+CI's `cross-platform-check` job checks the crates that need neither GStreamer nor
+PipeWire on macOS and Windows. On macOS it also installs GStreamer and runs
+`cargo check` on `openplay-pipeline`, `-sender` and `-receiver`; on Windows those
+three are not built. See [contributing.md](contributing.md#ci-jobs).
 
-Only Linux capture has been exercised, via the XDG Desktop Portal and PipeWire.
 On macOS and Windows capture is left to GStreamer's own elements
-(`screencapturesrc`/`avfvideosrc` and `d3d11screencapturesrc`) and that path has
-never been verified. `CaptureSession` also only *claims* to report the primary
-display size there: `query_primary_display_size()` queries `GetSystemMetrics` on
-Windows, but its macOS branch is an empty block with a comment, so macOS gets a
-hardcoded 1920x1080 regardless of the panel. Until recently the Windows build
-did not compile at all — `openplay-capture` used the `windows` crate without
-declaring it — which is a fair indication of how untested it is.
+(`screencapturesrc`/`avfvideosrc` and `d3d11screencapturesrc`), and that path has
+never been verified. The display size is read with CoreGraphics on macOS and
+`GetSystemMetrics` on Windows, falling back to 1920x1080.
 
 See the README Status section for the current picture, and its Security model
 section before exposing a receiver to a network you do not control.
 
 ## Prerequisites
 
-- Rust **1.88** or later. Note that `rust-version` in the root `Cargo.toml` says
-  1.80 and is wrong by eight minor versions: 1.80 fails at dependency
-  resolution, before compiling anything, because `zvariant_utils` needs the
-  `edition2024` cargo feature (1.85+) and `time` and the `zbus` 5.x crates
-  require 1.87–1.88. CI pins 1.88.0 in its `MSRV` job, which is the number
-  actually enforced
+- Rust **1.88** or later (`rust-version` in the root `Cargo.toml`, also pinned in
+  the `MSRV` CI job)
 - GStreamer 1.22 or later, with `gst-plugins-base`, `gst-plugins-good`,
   `gst-plugins-bad` (`webrtcbin`, `h264parse`), `gst-plugins-ugly` (for the
   `x264enc` fallback), the GStreamer PipeWire plugin (for `pipewiresrc` on
@@ -54,7 +42,7 @@ section before exposing a receiver to a network you do not control.
 - Linux: PipeWire, and `xdg-desktop-portal` plus a backend
   (`xdg-desktop-portal-gnome`, `-kde` or `-wlr`)
 - Linux, for Miracast Wi-Fi Direct: `wpa_supplicant` with D-Bus support, **plus
-  the D-Bus and polkit files from `data/` and membership of the `netdev` group** —
+  the D-Bus policy file from `data/dbus/` and membership of the `netdev` group** —
   see [packaging.md](packaging.md#wi-fi-direct-needs-d-bus-permission). Without
   this, Wi-Fi Direct silently finds no peers
 
@@ -178,13 +166,13 @@ Homebrew folded `gst-plugins-base`, `gst-plugins-good`, `gst-plugins-bad`,
 formula, so those names now just resolve back to it — installing `gstreamer` is
 the whole list. That formula depends on `libnice`, but confirm with
 `gst-inspect-1.0 nice` rather than assuming, and confirm `x264enc` the same way.
-Builds, but capture is untested — see the table above.
+CI compile-checks this; capture is untested — see the table above.
 
 ## Building
 
 ```bash
-git clone https://github.com/Developer1010x/openplay.git
-cd openplay
+git clone https://github.com/Developer1010x/open-play.git
+cd open-play
 cargo build --release
 ```
 
@@ -199,11 +187,12 @@ Binaries land at `target/release/openplay-sender` and
 
 The sender scans the local network automatically. Select a receiver from the list
 — its protocol badge (AirPlay, Miracast or OpenPlay) determines how it is cast
-to, there is no separate protocol chooser — then click **▶ Start Casting**.
+to; there is no separate protocol chooser — then click **▶ Start Casting**.
 
-On Linux *every* cast raises an XDG Desktop Portal dialog asking which screen to
-share. This is the desktop's own permission prompt, the choice is not persisted
-between casts, and OpenPlay requests monitors only (not individual windows).
+On Linux the first cast raises an XDG Desktop Portal dialog asking which screen
+to share (monitors only, not individual windows). OpenPlay asks the portal to
+remember the choice, so later casts normally skip the dialog; run the sender with
+`--pick-screen` to choose again.
 
 ```bash
 ./target/release/openplay-receiver
@@ -211,7 +200,7 @@ between casts, and OpenPlay requests monitors only (not individual windows).
 
 Starts the receiver: it generates a TLS certificate on first launch (in the data
 directory — see [configuration.md](configuration.md#data-directory)), registers
-itself over mDNS with that certificate's fingerprint, binds the signaling port
+itself over mDNS with that certificate's fingerprint, binds the signalling port
 from the config, and sits on the waiting screen.
 
 When a sender asks to cast, the receiver shows an **Allow / Deny** prompt naming
@@ -221,8 +210,7 @@ runs at a time. That prompt is the only access control there is: there is no
 pairing and no authentication behind it, and the mDNS fingerprint is
 unauthenticated. See the README's Security model section.
 
-If mDNS registration fails, the receiver says so on screen and keeps listening —
-a sender pointed at the address by hand still works.
+If mDNS registration fails, the receiver says so on screen and keeps listening. The sender UI has no way to add an OpenPlay receiver by address, though, so such a receiver cannot currently be reached from it.
 
 ### Verifying your setup without a receiver
 
@@ -251,7 +239,7 @@ sudo apt install ./dist/openplay_0.1.0_amd64.deb
 ```
 
 The script stages the two binaries plus everything under `data/` (desktop entry,
-AppStream metainfo, icon, and the D-Bus and polkit files Wi-Fi Direct needs), and
+AppStream metainfo, icon, and the D-Bus policy file Wi-Fi Direct needs), and
 computes the library `Depends` with `dpkg-shlibdeps` against the binaries it is
 about to ship, so that list cannot drift.
 
@@ -278,7 +266,7 @@ keeps CI on the free Linux runners.
 ## Flatpak
 
 A manifest exists at `flatpak/org.openplay.OpenPlay.yml`, along with a desktop
-entry, AppStream metainfo, D-Bus and polkit files under `data/`. **The manifest
+entry, AppStream metainfo, D-Bus policy file under `data/`. **The manifest
 does not build yet** — it fetches crates with `cargo --offline` inside a sandbox
 that has no network and no vendored sources — and it is not published to a
 remote. See [packaging.md](packaging.md#flatpak).

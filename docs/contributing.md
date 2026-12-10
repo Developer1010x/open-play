@@ -11,8 +11,8 @@ development packages are required to build, and on Linux so are the PipeWire
 headers; `xdg-desktop-portal` and a backend are needed at runtime.
 
 ```bash
-git clone https://github.com/Developer1010x/openplay.git
-cd openplay
+git clone https://github.com/Developer1010x/open-play.git
+cd open-play
 cargo build
 ```
 
@@ -26,7 +26,7 @@ install `gstreamer1.0-nice` (Debian/Ubuntu), `libnice-gstreamer1` (Fedora) or
 
 ## The commands CI runs
 
-Run these before pushing. CI runs the same commands, but split across jobs:
+Run these before pushing. CI runs the same commands (adding `--locked`), split across jobs:
 `fmt --check` then `clippy` in one job (a fmt failure stops clippy), `cargo test
 --all` in a separate job, and the release build gated on both.
 
@@ -76,7 +76,7 @@ needs neither.
 |---|---|---|
 | `Check & Lint` | ubuntu-24.04 | `fmt --check`, then `clippy -D warnings` |
 | `Test (ubuntu-24.04)` | ubuntu-24.04 | `cargo test --all` |
-| `Cross-platform check (macos-14 / windows-2022)` | macos-14, windows-2022 | `cargo check --locked --all-targets` on the portable crates |
+| `Cross-platform check (macos-15 / windows-2022)` | macos-15, windows-2022 | `cargo check --locked --all-targets` on the portable crates; macOS also checks `-pipeline`, `-sender` and `-receiver` |
 | `MSRV (1.88.0)` | ubuntu-24.04 | `cargo check --locked --all-targets` on the same crates, on the oldest toolchain that can build them |
 | `Build Release` | ubuntu-24.04 | `cargo build --release`, uploads binaries and the `.deb` |
 
@@ -111,9 +111,10 @@ trimmed to match each other: this file's list is what CI needs to compile and
 run `cargo test --all`, while `install.md` is what a user needs to *run* the
 app, which is more.
 
-`openplay-pipeline`, `-sender` and `-receiver` need GStreamer and are **only
-built on Linux**. If you change platform-gated code in those three, CI will not
-catch a break on macOS or Windows. Say so in the PR.
+`openplay-pipeline`, `-sender` and `-receiver` need GStreamer. They are built on
+Linux and compile-checked on macOS, but **not built on Windows**. If you change
+platform-gated code in those three, CI will not catch a break on Windows. Say so
+in the PR.
 
 You cannot substitute `cargo check --target` from Linux for those runners:
 `ring` and `rusqlite` compile C that a Linux `cc` will not build for macOS or
@@ -158,18 +159,10 @@ the `force_sw_encode` config flag, handled in `select_encoder()`.
 **Config is validated after CLI overrides**, not only at load. If you add a flag
 that overrides a config field, make sure `validate()` still runs after it.
 
-**The MSRV is real, and it is 1.88 — not the 1.80 in `Cargo.toml`.** Every crate
-inherits `rust-version` from the workspace, and that field says 1.80, but 1.80
-cannot build this workspace at all: cargo refuses at resolution, before
-compiling anything, because `zvariant_utils` needs the `edition2024` cargo
-feature (1.85+) and `time` and the `zbus` 5.x crates require 1.87–1.88. The
-number CI enforces is the `1.88.0` pinned in the `MSRV` job, and the header
-comment on that job records exactly what fails at each older version.
-
-Two consequences. Do not treat the clippy MSRV lint as your floor — it is
-checking against a version the project cannot actually build with. And if you
-correct `rust-version` in the root manifest, move the CI pin with it, in the
-same change.
+**The MSRV is 1.88.** `rust-version` in the root `Cargo.toml` and the `MSRV` CI
+job (pinned to `1.88.0`) agree; change them together. The locked dependency tree
+does not resolve on older toolchains, for the reasons recorded in the comments in
+both files.
 
 ## Testing crypto
 
@@ -189,15 +182,16 @@ implementation, do not invent one. Leave it unimplemented with a warning.
 ## Areas where help is useful
 
 The single most valuable contribution right now needs no Rust at all: **run a
-cast and report what happened.** Every protocol path in this repository is
-connected and none has a confirmed success in the field.
+cast and report what happened.** Every protocol path in this repository is connected and none has a confirmed success between real devices.
 
-- Running an OpenPlay cast between two real machines and reporting the result.
-  It is covered by loopback tests and nothing else
+- Running an OpenPlay cast between two real machines and reporting the result
+- Adding a signalling keepalive, so the receiver's 120-second idle timeout does
+  not end casts
+- Sending AirPlay video over the encrypted channel
 - Testing against real AirPlay and Miracast hardware — no test in this repo can
   substitute for a dongle or an Apple TV
 - Confirming AirPlay HAP pairing against real hardware — one `pair_probe` run,
-  see [#27](https://github.com/Developer1010x/openplay/issues/27)
+  see [#27](https://github.com/Developer1010x/open-play/issues/27)
 - Pairing for OpenPlay, so the receiver's consent prompt is backed by an
   identity rather than by an unauthenticated mDNS record. The
   `PairingChallenge` / `PairingResponse` / `PairingConfirm` messages are already
@@ -205,9 +199,7 @@ connected and none has a confirmed success in the field.
 - Wiring `SenderStateMachine` and `ReceiverStateMachine` into the two session
   loops, which currently enforce ordering by hand
 - Audio, of which there is none anywhere
-- macOS and Windows screen capture backends. Start with
-  `query_primary_display_size()` in `openplay-capture/src/desktop.rs`, whose
-  macOS branch is an empty block that silently yields 1920x1080
+- macOS and Windows screen capture backends. GStreamer's capture elements are already used there but have never been verified
 - AirPlay and Miracast receiver support
 - Receiving AirPlay on Linux — see
   [airplay-receiver-design.md](airplay-receiver-design.md)

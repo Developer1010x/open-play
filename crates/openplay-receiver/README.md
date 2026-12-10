@@ -2,12 +2,11 @@
 
 The receiver binary.
 
-> **Status: not wired up.** Today this starts an egui window showing a static
-> "Waiting for a sender to connect…" page and nothing else. mDNS advertisement,
-> the signaling server and the receive pipeline are all unimplemented in this
-> binary, and it declares only `openplay-common` as a dependency. The sections
-> below describe the intended design. See the [Status section of the root
-> README](../../README.md) and [docs/protocols.md](../../docs/protocols.md).
+> **Status:** advertises over mDNS, listens for TLS signalling connections, asks
+> the user to **Allow** or **Deny** each cast, and displays the video. Nothing
+> records it working with a sender on a second machine. A signalling connection
+> that is silent for 120 seconds is closed, which is expected to end casts after
+> about two minutes. AirPlay and Miracast receiving are not implemented.
 
 ## Running
 
@@ -17,44 +16,20 @@ cargo run -p openplay-receiver
 ./target/release/openplay-receiver
 
 # Options:
-openplay-receiver --name "Living Room TV"   # display name (not yet advertised)
-openplay-receiver --port 9000               # override signaling port
+openplay-receiver --name "Living Room TV"   # shown in the window and advertised over mDNS
+openplay-receiver --port 9000               # override signalling port
 openplay-receiver --config /path/to/config.toml
 ```
 
 ## Architecture
 
-**`main.rs`** — parses CLI arguments, loads `AppConfig`, applies overrides for name and port, and calls `app::run(config)`.
+**`main.rs`** — parses CLI arguments, loads and validates `AppConfig`, initialises GStreamer and calls `app::run(config)`.
 
-**`app.rs`** — builds the eframe native options and runs the egui window. That is
-all it does today.
+**`app.rs`** — starts the network side, then runs the egui window.
 
-*Intended:* start `ReceiverAdvertiser` (mDNS) and `SignalingServer`, then drive the
-`ReceiverStateMachine` through pairing/authentication and hand off to the WebRTC
-pipeline.
+**`net.rs`** — loads or generates the certificate, registers `ReceiverAdvertiser`, binds `SignalingServer`, and runs the session loop: consent, then `ReceiverPipeline` and the SDP answer. One session or prompt at a time; others are refused as `Busy`.
 
-**`window.rs`** — the egui window. Currently a static waiting page with a `TODO`
-where the video widget belongs.
+**`window.rs`** — waiting page, consent prompt, connecting page, video and errors.
 
-*Intended:* render incoming video as a texture updated from the
-`ReceiverPipeline`'s appsink, alongside device name, connection status and sender
-identity.
-
-## WebRTC path (designed, not connected)
-
-The design is for the receiver to use `openplay-signaling` (`SignalingServer`) for
-ICE/SDP exchange and `openplay-pipeline` (`ReceiverPipeline`) for decoding, with
-the pipeline emitting RGBA frames to an appsink that `window.rs` uploads to an
-egui texture.
-
-Both types exist and are unreferenced here. This crate previously declared
-dependencies on `openplay-pipeline`, `-signaling`, `-protocol`, `-crypto`,
-`-discovery`, `gstreamer`, `gstreamer-app` and `tokio` without importing any of
-them; those declarations have been removed, so wiring this up starts by re-adding
-the ones you need.
-
-## Planned
-
-AirPlay receiver mode and Miracast receiver mode are not implemented, and no
-receiver-side stubs exist in the tree. For AirPlay specifically there is a design
-document: [docs/airplay-receiver-design.md](../../docs/airplay-receiver-design.md).
+For AirPlay receiving there is a design document only:
+[docs/airplay-receiver-design.md](../../docs/airplay-receiver-design.md).

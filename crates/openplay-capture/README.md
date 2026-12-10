@@ -4,9 +4,9 @@ Platform abstraction for screen capture. Exposes a single `CaptureSession` type 
 
 ## Platform implementations
 
-**Linux** (`portal.rs`) — uses the XDG Desktop Portal via `ashpd`. Opens a `org.freedesktop.portal.ScreenCast` session, prompts the user to select a screen or window, and returns a PipeWire file descriptor and node ID. GStreamer's `pipewiresrc` element consumes these directly.
+**Linux** (`portal.rs`) — uses the XDG Desktop Portal via `ashpd`. Opens an `org.freedesktop.portal.ScreenCast` session, prompts the user to select a monitor (the choice is remembered through a portal restore token; `forget_screen_choice()` clears it), and returns a PipeWire file descriptor and node ID. GStreamer's `pipewiresrc` element consumes these directly.
 
-**Windows / macOS** (`desktop.rs`) — reports the primary display size only; capture itself is left to GStreamer's `d3d11screencapturesrc` (Windows) or `screencapturesrc`/`avfvideosrc` (macOS) inside the pipeline. On Windows the size comes from `GetSystemMetrics`; on macOS a CoreGraphics query is planned, so the 1920x1080 fallback is used. **Neither path has been exercised** — and the Windows build did not compile at all until #25 made this crate declare the `windows` crate it uses.
+**Windows / macOS** (`desktop.rs`) — reports the primary display size only; capture itself is left to GStreamer's `d3d11screencapturesrc` (Windows) or `screencapturesrc`/`avfvideosrc` (macOS) inside the pipeline. The size comes from `GetSystemMetrics` on Windows and CoreGraphics on macOS, falling back to 1920x1080. **Neither capture path has been exercised.**
 
 ## Public API
 
@@ -16,11 +16,13 @@ let session = CaptureSession::start().await?;
 
 // Linux: access the PipeWire fd and node id
 let fd = session.pipewire_fd();
-let source = session.primary_source(); // Option<CaptureSource>
+let source = session.primary_source(); // Option<&CaptureSource>
 
-// All platforms: query resolution
+// Windows / macOS only: query the display size
 let (w, h) = (session.width(), session.height());
 ```
+
+On Linux the size is in `source.width` / `source.height`.
 
 **`detect_session_type()`** — returns `SessionType::Wayland`, `X11`, or `Unknown` based on `XDG_SESSION_TYPE` on Linux; `SessionType::Native` on other platforms. Only called from tests; nothing uses it at runtime.
 

@@ -1,17 +1,17 @@
 # openplay-signaling
 
-WebSocket-based signaling channel for OpenPlay's native WebRTC protocol. Provides a
+WebSocket-based signalling channel for OpenPlay's native WebRTC protocol. Provides a
 TLS-secured client (sender side) and server (receiver side) that exchange
 `SignalingMessage` values.
 
-> **Status: never constructed, and untested.** Neither binary calls
-> `SignalingClient` or `SignalingServer`, and this crate has no tests. Both take
-> their rustls configuration from the caller, and there is no caller. See the
-> [Status section of the root README](../../README.md).
+> **Status: in use.** The sender uses `SignalingClient` and the receiver
+> `SignalingServer`; `tests/loopback.rs` covers both over loopback TLS. The server
+> accepts at most 16 connections and closes one that has been silent for 120
+> seconds. The client sends no keepalive.
 
 ## What it contains
 
-**`SignalingClient`** — connects to a receiver's signaling server. `connect()` returns a pair of tokio channels: one for sending messages to the server and one for receiving messages from it. Runs two background tasks (inbound reader and outbound forwarder) that terminate when either channel is closed.
+**`SignalingClient`** — connects to a receiver's signalling server. `connect()` returns a pair of tokio channels: one for sending messages to the server and one for receiving messages from it. Runs two background tasks (inbound reader and outbound forwarder) that terminate when either channel is closed.
 
 **`SignalingServer`** — binds a TLS WebSocket server. `run()` accepts connections indefinitely and routes each connection's messages through a shared channel with per-client reply senders. The receiver application creates one server and handles all incoming OpenPlay connections through it.
 
@@ -19,7 +19,7 @@ Both types accept a `rustls::ClientConfig` / `rustls::ServerConfig` populated fr
 
 ## Protocol transport
 
-Messages are serialized to JSON text frames via `serde_json`. Binary frames and non-text frames are silently ignored. Message ordering within a single connection matches WebSocket frame order.
+Messages are serialised to JSON text frames via `serde_json`. Binary frames and non-text frames are silently ignored. Message ordering within a single connection matches WebSocket frame order.
 
 ## Error types
 

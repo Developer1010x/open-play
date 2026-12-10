@@ -6,8 +6,7 @@ binary.
 
 For what actually works today versus what is merely connected, see the Status
 section of the [README](../README.md). This document describes the shape of the
-code. Where a path is wired but unverified — which is most of the OpenPlay and
-Miracast paths — it says so.
+code. All three casting paths are wired and none is confirmed in the field.
 
 ## Crate graph
 
@@ -29,7 +28,7 @@ openplay-sender (bin)                     openplay-receiver (bin)
 ```
 
 The receiver is no longer a window with one dependency: `net.rs` owns mDNS
-advertisement, the TLS signaling server and the session loop, so it pulls in
+advertisement, the TLS signalling server and the session loop, so it pulls in
 `-crypto`, `-discovery`, `-pipeline`, `-protocol` and `-signaling`. The sender
 gained `-signaling`, `-protocol`, `-crypto` and `url` for the same reason.
 
@@ -39,11 +38,11 @@ receiver displays one, so the receiver does not depend on it.
 | Crate | Owns |
 |---|---|
 | `openplay-sender` | Binary. egui UI, receiver list, `casting.rs` orchestration for all three protocols |
-| `openplay-receiver` | Binary. egui window (waiting page, consent prompt, video) plus `net.rs` — advertisement, signaling server, session loop |
+| `openplay-receiver` | Binary. egui window (waiting page, consent prompt, video) plus `net.rs` — advertisement, signalling server, session loop |
 | `openplay-airplay` | AirPlay: HAP pairing, SRP, NTP, mirror stream, TLV8. Also `fairplay.rs`, which has no callers |
 | `openplay-miracast` | Miracast/WFD: RTSP, WFD params, Wi-Fi Direct (Linux) |
 | `openplay-pipeline` | GStreamer pipeline construction, encoder probing, and `webrtc.rs` — SDP and trickle ICE over `webrtcbin` |
-| `openplay-signaling` | TLS WebSocket signaling client and server |
+| `openplay-signaling` | TLS WebSocket signalling client and server |
 | `openplay-discovery` | mDNS advertisement and browsing |
 | `openplay-protocol` | `SignalingMessage` wire format and connection state machines. The messages are used; **the state machines still have no callers** |
 | `openplay-crypto` | Self-signed certificate lifecycle plus `tls.rs`, the rustls server and pinning-client configs |
@@ -84,13 +83,12 @@ The three protocol paths are documented in detail in
 [protocols.md](protocols.md).
 
 **There is no audio path at all.** No crate captures, encodes or transports
-audio — `openplay-pipeline` builds video-only pipelines throughout. This is
-easy to miss because two layers advertise audio anyway: `Capabilities` in
-`openplay-protocol` defaults `audio_codecs` to `["opus"]`, and Miracast's
-`WfdAudioCodecs` is negotiated during M3/M4. Both are declarations nothing
-honours. Adding audio means new elements in every sender pipeline plus a
-transport for each protocol (RTP for Miracast, the AirPlay audio channel,
-a WebRTC audio track).
+audio — `openplay-pipeline` builds video-only pipelines throughout. This is easy
+to miss because `Capabilities` in `openplay-protocol` defaults `audio_codecs` to
+`["opus"]`, and `openplay-miracast` has a `WfdAudioCodecs` type (the M3 query
+asks the sink for `wfd_audio_codecs`, but the answer is not used and M4 sends no
+audio parameter). Adding audio means new elements in every sender pipeline plus
+a transport for each protocol.
 
 ## Key design patterns
 
@@ -101,7 +99,7 @@ These are the conventions that are easy to violate by accident.
 `probe_best_encoder()` in `pipeline/encoder.rs` queries the GStreamer registry
 and, for each candidate, additionally tries to *instantiate* it — a factory can
 be registered but fail to build when the underlying hardware is absent. Platform
-candidate order is VA-API → NVENC on Linux, VideoToolbox on macOS, Media
+candidate order is VA-API (`vah264enc`, `vah264lpenc`, `vaapih264enc`) → NVENC on Linux, VideoToolbox on macOS, Media
 Foundation → NVENC on Windows, with x264 as the universal fallback.
 
 **Never hardcode an encoder type.** The one legitimate bypass is
@@ -130,10 +128,11 @@ pub enum SessionEvent {
 ```
 
 The Miracast path must await `Ready` before constructing its pipeline, because
-the negotiated resolution and RTP port are not known until M1–M7 completes. The
-AirPlay path already knows its parameters, so its `Ready` only signals that the
-mirror stream is open. Either way, a session that ends without ever emitting
-`Ready` is a failed handshake.
+the sink's RTP port is not known until M1–M7 completes. The negotiated width,
+height and framerate are carried in `Ready` too, but `casting.rs` does not apply
+them: the pipeline encodes at the capture size. On the AirPlay path `Ready` only
+signals that the mirror stream is open. Either way, a session that ends without
+ever emitting `Ready` is a failed handshake.
 
 ### Capture is a Linux implementation behind a cross-platform type
 
@@ -149,12 +148,9 @@ reports a display size, and capture itself is left to GStreamer's own elements �
 exercised, so treat them as untested rather than working. See the README Status
 section.
 
-Be precise about "reports the display size", because only Windows does.
-`query_primary_display_size()` calls `GetSystemMetrics(SM_CXSCREEN/SM_CYSCREEN)`
-under `#[cfg(target_os = "windows")]`; the `#[cfg(target_os = "macos")]` branch
-is an empty block containing a comment about using CoreGraphics, so control
-falls through to the shared default and **macOS always reports a hardcoded
-1920x1080**, whatever the panel actually is.
+The display size comes from `query_primary_display_size()`:
+`GetSystemMetrics` on Windows and CoreGraphics (pixel dimensions) on macOS, with
+1920x1080 as the fallback if the query fails.
 
 `CaptureConfig` (`pipeline/capture_config.rs`) carries the node ID, fd,
 resolution and framerate into the pipeline constructors.
@@ -173,21 +169,13 @@ was: `wifi_direct` was correctly gated in `lib.rs` but imported unconditionally
 in `session.rs`, so the crate did not compile off Linux for months without
 anyone noticing.
 
-CI now guards this with a `cross-platform-check` job on macOS and Windows, and
-an `MSRV` job that uses the same crate selection. Both are expressed as
-`--workspace` minus `openplay-pipeline`, `-sender` and `-receiver`, so they cover
-every crate that builds without GStreamer or PipeWire — today
-`openplay-common`, `-protocol`, `-crypto`, `-capture`, `-discovery`,
+CI guards this with a `cross-platform-check` job on macOS and Windows, and an
+`MSRV` job. Both check `--workspace` minus `openplay-pipeline`, `-sender` and
+`-receiver`, so they cover every crate that builds without GStreamer or PipeWire
+— today `openplay-common`, `-protocol`, `-crypto`, `-capture`, `-discovery`,
 `-signaling`, `-airplay` and `-miracast` — and a new crate is picked up
-automatically rather than being silently uncovered.
-
-`openplay-capture` is on that list deliberately: its Windows build was broken by
-exactly this class of mistake (`desktop.rs` used the `windows` crate without
-declaring it), and an earlier five-crate version of this job did not cover it.
-Both the dependency and this list entry landed in #25.
-
-`openplay-pipeline`, `-sender` and `-receiver` need GStreamer and are still only
-built on Linux — the same blind spot, one layer up.
+automatically. The macOS job then installs GStreamer and runs `cargo check` on
+the other three as well. On Windows those three are not built by CI.
 
 These crates cannot be usefully cross-checked from Linux with
 `cargo check --target`: `ring` and `rusqlite` compile C that a Linux `cc` will
@@ -203,10 +191,12 @@ overrides, because `--port 0` and `--name ""` bypass the first check. See
 
 ## The OpenPlay/WebRTC path
 
-This is the native protocol, and it is now driven by both binaries. What it has
-never had is a report of working between two separate machines — the coverage is
+This is the native protocol, driven by both binaries. Nothing in the repository
+records it working between two separate machines, and the automated coverage is
 all in-process. Read this section as "here is the call path", not "here is a
-proven feature".
+proven feature". One known gap: `SignalingServer` closes a connection that has
+sent nothing for 120 seconds (`IDLE_TIMEOUT` in `signaling/src/server.rs`), and
+the sender has no keepalive, so long casts and slow consent are cut off.
 
 ### Receiver: `receiver/src/net.rs`
 
@@ -229,8 +219,7 @@ runtime. In order:
    a time.
 
 A failed advertisement is **degraded, not fatal**: the window says the receiver
-is not discoverable, and the server still accepts a sender given the address by
-hand. A failed bind is fatal, and is reported before the window claims to be
+is not discoverable, and the server keeps listening — although the sender UI currently has no way to add an OpenPlay receiver by address. A failed bind is fatal, and is reported before the window claims to be
 listening.
 
 ### Sender: `sender/src/casting.rs`
@@ -241,12 +230,13 @@ the discovered receiver. Missing either is a visible failure — there is no
 fall-back to unpinned TLS, because connecting anyway would mean trusting
 whichever host answered.
 
-It captures the screen, pins with `openplay_crypto::client_config_pinned`,
-connects `SignalingClient` to `wss://addr`, sends `SessionRequest`, and then
-**waits with no timeout** for the human at the far end. Only after
-`SessionAccept` does it build a `SenderPipeline` — there is no point touching
-the GPU before that. `drive_session` then pumps SDP and ICE in both directions
-until the cast ends.
+It captures the screen, pins with `openplay_crypto::client_config_pinned`, and
+connects `SignalingClient` to each advertised address in turn (five seconds
+each) until one passes the pin. It then sends `SessionRequest` and waits, with
+no timeout of its own, for the human at the far end. Only after `SessionAccept`
+does it build a `SenderPipeline` — there is no point touching the GPU before
+that. `drive_session` then pumps SDP and ICE in both directions until the cast
+ends.
 
 ### Consent is the security model
 
@@ -259,12 +249,11 @@ the liveness tick rather than left on screen.
 
 Be clear about why the prompt has to exist. **Nothing on this path authenticates
 a sender**: the mDNS TXT record is unauthenticated, so pinning its fingerprint
-gives confidentiality against a passive eavesdropper and detects a substituted
-certificate later, but is not proof of identity. `openplay-protocol` defines
-`PairingChallenge` / `PairingResponse` / `PairingConfirm` and the `Auth*`
-messages; **nothing sends or handles them**, and the session goes straight from
-negotiation to SDP. Without the prompt, any device on the network could put
-pixels on the screen unprompted.
+protects against a passive eavesdropper and nothing more. It is not proof of
+identity. `openplay-protocol` defines `PairingChallenge` / `PairingResponse` /
+`PairingConfirm` and the `Auth*` messages; **nothing sends or handles them**, and
+the session goes straight from negotiation to SDP. Without the prompt, any
+device on the network could put pixels on the screen unprompted.
 
 One session runs at a time, because there is one screen; a second sender is
 refused with `RejectReason::Busy` rather than silently replacing the first. Only
@@ -280,7 +269,7 @@ Three constraints shape it, and each is easy to get wrong:
 
 - **The channel is unbounded on purpose.** `webrtcbin` delivers promise replies,
   ICE candidates and state changes on GStreamer streaming threads, while
-  signaling lives in tokio. `UnboundedSender::send` is synchronous and needs no
+  signalling lives in tokio. `UnboundedSender::send` is synchronous and needs no
   reactor; `Sender::blocking_send` panics outright when called from inside a
   runtime thread. Traffic is a handful of messages per session.
 - **Exactly one peer offers.** `Role::Offerer` answers `on-negotiation-needed`
@@ -320,7 +309,7 @@ cause. It is packaged separately from `gst-plugins-bad` everywhere — see
 
 Not covered: two machines, a real network, mDNS between hosts, and the real
 capture-fed sender pipeline. `SenderStateMachine` and `ReceiverStateMachine` in
-`openplay-protocol` are still unused by both binaries and by the signaling
+`openplay-protocol` are still unused by both binaries and by the signalling
 crate — the loops enforce their own ordering instead. The wire format is
 `SignalingMessage`; see [protocols.md](protocols.md#openplay-webrtc) for the
 message list.

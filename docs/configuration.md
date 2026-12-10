@@ -2,7 +2,7 @@
 
 ## Where the file lives
 
-Written on first launch, at the platform config directory:
+Written on first launch, in the platform config directory:
 
 | Platform | Path |
 |---|---|
@@ -25,7 +25,7 @@ specific and it cannot be honoured silently.
 ## Keys
 
 ```toml
-display_name     = "My Laptop"   # shown in the UI, advertised over mDNS, and sent to AirPlay receivers
+display_name     = "My Laptop"   # shown in the UI, advertised over mDNS, and sent to AirPlay and OpenPlay receivers
 port             = 7290          # signaling port the receiver binds
 max_bitrate_kbps = 6000          # video bitrate
 framerate        = 30            # target frames per second
@@ -43,6 +43,9 @@ miracast_enabled = true          # enable Miracast support
 | `force_sw_encode` | boolean | false | — |
 | `airplay_enabled` | boolean | true | — |
 | `miracast_enabled` | boolean | true | — |
+
+`airplay_enabled` and `miracast_enabled` control whether the sender browses for
+that kind of receiver. They do not remove the manual "add by IP" buttons.
 
 Missing keys take their default because the struct is `#[serde(default)]`, and
 unknown keys are ignored because it does not set `#[serde(deny_unknown_fields)]`.
@@ -62,7 +65,7 @@ truncated to the protocol's `MAX_NAME_CHARS`, so a misconfigured name becomes a
 shortened one rather than a rejected session. An empty or blank name falls back
 to "OpenPlay Sender", which is exactly the uninformative prompt worth avoiding.
 
-**`port`** is the OpenPlay signaling port and matters only to the receiver,
+**`port`** is the OpenPlay signalling port and matters only to the receiver,
 which binds it at startup: `[::]:port` where dual-stack works, falling back to
 `0.0.0.0:port`. It is also the port published in the mDNS record, so senders
 find it without being told. AirPlay uses 7000 and Miracast RTSP uses 7236;
@@ -104,7 +107,7 @@ rather than surfacing later as an opaque GStreamer failure.
 ```
 openplay-sender
   --config <path>   Use a custom config file
-  --name <name>     Override the display name shown in the window and sent to AirPlay receivers
+  --name <name>     Override the display name shown in the window and sent to AirPlay and OpenPlay receivers
   --pick-screen     Forget the remembered screen; the next cast shows the picker again (Linux)
 
 openplay-receiver
@@ -131,8 +134,7 @@ Target names use underscores, matching the crate names.
 ## Data directory
 
 Separate from config on Linux and Windows — on macOS the `directories` crate
-returns the same directory for both. Holds the paired-device database, the
-receiver's TLS certificate and key, which `CertificateManager::load_or_generate`
+returns the same directory for both. Holds the receiver's TLS certificate and key, which `CertificateManager::load_or_generate`
 writes there on first launch, and on Linux `screencast-restore-token` — the
 portal's token for the screen the sender was last allowed to capture, kept so
 the screen-selection dialog appears once rather than on every cast:

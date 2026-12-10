@@ -3,26 +3,26 @@
 AirPlay mirroring protocol implementation. Handles the sender-side flow from
 device discovery through stream setup to per-frame video delivery.
 
-> **Interoperability status.** HAP pairing used a fabricated SRP group and could
-> never succeed; that is fixed (see `srp.rs`) but is **unconfirmed against physical
-> Apple hardware**. `fairplay.rs` uses an invented key derivation and **has no
-> callers** — Apple TV 2nd/3rd generation are refused by model string instead.
-> Read [docs/crypto.md](../../docs/crypto.md) before debugging a receiver that
-> rejects a connection.
+> **Interoperability status.** Video is only sent to a receiver that accepts
+> `POST /stream` without authentication. For one that asks for authentication,
+> transient pairing and the encrypted control channel are implemented but the
+> session then returns an error, because the mirror stream cannot yet use that
+> channel. Nothing here is confirmed against physical Apple hardware.
+> `fairplay.rs` uses an invented key derivation and **has no callers**. Read
+> [docs/crypto.md](../../docs/crypto.md) before debugging a receiver that rejects
+> a connection.
 
 ## Protocol phases
 
-The AirPlay mirroring handshake proceeds in four phases, all handled by `AirPlaySession`:
+`AirPlaySession` drives these steps:
 
-1. **Feature negotiation** (`http_session.rs`) — GET `/info` to read server capabilities, POST `/stream` with SDP-like parameters. Checks `AirPlayFeatures` for mirroring support.
+1. **Negotiation** (`http_session.rs`) — `GET /info`, then `POST /stream` with a binary plist. A missing mirroring feature bit only logs a warning.
 
-2. **HAP pairing** (`hap_pairing.rs`) — HomeKit Accessory Protocol pairing over TLV8-encoded HTTP POST requests to `/pair-setup` and `/pair-verify`. Two modes:
-   - Transient pairing (PIN `3939`) — no stored credentials.
-   - Full SRP-6a pairing with a 4-digit PIN, followed by Ed25519 signing and X25519 ECDH. Credentials are stored in a SQLite database via `rusqlite`.
+2. **HAP pairing** (`hap_pairing.rs`), only if `POST /stream` answers 401, 403, 404, 470 or 501 — transient pair-setup (PIN `3939`), then `POST /stream` over the encrypted channel (`control_channel.rs`). PIN pairing, `pair_verify` and the SQLite pairing store exist, but the session does not use them.
 
-3. **FairPlay** (`fairplay.rs`) — AES-CTR content protection negotiation.
+3. **Mirror stream** (`mirror_stream.rs`), unauthenticated receivers only — TCP stream of 128-byte `MirrorHeader`s, each followed by its payload. The casting loop sends SPS/PPS codec data first, then video frames; the session adds a heartbeat every 2 seconds.
 
-4. **Mirror stream** (`mirror_stream.rs`) — raw TCP stream carrying fixed-size 128-byte `MirrorHeader` frames followed by H.264 NAL unit payloads. The casting loop sends SPS/PPS codec data first, then individual video frames.
+There is no FairPlay step.
 
 ## Key types
 

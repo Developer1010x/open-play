@@ -1,10 +1,10 @@
 # OpenPlay
 
-[![CI](https://github.com/Developer1010x/openplay/actions/workflows/ci.yml/badge.svg)](https://github.com/Developer1010x/openplay/actions/workflows/ci.yml)
+[![CI](https://github.com/Developer1010x/open-play/actions/workflows/ci.yml/badge.svg)](https://github.com/Developer1010x/open-play/actions/workflows/ci.yml)
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
 [![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](https://www.rust-lang.org)
 
-OpenPlay is an open-source screen casting system written in Rust. It lets you cast your screen from any Linux, macOS, or Windows machine to AirPlay receivers, Miracast receivers, or other machines running OpenPlay — all without proprietary software or cloud accounts.
+OpenPlay is an open-source screen casting system written in Rust. It is aimed at casting a screen from a Linux machine to AirPlay receivers, Miracast receivers, or another machine running OpenPlay, without proprietary software or cloud accounts. The macOS and Windows capture paths are written but untested. None of the three protocols is finished; read [Status](#status) first.
 
 ## What it does
 
@@ -13,21 +13,21 @@ OpenPlay ships two binaries:
 - **openplay-sender** — captures your screen and streams it to a receiver of your choice.
 - **openplay-receiver** — receives and displays incoming streams on a connected display.
 
-The sender finds receivers on the local network over mDNS, so there are no IP addresses to type. Two OpenPlay instances can now find and connect to each other: the receiver advertises itself, listens for TLS signaling connections, and shows the person in front of it an **Allow / Deny** prompt before anything reaches the screen. That prompt is the whole access-control story today — see [Security model](#security-model).
+The sender finds receivers on the local network over mDNS, so there are normally no IP addresses to type. AirPlay and Miracast receivers can also be added by address; OpenPlay receivers cannot. An OpenPlay receiver advertises itself, listens for TLS signalling connections, and shows the person in front of it an **Allow / Deny** prompt before anything reaches the screen. That prompt is the whole access-control story today — see [Security model](#security-model).
 
 ## Status
 
-OpenPlay is under active development. This section is the honest summary. Every
-casting path is now connected to the binaries, so the distinction that matters
-below is **wired versus verified**: "wired" means the call path exists and tests
-exercise it, not that anyone has watched it work against the hardware or the
-second machine it is aimed at.
+OpenPlay is under active development. This section is the honest summary. All
+three casting paths are connected to the binaries, but each is incomplete, and
+**wired** (the call path exists) is not the same as **verified** (somebody has
+watched it work against the hardware or second machine it is aimed at). The
+defects listed here were found by reading the code and have not been reproduced
+by running it.
 
-**Works today**
+**Implemented**
 
-- mDNS discovery of AirPlay and Miracast receivers, and mutual discovery between
-  OpenPlay instances — the receiver advertises `_openplay._tcp.local.` and the
-  sender browses it
+- mDNS discovery of AirPlay and Miracast receivers, and of OpenPlay receivers —
+  the receiver advertises `_openplay._tcp.local.` and the sender browses it
 - Screen capture on Linux via XDG Desktop Portal and PipeWire
 - Hardware encoder probing with x264 fallback
 - Configuration loading, validation and first-run file creation
@@ -35,55 +35,46 @@ second machine it is aimed at.
   its SHA-256 fingerprint published in the mDNS TXT record and pinned by the
   sender
 
-**Wired end to end, not confirmed between two real machines**
+**Partly working**
 
-- **OpenPlay (WebRTC)** — both binaries now drive the whole path: the receiver
-  runs `ReceiverAdvertiser` and a TLS `SignalingServer`, prompts for consent,
-  then builds a `ReceiverPipeline` and answers the sender's SDP offer; the
-  sender connects with `SignalingClient`, waits to be let in, and drives a
-  `SenderPipeline` through offer/answer and trickle ICE. It is covered by
-  in-process tests — a loopback TLS signaling exchange
-  (`crates/openplay-signaling/tests/loopback.rs`) and two `webrtcbin`s
-  negotiating and carrying real decoded frames
-  (`crates/openplay-pipeline/tests/webrtc_loopback.rs`). **Nobody has reported
-  running it between two separate machines**, and the WebRTC test drives a
-  `videotestsrc` look-alike of `SenderPipeline` rather than the real
-  PipeWire-fed one, because that needs a desktop portal and a human click.
-  Requires the `nice` GStreamer plugin — see Prerequisites.
-- **Miracast sending**, including Wi-Fi Direct P2P on Linux — discovery, RTSP
-  M1–M7, the control channel that holds the session open, and the RTP/MPEG2-TS
-  pipeline are all connected. But **this has never been verified against a real
-  sink**, so do not read "wired" as "works". A defect that ended every cast
-  within milliseconds of a successful handshake survived in this path for a long
-  time precisely because nobody had run it.
-
-**Partly built**
-
-- **AirPlay sending** — discovery, the HTTP/plist session layer, TLV8, NTP, the
-  mirror stream and HAP pairing are implemented. Pairing previously used a
-  fabricated SRP group and could never succeed; it now uses the real RFC 5054
-  3072-bit group, but is unconfirmed against physical hardware
-  ([#27](https://github.com/Developer1010x/openplay/issues/27)). FairPlay will
-  not be implemented here, so Apple TV 2nd/3rd generation are refused up front
-  with an explicit error — see the decision in
-  [docs/crypto.md](docs/crypto.md).
+- **OpenPlay (WebRTC)** — the receiver advertises, listens, prompts for consent
+  and answers; the sender connects, waits to be let in, and sends the offer. The
+  commit history records one cast between the two binaries on a single machine
+  (commit 71e2f83); nothing records one between two machines. In-process tests
+  cover the signalling exchange and a `videotestsrc` stand-in for the sender
+  pipeline. **Known defect:** the receiver closes a signalling connection that
+  has been silent for 120 seconds, and the sender sends nothing once ICE
+  gathering has finished, so a cast (or an unanswered consent prompt) is expected
+  to be cut off after about two minutes. Requires the `nice` GStreamer plugin —
+  see Prerequisites.
+- **Miracast sending**, including Wi-Fi Direct on Linux — RTSP M1–M7, the
+  control channel that holds the session open and the RTP/MPEG2-TS pipeline are
+  connected. **Never verified against a real sink.** The negotiated resolution is
+  not applied to the video, and the pipeline lacks the `videoconvert` and
+  `videorate` elements that the OpenPlay pipeline needed to work with portal
+  capture.
+- **AirPlay sending** — video is only sent to a receiver that accepts
+  `POST /stream` without authentication. For a receiver that asks for
+  authentication, transient HAP pairing and the encrypted control channel are
+  implemented, but the cast then **always stops with an error**, because the
+  mirror stream cannot yet send video over the encrypted connection. Not
+  confirmed against Apple hardware
+  ([#27](https://github.com/Developer1010x/open-play/issues/27)). FairPlay will
+  not be implemented — see [docs/crypto.md](docs/crypto.md). The pipeline lacks
+  `videoconvert` and `videorate` too.
 
 **Not implemented at all**
 
 - **Audio.** OpenPlay casts video only. There is no audio capture, encoding or
-  transport anywhere in the workspace. Note this despite the protocol layer
-  advertising Opus in `Capabilities` and Miracast negotiating `WfdAudioCodecs` —
-  those are declarations the pipeline does not honour.
-- **Pairing and authentication.** `openplay-protocol` defines
+  transport anywhere in the workspace, even though `openplay-protocol` lists Opus
+  in its default `Capabilities`.
+- **Pairing and authentication for OpenPlay.** `openplay-protocol` defines
   `PairingChallenge` / `PairingResponse` / `PairingConfirm` and the `Auth*`
   messages; nothing sends or handles them. The consent prompt is what stands in
   their place — see [Security model](#security-model).
+- **AirPlay and Miracast receiving.**
 
-**Planned**
-
-- AirPlay and Miracast receiver support
-- macOS and Windows screen capture backends
-- Pairing, so a receiver can recognise a sender it has approved before
+**Written but untested:** screen capture on macOS and Windows.
 
 ## Security model
 
@@ -103,9 +94,10 @@ silently replacing the first.
   **unauthenticated**. Anyone on the LAN can advertise a receiver with their own
   fingerprint, and a sender that has never seen the real one will pin the
   attacker's certificate.
-- Certificate pinning therefore buys confidentiality against a passive
-  eavesdropper, and detects a *substituted* certificate on a later connection.
-  It is not proof of who the receiver is.
+- Certificate pinning therefore only ties the connection to the certificate that
+  was advertised, which protects against a passive eavesdropper. The sender does
+  not remember fingerprints between runs, so a changed certificate goes
+  unnoticed. It is not proof of who the receiver is.
 - The sender's identity is a display name it chose for itself. The receiver
   believes it because it has nothing better, and shows it to the user for that
   reason and no other.
@@ -113,34 +105,31 @@ silently replacing the first.
 So: approve devices you recognise, on networks you trust. Treat the name in the
 prompt as a hint, not an identity.
 
-**No STUN or TURN server is contacted.** Only host ICE candidates are gathered,
+**No STUN or TURN server is configured.** Only host ICE candidates are gathered,
 which keeps casts on the LAN and avoids telling a third party that a cast is
 happening. There is no config key for this; a deployment that needs a STUN
 server has to call `WebRtcPeer::set_stun_server` before negotiating.
 
 ## Protocol support
 
-| Protocol | Direction | Notes |
+| Protocol | Direction | State |
 |---|---|---|
-| AirPlay | Sender only, **untested against hardware** | Discovery, HTTP/plist session layer, TLV8, NTP, the mirror stream and HAP pairing are implemented. FairPlay will not be implemented, so receivers that require it (Apple TV 2nd/3rd gen) are rejected by design. Target: Apple TV, AirPlay 2 TVs, and compatible displays. See [#27](https://github.com/Developer1010x/openplay/issues/27) |
-| Miracast / Wi-Fi Display | Sender only, **never verified against a real sink** | Cast to Miracast adapters and smart TVs; Wi-Fi Direct P2P supported on Linux. Wired end to end — RTSP M1–M7, a control channel held open for the cast, RTP/MPEG2-TS over UDP |
-| OpenPlay (WebRTC) | Sender and receiver, **untested between two machines** | Native protocol between two OpenPlay instances: mDNS discovery, TLS WebSocket signaling, a consent prompt on the receiver, then H.264 over `webrtcbin`. Both binaries drive it and loopback tests cover it in-process; no cross-machine report exists yet |
-
-AirPlay receiver support and Miracast receiver support are planned for a future release.
+| AirPlay | Sender only | Partial: video only to receivers that need no authentication; untested against Apple hardware. See [#27](https://github.com/Developer1010x/open-play/issues/27) |
+| Miracast / Wi-Fi Display | Sender only | Partial: wired end to end, **never verified against a real sink** |
+| OpenPlay (WebRTC) | Sender and receiver | Partial: no cross-machine run on record; expected to disconnect after about two minutes |
 
 ## Features
 
-- Auto-discovery of receivers on the local network via mDNS — no IP addresses to type
+- Auto-discovery of receivers on the local network via mDNS
 - Hardware-accelerated H.264 encoding with automatic fallback to software
-  - Linux: VA-API (Intel/AMD), NVENC (NVIDIA)
+  - Linux: VA-API (Intel/AMD, including the low-power and legacy encoders), NVENC (NVIDIA)
   - macOS: VideoToolbox
   - Windows: Media Foundation, NVENC
   - All platforms: x264 software fallback
 - Screen capture via XDG Desktop Portal and PipeWire on Linux
-- Configurable bitrate and framerate
+- Configurable bitrate and framerate (in `config.toml`)
 - Self-signed TLS certificate generated by the receiver on first launch; its
-  fingerprint is advertised over mDNS and pinned by the sender, which is
-  confidentiality but **not** authentication — see [Security model](#security-model)
+  fingerprint is advertised over mDNS and pinned by the sender, which is **not** authentication — see [Security model](#security-model)
 - An explicit Allow / Deny prompt on the receiver before any cast is displayed
 - Lightweight egui GUI — no Electron, no browser runtime
 
@@ -148,9 +137,8 @@ AirPlay receiver support and Miracast receiver support are planned for a future 
 
 ### Prerequisites
 
-- Rust 1.88 or later. That is the real floor — CI enforces it in an `MSRV`
-  job — even though `rust-version` in the root `Cargo.toml` still says 1.80.
-  1.80 cannot resolve the current `Cargo.lock` at all
+- Rust 1.88 or later (`rust-version` in the root `Cargo.toml`, also enforced by
+  the `MSRV` CI job)
 - GStreamer 1.22 or later, including the following plugins:
   - `gst-plugins-base`, `gst-plugins-good`, `gst-plugins-bad` (which is where
     `webrtcbin` and `h264parse` live), `gst-plugins-ugly` (for the `x264enc`
@@ -228,8 +216,8 @@ ICE plugin is present.
 ### Compile
 
 ```bash
-git clone https://github.com/Developer1010x/openplay.git
-cd openplay
+git clone https://github.com/Developer1010x/open-play.git
+cd open-play
 cargo build --release
 ```
 
@@ -240,31 +228,31 @@ The compiled binaries will be at `target/release/openplay-sender` and `target/re
 **Start the sender** on the machine whose screen you want to cast:
 
 ```bash
-./openplay-sender
+./target/release/openplay-sender
 ```
 
 **Start the receiver** on the machine that will display the stream:
 
 ```bash
-./openplay-receiver
+./target/release/openplay-receiver
 ```
 
 The receiver advertises itself over mDNS and waits. The sender scans for
 receivers automatically — select one from the list, where its protocol badge
-(AirPlay, Miracast or OpenPlay) determines how it is cast to, there is no
+(AirPlay, Miracast or OpenPlay) determines how it is cast to; there is no
 separate protocol chooser — then click **▶ Start Casting**.
 
-For an OpenPlay cast the sender then waits, with no timeout, until somebody at
-the receiver presses **Allow**. Nothing is displayed and no media pipeline is
-built before that. Press **Deny**, and the sender reports that the person at the
-receiver declined.
+For an OpenPlay cast the sender then waits until somebody at the receiver presses
+**Allow**; no media pipeline is built before that. Press **Deny**, and the sender
+reports that the person at the receiver declined. The sender has no timeout of
+its own, but see the 120-second defect under [Status](#status).
 
 ### Command-line options
 
 ```
 openplay-sender
   --config <path>   Use a custom config file
-  --name <name>     Override the display name shown in the window and sent to AirPlay receivers
+  --name <name>     Override the display name shown in the window and sent to AirPlay and OpenPlay receivers
   --pick-screen     Forget the remembered screen; the next cast shows the picker again (Linux)
 
 openplay-receiver
@@ -307,7 +295,7 @@ openplay/
   crates/
     openplay-sender/      Binary: sender GUI (egui), receiver list, casting logic
     openplay-receiver/    Binary: receiver GUI (egui), display window
-    openplay-airplay/     AirPlay protocol: HAP pairing, FairPlay, NTP, mirror stream, TLV8
+    openplay-airplay/     AirPlay protocol: HAP pairing, NTP, mirror stream, TLV8 (FairPlay file unused)
     openplay-miracast/    Miracast / Wi-Fi Display: RTSP, WFD params, Wi-Fi Direct (Linux)
     openplay-signaling/   WebSocket signaling client and server
     openplay-protocol/    OpenPlay signaling wire format and state machine
@@ -316,15 +304,21 @@ openplay/
     openplay-capture/     Screen capture abstraction (XDG Portal / PipeWire on Linux)
     openplay-crypto/      Self-signed TLS certificate lifecycle
     openplay-common/      Configuration, logging, XDG paths, shared constants
-  data/                   Desktop entry, AppStream metainfo, icon, D-Bus and polkit files
+  data/                   Desktop entry, AppStream metainfo, icon, D-Bus policy file
   flatpak/                Flatpak manifest
-  docs/                   Install, configuration, architecture, protocols, crypto,
+  docs/                   Requirements, design, install, configuration, architecture, protocols, crypto,
                           packaging, troubleshooting, contributing
   .github/workflows/      CI
 ```
 
 Each crate also carries its own `README.md`. Full documentation is in
 [docs/](docs/README.md).
+
+## Documentation
+
+- [Requirements](docs/REQUIREMENTS.md) — what the system should do, and how far it does
+- [Design](docs/DESIGN.md) — overview, crate responsibilities and main decisions
+- [All documentation](docs/README.md) — install, configuration, architecture, protocols and troubleshooting
 
 ## Contributing
 
@@ -333,7 +327,7 @@ lot of well-scoped work available.**
 
 Start with [CONTRIBUTING.md](CONTRIBUTING.md) — it gets you building in about a
 minute — or go straight to the
-[good first issues](https://github.com/Developer1010x/openplay/labels/good%20first%20issue).
+[good first issues](https://github.com/Developer1010x/open-play/labels/good%20first%20issue).
 
 The most useful thing most people can do costs nothing to try: **run it and
 report what happened.** No test in this repository can substitute for an actual
@@ -355,7 +349,7 @@ Where help goes furthest:
 Open an issue before a large change so the approach can be agreed first. Small
 fixes can go straight to a pull request. No CLA.
 
-## License
+## Licence
 
 OpenPlay is licensed under the GNU General Public License v3.0 or later. See [LICENSE](LICENSE) for the full text.
 
