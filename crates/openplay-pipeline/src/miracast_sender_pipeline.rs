@@ -37,11 +37,22 @@ impl MiracastSenderPipeline {
             capture.node_id,
         )?;
 
-        // Rate limiting capsfilter
+        // The portal chooses the pixel format and may offer a variable
+        // framerate, so both have to be converted before the capsfilter.
+        let videoconvert = gst::ElementFactory::make("videoconvert")
+            .build()
+            .map_err(|e| PipelineError::MissingElement(format!("videoconvert: {e}")))?;
+
+        let videorate = gst::ElementFactory::make("videorate")
+            .build()
+            .map_err(|e| PipelineError::MissingElement(format!("videorate: {e}")))?;
+
         let capsfilter = gst::ElementFactory::make("capsfilter")
             .property(
                 "caps",
                 gst::Caps::builder("video/x-raw")
+                    // 4:2:0, so the encoder never picks 4:4:4 for an RGB desktop.
+                    .field("format", "NV12")
                     .field("framerate", gst::Fraction::new(capture.framerate as i32, 1))
                     .build(),
             )
@@ -87,6 +98,8 @@ impl MiracastSenderPipeline {
         pipeline
             .add_many([
                 &src,
+                &videoconvert,
+                &videorate,
                 &capsfilter,
                 &video_queue,
                 &encoder,
@@ -99,6 +112,8 @@ impl MiracastSenderPipeline {
 
         gst::Element::link_many([
             &src,
+            &videoconvert,
+            &videorate,
             &capsfilter,
             &video_queue,
             &encoder,

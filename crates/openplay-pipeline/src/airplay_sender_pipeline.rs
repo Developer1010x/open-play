@@ -37,11 +37,22 @@ impl AirPlaySenderPipeline {
             capture.node_id,
         )?;
 
-        // Rate limiting capsfilter
+        // The portal chooses the pixel format and may offer a variable
+        // framerate, so both have to be converted before the capsfilter.
+        let videoconvert = gst::ElementFactory::make("videoconvert")
+            .build()
+            .map_err(|e| PipelineError::MissingElement(format!("videoconvert: {e}")))?;
+
+        let videorate = gst::ElementFactory::make("videorate")
+            .build()
+            .map_err(|e| PipelineError::MissingElement(format!("videorate: {e}")))?;
+
         let capsfilter = gst::ElementFactory::make("capsfilter")
             .property(
                 "caps",
                 gst::Caps::builder("video/x-raw")
+                    // 4:2:0, so the encoder never picks 4:4:4 for an RGB desktop.
+                    .field("format", "NV12")
                     .field("framerate", gst::Fraction::new(capture.framerate as i32, 1))
                     .build(),
             )
@@ -95,8 +106,11 @@ impl AirPlaySenderPipeline {
         // App sink — pull buffers and send over AirPlay mirror stream
         let appsink = gst_app::AppSink::builder()
             .name("airplay_sink")
+            // Never drop here: these are encoded frames, and later ones depend
+            // on earlier ones. Back-pressure reaches the raw-frame queue, which
+            // is the safe place to skip.
             .max_buffers(2)
-            .drop(true)
+            .drop(false)
             .sync(false)
             .build();
 
@@ -110,6 +124,8 @@ impl AirPlaySenderPipeline {
         pipeline
             .add_many([
                 &src,
+                &videoconvert,
+                &videorate,
                 &capsfilter,
                 &video_queue,
                 &encoder,
@@ -121,6 +137,8 @@ impl AirPlaySenderPipeline {
 
         gst::Element::link_many([
             &src,
+            &videoconvert,
+            &videorate,
             &capsfilter,
             &video_queue,
             &encoder,
