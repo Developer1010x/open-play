@@ -625,9 +625,6 @@ const STATUS_AWAITING_CONSENT: &str = "Waiting for Allow to be pressed on the re
 const STATUS_STREAMING: &str = "Casting";
 const STATUS_RECONNECTING: &str = "Connection lost — reconnecting...";
 
-/// Consecutive failed reconnects before giving up, a minute and a half in all.
-const MAX_RECONNECT_ATTEMPTS: u32 = 12;
-
 /// How one attempt at a session finished, when it was not a final error.
 #[derive(Debug)]
 enum SessionOutcome {
@@ -640,11 +637,12 @@ enum SessionOutcome {
     Lost(String),
 }
 
-/// How long to wait before reconnect number `failures + 1`, or `None` once
-/// enough have failed in a row.
-fn reconnect_delay(failures: u32) -> Option<std::time::Duration> {
-    (failures < MAX_RECONNECT_ATTEMPTS)
-        .then(|| std::time::Duration::from_secs((1u64 << failures.min(4)).min(10)))
+/// How long to wait before the next reconnect, after `failures` in a row.
+///
+/// There is no limit on how many are made: a cast lasts until somebody ends
+/// it, so only Stop, a refusal or the receiver ending the cast stops the retries.
+fn reconnect_delay(failures: u32) -> std::time::Duration {
+    std::time::Duration::from_secs((1u64 << failures.min(4)).min(10))
 }
 
 /// Sleeps for `delay`. Returns `false` at once if the user presses Stop.
@@ -688,7 +686,7 @@ pub async fn start_openplay_cast(
 
     let stop_flag = stop_handle.flag();
     let mut reconnecting = false;
-    let mut failures = 0;
+    let mut failures: u32 = 0;
 
     let result: anyhow::Result<()> = loop {
         let capture_config = make_capture_config(&capture, framerate);
@@ -719,7 +717,7 @@ pub async fn start_openplay_cast(
                 break Err(anyhow::anyhow!(reason))
             }
             Ok(Ok(SessionOutcome::NotStarted(reason))) => {
-                failures += 1;
+                failures = failures.saturating_add(1);
                 info!(%reason, failures, "Reconnect did not succeed");
                 false
             }
@@ -734,11 +732,8 @@ pub async fn start_openplay_cast(
             Err(e) => break Err(anyhow::anyhow!("internal error: {e}")),
         };
 
-        let Some(delay) = reconnect_delay(failures) else {
-            break Err(anyhow::anyhow!("Could not reconnect to the receiver"));
-        };
         status_callback(STATUS_RECONNECTING);
-        if !sleep_unless_stopped(delay, &stop_flag).await {
+        if !sleep_unless_stopped(reconnect_delay(failures), &stop_flag).await {
             break Err(anyhow::anyhow!("Casting stopped by user"));
         }
 
@@ -1251,13 +1246,9 @@ mod openplay_tests {
     }
 
     #[test]
-    fn reconnecting_backs_off_and_eventually_gives_up() {
-        let delays: Vec<u64> = (0..)
-            .map_while(reconnect_delay)
-            .map(|d| d.as_secs())
-            .collect();
-        assert_eq!(delays.len(), MAX_RECONNECT_ATTEMPTS as usize);
-        assert_eq!(delays[..6], [1, 2, 4, 8, 10, 10]);
+    fn reconnecting_backs_off_but_never_gives_up() {
+        let delays = [0, 1, 2, 3, 4, 1000, u32::MAX].map(|n| reconnect_delay(n).as_secs());
+        assert_eq!(delays, [1, 2, 4, 8, 10, 10, 10]);
     }
 
     #[tokio::test]
