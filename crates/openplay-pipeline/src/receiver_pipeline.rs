@@ -129,9 +129,9 @@ impl ReceiverPipeline {
     ) -> Result<()> {
         // Decoding must not run on webrtcbin's RTP receive thread: a slow
         // decode there stalls RTCP and ICE keepalives as well as video.
+        // Never leaky: this sits before the depayloader, so anything dropped
+        // here is part of a frame.
         let queue = gst::ElementFactory::make("queue")
-            .property("max-size-buffers", 3u32)
-            .property_from_str("leaky", "downstream")
             .build()
             .map_err(|e| PipelineError::MissingElement(format!("queue: {e}")))?;
 
