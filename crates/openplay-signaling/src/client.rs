@@ -109,6 +109,11 @@ impl SignalingClient {
                     break;
                 }
             }
+            // The caller is finished. Say so, or the connection outlives the
+            // cast: the read task below still holds the socket and goes on
+            // answering the receiver's keepalive pings, so a cancelled
+            // request's consent prompt would stay on screen indefinitely.
+            let _ = ws_sink.close().await;
         });
 
         // Task: read incoming messages from WebSocket

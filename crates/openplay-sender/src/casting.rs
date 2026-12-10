@@ -616,7 +616,53 @@ pub struct OpenPlayTarget {
     pub display_name: String,
 }
 
-/// Casts to an OpenPlay receiver over WebRTC.
+/// Status lines shown while an OpenPlay cast is alive.
+///
+/// The UI treats any status containing "ended", "failed", "stopped" or "error"
+/// as the end of the cast, so none of these may contain those words.
+const STATUS_CONNECTING: &str = "Connecting to OpenPlay receiver...";
+const STATUS_AWAITING_CONSENT: &str = "Waiting for Allow to be pressed on the receiver...";
+const STATUS_STREAMING: &str = "Casting";
+const STATUS_RECONNECTING: &str = "Connection lost — reconnecting...";
+
+/// How one attempt at a session finished, when it was not a final error.
+#[derive(Debug)]
+enum SessionOutcome {
+    /// The receiver ended the cast on purpose.
+    Ended,
+    /// The receiver could not be reached or was busy. No media pipeline was
+    /// built, so the screen capture is still unused.
+    NotStarted(String),
+    /// The session was approved and then lost. The capture has been consumed.
+    Lost(String),
+}
+
+/// How long to wait before the next reconnect, after `failures` in a row.
+///
+/// There is no limit on how many are made: a cast lasts until somebody ends
+/// it, so only Stop, a refusal or the receiver ending the cast stops the retries.
+fn reconnect_delay(failures: u32) -> std::time::Duration {
+    std::time::Duration::from_secs((1u64 << failures.min(4)).min(10))
+}
+
+/// Sleeps for `delay`. Returns `false` at once if the user presses Stop.
+async fn sleep_unless_stopped(delay: std::time::Duration, stop_flag: &AtomicBool) -> bool {
+    let deadline = tokio::time::Instant::now() + delay;
+    while tokio::time::Instant::now() < deadline {
+        if stop_flag.load(Ordering::Relaxed) {
+            return false;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    !stop_flag.load(Ordering::Relaxed)
+}
+
+/// Casts to an OpenPlay receiver over WebRTC, reconnecting if the link drops.
+///
+/// A reconnect is a new session request, so the person at the receiver is asked
+/// again. That is deliberate: the consent prompt is the receiver's only
+/// security check, and nothing a returning sender presents proves that it is
+/// the one that was approved before.
 pub async fn start_openplay_cast(
     target: OpenPlayTarget,
     bitrate_kbps: u32,
@@ -628,7 +674,7 @@ pub async fn start_openplay_cast(
 ) {
     status_callback("Starting screen capture...");
 
-    let capture = match CaptureSession::start().await {
+    let mut capture = match CaptureSession::start().await {
         Ok(c) => c,
         Err(e) => {
             error!(%e, "Screen capture failed");
@@ -636,50 +682,81 @@ pub async fn start_openplay_cast(
             return;
         }
     };
-
-    let capture_config = make_capture_config(&capture, framerate);
-    info!(
-        width = capture_config.width,
-        height = capture_config.height,
-        "Capture session started"
-    );
-    status_callback("Connecting to OpenPlay receiver...");
+    status_callback(STATUS_CONNECTING);
 
     let stop_flag = stop_handle.flag();
-    let result = tokio_handle
-        .spawn(async move {
-            run_openplay_pipeline(
-                target,
-                capture_config,
-                bitrate_kbps,
-                force_sw_encode,
-                stop_flag,
-            )
-            .await
-        })
-        .await;
+    let mut reconnecting = false;
+    let mut failures: u32 = 0;
+
+    let result: anyhow::Result<()> = loop {
+        let capture_config = make_capture_config(&capture, framerate);
+        info!(
+            width = capture_config.width,
+            height = capture_config.height,
+            "Capture session started"
+        );
+
+        // `status_callback` is not `Send`, so the task reports through this.
+        let (status_tx, mut status_rx) = mpsc::unbounded_channel::<&'static str>();
+        let task = tokio_handle.spawn(run_openplay_pipeline(
+            target.clone(),
+            capture_config,
+            bitrate_kbps,
+            force_sw_encode,
+            stop_flag.clone(),
+            status_tx,
+        ));
+        // Ends when the task drops its sender, which it does by finishing.
+        while let Some(status) = status_rx.recv().await {
+            status_callback(status);
+        }
+
+        let capture_used = match task.await {
+            Ok(Ok(SessionOutcome::Ended)) => break Ok(()),
+            Ok(Ok(SessionOutcome::NotStarted(reason))) if !reconnecting => {
+                break Err(anyhow::anyhow!(reason))
+            }
+            Ok(Ok(SessionOutcome::NotStarted(reason))) => {
+                failures = failures.saturating_add(1);
+                info!(%reason, failures, "Reconnect did not succeed");
+                false
+            }
+            Ok(Ok(SessionOutcome::Lost(reason))) => {
+                warn!(%reason, "OpenPlay session lost");
+                reconnecting = true;
+                failures = 0;
+                true
+            }
+            Ok(Err(e)) => break Err(e),
+            Err(e) if e.is_cancelled() => break Err(anyhow::anyhow!("Casting stopped by user")),
+            Err(e) => break Err(anyhow::anyhow!("internal error: {e}")),
+        };
+
+        status_callback(STATUS_RECONNECTING);
+        if !sleep_unless_stopped(reconnect_delay(failures), &stop_flag).await {
+            break Err(anyhow::anyhow!("Casting stopped by user"));
+        }
+
+        // A portal's PipeWire connection serves one pipeline, so a used one is
+        // replaced. The portal remembers the chosen screen, so this does not
+        // normally ask again.
+        if capture_used {
+            capture = match CaptureSession::start().await {
+                Ok(c) => c,
+                Err(e) => break Err(anyhow::anyhow!("Screen capture: {e}")),
+            };
+        }
+    };
 
     // Every branch must end in a message containing one of "ended", "failed",
     // "stopped" or "error": that substring is how the UI learns the cast is
     // over, and without it the Stop button never goes away.
     match result {
-        Ok(Ok(())) => status_callback("Casting ended"),
-        Ok(Err(e)) => {
-            let msg = e.to_string();
-            if msg.contains("stopped by user") {
-                status_callback("Casting stopped");
-            } else {
-                error!(%e, "OpenPlay casting failed");
-                status_callback(&format!("Casting failed: {e}"));
-            }
-        }
+        Ok(()) => status_callback("Casting ended"),
+        Err(e) if e.to_string().contains("stopped by user") => status_callback("Casting stopped"),
         Err(e) => {
-            if e.is_cancelled() {
-                status_callback("Casting stopped");
-            } else {
-                error!(%e, "OpenPlay task panicked");
-                status_callback(&format!("Casting error: {e}"));
-            }
+            error!(%e, "OpenPlay casting failed");
+            status_callback(&format!("Casting failed: {e}"));
         }
     }
 }
@@ -754,7 +831,8 @@ async fn run_openplay_pipeline(
     bitrate_kbps: u32,
     force_sw_encode: bool,
     stop_flag: Arc<AtomicBool>,
-) -> anyhow::Result<()> {
+    status: mpsc::UnboundedSender<&'static str>,
+) -> anyhow::Result<SessionOutcome> {
     let encoder_type = select_encoder(force_sw_encode);
     info!(
         encoder = encoder_type.factory_name(),
@@ -764,12 +842,15 @@ async fn run_openplay_pipeline(
     let tls_config = openplay_crypto::client_config_pinned(&target.fingerprint)
         .map_err(|e| anyhow::anyhow!("Receiver certificate is not usable: {e}"))?;
 
-    let (outgoing, mut incoming) = connect_to_receiver(&target, tls_config).await?;
+    let (outgoing, mut incoming) = match connect_to_receiver(&target, tls_config).await {
+        Ok(connection) => connection,
+        Err(e) => return Ok(SessionOutcome::NotStarted(e.to_string())),
+    };
 
     // Ask for a session and wait to be let in. The receiver shows the user a
     // prompt, so this can sit here for as long as it takes somebody to walk
     // over and press a button — there is deliberately no timeout.
-    outgoing
+    let request_sent = outgoing
         .send(SignalingMessage::SessionRequest {
             sender_id: sender_id(),
             display_name: sanitise_display_name(&target.display_name),
@@ -785,10 +866,17 @@ async fn run_openplay_pipeline(
                 supports_cursor: true,
             },
         })
-        .await
-        .map_err(|_| anyhow::anyhow!("Signaling closed before the session request was sent"))?;
+        .await;
+    if request_sent.is_err() {
+        return Ok(SessionOutcome::NotStarted(
+            "Signaling closed before the session request was sent".to_string(),
+        ));
+    }
 
-    wait_for_session_accept(&mut incoming, &stop_flag).await?;
+    let _ = status.send(STATUS_AWAITING_CONSENT);
+    if let Admission::NotNow(reason) = wait_for_session_accept(&mut incoming, &stop_flag).await? {
+        return Ok(SessionOutcome::NotStarted(reason));
+    }
 
     // Only now is it worth touching the GPU.
     let pipeline = SenderPipeline::new(&capture_config, encoder_type, bitrate_kbps)?;
@@ -804,26 +892,46 @@ async fn run_openplay_pipeline(
     pipeline.start()?;
     info!("OpenPlay pipeline started — negotiating");
 
-    let outcome = drive_session(&peer, &outgoing, &mut incoming, &mut webrtc_rx, &stop_flag).await;
+    let outcome = drive_session(
+        &peer,
+        &outgoing,
+        &mut incoming,
+        &mut webrtc_rx,
+        &stop_flag,
+        &status,
+    )
+    .await;
 
-    let _ = outgoing
-        .send(SignalingMessage::SessionEnd {
-            reason: SessionEndReason::UserStopped,
-        })
-        .await;
+    let reason = match &outcome {
+        Ok(SessionOutcome::Lost(_)) => SessionEndReason::NetworkLost,
+        _ => SessionEndReason::UserStopped,
+    };
+    let _ = outgoing.send(SignalingMessage::SessionEnd { reason }).await;
     pipeline.stop()?;
 
     outcome
 }
 
+/// The receiver's answer to a session request, when it was not a refusal.
+#[derive(Debug)]
+enum Admission {
+    Accepted,
+    /// Not admitted, for a reason that may pass: the receiver is busy — which
+    /// it briefly is with the session just lost — or the link dropped.
+    NotNow(String),
+}
+
 /// Waits for the receiver to accept the session, or for the user to give up.
+///
+/// A refusal by the person at the receiver is an error rather than
+/// [`Admission::NotNow`], so a reconnect never asks again after a "no".
 ///
 /// The receiver asks a human before answering, so the only bounds here are the
 /// user at the far end and the Stop button at this one.
 async fn wait_for_session_accept(
     incoming: &mut mpsc::Receiver<SignalingMessage>,
     stop_flag: &Arc<AtomicBool>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Admission> {
     loop {
         if stop_flag.load(Ordering::Relaxed) {
             return Err(anyhow::anyhow!("Casting stopped by user"));
@@ -833,7 +941,10 @@ async fn wait_for_session_accept(
             message = incoming.recv() => match message {
                 Some(SignalingMessage::SessionAccept { receiver_id, negotiated }) => {
                     info!(%receiver_id, codec = %negotiated.video_codec, "Session accepted");
-                    return Ok(());
+                    return Ok(Admission::Accepted);
+                }
+                Some(SignalingMessage::SessionReject { reason: RejectReason::Busy }) => {
+                    return Ok(Admission::NotNow(describe_rejection(&RejectReason::Busy)));
                 }
                 Some(SignalingMessage::SessionReject { reason }) => {
                     return Err(anyhow::anyhow!("{}", describe_rejection(&reason)));
@@ -841,7 +952,9 @@ async fn wait_for_session_accept(
                 Some(other) => {
                     debug!(msg = ?std::mem::discriminant(&other), "Ignoring pre-session message");
                 }
-                None => return Err(anyhow::anyhow!("Receiver closed the connection")),
+                None => {
+                    return Ok(Admission::NotNow("Receiver closed the connection".to_string()))
+                }
             },
             // Poll the stop flag on a timer as well as on message arrival: a
             // receiver waiting on its consent prompt sends nothing at all, and
@@ -871,7 +984,10 @@ async fn drive_session(
     incoming: &mut mpsc::Receiver<SignalingMessage>,
     webrtc_rx: &mut mpsc::UnboundedReceiver<WebRtcEvent>,
     stop_flag: &Arc<AtomicBool>,
-) -> anyhow::Result<()> {
+    status: &mpsc::UnboundedSender<&'static str>,
+) -> anyhow::Result<SessionOutcome> {
+    let lost = |reason: &str| Ok(SessionOutcome::Lost(reason.to_string()));
+
     loop {
         if stop_flag.load(Ordering::Relaxed) {
             info!("OpenPlay casting stopped by user");
@@ -889,22 +1005,32 @@ async fn drive_session(
                             warn!(?kind, "Sender produced a description that is not an offer");
                             continue;
                         }
-                        send_or_fail(outgoing, SignalingMessage::SdpOffer { sdp }).await?;
+                        if outgoing.send(SignalingMessage::SdpOffer { sdp }).await.is_err() {
+                            return lost("Receiver closed the connection");
+                        }
                     }
                     WebRtcEvent::IceCandidate { sdp_mline_index, candidate } => {
-                        send_or_fail(outgoing, SignalingMessage::IceCandidate {
+                        let message = SignalingMessage::IceCandidate {
                             candidate,
                             sdp_mid: None,
                             sdp_mline_index: Some(sdp_mline_index),
-                        }).await?;
+                        };
+                        if outgoing.send(message).await.is_err() {
+                            return lost("Receiver closed the connection");
+                        }
                     }
                     WebRtcEvent::IceGatheringComplete => {
-                        send_or_fail(outgoing, SignalingMessage::IceComplete).await?;
+                        if outgoing.send(SignalingMessage::IceComplete).await.is_err() {
+                            return lost("Receiver closed the connection");
+                        }
                     }
-                    WebRtcEvent::Connected => info!("Media session connected — streaming"),
-                    WebRtcEvent::Disconnected => return Ok(()),
+                    WebRtcEvent::Connected => {
+                        info!("Media session connected — streaming");
+                        let _ = status.send(STATUS_STREAMING);
+                    }
+                    WebRtcEvent::Disconnected => return lost("Media session disconnected"),
                     WebRtcEvent::Failed(reason) => {
-                        return Err(anyhow::anyhow!("Media session failed: {reason}"));
+                        return lost(&reason);
                     }
                 }
             }
@@ -922,27 +1048,24 @@ async fn drive_session(
                 }
                 Some(SignalingMessage::SessionEnd { reason }) => {
                     info!(?reason, "Receiver ended the session");
-                    return Ok(());
+                    return match reason {
+                        SessionEndReason::NetworkLost | SessionEndReason::Timeout => {
+                            lost("Receiver lost the connection")
+                        }
+                        SessionEndReason::UserStopped | SessionEndReason::Error => {
+                            Ok(SessionOutcome::Ended)
+                        }
+                    };
                 }
                 Some(other) => {
                     debug!(msg = ?std::mem::discriminant(&other), "Unhandled signaling message");
                 }
-                None => return Err(anyhow::anyhow!("Receiver closed the connection")),
+                None => return lost("Receiver closed the connection"),
             },
 
             _ = tokio::time::sleep(std::time::Duration::from_millis(250)) => {}
         }
     }
-}
-
-async fn send_or_fail(
-    outgoing: &mpsc::Sender<SignalingMessage>,
-    message: SignalingMessage,
-) -> anyhow::Result<()> {
-    outgoing
-        .send(message)
-        .await
-        .map_err(|_| anyhow::anyhow!("Receiver closed the connection"))
 }
 
 /// Makes a configured name safe to put in a `SessionRequest`.
@@ -1089,6 +1212,66 @@ mod openplay_tests {
             .expect("fall past the dead address and reach the live one");
         drop(connected);
         server_task.abort();
+    }
+
+    async fn admission_for(message: Option<SignalingMessage>) -> anyhow::Result<Admission> {
+        let (tx, mut rx) = mpsc::channel(1);
+        if let Some(message) = message {
+            tx.send(message).await.expect("queue the reply");
+        }
+        drop(tx);
+        wait_for_session_accept(&mut rx, &Arc::new(AtomicBool::new(false))).await
+    }
+
+    /// Reconnecting must not become a way to nag somebody who said no.
+    #[tokio::test]
+    async fn a_denied_sender_is_not_allowed_to_retry() {
+        for reason in [RejectReason::Denied, RejectReason::VersionMismatch] {
+            let reply = SignalingMessage::SessionReject { reason };
+            assert!(admission_for(Some(reply)).await.is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_busy_receiver_or_dropped_link_may_be_retried() {
+        let busy = SignalingMessage::SessionReject {
+            reason: RejectReason::Busy,
+        };
+        for reply in [Some(busy), None] {
+            assert!(matches!(
+                admission_for(reply).await,
+                Ok(Admission::NotNow(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn reconnecting_backs_off_but_never_gives_up() {
+        let delays = [0, 1, 2, 3, 4, 1000, u32::MAX].map(|n| reconnect_delay(n).as_secs());
+        assert_eq!(delays, [1, 2, 4, 8, 10, 10, 10]);
+    }
+
+    #[tokio::test]
+    async fn stop_interrupts_the_wait_before_a_reconnect() {
+        let started = std::time::Instant::now();
+        let long = std::time::Duration::from_secs(30);
+        assert!(!sleep_unless_stopped(long, &AtomicBool::new(true)).await);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    /// The UI ends the cast on any status containing one of these words.
+    #[test]
+    fn progress_messages_do_not_look_like_the_end_of_the_cast() {
+        for status in [
+            STATUS_CONNECTING,
+            STATUS_AWAITING_CONSENT,
+            STATUS_STREAMING,
+            STATUS_RECONNECTING,
+        ] {
+            for word in ["ended", "failed", "stopped", "error"] {
+                assert!(!status.to_lowercase().contains(word), "{status:?}");
+            }
+        }
     }
 
     /// With no reachable address the failure has to name what was tried.
