@@ -129,10 +129,11 @@ impl SenderPipeline {
             .build()
             .map_err(|e| PipelineError::MissingElement(format!("rtp capsfilter: {e}")))?;
 
+        // Never leaky: these are RTP packets, not frames. Losing any of them
+        // corrupts the picture until the next keyframe, and a keyframe is a
+        // burst of packets that overflows a small queue.
         let rtp_queue = gst::ElementFactory::make("queue")
             .name("rtp_queue")
-            .property("max-size-buffers", 1u32)
-            .property_from_str("leaky", "downstream")
             .build()
             .map_err(|e| PipelineError::MissingElement(format!("rtp queue: {e}")))?;
 
