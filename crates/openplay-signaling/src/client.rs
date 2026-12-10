@@ -12,6 +12,9 @@ use url::Url;
 
 use crate::SignalingError;
 
+/// How often to ping the receiver. Well inside its 120 s idle timeout.
+const KEEPALIVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Largest signaling frame accepted from a peer.
 ///
 /// The same limit the server applies, for the same reason and against the same
@@ -96,15 +99,24 @@ impl SignalingClient {
 
         // Task: forward outgoing messages to WebSocket
         tokio::spawn(async move {
-            while let Some(msg) = outgoing_rx.recv().await {
-                let json = match serde_json::to_string(&msg) {
-                    Ok(j) => j,
-                    Err(e) => {
-                        error!("Failed to serialize message: {e}");
-                        continue;
+            // Nothing is sent once ICE gathering ends, and the receiver closes
+            // a connection that stays silent, so ping to keep the cast alive.
+            let mut keepalive = tokio::time::interval(KEEPALIVE_INTERVAL);
+            loop {
+                let message = tokio::select! {
+                    msg = outgoing_rx.recv() => {
+                        let Some(msg) = msg else { break };
+                        match serde_json::to_string(&msg) {
+                            Ok(json) => Message::Text(json),
+                            Err(e) => {
+                                error!("Failed to serialize message: {e}");
+                                continue;
+                            }
+                        }
                     }
+                    _ = keepalive.tick() => Message::Ping(Vec::new()),
                 };
-                if let Err(e) = ws_sink.send(Message::Text(json)).await {
+                if let Err(e) = ws_sink.send(message).await {
                     error!("Failed to send message: {e}");
                     break;
                 }

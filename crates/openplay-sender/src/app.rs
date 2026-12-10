@@ -311,6 +311,10 @@ impl SenderApp {
             force_sw_encode: force_sw,
             display_name: self.config.display_name.clone(),
         };
+        // Casts must all run on the app's own runtime, never a per-cast one.
+        // ashpd caches its D-Bus connection for the life of the process, and
+        // the task reading it dies with the runtime that created it, so the
+        // next portal request would wait forever.
         let handle = self.tokio_rt.handle().clone();
         let stop = CastStopHandle::new();
         self.stop_handle = Some(stop.clone());
@@ -329,12 +333,10 @@ impl SenderApp {
                     return;
                 };
                 {
+                    let rt_handle = handle.clone();
                     std::thread::spawn(move || {
-                        let rt = tokio::runtime::Builder::new_current_thread()
-                            .enable_all()
-                            .build()
-                            .unwrap();
-                        rt.block_on(start_airplay_cast(addr, settings, handle, stop, status_cb));
+                        rt_handle
+                            .block_on(start_airplay_cast(addr, settings, handle, stop, status_cb));
                     });
                 }
             }
@@ -345,12 +347,9 @@ impl SenderApp {
                         let mac = mac.to_string();
                         let tx2 = self.status_tx.clone();
                         let stop2 = self.stop_handle.clone().unwrap();
+                        let rt_handle = handle.clone();
                         std::thread::spawn(move || {
-                            let rt = tokio::runtime::Builder::new_current_thread()
-                                .enable_all()
-                                .build()
-                                .unwrap();
-                            rt.block_on(crate::casting::start_miracast_p2p_cast(
+                            rt_handle.block_on(crate::casting::start_miracast_p2p_cast(
                                 &mac,
                                 bitrate,
                                 fps,
@@ -371,12 +370,9 @@ impl SenderApp {
                     self.fail_cast("Receiver has no reachable address");
                 } else {
                     let addr = receiver.addr().expect("checked just above");
+                    let rt_handle = handle.clone();
                     std::thread::spawn(move || {
-                        let rt = tokio::runtime::Builder::new_current_thread()
-                            .enable_all()
-                            .build()
-                            .unwrap();
-                        rt.block_on(start_miracast_cast(
+                        rt_handle.block_on(start_miracast_cast(
                             addr, bitrate, fps, force_sw, handle, stop, status_cb,
                         ));
                     });
@@ -391,12 +387,9 @@ impl SenderApp {
                     (Some(_), Some(fingerprint)) => {
                         let fingerprint = fingerprint.to_string();
                         let display_name = self.config.display_name.clone();
+                        let rt_handle = handle.clone();
                         std::thread::spawn(move || {
-                            let rt = tokio::runtime::Builder::new_current_thread()
-                                .enable_all()
-                                .build()
-                                .unwrap();
-                            rt.block_on(crate::casting::start_openplay_cast(
+                            rt_handle.block_on(crate::casting::start_openplay_cast(
                                 crate::casting::OpenPlayTarget {
                                     addrs,
                                     fingerprint,
