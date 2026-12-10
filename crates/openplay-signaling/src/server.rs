@@ -29,7 +29,19 @@ const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long an established connection may stay silent before it is closed.
+///
+/// "Silent" means not even answering [`KEEPALIVE_INTERVAL`] pings, so this
+/// reaps peers that have vanished rather than peers with nothing to say.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// How often to ping a connected sender.
+///
+/// Signaling goes quiet once media is flowing, and stays quiet while a consent
+/// prompt waits for somebody. Without a ping, [`IDLE_TIMEOUT`] mistook both for
+/// a dead peer and ended every healthy cast after two minutes. A WebSocket ping
+/// is used because every client answers one automatically, including senders
+/// built before this existed.
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
 
 /// Concurrent connections accepted before new ones are refused.
 ///
@@ -143,6 +155,8 @@ pub struct IncomingMessage {
 pub struct SignalingServer {
     listener: TcpListener,
     tls_config: Arc<ServerConfig>,
+    keepalive_interval: Duration,
+    idle_timeout: Duration,
 }
 
 impl SignalingServer {
@@ -159,7 +173,18 @@ impl SignalingServer {
         Ok(Self {
             listener,
             tls_config,
+            keepalive_interval: KEEPALIVE_INTERVAL,
+            idle_timeout: IDLE_TIMEOUT,
         })
+    }
+
+    /// Shortens the keepalive and idle timers so a test need not take minutes.
+    /// Not part of the supported API.
+    #[doc(hidden)]
+    pub fn with_timers_for_test(mut self, keepalive: Duration, idle: Duration) -> Self {
+        self.keepalive_interval = keepalive;
+        self.idle_timeout = idle;
+        self
     }
 
     /// The address actually bound, which differs from the requested one when
@@ -174,6 +199,7 @@ impl SignalingServer {
     /// how a caller shuts the server down.
     pub async fn run(self, incoming_tx: mpsc::Sender<IncomingMessage>) -> Result<()> {
         let listener = self.listener;
+        let (keepalive_interval, idle_timeout) = (self.keepalive_interval, self.idle_timeout);
         let local_addr = listener
             .local_addr()
             .map_err(|e| SignalingError::Bind(format!("Bound socket has no address: {e}")))?;
@@ -221,7 +247,16 @@ impl SignalingServer {
             tokio::spawn(async move {
                 // The permit is released when this task ends, however it ends.
                 let _permit = permit;
-                serve_connection(tls_acceptor, tcp_stream, peer_addr, id, incoming_tx).await;
+                serve_connection(
+                    tls_acceptor,
+                    tcp_stream,
+                    peer_addr,
+                    id,
+                    incoming_tx,
+                    keepalive_interval,
+                    idle_timeout,
+                )
+                .await;
             });
         }
     }
@@ -234,6 +269,8 @@ async fn serve_connection(
     peer_addr: SocketAddr,
     id: ConnectionId,
     incoming_tx: mpsc::Sender<IncomingMessage>,
+    keepalive_interval: Duration,
+    idle_timeout: Duration,
 ) {
     let tls_stream =
         match tokio::time::timeout(HANDSHAKE_TIMEOUT, tls_acceptor.accept(tcp_stream)).await {
@@ -282,16 +319,26 @@ async fn serve_connection(
     let (mut ws_sink, mut ws_stream_read) = ws_stream.split();
 
     let send_task = tokio::spawn(async move {
-        while let Some(msg) = response_rx.recv().await {
-            let json = match serde_json::to_string(&msg) {
-                Ok(j) => j,
-                Err(e) => {
-                    error!("Failed to serialize message: {e}");
-                    continue;
+        let mut keepalive = tokio::time::interval(keepalive_interval);
+        keepalive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        keepalive.reset(); // the first tick of an interval is otherwise immediate
+
+        loop {
+            let frame = tokio::select! {
+                msg = response_rx.recv() => {
+                    let Some(msg) = msg else { break };
+                    match serde_json::to_string(&msg) {
+                        Ok(json) => Message::Text(json),
+                        Err(e) => {
+                            error!("Failed to serialize message: {e}");
+                            continue;
+                        }
+                    }
                 }
+                _ = keepalive.tick() => Message::Ping(Vec::new()),
             };
             // A peer that has stopped reading must not park this task forever.
-            match tokio::time::timeout(HANDSHAKE_TIMEOUT, ws_sink.send(Message::Text(json))).await {
+            match tokio::time::timeout(HANDSHAKE_TIMEOUT, ws_sink.send(frame)).await {
                 Ok(Ok(())) => {}
                 Ok(Err(e)) => {
                     error!(peer = %peer_addr, "Failed to send message: {e}");
@@ -306,7 +353,7 @@ async fn serve_connection(
     });
 
     loop {
-        let next = match tokio::time::timeout(IDLE_TIMEOUT, ws_stream_read.next()).await {
+        let next = match tokio::time::timeout(idle_timeout, ws_stream_read.next()).await {
             Ok(Some(result)) => result,
             Ok(None) => break,
             Err(_) => {

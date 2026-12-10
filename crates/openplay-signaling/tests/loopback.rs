@@ -417,3 +417,91 @@ async fn the_server_drops_messages_that_fail_validation() {
     shutdown(inbox, server_task).await;
     drop(cert_dir);
 }
+
+/// Starts a server whose keepalive and idle timers are short enough to test.
+async fn start_server_with_timers(
+    certs: &CertificateManager,
+    keepalive: Duration,
+    idle: Duration,
+) -> (SocketAddr, ServerInbox, ServerTask) {
+    let tls_config = certs.server_config().expect("build a ServerConfig");
+    let server = SignalingServer::bind(SocketAddr::from(([127, 0, 0, 1], 0)), tls_config)
+        .await
+        .expect("bind an ephemeral loopback port")
+        .with_timers_for_test(keepalive, idle);
+    let addr = server.local_addr().expect("read back the bound port");
+    let (inbox_tx, inbox) = mpsc::channel::<IncomingMessage>(32);
+    let task = tokio::spawn(async move { server.run(inbox_tx).await });
+    (addr, inbox, task)
+}
+
+/// A sender with nothing to say is not a dead sender.
+///
+/// Signaling is silent for as long as media flows, so this is the state every
+/// healthy cast is in. The idle timeout used to end all of them.
+#[tokio::test]
+async fn a_silent_sender_outlives_the_idle_timeout() {
+    let certs = CertificateManager::generate().expect("generate a certificate");
+    let idle = Duration::from_millis(800);
+    let (addr, mut inbox, server_task) =
+        start_server_with_timers(&certs, Duration::from_millis(100), idle).await;
+    let (to_receiver, _from_receiver) = connect_client(addr, certs.fingerprint())
+        .await
+        .expect("connect");
+
+    tokio::time::sleep(idle * 3).await;
+
+    send_from_sender(
+        &to_receiver,
+        SignalingMessage::Ping { timestamp_ms: 7 },
+        "Ping after a long silence",
+    )
+    .await;
+    recv_at_receiver(&mut inbox, "Ping after a long silence").await;
+    shutdown(inbox, server_task).await;
+}
+
+/// The keepalive is what keeps it open: without one, the timeout still bites.
+#[tokio::test]
+async fn a_connection_with_no_keepalive_is_closed_when_idle() {
+    let certs = CertificateManager::generate().expect("generate a certificate");
+    let (addr, inbox, server_task) =
+        start_server_with_timers(&certs, STEP * 10, Duration::from_millis(300)).await;
+    let (_to_receiver, mut from_receiver) = connect_client(addr, certs.fingerprint())
+        .await
+        .expect("connect");
+
+    let closed = timeout(STEP, from_receiver.recv()).await;
+    assert!(matches!(closed, Ok(None)), "expected a close: {closed:?}");
+    shutdown(inbox, server_task).await;
+}
+
+/// A sender that is finished must disconnect, not linger answering pings.
+#[tokio::test]
+async fn dropping_the_client_closes_the_connection() {
+    let certs = CertificateManager::generate().expect("generate a certificate");
+    let (addr, mut inbox, server_task) =
+        start_server_with_timers(&certs, Duration::from_millis(100), STEP * 10).await;
+    let (to_receiver, from_receiver) = connect_client(addr, certs.fingerprint())
+        .await
+        .expect("connect");
+    send_from_sender(
+        &to_receiver,
+        SignalingMessage::Ping { timestamp_ms: 1 },
+        "Ping",
+    )
+    .await;
+    let reply = recv_at_receiver(&mut inbox, "Ping").await.reply;
+    assert!(reply.is_connected());
+
+    drop((to_receiver, from_receiver));
+
+    timeout(STEP, async {
+        while reply.is_connected() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the receiver still thinks a finished sender is connected");
+    shutdown(inbox, server_task).await;
+}

@@ -407,7 +407,7 @@ impl SessionLoop {
                 // Otherwise any peer on the network can stop someone's cast.
                 if self.owns_session(connection) {
                     info!(?reason, %connection, "Sender ended the session");
-                    self.tear_down();
+                    self.tear_down(SessionEndReason::UserStopped);
                 } else {
                     warn!(%connection, "Ignoring SessionEnd from a non-owning connection");
                 }
@@ -658,11 +658,11 @@ impl SessionLoop {
             }
             WebRtcEvent::Disconnected => {
                 info!("Media session disconnected");
-                self.tear_down();
+                self.tear_down(SessionEndReason::NetworkLost);
             }
             WebRtcEvent::Failed(reason) => {
                 error!(%reason, "Media session failed");
-                self.fail(&reason);
+                self.fail_with(&reason, SessionEndReason::NetworkLost);
             }
         }
     }
@@ -683,7 +683,7 @@ impl SessionLoop {
             .is_some_and(|a| !a.reply.is_connected());
         if active_dead {
             info!("Sender disconnected — ending the session");
-            self.tear_down();
+            self.tear_down(SessionEndReason::NetworkLost);
             return;
         }
 
@@ -712,30 +712,36 @@ impl SessionLoop {
     }
 
     /// Ends the session and returns to the waiting page.
-    fn tear_down(&mut self) {
+    ///
+    /// `reason` is what the sender is told, and it acts on it: a lost network
+    /// is worth reconnecting after, a deliberate stop is not.
+    fn tear_down(&mut self, reason: SessionEndReason) {
         if let Some(active) = self.active.take() {
             if let Some(media) = &active.media {
                 if let Err(e) = media.pipeline.stop() {
                     warn!("Failed to stop the receiver pipeline: {e:#}");
                 }
             }
-            active.reply.send(SignalingMessage::SessionEnd {
-                reason: SessionEndReason::UserStopped,
-            });
+            active.reply.send(SignalingMessage::SessionEnd { reason });
         }
         clear_frame(&self.frame);
         self.reset_status();
     }
 
-    /// Ends the session and shows why.
+    /// Ends the session over a fault that trying again would only repeat.
     fn fail(&mut self, reason: &str) {
+        self.fail_with(reason, SessionEndReason::Error);
+    }
+
+    /// Ends the session and shows why.
+    fn fail_with(&mut self, reason: &str, end_reason: SessionEndReason) {
         if let Some(active) = self.active.take() {
             if let Some(media) = &active.media {
                 let _ = media.pipeline.stop();
             }
-            active.reply.send(SignalingMessage::SessionEnd {
-                reason: SessionEndReason::Error,
-            });
+            active
+                .reply
+                .send(SignalingMessage::SessionEnd { reason: end_reason });
         }
         clear_frame(&self.frame);
         set_status(
