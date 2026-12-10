@@ -58,6 +58,9 @@ impl SenderPipeline {
             .property(
                 "caps",
                 gst::Caps::builder("video/x-raw")
+                    // 4:2:0, or `videoconvert` may pick 4:4:4 for an RGB
+                    // desktop, which the baseline H.264 profile rejects.
+                    .field("format", "NV12")
                     .field("framerate", gst::Fraction::new(capture.framerate as i32, 1))
                     .build(),
             )
