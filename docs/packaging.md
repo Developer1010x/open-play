@@ -17,7 +17,7 @@ distribution packages and for making Wi-Fi Direct work on a developer machine.
 The desktop entry launches `openplay-sender`. There is no entry for
 `openplay-receiver`, which was correct when the receiver could not host a
 session and is now simply missing: the receiver advertises itself, listens and
-displays video, so it deserves its own launcher.
+displays video, so it should have its own launcher.
 
 Validate the first two after editing:
 
@@ -114,10 +114,12 @@ GStreamer plugin enabled. See
 
 Screen capture should work: `--socket=wayland` plus the portal access every
 sandbox has by default lets `ashpd` reach the XDG Desktop Portal, the same path
-used outside the sandbox. Note that the manifest deliberately requests **no**
-`--socket=pulseaudio` and no `--talk-name=org.freedesktop.portal.*` — the first
-because there is no audio code to use it, the second because those names are
-already reachable by default, so the lines granted nothing.
+used outside the sandbox. The manifest asks for no
+`--talk-name=org.freedesktop.portal.*`, because those names are already
+reachable by default.
+
+The manifest requests `--socket=pulseaudio`, for sharing and playing computer
+sound. The Flatpak build has not been run with sound.
 
 ## CI artifacts
 
@@ -134,7 +136,8 @@ premature while capture on both platforms is untested — see
 
 Whatever the format, a package must pull in the **`nice` GStreamer plugin**
 alongside the other plugins, or every OpenPlay cast fails on a machine that
-installed only the package. `packaging/build-deb.sh` is the reference for what
+installed only the package. Sound also needs the PulseAudio and Opus elements
+(see [install.md](install.md#sound)). `packaging/build-deb.sh` is the reference for what
 that set is: it lists the GStreamer plugin packages and the GUI libraries by
 hand, because both are dlopen'd and `dpkg-shlibdeps` sees neither, and its
 comments record why each entry is there. Keep any new packaging in step with

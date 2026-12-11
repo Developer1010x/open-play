@@ -1,8 +1,7 @@
 # Architecture
 
-OpenPlay is a flat Cargo workspace of eleven crates. Two are binaries; the other
-nine are libraries, and every one of them is now reached from at least one
-binary.
+OpenPlay is a flat Cargo workspace of twelve crates. Two are programs; the other
+ten are libraries, and each one is used by at least one program.
 
 For what actually works today versus what is merely connected, see the Status
 section of the [README](../README.md). This document describes the shape of the
@@ -16,36 +15,36 @@ Arrows are dependencies the code actually uses today.
 openplay-sender (bin)                     openplay-receiver (bin)
       │                                             │
       ├── app.rs, receiver_list.rs                  ├── app.rs, window.rs
-      └── casting.rs                                └── net.rs
+      └── casting.rs, control.rs                    └── net.rs
       │                                             │
       ▼                                             ▼
  openplay-airplay   openplay-capture         openplay-discovery
  openplay-miracast  openplay-discovery       openplay-signaling
  openplay-pipeline  openplay-signaling       openplay-protocol
  openplay-protocol  openplay-crypto          openplay-crypto
-      │                                      openplay-pipeline
+ openplay-ui                                 openplay-pipeline
+      │                                      openplay-ui
       └── openplay-common                    openplay-common
 ```
 
-The receiver is no longer a window with one dependency: `net.rs` owns mDNS
-advertisement, the TLS signalling server and the session loop, so it pulls in
-`-crypto`, `-discovery`, `-pipeline`, `-protocol` and `-signaling`. The sender
-gained `-signaling`, `-protocol`, `-crypto` and `url` for the same reason.
+In the receiver, `net.rs` owns mDNS advertisement, the TLS signalling server and
+the session loop.
 
 Only `openplay-capture` is asymmetric: the sender captures a screen, the
 receiver displays one, so the receiver does not depend on it.
 
 | Crate | Owns |
 |---|---|
-| `openplay-sender` | Binary. egui UI, receiver list, `casting.rs` orchestration for all three protocols |
-| `openplay-receiver` | Binary. egui window (waiting page, consent prompt, video) plus `net.rs` — advertisement, signalling server, session loop |
+| `openplay-sender` | Program. egui UI, receiver list, `casting.rs` for all three protocols, `control.rs` (stop, time limit, code, live numbers) |
+| `openplay-receiver` | Program. egui window (waiting, prompt, code, video) plus `net.rs` — advertisement, signalling server, session loop |
+| `openplay-ui` | Theme and widgets of both windows. egui only |
 | `openplay-airplay` | AirPlay: HAP pairing, SRP, NTP, mirror stream, TLV8. Also `fairplay.rs`, which has no callers |
 | `openplay-miracast` | Miracast/WFD: RTSP, WFD params, Wi-Fi Direct (Linux) |
 | `openplay-pipeline` | GStreamer pipeline construction, encoder probing, and `webrtc.rs` — SDP and trickle ICE over `webrtcbin` |
 | `openplay-signaling` | TLS WebSocket signalling client and server |
 | `openplay-discovery` | mDNS advertisement and browsing |
 | `openplay-protocol` | `SignalingMessage` wire format and connection state machines. The messages are used; **the state machines still have no callers** |
-| `openplay-crypto` | Self-signed certificate lifecycle plus `tls.rs`, the rustls server and pinning-client configs |
+| `openplay-crypto` | Certificate lifecycle, `tls.rs` (server, pinned and unpinned client configs) and `pairing.rs` (SPAKE2 code, remembered devices) |
 | `openplay-capture` | Screen capture abstraction |
 | `openplay-common` | `AppConfig`, XDG paths, logging, shared constants |
 
@@ -82,13 +81,12 @@ all differ.
 The three protocol paths are documented in detail in
 [protocols.md](protocols.md).
 
-**There is no audio path at all.** No crate captures, encodes or transports
-audio — `openplay-pipeline` builds video-only pipelines throughout. This is easy
-to miss because `Capabilities` in `openplay-protocol` defaults `audio_codecs` to
-`["opus"]`, and `openplay-miracast` has a `WfdAudioCodecs` type (the M3 query
-asks the sink for `wfd_audio_codecs`, but the answer is not used and M4 sends no
-audio parameter). Adding audio means new elements in every sender pipeline plus
-a transport for each protocol.
+**Sound is OpenPlay only.** The sender can add an Opus track, taken with
+`pulsesrc` from the monitor of the default output, to `SenderPipeline`
+(`attach_audio`). `ReceiverPipeline` plays it with `autoaudiosink`. It is off by
+default and captured only on Linux. The AirPlay and Miracast pipelines are video
+only. `openplay-miracast` has a `WfdAudioCodecs` type, but M4 sends no audio
+parameter.
 
 ## Key design patterns
 
@@ -148,7 +146,10 @@ reports a display size, and capture itself is left to GStreamer's own elements �
 exercised, so treat them as untested rather than working. See the README Status
 section.
 
-The display size comes from `query_primary_display_size()`:
+On Linux the portal lets the user pick a screen or a single window. A portal
+which cannot share windows is asked for screens only.
+
+The display size on the other platforms comes from `query_primary_display_size()`:
 `GetSystemMetrics` on Windows and CoreGraphics (pixel dimensions) on macOS, with
 1920x1080 as the fallback if the query fails.
 
@@ -191,125 +192,105 @@ overrides, because `--port 0` and `--name ""` bypass the first check. See
 
 ## The OpenPlay/WebRTC path
 
-This is the native protocol, driven by both binaries. Nothing in the repository
-records it working between two separate machines, and the automated coverage is
-all in-process. Read this section as "here is the call path", not "here is a
-proven feature". One known gap: `SignalingServer` closes a connection that has
-sent nothing for 120 seconds (`IDLE_TIMEOUT` in `signaling/src/server.rs`), and
-the sender has no keepalive, so long casts and slow consent are cut off.
+This is the native protocol, used by both programs. Nothing in the repository
+records it working between two machines, and the automated tests all run in one
+process. Read this as "here is the call path", not "here is a proven feature".
 
 ### Receiver: `receiver/src/net.rs`
 
-`net::start` runs before the window opens, so the mDNS service is registered by
-the time the waiting page appears, and returns a `NetHandle` the window holds
-for the life of the process. Dropping it unregisters the service and stops the
-runtime. In order:
+`net::start` runs before the window opens, and returns a `NetHandle` which the
+window holds till the process ends. In order:
 
-1. `CertificateManager::load_or_generate(data_dir)` — this is the first launch
-   at which a certificate exists on disk.
-2. `ReceiverAdvertiser::new(txt_record(config, certs.fingerprint()))`, inside
-   `runtime.enter()` because the mDNS daemon spawns work expecting a reactor.
-   Advertising **first** is deliberate: the fingerprint in the TXT record must
-   match the certificate the server is about to present.
-3. `SignalingServer::bind` on `[::]:port` with `certs.server_config()`, falling
-   back to `0.0.0.0` on hosts with IPv6 disabled. Dual-stack matters because
-   mDNS advertises every interface address including IPv6 ones, and an
-   IPv4-only bind would publish addresses nothing listens on.
+1. `CertificateManager::load_or_generate(data_dir)`.
+2. `ReceiverAdvertiser::new(...)`, inside `runtime.enter()` because the mDNS
+   daemon needs a reactor. Advertising comes first, because the fingerprint in
+   the TXT record must match the certificate the server will present.
+3. `SignalingServer::bind` on `[::]:port`, falling back to `0.0.0.0`.
 4. A `SessionLoop` task, which owns all session state and handles one message at
    a time.
 
-A failed advertisement is **degraded, not fatal**: the window says the receiver
-is not discoverable, and the server keeps listening — although the sender UI currently has no way to add an OpenPlay receiver by address. A failed bind is fatal, and is reported before the window claims to be
-listening.
+A failed advertisement is not fatal. The window says so, and the sender can add
+the receiver by IP address. A failed bind is fatal.
 
 ### Sender: `sender/src/casting.rs`
 
 `start_openplay_cast` is called from the `Protocol::OpenPlay` arm of
-`sender/src/app.rs`, which requires **both** an address and a fingerprint from
-the discovered receiver. Missing either is a visible failure — there is no
-fall-back to unpinned TLS, because connecting anyway would mean trusting
-whichever host answered.
+`sender/src/app.rs`.
 
-It captures the screen, pins with `openplay_crypto::client_config_pinned`, and
-connects `SignalingClient` to each advertised address in turn (five seconds
-each) until one passes the pin. It then sends `SessionRequest` and waits, with
-no timeout of its own, for the human at the far end. Only after `SessionAccept`
-does it build a `SenderPipeline` — there is no point touching the GPU before
-that. `drive_session` then pumps SDP and ICE in both directions until the cast
-ends.
+- A **discovered** receiver must publish a fingerprint, and the connection is
+  pinned to it (`client_config_pinned`). There is no fallback.
+- A receiver **added by address** has none. `client_config_unpinned` accepts the
+  certificate and records its fingerprint; the code exchange then proves it.
 
-### Consent is the security model
+It captures the screen, connects to each address in turn (five seconds each),
+sends `SessionRequest` and goes through approval. It builds `SenderPipeline` only
+after `SessionAccept`. `drive_session` then passes SDP and ICE both ways, sends a
+`Ping` every second, and updates the live numbers. If an approved session is
+lost, the sender reconnects (waiting up to 10 seconds between tries) till Stop is
+pressed. Allow is needed again each time.
 
-The receiver refuses to display anything until a person presses **Allow** on the
-prompt in `window.rs`. `handle_session_request` sets `Status::PendingConsent` and
-stops; only `NetHandle::decide` sends `SessionAccept`. The decision carries the
-`ConnectionId` from the prompt, so an answer cannot land on a different sender
-that connected in between, and a prompt whose sender disappeared is cleared by
-the liveness tick rather than left on screen.
+### Approval
 
-Be clear about why the prompt has to exist. **Nothing on this path authenticates
-a sender**: the mDNS TXT record is unauthenticated, so pinning its fingerprint
-protects against a passive eavesdropper and nothing more. It is not proof of
-identity. `openplay-protocol` defines `PairingChallenge` / `PairingResponse` /
-`PairingConfirm` and the `Auth*` messages; **nothing sends or handles them**, and
-the session goes straight from negotiation to SDP. Without the prompt, any
-device on the network could put pixels on the screen unprompted.
+Two gates, in this order:
 
-One session runs at a time, because there is one screen; a second sender is
-refused with `RejectReason::Busy` rather than silently replacing the first. Only
-the connection that owns a session may end it.
+1. **Allow.** `handle_session_request` sets `Status::PendingConsent` and stops.
+   The decision carries the `ConnectionId` of the prompt, so it cannot land on a
+   different sender.
+2. **Proof.** A new device gets a 6-digit code on screen (`ShowingCode`) and
+   answers it by SPAKE2 (`PairingChallenge`, `PairingResponse`,
+   `PairingConfirm`). A remembered device proves its stored secret instead
+   (`AuthChallenge`, `AuthResponse`, `AuthConfirm`).
+
+The certificate fingerprint is mixed into both. A wrong code ends the request
+(`WrongCode`), so each guess costs one Allow. The sender refuses a
+`SessionAccept` which comes without the receiver's proof. Details are in
+[crypto.md](crypto.md#the-approval-code).
+
+One session runs at a time. A second sender, even while a prompt or code is on
+screen, is refused as `Busy`. Only the connection which owns a session may end
+it.
+
+### Keepalive
+
+Both ends send a WebSocket ping every 30 seconds
+(`signaling/src/client.rs` and `server.rs`). The server still closes a connection
+which stays silent for 120 seconds, that is, one which does not even answer the
+pings. This fixed an earlier fault where every cast ended after two minutes.
+There is no time limit on a cast unless the user sets one in the sender.
 
 ### `pipeline/webrtc.rs`
 
-The pipelines build element graphs and never talk to a peer. `WebRtcPeer` is the
-part in between: it drives `webrtcbin`'s offer/answer dance and converts its
-GObject signals into `WebRtcEvent`s.
+`WebRtcPeer` drives offer and answer on `webrtcbin` and turns its signals into
+`WebRtcEvent`s. Three rules are easy to break:
 
-Three constraints shape it, and each is easy to get wrong:
+- **The channel is unbounded on purpose.** The events come on GStreamer
+  streaming threads. `UnboundedSender::send` needs no reactor;
+  `Sender::blocking_send` panics inside a runtime thread.
+- **Exactly one peer offers.** `Role::Offerer` makes the offer on
+  `on-negotiation-needed`; `Role::Answerer` only answers.
+- **The pipeline must be playing before negotiation**, or no ICE candidates are
+  produced.
 
-- **The channel is unbounded on purpose.** `webrtcbin` delivers promise replies,
-  ICE candidates and state changes on GStreamer streaming threads, while
-  signalling lives in tokio. `UnboundedSender::send` is synchronous and needs no
-  reactor; `Sender::blocking_send` panics outright when called from inside a
-  runtime thread. Traffic is a handful of messages per session.
-- **Exactly one peer offers.** `Role::Offerer` answers `on-negotiation-needed`
-  by building an offer; `Role::Answerer` ignores that signal and only answers
-  once `set_remote_description` has fed it an offer. Both offering, or neither,
-  is the classic way to get a session that negotiates forever and carries no
-  video.
-- **The pipeline must be playing before negotiation.** An unstarted `webrtcbin`
-  has no clock and produces no ICE candidates, which is why both ends start
-  their pipeline before creating a description.
-
-No STUN or TURN server is configured, so only host candidates are gathered.
-That is deliberate — casts are LAN-local, and contacting a third-party STUN
-server would leak that a cast is happening. `WebRtcPeer::set_stun_server` exists
-for deployments that need it.
+No STUN or TURN server is configured, so only host candidates are gathered. This
+is on purpose. `WebRtcPeer::set_stun_server` exists if needed.
 
 ### `webrtcbin` needs the `nice` plugin
 
-Without libnice's GStreamer plugin, `webrtcbin` constructs successfully and then
-refuses every `sink_%u` pad request, so nothing links and the failure names no
-cause. It is packaged separately from `gst-plugins-bad` everywhere — see
-[install.md](install.md#the-nice-plugin-specifically).
+Without it, `webrtcbin` gets created and then refuses every `sink_%u` pad
+request. See [install.md](install.md#the-nice-plugin-specifically).
 
 ### What covers it, and what does not
 
-- `crates/openplay-signaling/tests/loopback.rs` — three tests over real loopback
-  TLS: a full session exchange, a client pinning the wrong certificate being
-  refused, and the server dropping messages that fail validation.
-- `crates/openplay-pipeline/tests/webrtc_loopback.rs` — two `webrtcbin`s
-  negotiating in one process and carrying decoded frames, asserting the RGBA
-  packing contract. It builds a `videotestsrc`-fed **look-alike** of
-  `SenderPipeline` rather than the real one, which is hardwired to a PipeWire
-  source needing a desktop portal and a user click. So the real sender graph is
-  not what this test exercises.
-- `crates/openplay-crypto/tests/tls_handshake_test.rs` — three tests on pinning,
-  including that the default verifier would reject the same certificate.
+- `crates/openplay-signaling/tests/loopback.rs` — over real loopback TLS: a full
+  exchange, a wrong pin, invalid messages, and the keepalive and idle timers.
+- `crates/openplay-pipeline/tests/webrtc_loopback.rs` — two `webrtcbin`s in one
+  process, video alone and video with sound. It uses a test-source **look-alike**
+  of `SenderPipeline`, because the real one needs a desktop portal and a click.
+- `crates/openplay-crypto/tests/tls_handshake_test.rs` — pinning.
+- Unit tests in `crypto/src/pairing.rs`, `receiver/src/net.rs` and
+  `sender/src/casting.rs` — the code, remembered devices and refusals.
 
 Not covered: two machines, a real network, mDNS between hosts, and the real
-capture-fed sender pipeline. `SenderStateMachine` and `ReceiverStateMachine` in
-`openplay-protocol` are still unused by both binaries and by the signalling
-crate — the loops enforce their own ordering instead. The wire format is
-`SignalingMessage`; see [protocols.md](protocols.md#openplay-webrtc) for the
-message list.
+capture-fed sender pipeline. `SenderStateMachine` and `ReceiverStateMachine` are
+still not used by either program. For the message list see
+[protocols.md](protocols.md#openplay-webrtc).

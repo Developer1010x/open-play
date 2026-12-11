@@ -4,7 +4,7 @@ Platform abstraction for screen capture. Exposes a single `CaptureSession` type 
 
 ## Platform implementations
 
-**Linux** (`portal.rs`) — uses the XDG Desktop Portal via `ashpd`. Opens an `org.freedesktop.portal.ScreenCast` session, prompts the user to select a monitor (the choice is remembered through a portal restore token; `forget_screen_choice()` clears it), and returns a PipeWire file descriptor and node ID. GStreamer's `pipewiresrc` element consumes these directly.
+**Linux** (`portal.rs`) — uses the XDG Desktop Portal via `ashpd`. Opens an `org.freedesktop.portal.ScreenCast` session, asks the user to pick a screen or a single window (screens only if the portal cannot share windows; the choice is remembered through a portal restore token; `forget_screen_choice()` clears it), and returns a PipeWire file descriptor and node ID. GStreamer's `pipewiresrc` element consumes these directly.
 
 **Windows / macOS** (`desktop.rs`) — reports the primary display size only; capture itself is left to GStreamer's `d3d11screencapturesrc` (Windows) or `screencapturesrc`/`avfvideosrc` (macOS) inside the pipeline. The size comes from `GetSystemMetrics` on Windows and CoreGraphics on macOS, falling back to 1920x1080. **Neither capture path has been exercised.**
 

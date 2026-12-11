@@ -14,7 +14,7 @@ Shared foundation for all OpenPlay crates. Provides configuration, logging, path
 
 **Path helpers** — `config_dir()`, `data_dir()`, `ensure_dirs()`. All paths follow the XDG Base Directory spec on Linux, and standard platform conventions on macOS and Windows. Both binaries call `ensure_dirs()` at startup.
 
-**Constants** — `DEFAULT_PORT` (7290), `PROTOCOL_VERSION` (1), `MDNS_SERVICE_TYPE`, `AIRPLAY_MDNS_SERVICE_TYPE`, `AIRPLAY_NTP_PORT`, `AIRPLAY_DEFAULT_PORT`, and the config validation bounds `MIN_BITRATE_KBPS`, `MAX_BITRATE_KBPS`, `MIN_FRAMERATE`, `MAX_FRAMERATE`.
+**Constants** — `DEFAULT_PORT` (7290), `PROTOCOL_VERSION` (2; old and new builds do not work together), `MDNS_SERVICE_TYPE`, `AIRPLAY_MDNS_SERVICE_TYPE`, `AIRPLAY_NTP_PORT`, `AIRPLAY_DEFAULT_PORT`, and the config validation bounds `MIN_BITRATE_KBPS`, `MAX_BITRATE_KBPS`, `MIN_FRAMERATE`, `MAX_FRAMERATE`.
 
 ## Usage
 

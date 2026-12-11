@@ -19,7 +19,7 @@ fn generate_produces_non_empty_der() {
 fn fingerprint_is_sha256_format() {
     let mgr = CertificateManager::generate().unwrap();
     let fp = mgr.fingerprint();
-    // SHA-256 = 32 bytes = 64 hex chars + 31 colons = 95 chars
+    // SHA-256 is 32 bytes, so 64 hex chars + 31 colons = 95 chars
     assert_eq!(fp.len(), 95);
     for segment in fp.split(':') {
         assert_eq!(segment.len(), 2, "each segment must be 2 hex chars");

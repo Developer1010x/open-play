@@ -1,14 +1,20 @@
 use std::collections::HashMap;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::str::FromStr;
 use std::sync::mpsc as std_mpsc;
+use std::time::Duration;
 
 use egui::{Color32, RichText, ScrollArea, Vec2};
 use openplay_common::AppConfig;
 use openplay_discovery::{AirPlayBrowser, DiscoveryEvent, MiracastBrowser, ReceiverBrowser};
+use openplay_pipeline::Crop;
+use openplay_ui as theme;
 use tracing::{info, warn};
 
-use crate::casting::{start_airplay_cast, start_miracast_cast, CastSettings, CastStopHandle};
+use crate::casting::{
+    start_airplay_cast, start_miracast_cast, start_openplay_cast, CastSettings, OpenPlayTarget,
+};
+use crate::control::{CastControl, CastStats};
 use crate::receiver_list::{DiscoveredReceiver, MiracastMode, MiracastReceiver, Protocol};
 
 // ─── App state ────────────────────────────────────────────────────────────────
@@ -30,36 +36,92 @@ pub struct SenderApp {
     // Casting state
     status: String,
     is_casting: bool,
-    stop_handle: Option<CastStopHandle>,
-    /// Whether we stopped the Wi-Fi Direct Find scan for the current cast, so
-    /// that we only resume a scan we ourselves paused. Linux-only, matching
-    /// `wifi_direct`, which drives wpa_supplicant over D-Bus.
+    cast: Option<CastControl>,
+    /// Set when we paused the Wi-Fi Direct Find scan for this cast, so that we
+    /// resume only a scan which we paused. Linux only, same as `wifi_direct`, which
+    /// controls wpa_supplicant over D-Bus.
     #[cfg(target_os = "linux")]
     p2p_discovery_paused: bool,
     status_rx: std_mpsc::Receiver<String>,
     status_tx: std_mpsc::SyncSender<String>,
+    /// Text typed so far in the approval code box.
+    code_input: String,
 
-    // Dialogs
-    show_add_airplay: bool,
-    airplay_name: String,
-    airplay_ip: String,
-    airplay_port: String,
+    // Cast options
+    quality: Quality,
+    share_audio: bool,
+    limit_enabled: bool,
+    limit_minutes: u32,
+    crop: Crop,
 
-    show_add_miracast: bool,
-    miracast_name: String,
-    miracast_addr: String,
-    miracast_port: String,
-    miracast_is_p2p: bool,
+    // "Add receiver" dialog
+    show_add: bool,
+    add_protocol: Protocol,
+    add_name: String,
+    add_address: String,
+    add_port: String,
+    add_p2p: bool,
+    add_error: Option<&'static str>,
+}
+
+/// Options for picture quality.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Quality {
+    /// As given in `config.toml`.
+    Configured,
+    /// For old or slow machines and slow Wi-Fi.
+    Light,
+    LowLatency,
+    Balanced,
+    Sharp,
+}
+
+impl Quality {
+    const ALL: [Quality; 5] = [
+        Quality::Configured,
+        Quality::Light,
+        Quality::LowLatency,
+        Quality::Balanced,
+        Quality::Sharp,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Quality::Configured => "My config",
+            Quality::Light => "Light",
+            Quality::LowLatency => "Low latency",
+            Quality::Balanced => "Balanced",
+            Quality::Sharp => "Sharp",
+        }
+    }
+
+    /// Returns bitrate (kbps) and frames per second.
+    fn settings(self, config: &AppConfig) -> (u32, u32) {
+        match self {
+            Quality::Configured => (config.max_bitrate_kbps, config.framerate),
+            Quality::Light => (2_000, 20),
+            Quality::LowLatency => (5_000, 60),
+            Quality::Balanced => (6_000, 30),
+            Quality::Sharp => (15_000, 30),
+        }
+    }
+
+    /// Scale down to this height, if any.
+    fn max_height(self) -> Option<u32> {
+        (self == Quality::Light).then_some(720)
+    }
 }
 
 impl SenderApp {
-    pub fn new(_cc: &eframe::CreationContext<'_>, config: AppConfig) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, config: AppConfig) -> Self {
+        theme::apply_theme(&cc.egui_ctx);
+
         let tokio_rt = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
             .expect("Failed to create tokio runtime");
 
-        // Merge all discovery events into one sync channel
+        // All discovery events go into one sync channel
         let (event_tx, event_rx) = std_mpsc::sync_channel::<DiscoveryEvent>(128);
         let (status_tx, status_rx) = std_mpsc::sync_channel::<String>(32);
 
@@ -154,20 +216,25 @@ impl SenderApp {
             selected_key: None,
             status: "Searching for receivers...".to_string(),
             is_casting: false,
-            stop_handle: None,
+            cast: None,
             #[cfg(target_os = "linux")]
             p2p_discovery_paused: false,
             status_rx,
             status_tx,
-            show_add_airplay: false,
-            airplay_name: String::new(),
-            airplay_ip: String::new(),
-            airplay_port: DEFAULT_AIRPLAY_PORT.to_string(),
-            show_add_miracast: false,
-            miracast_name: String::new(),
-            miracast_addr: String::new(),
-            miracast_port: DEFAULT_MIRACAST_PORT.to_string(),
-            miracast_is_p2p: false,
+            code_input: String::new(),
+            quality: Quality::Configured,
+            // Off by default, since sound can carry private things.
+            share_audio: false,
+            limit_enabled: false,
+            limit_minutes: 60,
+            crop: Crop::default(),
+            show_add: false,
+            add_protocol: Protocol::OpenPlay,
+            add_name: String::new(),
+            add_address: String::new(),
+            add_port: DEFAULT_PORT.to_string(),
+            add_p2p: false,
+            add_error: None,
         }
     }
 
@@ -190,7 +257,7 @@ impl SenderApp {
                         .first()
                         .copied()
                         .unwrap_or(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
-                    // Check if device_info looks like a MAC (Wi-Fi Direct) or IP
+                    // device_info is a MAC for Wi-Fi Direct, else it is an IP
                     let mode = if info.device_info.contains(':') && info.device_info.len() == 17 {
                         MiracastMode::WifiDirect {
                             device_address: info.device_info.clone(),
@@ -220,29 +287,31 @@ impl SenderApp {
                 || msg.to_lowercase().contains("error");
             self.status = msg;
             if done {
+                if self.cast.as_ref().is_some_and(CastControl::is_expired) {
+                    self.status = "Casting ended: time limit reached".to_string();
+                }
                 self.is_casting = false;
-                self.stop_handle = None;
+                self.cast = None;
+                self.code_input.clear();
                 #[cfg(target_os = "linux")]
                 self.resume_p2p_discovery();
             }
         }
     }
 
-    /// Records a discovered receiver, replacing what was known about it.
+    /// Records a discovered receiver and replaces the older information.
     ///
-    /// The replacement matters: mDNS resolves a service's addresses
-    /// incrementally, so the first event for a receiver routinely carries only
-    /// its link-local addresses and the routable ones arrive in later events
-    /// for the same name. This used to keep the first event and discard every
-    /// update, which left the sender holding a set of `fe80::` addresses —
-    /// undialable, because nothing advertises a zone index and one cannot be
-    /// reconstructed, so connecting fails with `EINVAL` on every one of them.
+    /// Replacing is important. mDNS resolves addresses bit by bit, so the first
+    /// event often has only link-local addresses and the routable ones come in later
+    /// events with the same name. Earlier we kept the first event and dropped all
+    /// updates. The sender was left with only `fe80::` addresses, which cannot be
+    /// dialled: no zone index is advertised and we cannot work it out, so every
+    /// connect failed with `EINVAL`.
     ///
-    /// Each event carries the full set `ServiceInfo::get_addresses` knows at
-    /// the time rather than a delta, so the newest event is the most complete
-    /// and replacing outright is right. The key is the service's fullname and
-    /// does not change between updates, so the row keeps its position in the
-    /// list and a selection on it survives.
+    /// Every event carries the full address set which `ServiceInfo::get_addresses`
+    /// knows at that time, not only the changes. So the latest event is the most
+    /// complete one. The key is the service fullname and does not change, so the row
+    /// stays in the same place and remains selected.
     fn add_receiver(&mut self, r: DiscoveredReceiver) {
         let key = r.key();
         if self.receivers.insert(key.clone(), r).is_none() {
@@ -259,13 +328,11 @@ impl SenderApp {
         }
     }
 
-    /// Stop the Wi-Fi Direct Find scan for the duration of a cast that does not
-    /// need it.
+    /// Pauses the Wi-Fi Direct Find scan during a cast which does not need it.
     ///
-    /// Find sweeps the radio off its associated channel, which shows up on the
-    /// LAN as latency spikes and, on connect, as `No route to host`. Every
-    /// protocol except Wi-Fi Direct P2P runs over that same interface, so every
-    /// one of them wants the scan quiet.
+    /// Find takes the radio away from its channel. On the LAN this shows as latency
+    /// spikes, and during connect as `No route to host`. All protocols other than
+    /// Wi-Fi Direct P2P use the same interface, so all of them need the scan off.
     #[cfg(target_os = "linux")]
     fn pause_p2p_discovery(&mut self) {
         if self.p2p_discovery_paused {
@@ -279,8 +346,8 @@ impl SenderApp {
         });
     }
 
-    /// Restart the Find scan paused by [`Self::pause_p2p_discovery`], so peers
-    /// reappear once the cast is over.
+    /// Restarts the Find scan paused by [`Self::pause_p2p_discovery`], so that
+    /// peers show up again after the cast.
     #[cfg(target_os = "linux")]
     fn resume_p2p_discovery(&mut self) {
         if !self.p2p_discovery_paused {
@@ -295,29 +362,35 @@ impl SenderApp {
     }
 
     fn start_cast(&mut self, receiver: DiscoveredReceiver) {
-        // A P2P cast needs Find active for GO negotiation; everything else is
-        // damaged by it. Decide before any pipeline is built.
+        // P2P cast needs Find running for GO negotiation, all other casts get
+        // disturbed by it. So decide before building any pipeline.
         #[cfg(target_os = "linux")]
         if !receiver.is_wifi_direct() {
             self.pause_p2p_discovery();
         }
 
-        let bitrate = self.config.max_bitrate_kbps;
-        let fps = self.config.framerate;
+        let (bitrate, fps) = self.quality.settings(&self.config);
         let force_sw = self.config.force_sw_encode;
         let settings = CastSettings {
             bitrate_kbps: bitrate,
             framerate: fps,
             force_sw_encode: force_sw,
             display_name: self.config.display_name.clone(),
+            share_audio: self.share_audio,
+            crop: self.crop,
+            max_height: self.quality.max_height(),
         };
-        // Casts must all run on the app's own runtime, never a per-cast one.
-        // ashpd caches its D-Bus connection for the life of the process, and
-        // the task reading it dies with the runtime that created it, so the
-        // next portal request would wait forever.
+        // All casts must run on the app's own runtime, never one per cast. ashpd
+        // caches its D-Bus connection for the whole process, and the task which reads
+        // it dies with the runtime which created it. The next portal request would
+        // then wait forever.
         let handle = self.tokio_rt.handle().clone();
-        let stop = CastStopHandle::new();
-        self.stop_handle = Some(stop.clone());
+        let limit = self
+            .limit_enabled
+            .then(|| Duration::from_secs(u64::from(self.limit_minutes) * 60));
+        let control = CastControl::new(limit);
+        self.cast = Some(control.clone());
+        self.code_input.clear();
         self.is_casting = true;
         self.status = "Starting capture...".to_string();
 
@@ -332,33 +405,22 @@ impl SenderApp {
                     self.fail_cast("Receiver has no reachable address");
                     return;
                 };
-                {
-                    let rt_handle = handle.clone();
-                    std::thread::spawn(move || {
-                        rt_handle
-                            .block_on(start_airplay_cast(addr, settings, handle, stop, status_cb));
-                    });
-                }
+                let rt_handle = handle.clone();
+                std::thread::spawn(move || {
+                    rt_handle.block_on(start_airplay_cast(
+                        addr, settings, handle, control, status_cb,
+                    ));
+                });
             }
             Protocol::Miracast => {
                 if receiver.is_wifi_direct() {
                     #[cfg(target_os = "linux")]
                     if let Some(mac) = receiver.wifi_direct_address() {
                         let mac = mac.to_string();
-                        let tx2 = self.status_tx.clone();
-                        let stop2 = self.stop_handle.clone().unwrap();
                         let rt_handle = handle.clone();
                         std::thread::spawn(move || {
                             rt_handle.block_on(crate::casting::start_miracast_p2p_cast(
-                                &mac,
-                                bitrate,
-                                fps,
-                                force_sw,
-                                handle,
-                                stop2,
-                                move |m| {
-                                    let _ = tx2.send(m.to_string());
-                                },
+                                &mac, bitrate, fps, force_sw, handle, control, status_cb,
                             ));
                         });
                     }
@@ -366,73 +428,396 @@ impl SenderApp {
                     {
                         self.fail_cast("Wi-Fi Direct P2P is only available on Linux");
                     }
-                } else if receiver.addr().is_none() {
-                    self.fail_cast("Receiver has no reachable address");
-                } else {
-                    let addr = receiver.addr().expect("checked just above");
+                } else if let Some(addr) = receiver.addr() {
                     let rt_handle = handle.clone();
                     std::thread::spawn(move || {
                         rt_handle.block_on(start_miracast_cast(
-                            addr, bitrate, fps, force_sw, handle, stop, status_cb,
+                            addr, bitrate, fps, force_sw, handle, control, status_cb,
                         ));
                     });
+                } else {
+                    self.fail_cast("Receiver has no reachable address");
                 }
             }
             Protocol::OpenPlay => {
-                // Both halves are required. Without the fingerprint the TLS
-                // connection would have nothing to pin, and connecting anyway
-                // would mean trusting whichever host answered.
                 let addrs = receiver.addrs();
-                match (addrs.first().copied(), receiver.fingerprint()) {
-                    (Some(_), Some(fingerprint)) => {
-                        let fingerprint = fingerprint.to_string();
-                        let display_name = self.config.display_name.clone();
-                        let rt_handle = handle.clone();
-                        std::thread::spawn(move || {
-                            rt_handle.block_on(crate::casting::start_openplay_cast(
-                                crate::casting::OpenPlayTarget {
-                                    addrs,
-                                    fingerprint,
-                                    display_name,
-                                },
-                                bitrate,
-                                fps,
-                                force_sw,
-                                handle,
-                                stop,
-                                status_cb,
-                            ));
-                        });
-                    }
-                    (None, _) => self.fail_cast("Receiver has no reachable address"),
-                    (_, None) => self.fail_cast(
-                        "Receiver did not publish a certificate fingerprint — cannot connect safely",
-                    ),
+                if addrs.is_empty() {
+                    self.fail_cast("Receiver has no reachable address");
+                    return;
                 }
+                // A discovered receiver must publish its fingerprint. Only one added by
+                // hand can connect without pinning.
+                let fingerprint = match &receiver {
+                    DiscoveredReceiver::ManualOpenPlay { .. } => None,
+                    _ => match receiver.fingerprint().filter(|f| !f.is_empty()) {
+                        Some(fingerprint) => Some(fingerprint.to_string()),
+                        None => {
+                            self.fail_cast(
+                                "Receiver did not publish a certificate fingerprint, cannot connect safely",
+                            );
+                            return;
+                        }
+                    },
+                };
+                let target = OpenPlayTarget { addrs, fingerprint };
+                let rt_handle = handle.clone();
+                std::thread::spawn(move || {
+                    rt_handle.block_on(start_openplay_cast(
+                        target, settings, handle, control, status_cb,
+                    ));
+                });
             }
         }
     }
 
-    /// Abandons a cast that never started.
+    /// Drops a cast which never started.
     ///
-    /// `start_cast` has already set `is_casting` and paused P2P discovery by
-    /// the time these cases are detected, and the status channel is only read
-    /// for casts that actually spawned — so the UI would otherwise sit on a
-    /// spinner with a live Stop button and a permanently paused Wi-Fi Direct
-    /// scan.
+    /// By this time `start_cast` has already set `is_casting` and paused P2P
+    /// discovery, and no cast thread was spawned to send a status. Without this the
+    /// UI stays on a spinner with an active Stop button, and the Wi-Fi Direct scan
+    /// remains paused.
     fn fail_cast(&mut self, reason: &str) {
         self.status = reason.to_string();
         self.is_casting = false;
-        self.stop_handle = None;
+        self.cast = None;
         #[cfg(target_os = "linux")]
         self.resume_p2p_discovery();
     }
 
     fn stop_cast(&mut self) {
-        if let Some(h) = &self.stop_handle {
-            h.stop();
+        if let Some(cast) = &self.cast {
+            cast.stop();
         }
         self.status = "Stopping...".to_string();
+    }
+}
+
+// ─── Screens ───────────────────────────────────────────────────────────────────
+
+impl SenderApp {
+    fn header(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("OpenPlay").size(24.0).strong());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                theme::badge(ui, &self.config.display_name, theme::MUTED);
+            });
+        });
+    }
+
+    fn receiver_list(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Receivers").strong());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("+ Add by address").clicked() {
+                    self.show_add = true;
+                    self.add_error = None;
+                }
+            });
+        });
+
+        if self.receiver_keys.is_empty() {
+            theme::card(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.spinner();
+                    ui.label("Looking for receivers on this network...");
+                    ui.label(
+                        RichText::new("OpenPlay, AirPlay and Miracast")
+                            .small()
+                            .color(theme::MUTED),
+                    );
+                });
+            });
+            return;
+        }
+
+        let mut clicked = None;
+        for key in &self.receiver_keys {
+            let Some(receiver) = self.receivers.get(key) else {
+                continue;
+            };
+            let selected = self.selected_key.as_deref() == Some(key);
+            if receiver_row(ui, receiver, selected) {
+                clicked = Some(key.clone());
+            }
+        }
+        if clicked.is_some() && !self.is_casting {
+            self.selected_key = clicked;
+        }
+    }
+
+    fn options(&mut self, ui: &mut egui::Ui) {
+        let openplay = self
+            .selected_key
+            .as_ref()
+            .and_then(|key| self.receivers.get(key))
+            .is_none_or(|r| r.protocol() == Protocol::OpenPlay);
+
+        ui.label(RichText::new("Options").strong());
+        theme::card(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for quality in Quality::ALL {
+                    ui.selectable_value(&mut self.quality, quality, quality.label());
+                }
+            });
+            let (bitrate, fps) = self.quality.settings(&self.config);
+            ui.label(
+                RichText::new(format!(
+                    "{:.1} Mbps at {fps} frames per second",
+                    bitrate as f32 / 1000.0
+                ))
+                .small()
+                .color(theme::MUTED),
+            );
+            ui.separator();
+
+            ui.add_enabled(
+                openplay,
+                egui::Checkbox::new(&mut self.share_audio, "Share computer sound"),
+            )
+            .on_disabled_hover_text("Only OpenPlay receivers can play sound");
+
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut self.limit_enabled, "Stop after");
+                ui.add_enabled(
+                    self.limit_enabled,
+                    egui::DragValue::new(&mut self.limit_minutes)
+                        .range(1..=24 * 60)
+                        .suffix(" min"),
+                );
+                if !self.limit_enabled {
+                    ui.label(
+                        RichText::new("runs till you stop it")
+                            .small()
+                            .color(theme::MUTED),
+                    );
+                }
+            });
+            ui.separator();
+
+            if ui
+                .button("Choose another screen or window")
+                .on_hover_text("The desktop will ask again when the next cast starts")
+                .clicked()
+            {
+                self.status = match openplay_capture::forget_screen_choice() {
+                    Ok(_) => "You will be asked what to share at the next cast".to_string(),
+                    Err(e) => format!("Could not forget the screen choice: {e}"),
+                };
+            }
+
+            ui.add_enabled_ui(openplay, |ui| {
+                ui.collapsing("Share only a part of it", |ui| {
+                    ui.label(
+                        RichText::new("Pixels to cut from each edge")
+                            .small()
+                            .color(theme::MUTED),
+                    );
+                    egui::Grid::new("crop").num_columns(4).show(ui, |ui| {
+                        for (label, value) in [
+                            ("Left", &mut self.crop.left),
+                            ("Right", &mut self.crop.right),
+                            ("Top", &mut self.crop.top),
+                            ("Bottom", &mut self.crop.bottom),
+                        ] {
+                            ui.label(label);
+                            ui.add(egui::DragValue::new(value).range(0..=8000).speed(4));
+                            if label == "Right" {
+                                ui.end_row();
+                            }
+                        }
+                    });
+                });
+            });
+        });
+    }
+
+    /// Input box for the code shown on the receiver.
+    fn code_entry(&mut self, ui: &mut egui::Ui, cast: &CastControl) {
+        theme::card(ui, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new("Type the code shown on the receiver").strong());
+                let field = ui.add(
+                    egui::TextEdit::singleline(&mut self.code_input)
+                        .font(egui::FontId::monospace(30.0))
+                        .char_limit(CODE_DIGITS)
+                        .desired_width(150.0)
+                        .horizontal_align(egui::Align::Center),
+                );
+                self.code_input.retain(|c| c.is_ascii_digit());
+                let complete = self.code_input.len() == CODE_DIGITS;
+                let entered = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let clicked = theme::primary_button(
+                    ui,
+                    "Connect",
+                    theme::ACCENT,
+                    Vec2::new(150.0, 36.0),
+                    complete,
+                )
+                .clicked();
+                if complete && (clicked || entered) {
+                    cast.submit_code(std::mem::take(&mut self.code_input));
+                } else if !field.has_focus() {
+                    field.request_focus();
+                }
+            });
+        });
+    }
+
+    /// Bottom bar with the main button and the current status.
+    fn footer(&mut self, ui: &mut egui::Ui) {
+        let full_width = Vec2::new(ui.available_width(), 44.0);
+        let Some(cast) = self.cast.clone() else {
+            ui.label(RichText::new(&self.status).small().color(theme::MUTED));
+            let selected = self
+                .selected_key
+                .as_ref()
+                .and_then(|key| self.receivers.get(key))
+                .cloned();
+            let text = match &selected {
+                Some(_) => "Start casting",
+                None => "Select a receiver",
+            };
+            if theme::primary_button(ui, text, theme::SUCCESS, full_width, selected.is_some())
+                .clicked()
+            {
+                if let Some(receiver) = selected {
+                    self.start_cast(receiver);
+                }
+            }
+            return;
+        };
+
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(&self.status);
+            if let Some(left) = cast.time_left() {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    theme::badge(ui, &format!("{} left", clock(left)), theme::WARNING);
+                });
+            }
+        });
+        if let Some(stats) = cast.stats() {
+            stats_row(ui, &stats);
+        }
+        if theme::primary_button(ui, "Stop casting", theme::DANGER, full_width, true).clicked() {
+            self.stop_cast();
+        }
+    }
+
+    fn add_dialog(&mut self, ctx: &egui::Context) {
+        let mut open = true;
+        egui::Window::new("Add a receiver")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    for (protocol, port) in [
+                        (Protocol::OpenPlay, DEFAULT_PORT),
+                        (Protocol::AirPlay, DEFAULT_AIRPLAY_PORT),
+                        (Protocol::Miracast, DEFAULT_MIRACAST_PORT),
+                    ] {
+                        if ui
+                            .selectable_value(&mut self.add_protocol, protocol, protocol.label())
+                            .clicked()
+                        {
+                            self.add_port = port.to_string();
+                        }
+                    }
+                });
+
+                let p2p = self.add_protocol == Protocol::Miracast && self.add_p2p;
+                if self.add_protocol == Protocol::Miracast {
+                    ui.checkbox(&mut self.add_p2p, "Wi-Fi Direct (MAC address)");
+                }
+                egui::Grid::new("add").num_columns(2).show(ui, |ui| {
+                    ui.label("Name");
+                    ui.add(egui::TextEdit::singleline(&mut self.add_name).hint_text("optional"));
+                    ui.end_row();
+                    ui.label(if p2p { "MAC address" } else { "IP address" });
+                    ui.text_edit_singleline(&mut self.add_address);
+                    ui.end_row();
+                    // Wi-Fi Direct has no port, as the sink has no address till the P2P
+                    // group is formed.
+                    if !p2p {
+                        ui.label("Port");
+                        ui.text_edit_singleline(&mut self.add_port);
+                        ui.end_row();
+                    }
+                });
+
+                if let Some(error) = self.add_error {
+                    ui.label(RichText::new(error).color(theme::DANGER));
+                }
+                if theme::primary_button(ui, "Add", theme::ACCENT, Vec2::new(100.0, 32.0), true)
+                    .clicked()
+                {
+                    self.add_manual();
+                }
+            });
+        self.show_add &= open;
+    }
+
+    /// Adds what is typed in the dialog. If something is wrong, the dialog stays
+    /// open so the user can correct it.
+    fn add_manual(&mut self) {
+        let address = self.add_address.trim();
+        let name = if self.add_name.trim().is_empty() {
+            address.to_string()
+        } else {
+            self.add_name.trim().to_string()
+        };
+
+        let receiver = if self.add_protocol == Protocol::Miracast && self.add_p2p {
+            if address.len() < 11 || !address.contains(':') {
+                self.add_error = Some("Invalid MAC address");
+                return;
+            }
+            DiscoveredReceiver::Miracast(MiracastReceiver {
+                display_name: name,
+                mode: MiracastMode::WifiDirect {
+                    device_address: address.to_string(),
+                },
+            })
+        } else {
+            let Ok(ip) = IpAddr::from_str(address) else {
+                self.add_error = Some("Invalid IP address");
+                return;
+            };
+            let Some(port) = parse_port(&self.add_port) else {
+                self.add_error = Some(INVALID_PORT_MSG);
+                return;
+            };
+            match self.add_protocol {
+                Protocol::OpenPlay => DiscoveredReceiver::ManualOpenPlay {
+                    display_name: name,
+                    addr: SocketAddr::new(ip, port),
+                },
+                Protocol::AirPlay => {
+                    DiscoveredReceiver::AirPlay(openplay_discovery::AirPlayReceiverInfo {
+                        name: format!("manual-airplay-{ip}"),
+                        display_name: name,
+                        addresses: vec![ip],
+                        port,
+                        device_id: String::new(),
+                        features: String::new(),
+                        model: "Manual".to_string(),
+                    })
+                }
+                Protocol::Miracast => DiscoveredReceiver::Miracast(MiracastReceiver {
+                    display_name: name,
+                    mode: MiracastMode::Infrastructure { addr: ip, port },
+                }),
+            }
+        };
+
+        info!(key = %receiver.key(), "Added a receiver by hand");
+        self.add_receiver(receiver);
+        self.show_add = false;
+        self.add_name.clear();
+        self.add_address.clear();
+        self.add_error = None;
     }
 }
 
@@ -443,359 +828,141 @@ impl eframe::App for SenderApp {
         self.poll_discovery();
         self.poll_status();
 
-        // Always repaint while casting (to pick up status updates)
-        if self.is_casting {
-            ctx.request_repaint();
-        }
+        // Discovery and status come from other threads, so we check again after
+        // some time. Redrawing all the time would use up CPU and GPU which the
+        // encoder needs.
+        ctx.request_repaint_after(Duration::from_millis(if self.is_casting {
+            200
+        } else {
+            500
+        }));
 
-        // ── Top panel (title bar) ──────────────────────────────────────────────
         egui::TopBottomPanel::top("header").show(ctx, |ui| {
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.heading(RichText::new("OpenPlay").strong());
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        RichText::new(format!("● {}", self.config.display_name))
-                            .small()
-                            .color(Color32::GRAY),
-                    );
-                });
-            });
-            ui.add_space(4.0);
-        });
-
-        // ── Status bar (bottom) ───────────────────────────────────────────────
-        egui::TopBottomPanel::bottom("status_bar").show(ctx, |ui| {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                if self.is_casting {
-                    ui.spinner();
-                    ui.label(RichText::new(&self.status).color(Color32::from_rgb(100, 200, 100)));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(egui::Button::new(
-                                RichText::new("⏹ Stop Casting")
-                                    .color(Color32::from_rgb(255, 80, 80)),
-                            ))
-                            .clicked()
-                        {
-                            self.stop_cast();
-                        }
-                    });
-                } else {
-                    ui.label(RichText::new(&self.status).color(Color32::GRAY).small());
-                }
-            });
-            ui.add_space(4.0);
-        });
-
-        // ── Main panel ────────────────────────────────────────────────────────
-        egui::CentralPanel::default().show(ctx, |ui| {
-            // Receiver list header + add buttons
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Available Receivers").strong());
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("+ Miracast IP").clicked() {
-                        self.show_add_miracast = true;
-                    }
-                    if ui.small_button("+ AirPlay IP").clicked() {
-                        self.show_add_airplay = true;
-                    }
-                });
-            });
-            ui.separator();
-
-            // Receiver list
-            if self.receiver_keys.is_empty() {
-                ui.add_space(20.0);
-                ui.vertical_centered(|ui| {
-                    ui.spinner();
-                    ui.label(RichText::new("Scanning for receivers...").color(Color32::GRAY));
-                    ui.add_space(8.0);
-                    ui.label(
-                        RichText::new(
-                            "Supports: AirPlay (Apple TV, LG, Samsung, NOVO)\n\
-                             Miracast (NOVO Pro, LG CreateBoard, ViewSonic)\n\
-                             OpenPlay (native, free)",
-                        )
-                        .small()
-                        .color(Color32::DARK_GRAY),
-                    );
-                });
-            } else {
-                ScrollArea::vertical().max_height(340.0).show(ui, |ui| {
-                    let keys: Vec<_> = self.receiver_keys.clone();
-                    for key in &keys {
-                        let Some(receiver) = self.receivers.get(key) else {
-                            continue;
-                        };
-                        let selected = self.selected_key.as_deref() == Some(key);
-                        let (proto_label, proto_color) = protocol_badge(receiver.protocol());
-
-                        // The row cards are painted a fixed dark colour whatever the
-                        // app theme is, so their text colour has to be fixed too.
-                        // Inheriting the theme's default text colour put near-black
-                        // text on a near-black card in light mode.
-                        let (row_fill, name_colour) = if selected {
-                            (Color32::from_rgb(40, 80, 140), Color32::WHITE)
-                        } else {
-                            (Color32::from_gray(30), Color32::from_gray(235))
-                        };
-
-                        let response = egui::Frame::none()
-                            .fill(row_fill)
-                            .rounding(6.0)
-                            .inner_margin(egui::Margin::symmetric(10.0, 6.0))
-                            .show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
-                                ui.horizontal(|ui| {
-                                    ui.vertical(|ui| {
-                                        ui.label(
-                                            RichText::new(receiver.display_name())
-                                                .strong()
-                                                .color(name_colour),
-                                        );
-                                        ui.label(
-                                            RichText::new(receiver_subtitle(receiver))
-                                                .small()
-                                                .color(Color32::GRAY),
-                                        );
-                                    });
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            ui.label(
-                                                RichText::new(proto_label)
-                                                    .small()
-                                                    .color(proto_color),
-                                            );
-                                        },
-                                    );
-                                });
-                            });
-
-                        if response.response.interact(egui::Sense::click()).clicked() {
-                            self.selected_key = Some(key.clone());
-                        }
-                        ui.add_space(3.0);
-                    }
-                });
-            }
-
-            ui.add_space(16.0);
-
-            // Cast button
-            if !self.is_casting {
-                let can_cast = self.selected_key.is_some();
-                ui.vertical_centered(|ui| {
-                    let btn = egui::Button::new(
-                        RichText::new("▶  Start Casting")
-                            .size(16.0)
-                            .color(Color32::WHITE),
-                    )
-                    .fill(if can_cast {
-                        Color32::from_rgb(40, 140, 60)
-                    } else {
-                        Color32::DARK_GRAY
-                    })
-                    .min_size(Vec2::new(200.0, 42.0));
-
-                    if ui.add_enabled(can_cast, btn).clicked() {
-                        if let Some(key) = &self.selected_key.clone() {
-                            if let Some(receiver) = self.receivers.get(key).cloned() {
-                                self.start_cast(receiver);
-                            }
-                        }
-                    }
-                });
-            }
-
             ui.add_space(8.0);
-            ui.separator();
+            self.header(ui);
+            ui.add_space(4.0);
+        });
 
-            // Settings summary
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(format!(
-                        "Bitrate: {} kbps   FPS: {}",
-                        self.config.max_bitrate_kbps, self.config.framerate
-                    ))
-                    .small()
-                    .color(Color32::DARK_GRAY),
-                );
+        egui::TopBottomPanel::bottom("footer").show(ctx, |ui| {
+            ui.add_space(8.0);
+            self.footer(ui);
+            ui.add_space(8.0);
+        });
+
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ScrollArea::vertical().show(ui, |ui| {
+                if let Some(cast) = self.cast.clone().filter(CastControl::wants_code) {
+                    self.code_entry(ui, &cast);
+                }
+                self.receiver_list(ui);
+                ui.add_space(8.0);
+                let idle = !self.is_casting;
+                ui.add_enabled_ui(idle, |ui| self.options(ui));
             });
         });
 
-        // ── Add AirPlay IP dialog ─────────────────────────────────────────────
-        if self.show_add_airplay {
-            egui::Window::new("Add AirPlay Receiver")
-                .collapsible(false)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    ui.label("Name:");
-                    ui.text_edit_singleline(&mut self.airplay_name);
-                    ui.label("IP Address:");
-                    ui.text_edit_singleline(&mut self.airplay_ip);
-                    ui.label("Port:");
-                    ui.text_edit_singleline(&mut self.airplay_port);
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Add").clicked() {
-                            // Only dismiss the dialog once something was
-                            // actually added: closing on a rejected entry threw
-                            // away what the user typed and left the complaint
-                            // stranded in the status bar with nothing to fix.
-                            match (
-                                IpAddr::from_str(&self.airplay_ip),
-                                parse_port(&self.airplay_port),
-                            ) {
-                                (Ok(ip), Some(port)) => {
-                                    let name = if self.airplay_name.is_empty() {
-                                        self.airplay_ip.clone()
-                                    } else {
-                                        self.airplay_name.clone()
-                                    };
-                                    let receiver = DiscoveredReceiver::AirPlay(
-                                        openplay_discovery::AirPlayReceiverInfo {
-                                            name: format!("manual-airplay-{ip}"),
-                                            display_name: name,
-                                            addresses: vec![ip],
-                                            port,
-                                            device_id: String::new(),
-                                            features: String::new(),
-                                            model: "Manual".to_string(),
-                                        },
-                                    );
-                                    self.add_receiver(receiver);
-                                    info!(ip = %ip, port, "Added manual AirPlay receiver");
-                                    self.show_add_airplay = false;
-                                    self.airplay_name.clear();
-                                    self.airplay_ip.clear();
-                                    self.airplay_port = DEFAULT_AIRPLAY_PORT.to_string();
-                                }
-                                (Err(_), _) => {
-                                    self.status = "Invalid IP address".to_string();
-                                }
-                                (_, None) => {
-                                    self.status = INVALID_PORT_MSG.to_string();
-                                }
-                            }
-                        }
-                        if ui.button("Cancel").clicked() {
-                            self.show_add_airplay = false;
-                        }
-                    });
-                });
+        if self.show_add {
+            self.add_dialog(ctx);
         }
+    }
+}
 
-        // ── Add Miracast IP dialog ────────────────────────────────────────────
-        if self.show_add_miracast {
-            egui::Window::new("Add Miracast Receiver")
-                .collapsible(false)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    ui.label("Name:");
-                    ui.text_edit_singleline(&mut self.miracast_name);
-                    ui.checkbox(&mut self.miracast_is_p2p, "Wi-Fi Direct (MAC address)");
-                    ui.label(if self.miracast_is_p2p {
-                        "MAC Address (AA:BB:CC:DD:EE:FF):"
-                    } else {
-                        "IP Address:"
-                    });
-                    ui.text_edit_singleline(&mut self.miracast_addr);
-                    // Wi-Fi Direct has no port to enter: the sink's address does
-                    // not exist until the P2P group forms.
-                    if !self.miracast_is_p2p {
-                        ui.label("Port:");
-                        ui.text_edit_singleline(&mut self.miracast_port);
-                    }
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Add").clicked() {
-                            let name = if self.miracast_name.is_empty() {
-                                self.miracast_addr.clone()
-                            } else {
-                                self.miracast_name.clone()
-                            };
-                            let added = if self.miracast_is_p2p {
-                                if self.miracast_addr.len() >= 11
-                                    && self.miracast_addr.contains(':')
-                                {
-                                    let r = DiscoveredReceiver::Miracast(MiracastReceiver {
-                                        display_name: name,
-                                        mode: MiracastMode::WifiDirect {
-                                            device_address: self.miracast_addr.clone(),
-                                        },
-                                    });
-                                    self.add_receiver(r);
-                                    true
-                                } else {
-                                    self.status = "Invalid MAC address".to_string();
-                                    false
-                                }
-                            } else {
-                                match (
-                                    IpAddr::from_str(&self.miracast_addr),
-                                    parse_port(&self.miracast_port),
-                                ) {
-                                    (Ok(ip), Some(port)) => {
-                                        let r = DiscoveredReceiver::Miracast(MiracastReceiver {
-                                            display_name: name,
-                                            mode: MiracastMode::Infrastructure { addr: ip, port },
-                                        });
-                                        self.add_receiver(r);
-                                        info!(ip = %ip, port, "Added manual Miracast receiver");
-                                        true
-                                    }
-                                    (Err(_), _) => {
-                                        self.status = "Invalid IP address".to_string();
-                                        false
-                                    }
-                                    (_, None) => {
-                                        self.status = INVALID_PORT_MSG.to_string();
-                                        false
-                                    }
-                                }
-                            };
+/// One row in the receiver list. Returns `true` if clicked.
+fn receiver_row(ui: &mut egui::Ui, receiver: &DiscoveredReceiver, selected: bool) -> bool {
+    let (label, colour) = protocol_badge(receiver.protocol());
+    let (fill, border) = if selected {
+        (theme::ACCENT.gamma_multiply(0.22), theme::ACCENT)
+    } else {
+        (theme::SURFACE, theme::BORDER)
+    };
 
-                            // Same rule as the AirPlay dialog: keep the entry on
-                            // screen unless it was accepted.
-                            if added {
-                                self.show_add_miracast = false;
-                                self.miracast_name.clear();
-                                self.miracast_addr.clear();
-                                self.miracast_port = DEFAULT_MIRACAST_PORT.to_string();
-                                self.miracast_is_p2p = false;
-                            }
-                        }
-                        if ui.button("Cancel").clicked() {
-                            self.show_add_miracast = false;
-                        }
-                    });
+    let row = egui::Frame::none()
+        .fill(fill)
+        .stroke(egui::Stroke::new(1.0, border))
+        .rounding(10.0)
+        .inner_margin(egui::Margin::symmetric(14.0, 10.0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.label(RichText::new(receiver.display_name()).strong());
+                    ui.label(
+                        RichText::new(receiver_subtitle(receiver))
+                            .small()
+                            .color(theme::MUTED),
+                    );
                 });
-        }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    theme::badge(ui, label, colour);
+                });
+            });
+        });
+
+    row.response
+        .interact(egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+}
+
+fn stats_row(ui: &mut egui::Ui, stats: &CastStats) {
+    theme::card(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 22.0;
+            theme::stat(ui, &format!("{:.0}", stats.fps), "frames / s");
+            theme::stat(
+                ui,
+                &format!("{:.1}", stats.video_kbps / 1000.0),
+                "video Mbps",
+            );
+            if stats.audio_kbps > 0.0 {
+                theme::stat(ui, &format!("{:.0}", stats.audio_kbps), "audio kbps");
+            }
+            let round_trip = stats
+                .round_trip_ms
+                .map_or_else(|| "-".to_string(), |ms| format!("{ms} ms"));
+            theme::stat(ui, &round_trip, "round trip");
+        });
+        ui.label(RichText::new(stats.encoder).small().color(theme::MUTED));
+    });
+}
+
+/// `1:05:09` or `4:30`.
+fn clock(left: Duration) -> String {
+    let seconds = left.as_secs();
+    let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
     }
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-/// Default port an AirPlay receiver listens on.
+/// Default signaling port of an OpenPlay receiver.
+const DEFAULT_PORT: u16 = openplay_common::DEFAULT_PORT;
+
+/// Number of digits in the approval code.
+const CODE_DIGITS: usize = openplay_crypto::pairing::CODE_DIGITS;
+
+/// Default port of an AirPlay receiver.
 const DEFAULT_AIRPLAY_PORT: u16 = 7000;
 
-/// Default RTSP port for Wi-Fi Display. OpenPlay is the RTSP *server* for
-/// Miracast, but a manually added sink may still listen elsewhere.
+/// Default RTSP port for Wi-Fi Display. In Miracast OpenPlay is the RTSP
+/// *server*, but a manually added sink may listen on another port.
 const DEFAULT_MIRACAST_PORT: u16 = 7236;
 
-/// Message shown when a manually entered port will not parse.
+/// Error shown when the typed port cannot be parsed.
 const INVALID_PORT_MSG: &str = "Invalid port — expected 1-65535";
 
-/// Parses a user-entered port, rejecting anything that is not a usable port.
+/// Parses the port typed by the user and rejects unusable values.
 ///
-/// The previous `parse().unwrap_or(7000)` swallowed typos silently: `70000`
-/// overflows a `u16` and `abc` is not a number, and both became 7000, so the
-/// dialog reported success and the cast then failed against a port the user
-/// never chose. Port 0 is rejected too — it parses fine but asks the OS for an
-/// ephemeral port, which is meaningless for a destination address.
+/// Earlier we used `parse().unwrap_or(7000)`, which hid typing mistakes. `70000`
+/// does not fit in a `u16` and `abc` is not a number, and both became 7000. The
+/// dialog showed success and then the cast failed on a port which the user never
+/// chose. Port 0 is also rejected. It parses fine but asks the OS for a random
+/// port, which makes no sense for a destination.
 fn parse_port(raw: &str) -> Option<u16> {
     match raw.trim().parse::<u16>() {
         Ok(0) | Err(_) => None,
@@ -814,6 +981,7 @@ fn protocol_badge(protocol: Protocol) -> (&'static str, Color32) {
 
 fn receiver_subtitle(receiver: &DiscoveredReceiver) -> String {
     match receiver {
+        DiscoveredReceiver::ManualOpenPlay { addr, .. } => format!("{addr} (added by hand)"),
         DiscoveredReceiver::OpenPlay(r) => {
             let addr = r
                 .addresses
@@ -859,8 +1027,8 @@ mod tests {
         assert_eq!(parse_port("\t7236\n"), Some(7236));
     }
 
-    /// The regression this helper exists for: `parse().unwrap_or(7000)` turned
-    /// every one of these into 7000 and reported success.
+    /// This helper was added for this bug: `parse().unwrap_or(7000)` made all of
+    /// these 7000 and reported success.
     #[test]
     fn rejects_what_unwrap_or_used_to_swallow() {
         assert_eq!(parse_port("70000"), None, "overflows u16");
@@ -873,15 +1041,14 @@ mod tests {
 
     #[test]
     fn rejects_port_zero() {
-        // Parses as a u16 but asks the OS for an ephemeral port, which is
-        // meaningless as a destination.
+        // It parses as u16, but port 0 asks the OS for a random port. That has no
+        // meaning for a destination.
         assert_eq!(parse_port("0"), None);
     }
 
-    /// The port a user types has to survive all the way to the socket. It used
-    /// to reach `MiracastMode::Infrastructure` correctly and then get dropped
-    /// at the call site, which passed `addr.ip()` into a function that
-    /// re-attached a hardcoded 7236.
+    /// The typed port must reach the socket. Earlier it was stored correctly in
+    /// `MiracastMode::Infrastructure` but lost at the call site, which passed
+    /// `addr.ip()` to a function that added a hardcoded 7236.
     #[test]
     fn a_custom_miracast_port_survives_into_the_socket_address() {
         let r = DiscoveredReceiver::Miracast(MiracastReceiver {
@@ -895,6 +1062,12 @@ mod tests {
         let addr = r.addr().expect("infrastructure mode always has an address");
         assert_eq!(addr.port(), 7290, "the entered port must not be replaced");
         assert_eq!(addr.to_string(), "192.168.0.105:7290");
+    }
+
+    #[test]
+    fn time_left_reads_like_a_clock() {
+        assert_eq!(clock(Duration::from_secs(270)), "4:30");
+        assert_eq!(clock(Duration::from_secs(3909)), "1:05:09");
     }
 
     #[test]

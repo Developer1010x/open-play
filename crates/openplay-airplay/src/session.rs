@@ -14,7 +14,7 @@ use crate::ntp::NtpServer;
 use crate::AirPlayError;
 use openplay_common::AIRPLAY_NTP_PORT;
 
-/// Commands that can be sent to an active AirPlay session.
+/// Commands which can be sent to a running AirPlay session.
 #[derive(Debug)]
 pub enum SessionCommand {
     /// Send codec configuration (SPS/PPS).
@@ -25,18 +25,18 @@ pub enum SessionCommand {
     Stop,
 }
 
-/// Events emitted by an AirPlay session.
+/// Events sent out by an AirPlay session.
 #[derive(Debug)]
 pub enum SessionEvent {
-    /// Session is connected and ready for frames.
+    /// Session is connected and ready to take frames.
     Ready,
-    /// Session ended (normally or with error).
+    /// Session is over, either normally or with an error.
     Ended(Option<AirPlayError>),
 }
 
-/// What `run_session` needs to negotiate with the receiver, besides its
-/// address: the video format to ask for, the session id, and the name the
-/// receiver shows for this sender.
+/// Other than the receiver address, this is what `run_session` needs for
+/// negotiation: the video format to ask for, the session id, and the name which
+/// the receiver shows for this sender.
 struct SessionParams {
     width: u32,
     height: u32,
@@ -45,7 +45,7 @@ struct SessionParams {
     device_name: String,
 }
 
-/// Orchestrates the full AirPlay mirroring session lifecycle:
+/// Handles the full lifecycle of an AirPlay mirroring session:
 /// 1. Start NTP server
 /// 2. HTTP negotiate (GET /info → POST /stream)
 /// 3. Stream H.264 frames with heartbeats
@@ -55,15 +55,15 @@ pub struct AirPlaySession {
 }
 
 impl AirPlaySession {
-    /// Starts a new AirPlay session to the given receiver.
+    /// Starts a new AirPlay session with the given receiver.
     ///
     /// # Arguments
     /// * `receiver_addr` - Address of the AirPlay receiver (IP:port)
     /// * `width` - Video width
     /// * `height` - Video height
     /// * `fps` - Target framerate
-    /// * `device_name` - Name the receiver shows for this sender, sent as
-    ///   `X-Apple-Device-Name` on every request. Usually the configured
+    /// * `device_name` - Name which the receiver shows for this sender. It is sent
+    ///   as `X-Apple-Device-Name` on every request. Usually this is the configured
     ///   `display_name`.
     pub async fn start(
         receiver_addr: SocketAddr,
@@ -135,7 +135,7 @@ async fn run_session(
     let mut ntp_server = NtpServer::start(AIRPLAY_NTP_PORT).await?;
     info!("NTP server running on port {}", AIRPLAY_NTP_PORT);
 
-    // Step 2: HTTP negotiate — try basic first, then authenticated if needed
+    // Step 2: HTTP negotiate. Try the basic one first, then authenticated if needed
     let negotiated = match http_session::negotiate(
         receiver_addr,
         params.width,
@@ -151,14 +151,14 @@ async fn run_session(
             n
         }
         Err(ref e) if should_retry_with_pairing(e) => {
-            // Server requires authentication — try HAP pairing
+            // Server wants authentication, so try HAP pairing
             info!(%e, "Receiver requires authentication, attempting HAP pairing");
             negotiate_with_auth(receiver_addr, &params).await?
         }
         Err(e) => return Err(e),
     };
 
-    // Step 3: Create mirror stream (optionally with FairPlay encryption)
+    // Step 3: Create mirror stream (FairPlay encryption is optional)
     let mirror_stream = Arc::new(Mutex::new(MirrorStream::new(negotiated.stream)));
 
     // Notify ready
@@ -205,11 +205,11 @@ async fn run_session(
     Ok(())
 }
 
-/// Whether a failed unauthenticated `POST /stream` should be retried through
-/// HAP pairing.
+/// Tells whether a failed unauthenticated `POST /stream` should be tried again
+/// through HAP pairing.
 ///
-/// Only a typed [`AirPlayError::HttpStatus`] qualifies, and only these codes.
-/// Observed from real receivers:
+/// Only a typed [`AirPlayError::HttpStatus`] qualifies, and only with these
+/// codes. These are seen from real receivers:
 ///
 /// | Receiver state                                | Status   |
 /// |-----------------------------------------------|----------|
@@ -219,12 +219,12 @@ async fn run_session(
 /// | The original two the fallback was written for | 403, 501 |
 ///
 /// A connection error, a timeout, or a response whose first line is not a
-/// status line never provoke a retry: none of those is an `HttpStatus`, so
-/// there is no text for a number to be mis-read out of. That is the whole
-/// reason the code is carried as a field rather than parsed back out of a
-/// message — `Content-Length: 1401` in a permanent 500 once read as a 401 and
-/// provoked a full SRP-6a pair-setup against a receiver that was never going
-/// to authenticate.
+/// status line will never cause a retry. None of these is an `HttpStatus`, so
+/// there is no text from which a wrong number can be read. That is why the
+/// code is kept as a field and not parsed back out of a message. Once,
+/// `Content-Length: 1401` in a permanent 500 was read as a 401, and it started
+/// a full SRP-6a pair-setup against a receiver which was never going to
+/// authenticate.
 fn should_retry_with_pairing(err: &AirPlayError) -> bool {
     matches!(
         err,
@@ -235,13 +235,13 @@ fn should_retry_with_pairing(err: &AirPlayError) -> bool {
     )
 }
 
-/// Negotiate AirPlay connection with authentication.
+/// Negotiate the AirPlay connection with authentication.
 ///
-/// Strategy:
+/// Steps:
 /// 1. GET /info to identify the device
-/// 2. Warn — but do not refuse — on models that normally require FairPlay
-/// 3. Refuse only on the advertised feature bit: no transient pairing support
-///    means the handshake below cannot succeed, whatever the model string says
+/// 2. Warn (but do not refuse) on models which normally require FairPlay
+/// 3. Refuse only on the advertised feature bit. Without transient pairing
+///    support the handshake below cannot succeed, whatever the model string says
 /// 4. HAP transient pair-setup
 /// 5. POST /stream over the encrypted control channel
 async fn negotiate_with_auth(
@@ -252,7 +252,7 @@ async fn negotiate_with_auth(
     let session_id = params.session_id.as_str();
     let device_name = params.device_name.as_str();
 
-    // Step 1: Reconnect and GET /info to check device type (with proper AirPlay headers).
+    // Step 1: Reconnect and GET /info to check the device type (with proper AirPlay headers).
     let mut stream = TcpStream::connect(receiver_addr)
         .await
         .map_err(|e| AirPlayError::Connection(format!("Failed to connect: {e}")))?;
@@ -264,19 +264,20 @@ async fn negotiate_with_auth(
     let model = &server_info.model;
     info!(model = %model, features = server_info.features.raw(), "Checking auth strategy");
 
-    // Step 2: warn about hardware known to need FairPlay, but do not refuse on
-    // the model string alone.
+    // Step 2: warn about hardware which is known to need FairPlay, but do not
+    // refuse based only on the model string.
     //
-    // The string is self-reported and third-party receivers borrow it freely for
-    // client compatibility. A Vivitek NovoConnect on the test network advertises
-    // `AppleTV3,1` over mDNS and reports `AppleTV3,2` from GET /info while being
-    // neither: `rmodel=AirReceiver3,1`, no HomeKit pairing, and a `/fp-setup`
-    // that answers 200 to an empty body — nothing like the Apple hardware this
-    // check was written for. Refusing it up front meant never discovering that
-    // it authenticates fine and simply does not implement mirroring.
+    // The device reports this string itself, and third-party receivers freely
+    // copy it for client compatibility. One Vivitek NovoConnect on our test
+    // network advertises `AppleTV3,1` over mDNS and reports `AppleTV3,2` from
+    // GET /info, but it is neither: `rmodel=AirReceiver3,1`, no HomeKit pairing,
+    // and its `/fp-setup` answers 200 to an empty body. That is nothing like the
+    // Apple hardware for which this check was written. When we refused it at the
+    // start, we never found out that it authenticates fine and just does not
+    // implement mirroring.
     //
-    // Genuine Apple TV 2/3 still cannot work; the feature-bit check below is
-    // what turns them away, with a reason the user can act on.
+    // Real Apple TV 2/3 still cannot work. The feature-bit check below is what
+    // rejects them, with a reason on which the user can act.
     if model.starts_with("AppleTV3") || model.starts_with("AppleTV2") {
         warn!(
             %model,
@@ -286,14 +287,14 @@ async fn negotiate_with_auth(
         );
     }
 
-    // Step 3: refuse on evidence rather than on the model string.
+    // Step 3: refuse based on evidence, not on the model string.
     //
-    // Feature bit 48 is the receiver's own statement about whether it supports
-    // transient pairing, and it is the only thing here that actually predicts
-    // whether step 4 can work. Checking it is what the model-string refusal was
-    // reaching for: a genuine Apple TV 2/3 does not set it and is turned away
-    // with a specific reason, while the Vivitek-style third-party boxes that
-    // merely borrow the model string are not.
+    // With feature bit 48 the receiver itself tells whether it supports
+    // transient pairing, and it is the only thing here which really predicts
+    // whether step 4 can work. The model-string refusal was trying to do exactly
+    // this. A real Apple TV 2/3 does not set the bit and is rejected with a clear
+    // reason. Third-party boxes like the Vivitek one, which only copy the model
+    // string, are not rejected.
     if !server_info.features.supports_transient_pairing() {
         let hint = if model.starts_with("AppleTV3") || model.starts_with("AppleTV2") {
             " Apple TV 2nd and 3rd generation need FairPlay, which OpenPlay does \
@@ -316,10 +317,11 @@ async fn negotiate_with_auth(
 
     info!("Transient pair-setup succeeded");
 
-    // Step 5: everything after M4 is encrypted. There is no pair-verify in the
-    // transient flow — that belongs to PIN pairing, which exchanges long-term
-    // identities in M5/M6. Transient has none; the SRP session key keys the
-    // channel directly, and only on the connection it was negotiated over.
+    // Step 5: everything after M4 is encrypted. The transient flow has no
+    // pair-verify. That is part of PIN pairing, which exchanges long-term
+    // identities in M5/M6. Transient has no such identities. The SRP session key
+    // directly keys the channel, and only on the same connection where it was
+    // negotiated.
     let mut control = control_channel::ControlChannel::new(session.stream, &session.session_key)
         .map_err(|e| AirPlayError::Pairing(format!("Control channel setup failed: {e}")))?;
 
@@ -341,13 +343,13 @@ async fn negotiate_with_auth(
 
     info!("POST /stream accepted over the encrypted control channel");
 
-    // Step 6: and here the implemented path ends. `MirrorStream` writes NAL
-    // units straight to a `TcpStream`, but every byte on this connection must
-    // now be wrapped in control-channel frames, so handing it the raw socket
-    // would emit plaintext into an encrypted stream and the receiver would drop
-    // the connection. Making the mirror stream encryption-aware is the
-    // remaining work; failing here with an explicit message beats returning a
-    // connection that cannot carry video.
+    // Step 6: the implemented path ends here. `MirrorStream` writes NAL units
+    // straight to a `TcpStream`, but now every byte on this connection must be
+    // inside control-channel frames. If we give it the raw socket, it will send
+    // plaintext into an encrypted stream and the receiver will drop the
+    // connection. Making the mirror stream encryption-aware is the pending work.
+    // It is better to fail here with a clear message than to return a connection
+    // which cannot carry video.
     let _ = server_info;
     Err(AirPlayError::Negotiation(
         "Transient pairing and the encrypted control channel now succeed, but the \
@@ -363,10 +365,10 @@ mod auth_fallback_tests {
     use crate::http_session::http_failure;
     use crate::AirPlayError;
 
-    /// The error `post_stream` produces for a response, built from the full
-    /// header block — the shape production sees, not a one-line string. The
-    /// single-line strings the first version of these tests used were the
-    /// reason the header-matching bug survived them.
+    /// The error which `post_stream` gives for a response, built from the full
+    /// header block. This is the shape seen in production, not a one-line string.
+    /// The first version of these tests used single-line strings, and that is why
+    /// the header-matching bug got past them.
     fn failure(status_line: &str, headers: &[&str]) -> AirPlayError {
         let mut block = status_line.to_string();
         for header in headers {
@@ -376,8 +378,8 @@ mod auth_fallback_tests {
         http_failure("POST /stream", &block)
     }
 
-    /// The statuses observed from real receivers that the original
-    /// `501 || 403` test missed, and which caused casting to skip pairing.
+    /// Statuses seen from real receivers which the original `501 || 403` test
+    /// missed, due to which casting skipped pairing.
     #[test]
     fn retries_on_statuses_real_receivers_actually_send() {
         assert!(
@@ -412,9 +414,9 @@ mod auth_fallback_tests {
         )));
     }
 
-    /// Every one of these is a permanent failure whose *headers* contain a
-    /// retryable code. Substring-matching the message once provoked a full
-    /// SRP-6a pair-setup against a receiver that was never going to
+    /// All of these are permanent failures, but their *headers* contain a
+    /// retryable code. Once, substring matching on the message started a full
+    /// SRP-6a pair-setup against a receiver which was never going to
     /// authenticate.
     #[test]
     fn a_retryable_code_inside_a_header_does_not_trigger_a_retry() {
@@ -448,9 +450,9 @@ mod auth_fallback_tests {
         );
     }
 
-    /// The point of carrying the code as a number: what an error *says* no
-    /// longer decides anything. A message that happens to quote a retryable
-    /// status line is still not a retry.
+    /// This is why the code is kept as a number: what an error *says* does not
+    /// decide anything now. Even if a message happens to quote a retryable status
+    /// line, it is still not retried.
     #[test]
     fn does_not_retry_on_untyped_or_unrelated_failures() {
         assert!(!should_retry_with_pairing(&AirPlayError::Connection(

@@ -11,28 +11,28 @@ use crate::certificate_fingerprint;
 const CERT_FILENAME: &str = "openplay.crt.pem";
 const KEY_FILENAME: &str = "openplay.key.pem";
 
-/// Owner-only mode for the private key file.
+/// Private key file mode: owner only.
 ///
-/// The certificate fingerprint is the only identity in the whole system, so a
-/// copy of this key is a complete impersonation of the receiver. No group bits,
-/// no other bits, at any instant — not even the instant between creating the
+/// The certificate fingerprint is the only identity in the whole system, so
+/// anyone with a copy of this key can fully impersonate the receiver. No group
+/// bits and no other bits, at any point of time, not even between creating the
 /// file and writing to it.
 #[cfg(unix)]
 const KEY_MODE: u32 = 0o600;
 
-/// Owner-only mode for the data directory.
+/// Data directory mode: owner only.
 ///
-/// A directory other users can write is a directory in which the key file can
-/// be replaced by a symlink before it is ever created, so the directory's mode
-/// carries part of the key's protection. This also matches the XDG Base
-/// Directory spec, which asks for 0700 on a data directory created on demand.
+/// If other users can write to the directory, they can put a symlink in place
+/// of the key file before it is created. So the directory mode is also part of
+/// the key's protection. This also follows the XDG Base Directory spec, which
+/// asks for 0700 when a data directory is created on demand.
 #[cfg(unix)]
 const DATA_DIR_MODE: u32 = 0o700;
 
-/// Manages TLS certificates for OpenPlay.
+/// Handles TLS certificates for OpenPlay.
 ///
-/// On first run, generates a self-signed ECDSA P-256 certificate and persists it.
-/// On subsequent runs, loads the existing certificate from disk.
+/// First run generates a self-signed ECDSA P-256 certificate and saves it.
+/// Later runs load the saved one from disk.
 pub struct CertificateManager {
     cert_pem: String,
     key_pem: String,
@@ -41,7 +41,7 @@ pub struct CertificateManager {
 }
 
 impl CertificateManager {
-    /// Loads existing certificate from `data_dir` or generates a new one.
+    /// Loads the certificate from `data_dir`, or generates a new one.
     pub fn load_or_generate(data_dir: &Path) -> Result<Self> {
         create_data_dir(data_dir)?;
 
@@ -59,7 +59,7 @@ impl CertificateManager {
         }
     }
 
-    /// Generates a fresh self-signed ECDSA P-256 certificate.
+    /// Generates a new self-signed ECDSA P-256 certificate.
     pub fn generate() -> Result<Self> {
         let key_pair = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)
             .context("Failed to generate ECDSA key pair")?;
@@ -95,15 +95,15 @@ impl CertificateManager {
         let cert_pem =
             std::fs::read_to_string(cert_path).context("Failed to read certificate file")?;
 
-        // A key this process did not write — restored from a backup, unpacked
-        // from an archive, or left behind by an older build — can be sitting at
-        // 0644. Check before using it, or an exposed identity is reused
-        // silently for the life of the install.
+        // A key not written by this process (restored from backup, unpacked
+        // from an archive, or left by an older build) may be at 0644. Check
+        // before using it, else an exposed identity gets reused silently for
+        // the whole life of the install.
         enforce_key_permissions(key_path)?;
 
         let key_pem = std::fs::read_to_string(key_path).context("Failed to read key file")?;
 
-        // Parse the PEM to extract DER for fingerprinting
+        // Parse the PEM and take the DER, for fingerprinting
         let cert_der = {
             let mut reader = std::io::BufReader::new(cert_pem.as_bytes());
             let certs = rustls_pemfile::certs(&mut reader)
@@ -128,8 +128,8 @@ impl CertificateManager {
     }
 
     fn save_to_files(&self, cert_path: &Path, key_path: &Path) -> Result<()> {
-        // The certificate is public — it is handed to every peer that connects
-        // — so the default mode is correct for it.
+        // The certificate is public, every peer that connects gets it. So the
+        // default mode is fine.
         std::fs::write(cert_path, &self.cert_pem).context("Failed to write certificate file")?;
 
         write_key_file(key_path, &self.key_pem)?;
@@ -142,47 +142,47 @@ impl CertificateManager {
         Ok(())
     }
 
-    /// Returns the certificate in PEM format.
+    /// The certificate in PEM format.
     pub fn cert_pem(&self) -> &str {
         &self.cert_pem
     }
 
-    /// Returns the private key in PEM format.
+    /// The private key in PEM format.
     pub fn key_pem(&self) -> &str {
         &self.key_pem
     }
 
-    /// Returns the certificate in DER format.
+    /// The certificate in DER format.
     pub fn cert_der(&self) -> &[u8] {
         &self.cert_der
     }
 
-    /// Returns the SHA-256 fingerprint of the certificate.
+    /// SHA-256 fingerprint of the certificate.
     pub fn fingerprint(&self) -> &str {
         &self.fingerprint
     }
 
-    /// Returns the path where the certificate is stored.
+    /// Path of the certificate file.
     pub fn cert_path(data_dir: &Path) -> PathBuf {
         data_dir.join(CERT_FILENAME)
     }
 
-    /// Returns the path where the key is stored.
+    /// Path of the key file.
     pub fn key_path(data_dir: &Path) -> PathBuf {
         data_dir.join(KEY_FILENAME)
     }
 }
 
-/// Creates `data_dir`, owner-only where the platform has modes.
+/// Creates `data_dir`, owner-only on platforms which have file modes.
 ///
-/// On Unix the mode applies to every component this call creates. They are all
-/// inside the user's own data home, so 0700 is right for each of them.
+/// On Unix the mode applies to every path component created by this call. All
+/// of them are inside the user's own data home, so 0700 is correct for each.
 ///
-/// On Windows the directory inherits its parent's ACL, which under
-/// `%LOCALAPPDATA%` already grants the user alone. No owner-only ACL is set
-/// explicitly: doing that correctly needs the `windows` crate's security APIs
-/// and this crate does not depend on them. Saying so is better than implying a
-/// guarantee that is not there.
+/// On Windows the directory takes the parent's ACL, and under `%LOCALAPPDATA%`
+/// that already gives access to the user only. We do not set an owner-only ACL
+/// explicitly. Doing it properly needs the security APIs of the `windows`
+/// crate, which this crate does not depend on. Better to say this clearly than
+/// to suggest a guarantee which is not there.
 fn create_data_dir(data_dir: &Path) -> Result<()> {
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
@@ -198,23 +198,24 @@ fn create_data_dir(data_dir: &Path) -> Result<()> {
         .with_context(|| format!("Failed to create data dir: {}", data_dir.display()))
 }
 
-/// Opens `path` truncated for writing, readable only by its owner *first*.
+/// Opens `path` truncated for writing, after *first* making it readable by the
+/// owner only.
 ///
-/// The ordering is the whole point. `std::fs::write` creates with
-/// `0o666 & !umask` — 0644 under the usual umask — so a chmod afterwards leaves
-/// a window in which any local user can open the key, and a descriptor opened
-/// in that window survives the chmod that follows. Handing the mode to `open`
-/// closes the window on creation; the `set_permissions` below closes it for a
-/// file that already existed, and both happen before the caller writes a byte.
+/// The order is the main point here. `std::fs::write` creates with
+/// `0o666 & !umask`, which is 0644 with the usual umask. If we chmod after
+/// that, any local user can open the key in between, and a descriptor opened at
+/// that time keeps working even after the chmod. Passing the mode to `open`
+/// closes this gap for new files. The `set_permissions` below closes it for a
+/// file which was already there. Both happen before the caller writes anything.
 ///
-/// `create_new` would be stronger still, since `O_EXCL` refuses to follow a
-/// symlink someone else planted at this path. It is not usable here: this path
-/// must also overwrite the key a previous run wrote, and exclusive creation
-/// fails on exactly that. [`create_data_dir`] denies other users write access
-/// to the directory, which closes the same hole from the other side.
+/// `create_new` would be even stronger, as `O_EXCL` does not follow a symlink
+/// planted by someone else at this path. But we cannot use it, because we also
+/// have to overwrite the key of a previous run, and exclusive creation fails
+/// in that case. [`create_data_dir`] stops other users from writing to the
+/// directory, which closes the same hole from the other side.
 ///
-/// On Windows the file inherits the directory's ACL and no owner-only ACL is
-/// set — see [`create_data_dir`] for why.
+/// On Windows the file takes the directory's ACL and no owner-only ACL is set.
+/// See [`create_data_dir`] for the reason.
 fn open_private_file(path: &Path) -> Result<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
@@ -229,9 +230,9 @@ fn open_private_file(path: &Path) -> Result<std::fs::File> {
         .open(path)
         .with_context(|| format!("Failed to open {} for writing", path.display()))?;
 
-    // `mode` above is consulted only when this call creates the file. A key
-    // restored from a backup at 0644 keeps that mode through `open`, so tighten
-    // the descriptor itself — fchmod, no second path lookup, nothing to race.
+    // The `mode` above applies only if this call creates the file. A key
+    // restored from backup at 0644 keeps that mode, so tighten the descriptor
+    // itself. This is fchmod: no second path lookup, so no race.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -242,7 +243,7 @@ fn open_private_file(path: &Path) -> Result<std::fs::File> {
     Ok(file)
 }
 
-/// Writes the private key without ever leaving it readable by anyone else.
+/// Writes the private key such that others can never read it.
 fn write_key_file(path: &Path, key_pem: &str) -> Result<()> {
     use std::io::Write;
 
@@ -253,12 +254,12 @@ fn write_key_file(path: &Path, key_pem: &str) -> Result<()> {
         .with_context(|| format!("Failed to flush key file: {}", path.display()))
 }
 
-/// Tightens a key file other users can read, and says loudly that it happened.
+/// Tightens a key file which other users can read, and logs a clear warning.
 ///
-/// Repairing rather than refusing keeps a working receiver working — a refusal
-/// would strand a user whose only fault was restoring a backup, with no
-/// recovery but a manual `chmod`. The warning carries the part a chmod cannot:
-/// the key may already have been copied, and only regenerating it fixes that.
+/// We repair it instead of refusing, so a working receiver keeps working.
+/// Refusing would leave a user stuck just for restoring a backup, with manual
+/// `chmod` as the only way out. The warning tells what chmod cannot fix: the
+/// key may already be copied, and only regenerating it solves that.
 #[cfg(unix)]
 fn enforce_key_permissions(key_path: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
@@ -283,7 +284,7 @@ fn enforce_key_permissions(key_path: &Path) -> Result<()> {
         .with_context(|| format!("Failed to restrict permissions on {}", key_path.display()))
 }
 
-/// Windows has no mode bits to check; see [`create_data_dir`].
+/// Windows has no mode bits to check. See [`create_data_dir`].
 #[cfg(not(unix))]
 fn enforce_key_permissions(_key_path: &Path) -> Result<()> {
     Ok(())
@@ -296,7 +297,7 @@ mod tests {
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
-    /// The permission bits of an existing path.
+    /// Permission bits of an existing path.
     #[cfg(unix)]
     fn mode_of(path: &Path) -> u32 {
         std::fs::metadata(path)
@@ -306,8 +307,8 @@ mod tests {
             & 0o777
     }
 
-    /// Leaves a file at `mode`, standing in for a backup restore, an unpacked
-    /// archive, or a key written by an older build of OpenPlay.
+    /// Sets a file to `mode`, to act like a backup restore, an unpacked archive,
+    /// or a key written by an older OpenPlay build.
     #[cfg(unix)]
     fn place_file_with_mode(path: &Path, contents: &str, mode: u32) {
         std::fs::write(path, contents).unwrap();
@@ -332,7 +333,7 @@ mod tests {
         let mgr = CertificateManager::load_or_generate(tmp.path()).unwrap();
         let fp1 = mgr.fingerprint().to_string();
 
-        // Loading again should return the same cert
+        // Second load must give the same cert
         let mgr2 = CertificateManager::load_or_generate(tmp.path()).unwrap();
         assert_eq!(fp1, mgr2.fingerprint());
     }
@@ -354,15 +355,15 @@ mod tests {
         assert_eq!(mode, 0o600, "the key should be exactly 0600");
     }
 
-    /// The mode the key file is *created* with, read off the descriptor before
-    /// a single byte of key material has gone through it.
+    /// Checks the mode with which the key file is *created*, read from the
+    /// descriptor before any key material is written.
     ///
-    /// This is the instant the old write-then-chmod code left the key at 0644.
-    /// A local user watching the directory could open it there and keep that
-    /// descriptor across the chmod that followed, so the chmod revoked nothing.
-    /// Asserting the *final* mode cannot catch that — the old code reached 0600
-    /// too. Asserting it on an empty, freshly created file is what pins the
-    /// ordering, and it does so deterministically, with no race to lose.
+    /// At this point the old write-then-chmod code had the key at 0644. A local
+    /// user watching the directory could open it then and keep that descriptor
+    /// even after the chmod, so the chmod revoked nothing. Checking only the
+    /// *final* mode cannot catch this, as the old code also ended at 0600.
+    /// Checking on a new empty file fixes the order, and does it every time
+    /// without depending on a race.
     #[cfg(unix)]
     #[test]
     fn the_key_file_is_owner_only_before_any_key_material_reaches_it() {
@@ -381,9 +382,9 @@ mod tests {
         );
     }
 
-    /// `mode` on `open` only applies when `open` creates the file, so a key
-    /// left at 0644 by something else must be tightened on the descriptor
-    /// before the new key is written into it.
+    /// `mode` on `open` applies only when `open` creates the file. So a key left
+    /// at 0644 by something else must be tightened on the descriptor before the
+    /// new key is written into it.
     #[cfg(unix)]
     #[test]
     fn a_pre_existing_world_readable_key_is_tightened_before_it_is_rewritten() {
@@ -403,8 +404,8 @@ mod tests {
         );
     }
 
-    /// Loading is the path that ran forever without ever looking at the mode: a
-    /// key exposed once stayed exposed for the life of the install.
+    /// The load path never used to check the mode at all, so a key exposed once
+    /// stayed exposed for the life of the install.
     #[cfg(unix)]
     #[test]
     fn loading_a_world_readable_key_repairs_it_and_keeps_the_identity() {
@@ -431,14 +432,14 @@ mod tests {
         );
     }
 
-    /// A 0600 key inside a directory anyone can write is not protected: the
-    /// file can be swapped for a symlink before it is created.
+    /// A 0600 key is not safe inside a directory which anyone can write: the
+    /// file can be replaced by a symlink before it is created.
     #[cfg(unix)]
     #[test]
     fn the_data_dir_is_created_owner_only() {
         let tmp = tempfile::tempdir().unwrap();
-        // Nested and absent, so this exercises creation rather than whatever
-        // mode `tempfile` happens to give the directory it makes itself.
+        // Nested and not yet present, so that we test creation, and not the
+        // mode which `tempfile` gives to its own directory.
         let data_dir = tmp.path().join("state").join("openplay");
 
         CertificateManager::load_or_generate(&data_dir).unwrap();

@@ -3,13 +3,13 @@
 Three casting paths. All three are connected to the binaries and none is
 finished, so the "State" column describes evidence, not confidence.
 
-All three are **video only**. Nothing in the workspace captures or transmits
-audio, even where the protocol layer advertises it — see
+AirPlay and Miracast send **video only**. OpenPlay can also send computer sound
+(Opus), if the user turns it on. See
 [architecture.md](architecture.md#the-three-casting-paths).
 
 | Protocol | Discovery | Session setup | Transport | State |
 |---|---|---|---|---|
-| OpenPlay | mDNS `_openplay._tcp` | TLS WebSocket signalling + consent prompt | WebRTC | Wired at both ends; no run between two machines on record; 120-second idle disconnect |
+| OpenPlay | mDNS `_openplay._tcp`, or by IP | TLS WebSocket signalling + Allow + code | WebRTC | Wired at both ends; no run between two machines on record |
 | Miracast | mDNS + Wi-Fi Direct | RTSP M1–M7, then a control channel held open | RTP/MPEG2-TS over UDP | Wired end to end; never verified against a real sink |
 | AirPlay | mDNS `_airplay._tcp` | HTTP/plist, then HAP if asked | Mirror stream (TCP) | Video only without authentication; unconfirmed against Apple hardware; no FairPlay |
 
@@ -163,66 +163,70 @@ own unit tests calls them — pairings are not actually persisted between runs.
 
 The native protocol, and the only one where both ends are OpenPlay.
 
-Both binaries drive it: `receiver/src/net.rs` advertises, listens, prompts for
-consent and answers; `sender/src/casting.rs` pins, requests a session and offers.
-Tests cover `openplay-protocol`, signalling over loopback TLS, and two
-`webrtcbin`s negotiating and carrying decoded frames. Nothing in the repository
-records a cast between two separate machines. The receiver also closes a
-connection that has been silent for 120 seconds, and the sender sends nothing
-after ICE gathering, so a cast is expected to end after about two minutes. See
-[architecture.md](architecture.md#the-openplaywebrtc-path) for the call path and
-for what the tests do and do not exercise.
+Both programs use it. Tests cover the messages, signalling over loopback TLS, the
+approval code, and two `webrtcbin`s carrying video and sound in one process.
+Nothing in the repository records a cast between two machines. See
+[architecture.md](architecture.md#the-openplaywebrtc-path) for the call path.
 
-### Message flow as implemented
+The protocol version is **2**. A build with another version is refused with
+`VersionMismatch`.
 
-There is no pairing or authentication phase, although the message types for one exist.
+### Message flow
 
 ```
 sender                                           receiver
-  │                                                 │
-  │  (browses _openplay._tcp, reads addr + fp)      │  (advertises, fp in TXT)
-  │                                                 │
-  │────── TLS handshake, cert pinned to fp ────────▶│
-  │────── SessionRequest ──────────────────────────▶│
+  │  (browses _openplay._tcp, or address typed in)  │  (advertises, fp in TXT)
+  │────── TLS handshake ───────────────────────────▶│  pinned to fp if discovered
+  │────── SessionRequest { paired } ───────────────▶│
   │                                                 │  ⟵ human presses Allow
+  │
+  │   new device:
+  │◀───── PairingChallenge ─────────────────────────│  code shown on screen
+  │────── PairingResponse ─────────────────────────▶│  user typed the code
+  │◀───── PairingConfirm ───────────────────────────│
+  │
+  │   remembered device (instead of the three above):
+  │◀───── AuthChallenge ────────────────────────────│
+  │────── AuthResponse ────────────────────────────▶│
+  │◀───── AuthConfirm ──────────────────────────────│
+  │
   │◀───── SessionAccept { negotiated } ─────────────│
-  │                                                 │
-  │────── SdpOffer ────────────────────────────────▶│  builds ReceiverPipeline,
-  │◀───── SdpAnswer ────────────────────────────────│  starts it, then answers
-  │◀──┬── IceCandidate (trickle, both ways) ───┬───▶│
-  │   └── IceComplete ────────────────────────┘     │
-  │                                                 │
-  │═════════ H.264 over webrtcbin ═════════════════▶│  decode → RGBA → egui
-  │                                                 │
-  │────── SessionEnd ──────────────────────────────▶│
+  │────── SdpOffer ────────────────────────────────▶│  builds ReceiverPipeline
+  │◀───── SdpAnswer ────────────────────────────────│
+  │◀──── IceCandidate, IceComplete (both ways) ────▶│
+  │═════════ H.264, optional Opus ═════════════════▶│
+  │────── Ping ─────▶ every second ◀───── Pong ─────│
+  │────── SessionEnd ──────────────────────────────▶│  (either side may send)
 ```
 
-Rejections a sender can receive: `VersionMismatch` (protocol versions differ),
-`NoCompatibleCodecs` (the sender did not offer H.264), `Busy` (the receiver is
-already showing another device), and `Denied` (the person pressed Deny).
-`NotPaired` is defined and never sent, because there is no pairing.
+Rejections: `VersionMismatch`, `NoCompatibleCodecs` (no H.264), `Busy`,
+`Denied`, `WrongCode`, and `NotPaired` (the remembered secret did not match; the
+sender forgets it and asks for a code next time).
 
-Not shown: `Ping`/`Pong`. The sender never sends `Ping`; if one arrives, the receiver answers with a real clock reading rather than echoing the sender's
-timestamp — an echo would make every clock-offset calculation come out as
-exactly `-rtt/2`, a plausible-looking number that is always wrong and that no
-test would catch.
+A refusal by the person (`Denied`, `WrongCode`) is final and the sender does not
+retry it. `Busy` or a dropped link may be retried while reconnecting.
+
+`SessionEnd` with `NetworkLost` or `Timeout` makes the sender reconnect. With
+`UserStopped` or `Error` it ends the cast.
 
 ### Wire format
 
-`SignalingMessage` in `openplay-protocol/src/message.rs`, serialised as JSON
-over a WebSocket.
+`SignalingMessage` in `openplay-protocol/src/message.rs`, as JSON over a
+WebSocket.
 
 **Session negotiation**
-- `SessionRequest { sender_id, display_name, protocol_version, capabilities }`
+- `SessionRequest { sender_id, display_name, protocol_version, capabilities, paired }`
 - `SessionAccept { receiver_id, negotiated }`
 - `SessionReject { reason }`
 
-**Pairing** (first connection)
+**Approval code** (new device)
 - `PairingChallenge { receiver_pub_ecdh }`
 - `PairingResponse { sender_pub_ecdh, pin_proof }`
 - `PairingConfirm { confirm, receiver_cert_fingerprint }`
 
-**Authentication** (subsequent connections)
+The `*_pub_ecdh` fields carry SPAKE2 messages.
+
+**Remembered device**
 - `AuthChallenge { nonce }` / `AuthResponse { nonce, proof }` / `AuthConfirm { proof }`
 
 **WebRTC signalling**
@@ -230,16 +234,20 @@ over a WebSocket.
 - `IceCandidate { candidate, sdp_mid, sdp_mline_index }` / `IceComplete`
 
 **Session control**
-- `BitrateHint { target_kbps, reason }`
+- `BitrateHint { target_kbps, reason }` — defined, never sent or handled
 - `Ping { timestamp_ms }` / `Pong { timestamp_ms, receiver_timestamp_ms }`
 - `SessionEnd { reason }`
 
-`Capabilities` defaults to H.264 video, Opus audio, 60 fps and cursor support (the sender sends an empty audio list). `BitrateHint` is defined but neither sent nor handled.
+The sender lists `opus` in `audio_codecs` only when sound is shared, and the
+receiver then answers `audio_codec: "opus"`.
+
+The `Pong` carries a real clock reading from the receiver. The sender uses only
+its own echoed timestamp to show the round trip.
 
 ### State machines
 
-`openplay-protocol/src/state.rs` holds two machines that reject illegal
-transitions rather than letting the session drift into an undefined state.
+`openplay-protocol/src/state.rs` has two machines which reject wrong
+transitions.
 
 ```
 Sender:   Idle → Discovering → Connecting → Pairing ─┐
@@ -248,50 +256,19 @@ Receiver: Idle → Advertising → PendingConnection → Pairing ─┐
                                                   → Authenticating → Signaling → Receiving → Disconnecting
 ```
 
-`sender_event_from_message` and `receiver_event_from_message` map an incoming
-`SignalingMessage` to the event that should drive the machine, so transport and
-state logic stay separate.
-
-**Neither machine is wired up.** `SenderStateMachine` and `ReceiverStateMachine`
-have no callers in either binary or in `openplay-signaling`; the two session
-loops enforce their own ordering directly instead — the receiver by matching on
-message plus current state in `net.rs`, the sender by its
-`wait_for_session_accept` → `drive_session` sequence. Using them would be an
-improvement, not a rewrite.
+**Neither machine is wired up.** The two session loops keep their own order.
 
 ### Transport security
 
-The signalling channel is TLS from the first byte. The receiver serves
-`CertificateManager::server_config()`; the sender builds
-`client_config_pinned(fingerprint)` from the `fp` TXT key and refuses to connect
-without a usable fingerprint.
-
-Both ends deviate from webpki's usual path because there is nothing to chain to:
-the certificate is self-signed and the address is a bare LAN IP, so there is no
-CA and no hostname to match. The pin replaces both.
-
-**Pinning is not authentication**, and `openplay-crypto/src/tls.rs` says so in
-its own module docs. The TXT record is unauthenticated, so an attacker on the
-LAN can advertise a receiver carrying their own fingerprint and the sender will
-pin it. The sender takes the fingerprint from discovery every time and stores
-none, so it cannot notice a changed certificate either. What pinning gives is
-protection against a passive eavesdropper.
-
-Real authentication is what the `PairingChallenge` / `PairingResponse` /
-`PairingConfirm` messages above are for — a code confirmed on both screens.
-Those messages are defined and **nothing sends or handles them**. Until they
-exist, the receiver's consent prompt is the only thing standing between a
-stranger on the network and the screen; see
-[architecture.md](architecture.md#consent-is-the-security-model).
+The signalling channel is TLS from the first byte. The certificate is
+self-signed and the address is a bare LAN IP, so there is no CA or host name to
+check. A discovered receiver is pinned to the `fp` TXT value. A receiver added by
+IP is accepted as is, and the approval code, tied to that certificate, proves
+who it is. The mDNS record is not authenticated, so the pin alone is not
+authentication. See [crypto.md](crypto.md#the-approval-code).
 
 ### What is still missing
 
-- **Pairing and authentication.** The messages are defined; no code path uses
-  them. `RejectReason::NotPaired` is therefore never sent.
-- **Renegotiation.** A second `SdpOffer` on an established session is logged and
-  ignored.
-- **Audio.** `Capabilities` advertises Opus by default; the pipelines are
-  video-only, and the receiver negotiates `audio_codec: None`.
-- **A keepalive.** Without one the 120-second idle timeout ends the session.
-- **A cross-machine run.** The tests run in one process, over loopback, against a
-  `videotestsrc` stand-in for the real capture pipeline.
+- **Renegotiation.** A second `SdpOffer` is logged and ignored.
+- **Applying negotiated bitrate and frame rate.** The sender uses its own values.
+- **A cross-machine run.** All tests run in one process.

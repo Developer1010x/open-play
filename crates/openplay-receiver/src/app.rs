@@ -4,12 +4,11 @@ use tracing::error;
 use crate::net;
 use crate::window::ReceiverWindow;
 
-/// Runs the receiver application.
-pub fn run(config: AppConfig) -> anyhow::Result<()> {
-    // Start discovery and signaling before the window, so the mDNS service is
-    // registered by the time the "waiting" page appears. A failure here is
-    // reported in the window rather than aborting: a receiver that cannot
-    // advertise is still worth showing, if only to say why.
+/// Runs the receiver app.
+pub fn run(config: AppConfig, fullscreen: bool) -> anyhow::Result<()> {
+    // Start discovery and signaling before the window, so mDNS is registered by
+    // the time the "waiting" page shows. If it fails, we do not abort. The window
+    // shows the error, because even then it is useful to tell why.
     let net = match net::start(&config) {
         Ok(handle) => Some(handle),
         Err(e) => {
@@ -29,7 +28,7 @@ pub fn run(config: AppConfig) -> anyhow::Result<()> {
     eframe::run_native(
         "OpenPlay Receiver",
         native_options,
-        Box::new(|cc| Ok(Box::new(ReceiverWindow::new(cc, config, net)))),
+        Box::new(|cc| Ok(Box::new(ReceiverWindow::new(cc, config, net, fullscreen)))),
     )
     .map_err(|e| anyhow::anyhow!("GUI error: {e}"))
 }

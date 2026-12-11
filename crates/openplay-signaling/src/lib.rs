@@ -1,12 +1,12 @@
 //! WebSocket signaling transport for the OpenPlay protocol.
 //!
-//! [`SignalingServer`] is hosted by the receiver;
-//! [`SignalingClient`] is used by the sender. Both
-//! carry [`SignalingMessage`](openplay_protocol::SignalingMessage)
-//! values over TLS, taking their rustls configuration from the caller.
+//! The receiver hosts [`SignalingServer`] and the sender uses
+//! [`SignalingClient`]. Both exchange
+//! [`SignalingMessage`](openplay_protocol::SignalingMessage) values over TLS, and
+//! the caller gives them the rustls configuration.
 //!
-//! The receiver hosts a server in `openplay-receiver`'s `net` module; the
-//! sender dials it from `openplay-sender`'s `casting` module.
+//! The server is hosted from the `net` module of `openplay-receiver`, and the
+//! sender connects to it from the `casting` module of `openplay-sender`.
 
 mod client;
 mod server;

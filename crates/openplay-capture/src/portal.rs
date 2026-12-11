@@ -1,11 +1,10 @@
-// This module is Linux-only — screen capture via XDG Desktop Portal + PipeWire.
-#![cfg(target_os = "linux")]
+// Linux only. Screen capture using XDG Desktop Portal + PipeWire.
 
 use crate::restore_token;
 use crate::CaptureError;
 use tracing::{debug, info, warn};
 
-/// The type of display session detected.
+/// Type of display session that was detected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionType {
     Wayland,
@@ -13,7 +12,7 @@ pub enum SessionType {
     Unknown,
 }
 
-/// Information about a captured source from the portal.
+/// Details of one source captured through the portal.
 #[derive(Debug, Clone)]
 pub struct CaptureSource {
     /// PipeWire node ID for this source.
@@ -24,28 +23,28 @@ pub struct CaptureSource {
     pub height: Option<u32>,
 }
 
-/// Manages a portal-based screen capture session.
+/// Handles a screen capture session through the portal.
 ///
-/// Wraps the ashpd `Screencast` portal to provide PipeWire fd and node IDs
-/// for feeding into a GStreamer `pipewiresrc` element.
+/// Wraps the ashpd `Screencast` portal and gives the PipeWire fd and node IDs
+/// needed by GStreamer's `pipewiresrc` element.
 pub struct CaptureSession {
-    /// The PipeWire fd (as raw fd) for GStreamer's pipewiresrc.
+    /// PipeWire fd (raw) for GStreamer's pipewiresrc.
     pw_fd: std::os::unix::io::RawFd,
-    /// Captured sources (screens/windows).
+    /// The captured sources (screens/windows).
     sources: Vec<CaptureSource>,
 }
 
 impl CaptureSession {
-    /// Starts a new screen capture session via the XDG Desktop Portal.
+    /// Starts a new screen capture session through the XDG Desktop Portal.
     ///
     /// The first time, the compositor shows its screen-selection dialog and
-    /// the user must grant permission. The portal is asked to remember that
-    /// choice, and the token it returns is kept in the data directory (see
-    /// `restore_token.rs`); later sessions hand it back and start without the
-    /// dialog, until the user revokes it or asks for the picker again with
+    /// the user must give permission. We ask the portal to remember the choice
+    /// and keep the returned token in the data directory (see
+    /// `restore_token.rs`). Later sessions pass it back and start without the
+    /// dialog, till the user revokes it or asks for the picker again using
     /// [`crate::forget_screen_choice`].
     ///
-    /// Returns a `CaptureSession` with PipeWire fd and source info.
+    /// Returns a `CaptureSession` with the PipeWire fd and source details.
     pub async fn start() -> Result<Self, CaptureError> {
         let remembered = restore_token::load();
         info!(
@@ -62,11 +61,23 @@ impl CaptureSession {
             .await
             .map_err(|e| CaptureError::Portal(format!("Failed to create session: {e}")))?;
 
+        // Old portals can capture only full screens, and the request fails if
+        // we ask them for a window. So ask only for what this desktop has.
+        let wanted = ashpd::desktop::screencast::SourceType::Monitor
+            | ashpd::desktop::screencast::SourceType::Window;
+        let mut types = proxy
+            .available_source_types()
+            .await
+            .map_or_else(|_| wanted, |available| available & wanted);
+        if types.is_empty() {
+            types = ashpd::desktop::screencast::SourceType::Monitor.into();
+        }
+
         proxy
             .select_sources(
                 &session,
                 ashpd::desktop::screencast::CursorMode::Embedded,
-                ashpd::desktop::screencast::SourceType::Monitor.into(),
+                types,
                 false,
                 remembered.as_deref(),
                 ashpd::desktop::PersistMode::ExplicitlyRevoked,
@@ -87,9 +98,9 @@ impl CaptureSession {
             .response()
             .map_err(|e| CaptureError::Portal(format!("Failed to get start response: {e}")))?;
 
-        // Keep whatever the portal wants us to hand back next time. A backend
-        // that does not persist returns no token; drop any stale one then, so
-        // the log's `remembered_screen` stays truthful.
+        // Save the token the portal wants back next time. A backend which does
+        // not persist gives no token. In that case delete any old one, so that
+        // `remembered_screen` in the log stays correct.
         match response.restore_token() {
             Some(token) => {
                 if let Err(e) = restore_token::save(token) {
@@ -145,17 +156,17 @@ impl CaptureSession {
         })
     }
 
-    /// Returns the PipeWire fd for use with GStreamer's `pipewiresrc`.
+    /// PipeWire fd to be used with GStreamer's `pipewiresrc`.
     pub fn pipewire_fd(&self) -> std::os::unix::io::RawFd {
         self.pw_fd
     }
 
-    /// Returns the first (primary) capture source.
+    /// The first (primary) capture source.
     pub fn primary_source(&self) -> Option<&CaptureSource> {
         self.sources.first()
     }
 
-    /// Returns all capture sources.
+    /// All the capture sources.
     pub fn sources(&self) -> &[CaptureSource] {
         &self.sources
     }

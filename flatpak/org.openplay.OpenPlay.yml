@@ -13,10 +13,8 @@ finish-args:
   - --share=network
   - --share=ipc
   - --device=dri
-  # No --socket=pulseaudio: OpenPlay has no audio code at all. Verified with
-  #   grep -rniE 'audiosrc|audiosink|opusenc|pulse' crates/ --include='*.rs'
-  # which matches nothing. Screen casting here is video-only, so requesting the
-  # audio socket would only widen the sandbox for a capability never used.
+  # For "Share computer sound" on the sender, and playing it on the receiver.
+  - --socket=pulseaudio
   #
   # No --talk-name=org.freedesktop.portal.* either: every portal name is already
   # reachable from inside a sandbox by default, so those lines granted nothing.

@@ -3,17 +3,18 @@
 Defines the wire format and state machines for the OpenPlay WebRTC signalling
 protocol.
 
-> **Status:** both binaries and `openplay-signaling` use `SignalingMessage`. The
-> two state machines have no callers, and the pairing, authentication and
-> `BitrateHint` messages are never sent or handled.
+> **Status:** both programs and `openplay-signaling` use `SignalingMessage`,
+> including the pairing and authentication messages. The two state machines have
+> no callers, and `BitrateHint` is never sent or handled. The protocol version is
+> 2. `SessionRequest` has a `paired` flag and `RejectReason` has `WrongCode`.
 
 ## What it contains
 
 **`SignalingMessage`** — the single enum that covers every message exchanged over the WebSocket signalling channel. Tagged JSON with `"type": "snake_case_variant"`. Variants fall into five groups:
 
 - Session negotiation: `SessionRequest`, `SessionAccept`, `SessionReject`
-- Pairing (first connection): `PairingChallenge`, `PairingResponse`, `PairingConfirm`
-- Authentication (subsequent connections): `AuthChallenge`, `AuthResponse`, `AuthConfirm`
+- Approval code, SPAKE2 (new device): `PairingChallenge`, `PairingResponse`, `PairingConfirm`
+- Remembered device: `AuthChallenge`, `AuthResponse`, `AuthConfirm`
 - WebRTC: `SdpOffer`, `SdpAnswer`, `IceCandidate`, `IceComplete`
 - Control: `BitrateHint`, `Ping`, `Pong`, `SessionEnd`
 

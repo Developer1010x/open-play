@@ -10,7 +10,7 @@ mDNS service advertisement and browsing for all three protocols supported by Ope
 
 **`ReceiverBrowser`** — browses for `_openplay._tcp.local.` services and sends `DiscoveryEvent::ReceiverFound` / `ReceiverLost` over a channel.
 
-**`TxtRecord`** — the mDNS TXT record for OpenPlay services. Carries: `display_name`, `fingerprint` (cert SHA-256), `video_codecs`, `max_width`, `max_height`, `max_fps`. Serialised with `to_properties()` / `from_properties()`.
+**`TxtRecord`** — the mDNS TXT record for OpenPlay services. Carries: `version`, `display_name`, `capabilities`, `video_codecs`, `audio_codecs`, `resolution`, `max_fps`, `fingerprint` (cert SHA-256) and `port`. Converted with `to_properties()` / `from_properties()`.
 
 ### AirPlay receivers
 

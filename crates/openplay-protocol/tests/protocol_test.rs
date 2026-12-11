@@ -351,6 +351,7 @@ fn receiver_event_from_session_request() {
         display_name: "Laptop".to_string(),
         protocol_version: 1,
         capabilities: Capabilities::default(),
+        paired: false,
     };
     assert_eq!(
         receiver_event_from_message(&msg),
@@ -380,10 +381,10 @@ fn receiver_event_none_for_pairing_response() {
 
 // ─── Message validation ───────────────────────────────────────────────────────
 //
-// `validate` is the boundary between the network and everything that trusts a
-// message. Serde checks a message's shape but not its size, and every String
-// and Vec here is attacker-controlled, so these bounds are load-bearing rather
-// than cosmetic.
+// `validate` is the check between the network and all code which trusts a
+// message. Serde checks the shape but not the size, and every String and Vec
+// here is controlled by the attacker. So these limits really matter, they are
+// not cosmetic.
 
 fn request_with_name(name: &str) -> SignalingMessage {
     SignalingMessage::SessionRequest {
@@ -391,6 +392,7 @@ fn request_with_name(name: &str) -> SignalingMessage {
         display_name: name.to_string(),
         protocol_version: 1,
         capabilities: Capabilities::default(),
+        paired: false,
     }
 }
 
@@ -417,9 +419,9 @@ fn validate_accepts_a_display_name_of_exactly_the_limit() {
 
 #[test]
 fn validate_counts_characters_not_bytes() {
-    // A multi-byte name at the character limit is well within any byte limit,
-    // so a byte-based check would wrongly accept far longer names — and a
-    // grapheme-length UI would then disagree with the protocol.
+    // A multi-byte name at the character limit is still within any byte limit.
+    // So a byte-based check would wrongly allow much longer names, and a UI
+    // counting graphemes would then disagree with the protocol.
     let name = "é".repeat(MAX_NAME_CHARS);
     assert!(name.len() > MAX_NAME_CHARS, "precondition: multi-byte");
     assert!(request_with_name(&name).validate().is_ok());
@@ -435,7 +437,7 @@ fn validate_rejects_an_empty_display_name() {
 
 #[test]
 fn validate_rejects_control_characters_in_a_name() {
-    // A newline in a name forges lines in the receiver's structured log.
+    // With a newline in the name, one can fake lines in the receiver's structured log.
     let err = request_with_name("Living Room\nWARN forged")
         .validate()
         .unwrap_err();
@@ -478,13 +480,14 @@ fn validate_rejects_too_many_codecs() {
             video_codecs: vec!["h264".to_string(); MAX_CODECS + 1],
             ..Capabilities::default()
         },
+        paired: false,
     };
     assert!(msg.validate().is_err());
 }
 
 #[test]
 fn validate_passes_messages_that_carry_no_unbounded_fields() {
-    // These have nothing to bound, and must not be rejected by accident.
+    // Nothing to limit in these, and they must not get rejected by mistake.
     for msg in [
         SignalingMessage::IceComplete,
         SignalingMessage::Ping { timestamp_ms: 1 },

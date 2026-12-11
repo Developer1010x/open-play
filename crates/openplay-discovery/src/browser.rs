@@ -45,7 +45,7 @@ impl ReceiverBrowser {
 
         let (tx, rx) = mpsc::channel(32);
 
-        // Spawn a task to process mDNS events and forward them
+        // Start a thread to process mDNS events and forward them
         std::thread::Builder::new()
             .name("mdns-browser".to_string())
             .spawn(move || {

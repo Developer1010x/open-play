@@ -1,27 +1,28 @@
-//! Ordering for the addresses mDNS reports for a discovered receiver.
+//! Sorting of the addresses which mDNS reports for a discovered receiver.
 //!
-//! `mdns_sd::ServiceInfo::get_addresses` returns a `&HashSet<IpAddr>`, so the
-//! order a receiver's addresses arrive in is not merely unsorted — it is
-//! non-deterministic, and changes between advertisements of the same service.
-//! Since callers connect to the first address, that made the dialled address a
-//! lottery, re-rolled every time a record refreshed.
+//! `mdns_sd::ServiceInfo::get_addresses` returns a `&HashSet<IpAddr>`. So the
+//! order of a receiver's addresses is not just unsorted, it is random and changes
+//! between advertisements of the same service. Callers that connect to the first
+//! address were therefore dialling a different one each time a record refreshed.
 //!
-//! Sorting at collection makes the first address the most connectable one, so
-//! `addresses.first()` is correct by construction rather than by luck.
+//! We sort while collecting, so that the order is stable and the likelier
+//! addresses come first. The first one is still not guaranteed to be reachable
+//! (Docker bridge addresses can sort ahead of the LAN address), so callers should
+//! try all of them.
 
 use std::net::IpAddr;
 
-/// Connectability rank, lowest first.
+/// Connectability rank, lower is better.
 ///
-/// A link-local address is ranked below loopback because we advertise no zone
-/// index and cannot reconstruct one, so `fe80::1` is not dialable at all, while
-/// loopback at least resolves — to the wrong host for a remote receiver, which
-/// is why it still ranks below anything routable.
+/// Link-local is ranked below loopback because we advertise no zone index and
+/// cannot rebuild one, so `fe80::1` cannot be dialled at all. Loopback at least
+/// connects (to the wrong host, for a remote receiver), so it is still ranked
+/// below any routable address.
 fn rank(ip: &IpAddr) -> u8 {
     let (loopback, link_local, unspecified) = match ip {
         IpAddr::V4(v4) => (v4.is_loopback(), v4.is_link_local(), v4.is_unspecified()),
-        // `Ipv6Addr::is_unicast_link_local` is still unstable, so test fe80::/10
-        // directly.
+        // `Ipv6Addr::is_unicast_link_local` is not yet stable, so check fe80::/10
+        // ourselves.
         IpAddr::V6(v6) => (
             v6.is_loopback(),
             (v6.segments()[0] & 0xffc0) == 0xfe80,
@@ -38,18 +39,18 @@ fn rank(ip: &IpAddr) -> u8 {
     if loopback {
         return 2;
     }
-    // Routable. Prefer IPv4: every receiver we target reachable over IPv6 is
-    // also reachable over IPv4, and IPv4 needs no scope handling.
+    // Routable. Prefer IPv4: every receiver we target which is reachable over IPv6
+    // is also reachable over IPv4, and IPv4 needs no scope handling.
     match ip {
         IpAddr::V4(_) => 0,
         IpAddr::V6(_) => 1,
     }
 }
 
-/// Sorts discovered addresses most-connectable first.
+/// Sorts discovered addresses, most connectable first.
 ///
-/// Ties break on the address value so the result is stable across runs, which
-/// the `HashSet` iteration order on its own is not.
+/// If rank is same, the address value decides, so that the result is the same on
+/// every run. The `HashSet` iteration order alone does not give that.
 pub fn sort_by_connectability(addrs: &mut [IpAddr]) {
     addrs.sort_by_key(|ip| (rank(ip), *ip));
 }
@@ -64,8 +65,8 @@ mod tests {
 
     #[test]
     fn routable_ipv4_wins() {
-        // The exact set this machine advertised for itself, in one of the
-        // orders observed in the wild.
+        // The exact set which this machine advertised for itself, in one of the orders
+        // actually seen.
         let mut a = ips(&[
             "fe80::1",
             "::1",
@@ -105,8 +106,8 @@ mod tests {
         assert_eq!(a, ips(&["192.168.0.97", "169.254.1.1"]));
     }
 
-    /// Every permutation of the observed set must produce the same first
-    /// address — that is the whole point.
+    /// Every permutation of the observed set must give the same first address. That
+    /// is the main point.
     #[test]
     fn ordering_is_stable_whatever_the_hashset_yielded() {
         let base = ips(&["fe80::1", "::1", "127.0.0.1", "192.168.0.97"]);
@@ -133,20 +134,19 @@ mod tests {
         assert_eq!(one, ips(&["fe80::1"]));
     }
 
-    /// The ordering that made two-machine casting fail, recorded as a fact
-    /// rather than a preference.
+    /// The ordering which made two-machine casting fail, recorded as a fact and not
+    /// as a preference.
     ///
-    /// This machine advertised exactly this set: a Docker bridge, a Compose
-    /// bridge, and the real wireless address. All three are routable IPv4, so
-    /// `rank` is 0 for each and the tie breaks on the numeric value — which
-    /// puts `172.17.0.1` first and the only externally reachable address last.
+    /// This machine advertised exactly this set: a Docker bridge, a Compose bridge
+    /// and the real wireless address. All three are routable IPv4, so `rank` is 0
+    /// for all, and the numeric value decides. That puts `172.17.0.1` first and the
+    /// only address reachable from outside last.
     ///
-    /// Ranking cannot fix this. A sender's own `docker0` is `172.17.0.1/16`,
-    /// so "prefer the same subnet" prefers the wrong address too, and
-    /// "prefer 192.168/16" is wrong on every 10.x corporate LAN. The fix is
-    /// that the caller tries all of them and lets the pinned certificate
-    /// decide, so this test asserts the ordering it must cope with rather
-    /// than an ordering that would be safe to dial blindly.
+    /// Ranking cannot fix this. The sender's own `docker0` is also `172.17.0.1/16`,
+    /// so "prefer same subnet" also picks the wrong one, and "prefer 192.168/16" is
+    /// wrong on every 10.x office LAN. The fix is that the caller tries all of them
+    /// and the pinned certificate decides. So this test checks the ordering which the
+    /// caller has to handle, not an ordering that is safe to dial blindly.
     #[test]
     fn bridge_addresses_still_sort_ahead_of_the_real_lan_address() {
         let mut a = ips(&["192.168.1.10", "172.17.0.1", "172.18.0.1"]);

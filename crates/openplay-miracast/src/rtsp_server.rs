@@ -11,37 +11,36 @@ use crate::MiracastError;
 /// Default WFD RTSP port.
 pub const WFD_RTSP_PORT: u16 = 7236;
 
-/// How long any single M1–M7 message may take to arrive.
+/// Maximum time for any one M1–M7 message to arrive.
 ///
-/// A read on an open but silent socket never returns on its own, so without a
-/// bound here a sink that completes the TCP handshake and then says nothing
-/// wedges the cast forever with the UI stuck on "Connecting". Fifteen seconds is
-/// far longer than a sink needs to answer a request it has already received.
+/// A read on a socket which is open but silent never returns by itself. Without
+/// this limit, a sink that completes the TCP handshake and then says nothing
+/// hangs the cast forever, with the UI stuck on "Connecting". Fifteen seconds is
+/// much more than a sink needs to reply to a request it already has.
 pub const RTSP_READ_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Session timeout promised to the sink in the M6 SETUP response, in seconds.
+/// Session timeout (seconds) that we promise the sink in the M6 SETUP response.
 const SESSION_TIMEOUT_SECS: u64 = 30;
 
-/// Session id for the one session a WFD control connection ever carries.
+/// A WFD control connection carries only one session, and this is its id.
 const SESSION_ID: &str = "1";
 
-/// How often the source pings the sink over the control connection while
+/// How often the source pings the sink on the control connection while
 /// streaming.
 ///
-/// M6 promised `timeout=30`, and a sink is entitled to drop the session once the
-/// control connection has been silent that long. Pinging at a third of the
-/// timeout leaves room for two lost round trips before the sink gives up on us.
+/// M6 promised `timeout=30`, and the sink is allowed to drop the session if the
+/// control connection is silent that long. We ping at one third of the timeout,
+/// so two round trips can be lost before the sink gives up on us.
 pub const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(SESSION_TIMEOUT_SECS / 3);
 
-/// How many keep-alives may go unanswered before the sink is declared gone.
+/// Number of keep-alives that can go unanswered before we treat the sink as gone.
 ///
-/// Three pings with no reply is longer than the session timeout we promised the
-/// sink, so by then it has stopped believing in us too and there is nothing left
-/// to stream to.
+/// Three pings without reply is longer than the session timeout we promised, so
+/// by then the sink has also given up on us and there is nothing to stream to.
 const MAX_UNANSWERED_KEEPALIVES: u32 = 3;
 
-/// Largest RTSP message accepted, as a guard against a peer that never sends the
-/// header terminator.
+/// Maximum RTSP message size we accept, as protection against a peer that never
+/// sends the header terminator.
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 
 /// WFD RTSP negotiation state (M1 through M7).
@@ -51,7 +50,7 @@ pub enum WfdState {
     Init,
     /// M1: Source sent OPTIONS.
     M1OptionsSent,
-    /// M2: Sink responded with OPTIONS.
+    /// M2: Sink sent its own OPTIONS.
     M2SinkOptions,
     /// M3: Source sent GET_PARAMETER.
     M3GetParameter,
@@ -82,16 +81,16 @@ pub struct WfdNegotiationResult {
     pub sink_addr: SocketAddr,
 }
 
-/// An RTSP control connection: the socket, plus the bytes read from it that have
-/// not been consumed yet.
+/// An RTSP control connection: the socket, and the bytes already read from it but
+/// not yet used.
 ///
-/// The buffer has to outlive a single message read, for two reasons. A sink is
-/// free to put M6 SETUP and M7 PLAY in one TCP segment, and
-/// [`tokio::time::timeout`] cancels the read it wraps — both lose whatever the
-/// read had already accumulated if the buffer is a local inside the read.
+/// The buffer must live longer than one message read, for two reasons. A sink may
+/// send M6 SETUP and M7 PLAY in one TCP segment, and [`tokio::time::timeout`]
+/// cancels the read inside it. If the buffer were local to the read, both cases
+/// would lose the data already collected.
 ///
-/// Generic over the transport so the negotiation can be driven end to end in a
-/// test over [`tokio::io::duplex`]; in production `S` is always a `TcpStream`.
+/// It is generic over the transport so that a test can run the full negotiation
+/// over [`tokio::io::duplex`]. In production `S` is always a `TcpStream`.
 pub struct RtspConnection<S> {
     stream: S,
     buf: BytesMut,
@@ -99,7 +98,7 @@ pub struct RtspConnection<S> {
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> RtspConnection<S> {
-    /// Wraps an already-connected stream.
+    /// Wraps a stream which is already connected.
     pub fn new(stream: S) -> Self {
         Self {
             stream,
@@ -108,16 +107,16 @@ impl<S: AsyncRead + AsyncWrite + Unpin> RtspConnection<S> {
         }
     }
 
-    /// Returns the CSeq to use for the next request we originate.
+    /// Gives the CSeq for the next request that we send.
     fn next_cseq(&mut self) -> u32 {
         self.cseq += 1;
         self.cseq
     }
 
-    /// Writes one complete RTSP message.
+    /// Writes one full RTSP message.
     ///
-    /// `what` names the message for the error, since every send site otherwise
-    /// produces the same "Broken pipe" with no clue which exchange broke.
+    /// `what` is the message name used in the error. Otherwise every send fails with
+    /// the same "Broken pipe" and we cannot tell which exchange broke.
     async fn send(&mut self, msg: &str, what: &str) -> Result<(), MiracastError> {
         self.stream
             .write_all(msg.as_bytes())
@@ -125,17 +124,17 @@ impl<S: AsyncRead + AsyncWrite + Unpin> RtspConnection<S> {
             .map_err(|e| MiracastError::Rtsp(format!("Send {what}: {e}")))
     }
 
-    /// Reads one RTSP message, waiting no longer than `timeout` for it.
+    /// Reads one RTSP message, waiting at most `timeout`.
     async fn read_message_within(&mut self, timeout: Duration) -> Result<String, MiracastError> {
         tokio::time::timeout(timeout, self.read_message())
             .await
             .map_err(|_| MiracastError::RtspTimeout(timeout))?
     }
 
-    /// Reads one RTSP message, blocking until the sink sends one.
+    /// Reads one RTSP message, waiting till the sink sends one.
     ///
-    /// Cancel-safe: everything read stays in `self.buf`, so a caller that races
-    /// this against a timer and loses resumes where it left off.
+    /// Cancel-safe: whatever is read stays in `self.buf`. So if a caller races this
+    /// against a timer and the timer wins, the next call continues from there.
     async fn read_message(&mut self) -> Result<String, MiracastError> {
         loop {
             if let Some(len) = framed_message_len(&self.buf) {
@@ -171,15 +170,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> RtspConnection<S> {
     }
 }
 
-/// Performs WFD RTSP M1-M7 negotiation with a Miracast sink.
+/// Does the WFD RTSP M1-M7 negotiation with a Miracast sink.
 ///
-/// The source (us) drives the negotiation by sending RTSP requests
-/// and the sink responds.
+/// We (the source) drive the negotiation. Both sides send requests: the sink sends
+/// M2, M6 and M7, we send the rest.
 ///
-/// Takes the connection by reference and leaves it open: the M6 response
-/// promises the sink `timeout=30`, so the caller has to hold this socket and
-/// keep answering on it for as long as the cast lasts. See
-/// [`serve_control_channel`].
+/// The connection is taken by reference and left open. The M6 response promises
+/// the sink `timeout=30`, so the caller must keep this socket and keep replying
+/// on it as long as the cast runs. See [`serve_control_channel`].
 pub async fn negotiate<S: AsyncRead + AsyncWrite + Unpin>(
     conn: &mut RtspConnection<S>,
     sink_addr: SocketAddr,
@@ -197,7 +195,7 @@ pub async fn negotiate<S: AsyncRead + AsyncWrite + Unpin>(
     }
     debug!(state = ?WfdState::M1OptionsSent, "M1 complete");
 
-    // M2: Wait for sink's OPTIONS request
+    // M2: Wait for the sink's OPTIONS request
     let m2_req = conn.read_request(RTSP_READ_TIMEOUT).await?;
     if m2_req.method != "OPTIONS" {
         return Err(MiracastError::Rtsp(format!(
@@ -208,7 +206,7 @@ pub async fn negotiate<S: AsyncRead + AsyncWrite + Unpin>(
     send_options_response(conn, &m2_req).await?;
     debug!(state = ?WfdState::M2SinkOptions, "M2 complete");
 
-    // M3: Source sends GET_PARAMETER to query sink capabilities
+    // M3: Source sends GET_PARAMETER to ask what the sink supports
     let cseq = conn.next_cseq();
     send_get_parameter(conn, cseq).await?;
     let m3_resp = conn.read_response(RTSP_READ_TIMEOUT).await?;
@@ -219,16 +217,16 @@ pub async fn negotiate<S: AsyncRead + AsyncWrite + Unpin>(
         )));
     }
 
-    // Parse sink capabilities
+    // Parse the sink capabilities
     let sink_formats = parse_sink_video_formats(&m3_resp.body);
     let _sink_rtp_ports = parse_sink_rtp_ports(&m3_resp.body);
 
-    // Negotiate resolution
+    // Decide the resolution
     let (width, height, fps) =
         crate::wfd_params::negotiate_resolution(source_formats, &sink_formats.unwrap_or_default());
     info!(width, height, fps, "Negotiated resolution");
 
-    // M4: Source sends SET_PARAMETER with negotiated params
+    // M4: Source sends SET_PARAMETER with the negotiated values
     let cseq = conn.next_cseq();
     let negotiated = WfdVideoFormats {
         cea_resolutions: crate::wfd_params::CeaResolutions(match (width, height, fps) {
@@ -261,7 +259,7 @@ pub async fn negotiate<S: AsyncRead + AsyncWrite + Unpin>(
     }
     debug!(state = ?WfdState::M5Trigger, "M5 complete");
 
-    // M6: Wait for sink's SETUP request
+    // M6: Wait for the sink's SETUP request
     let m6_req = conn.read_request(RTSP_READ_TIMEOUT).await?;
     if m6_req.method != "SETUP" {
         return Err(MiracastError::Rtsp(format!(
@@ -269,9 +267,9 @@ pub async fn negotiate<S: AsyncRead + AsyncWrite + Unpin>(
             m6_req.method
         )));
     }
-    // No usable client_port is fatal on purpose. Falling back to a default here
-    // sends every RTP packet to a port nobody is bound to, which the sink cannot
-    // report and the user sees only as a permanently black screen.
+    // We fail on purpose if there is no usable client_port. With a default port, all
+    // RTP packets would go to a port where nobody is listening. The sink cannot
+    // report that, and the user only sees a black screen forever.
     let rtp_port = parse_transport_port(&m6_req.headers).ok_or_else(|| {
         MiracastError::Rtsp(format!(
             "M6 SETUP carries no usable client_port, nowhere to send RTP: {}",
@@ -281,7 +279,7 @@ pub async fn negotiate<S: AsyncRead + AsyncWrite + Unpin>(
     send_setup_response(conn, &m6_req, rtp_port).await?;
     debug!(state = ?WfdState::M6Setup, rtp_port, "M6 complete");
 
-    // M7: Wait for sink's PLAY request
+    // M7: Wait for the sink's PLAY request
     let m7_req = conn.read_request(RTSP_READ_TIMEOUT).await?;
     if m7_req.method != "PLAY" {
         return Err(MiracastError::Rtsp(format!(
@@ -301,26 +299,25 @@ pub async fn negotiate<S: AsyncRead + AsyncWrite + Unpin>(
     })
 }
 
-/// Holds the control connection open for the life of the cast.
+/// Keeps the control connection open as long as the cast runs.
 ///
-/// M7 only starts the stream; the session lives on the control connection.
-/// The media itself leaves over UDP and tells the sink nothing about our
-/// liveness, so this pings every [`KEEPALIVE_INTERVAL`] and answers whatever the
-/// sink sends (its own keep-alives, and `SET_PARAMETER` requests such as
-/// `wfd_idr_request`). Returning from here — or worse, dropping the socket —
-/// tells the sink the session is over.
+/// M7 only starts the stream. The session lives on the control connection. Media
+/// goes over UDP and does not tell the sink that we are alive, so here we ping
+/// every [`KEEPALIVE_INTERVAL`] and reply to whatever the sink sends (its own
+/// keep-alives, and `SET_PARAMETER` requests like `wfd_idr_request`). Returning
+/// from here, or worse, dropping the socket, tells the sink the session is over.
 ///
-/// Returns `Ok(())` when the sink ends the session cleanly with TEARDOWN, and an
-/// error when the connection breaks or the sink stops answering.
+/// Returns `Ok(())` when the sink ends the session properly with TEARDOWN, and an
+/// error when the connection breaks or the sink stops replying.
 pub async fn serve_control_channel<S: AsyncRead + AsyncWrite + Unpin>(
     conn: &mut RtspConnection<S>,
 ) -> Result<(), MiracastError> {
     serve_control_channel_every(conn, KEEPALIVE_INTERVAL).await
 }
 
-/// The body of [`serve_control_channel`], with the ping period as an argument so
-/// a test can exercise the give-up path in milliseconds instead of sitting
-/// through three real ten-second silences.
+/// Actual body of [`serve_control_channel`]. The ping period is an argument so
+/// that a test can check the give-up path in milliseconds, instead of waiting for
+/// three real ten-second silences.
 async fn serve_control_channel_every<S: AsyncRead + AsyncWrite + Unpin>(
     conn: &mut RtspConnection<S>,
     ping_every: Duration,
@@ -329,10 +326,9 @@ async fn serve_control_channel_every<S: AsyncRead + AsyncWrite + Unpin>(
     let mut unanswered = 0u32;
 
     loop {
-        // The timeout doubles as the ping timer: nothing from the sink for a
-        // whole period is the cue to ping it. `read_message` is cancel-safe, so
-        // the half-read message a busy sink was in the middle of survives the
-        // timeout and completes on the next pass.
+        // This timeout is also the ping timer: if nothing comes from the sink for a full
+        // period, we ping it. `read_message` is cancel-safe, so a half-read message from
+        // a busy sink is not lost on timeout and gets completed in the next round.
         match tokio::time::timeout(ping_every, conn.read_message()).await {
             Ok(Ok(raw)) => {
                 unanswered = 0;
@@ -362,8 +358,8 @@ async fn handle_control_message<S: AsyncRead + AsyncWrite + Unpin>(
     conn: &mut RtspConnection<S>,
     raw: &str,
 ) -> Result<bool, MiracastError> {
-    // A response can only be to a keep-alive we sent; anything else here is a
-    // request the sink expects an answer to.
+    // A response can only be for our keep-alive. Anything else is a request, and the
+    // sink expects a reply.
     if raw.starts_with("RTSP/") {
         let resp = parse_response(raw);
         if resp.code != 200 {
@@ -383,9 +379,9 @@ async fn handle_control_message<S: AsyncRead + AsyncWrite + Unpin>(
             send_options_response(conn, &req).await?;
             Ok(false)
         }
-        // GET_PARAMETER is the sink's own keep-alive; SET_PARAMETER during
-        // streaming is usually wfd_idr_request. Neither needs anything from us
-        // beyond an acknowledgement — the encoder is not steerable from here.
+        // GET_PARAMETER is the sink's own keep-alive. SET_PARAMETER during streaming is
+        // usually wfd_idr_request. We only need to acknowledge both, as the encoder
+        // cannot be controlled from here.
         _ => {
             debug!(method = %req.method, "Acknowledging sink request during streaming");
             send_ok(conn, &req, "control response").await?;
@@ -399,11 +395,11 @@ async fn handle_control_message<S: AsyncRead + AsyncWrite + Unpin>(
 #[allow(dead_code)]
 #[derive(Debug)]
 struct RtspResponse {
-    /// Numeric status code, parsed out of the status line.
+    /// Numeric status code, taken from the status line.
     ///
-    /// Kept separately because the status line is `RTSP/1.0 200 OK` — testing it
-    /// with `starts_with("200")` matches the version, never the code, and so
-    /// rejects every response a sink can send.
+    /// It is stored separately because the status line is `RTSP/1.0 200 OK`. Checking
+    /// it with `starts_with("200")` compares against the version and not the code, so
+    /// every response from a sink would get rejected.
     code: u16,
     status: String,
     headers: String,
@@ -515,8 +511,8 @@ async fn send_ok<S: AsyncRead + AsyncWrite + Unpin>(
     conn.send(&msg, what).await
 }
 
-/// Sends the RTSP ping: a `GET_PARAMETER` with no body, which RFC 2326 §10.8
-/// defines as the liveness check.
+/// Sends the RTSP ping, which is a `GET_PARAMETER` without a body. RFC 2326 §10.8
+/// defines this as the liveness check.
 async fn send_keepalive<S: AsyncRead + AsyncWrite + Unpin>(
     conn: &mut RtspConnection<S>,
     cseq: u32,
@@ -529,12 +525,12 @@ async fn send_keepalive<S: AsyncRead + AsyncWrite + Unpin>(
 
 // --- Parse helpers ---
 
-/// Returns the total length of the message at the front of `buf`, or `None`
-/// while it is still incomplete.
+/// Returns the total length of the first message in `buf`, or `None` if it is not
+/// complete yet.
 ///
-/// Works on bytes rather than on a lossy string: a non-UTF-8 byte anywhere in
-/// the buffer would otherwise shift every offset by the length difference of the
-/// replacement character and cut the message in the wrong place.
+/// We work on bytes and not on a lossy string. With a string, one non-UTF-8 byte
+/// anywhere would shift all offsets (the replacement character has a different
+/// length) and the message would be cut at the wrong place.
 fn framed_message_len(buf: &[u8]) -> Option<usize> {
     let header_end = find_subslice(buf, b"\r\n\r\n")?;
     let body_start = header_end + 4;
@@ -560,8 +556,8 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 fn parse_response(raw: &str) -> RtspResponse {
     let (header_part, body) = split_header_body(raw);
     let status = header_part.lines().next().unwrap_or("").to_string();
-    // "RTSP/1.0 200 OK" → 200. An unparseable status line leaves 0, which fails
-    // every check below, which is the right way for a garbled response to end.
+    // "RTSP/1.0 200 OK" → 200. If the status line cannot be parsed the code stays 0,
+    // so all the checks fail, which is correct for a garbled response.
     let code = status
         .split_whitespace()
         .nth(1)
@@ -624,14 +620,14 @@ fn parse_sink_rtp_ports(body: &str) -> Option<WfdClientRtpPorts> {
     None
 }
 
-/// Extracts the RTP port the sink wants from a SETUP request's Transport header.
+/// Takes the sink's RTP port from the Transport header of a SETUP request.
 ///
-/// `client_port` is a range in RFC 2326 — `client_port=19000-19001`, the RTP port
-/// and its RTCP partner — and sinks do send it that way. Parsing the whole token
-/// as a `u16` fails on every one of those, and the port the source then streams
-/// to is whatever the caller's fallback was: no error anywhere, just a sink that
-/// receives nothing. Take the first number of the range and tolerate the
-/// whitespace RFC 2326 allows around the parameters.
+/// As per RFC 2326 `client_port` is a range, like `client_port=19000-19001` (RTP
+/// port and its RTCP pair), and sinks do send it like that. Parsing the full
+/// value as `u16` fails for all of these. Then the source streams to whatever
+/// fallback the caller has: no error anywhere, but the sink gets nothing. So we
+/// take the first number of the range, and allow the whitespace that RFC 2326
+/// permits around parameters.
 fn parse_transport_port(headers: &str) -> Option<u16> {
     for line in headers.lines() {
         let transport = match line
@@ -655,13 +651,13 @@ fn parse_transport_port(headers: &str) -> Option<u16> {
     None
 }
 
-/// A stand-in for the sink half of a control connection.
+/// A fake sink for the other end of the control connection.
 ///
-/// Lives outside `mod tests` so [`crate::session`] can drive a whole negotiation
-/// over a loopback socket with it. It buffers exactly like the real reader does,
-/// because the source pipelines — it answers the sink's OPTIONS and asks its own
-/// GET_PARAMETER back to back — and a fake sink that assumes one message per
-/// read loses half the script.
+/// It is outside `mod tests` so that [`crate::session`] can also use it to run a
+/// full negotiation over a loopback socket. It buffers the same way as the real
+/// reader, because the source sends messages back to back (it replies to the
+/// sink's OPTIONS and immediately sends its own GET_PARAMETER). A fake sink that
+/// expects one message per read would lose half of them.
 #[cfg(test)]
 pub(crate) mod test_sink {
     use super::*;
@@ -679,7 +675,7 @@ pub(crate) mod test_sink {
             }
         }
 
-        /// Reads one whole RTSP message from the source.
+        /// Reads one full RTSP message from the source.
         pub(crate) async fn recv(&mut self) -> String {
             loop {
                 if let Some(len) = framed_message_len(&self.buf) {
@@ -710,14 +706,14 @@ pub(crate) mod test_sink {
                 .expect("write to source");
         }
 
-        /// Answers a request with a bare 200, echoing its CSeq.
+        /// Replies to a request with a plain 200, with the same CSeq.
         pub(crate) async fn reply_ok(&mut self, req: &str) {
             let cseq = cseq_of(req);
             self.send(&format!("RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\n\r\n"))
                 .await;
         }
 
-        /// Answers a request with a 200 carrying a `text/parameters` body.
+        /// Replies to a request with a 200 and a `text/parameters` body.
         pub(crate) async fn reply_with(&mut self, req: &str, body: &str) {
             let cseq = cseq_of(req);
             self.send(&format!(
@@ -727,7 +723,7 @@ pub(crate) mod test_sink {
             .await;
         }
 
-        /// Blocks until the source closes the connection.
+        /// Waits till the source closes the connection.
         pub(crate) async fn wait_for_close(&mut self) {
             loop {
                 let mut chunk = [0u8; 1024];
@@ -747,8 +743,8 @@ pub(crate) mod test_sink {
             .unwrap_or_else(|| panic!("no CSeq in {msg:?}"))
     }
 
-    /// What the sink claims to support in M3: 1080p60 on top of the two modes
-    /// the source offers by default, so the best common mode is 1080p30.
+    /// What the sink reports in M3: 1080p60 in addition to the two modes the source
+    /// offers by default, so the best common mode is 1080p30.
     pub(crate) fn sink_capabilities() -> String {
         let formats = WfdVideoFormats {
             cea_resolutions: crate::wfd_params::CeaResolutions(
@@ -764,10 +760,10 @@ pub(crate) mod test_sink {
         )
     }
 
-    /// Plays the sink's half of M1–M7, asking for `client_port` in the SETUP.
+    /// Does the sink side of M1–M7, asking for `client_port` in SETUP.
     ///
-    /// Leaves the connection open on return, since that is what a real sink does
-    /// and what [`serve_control_channel`] has to cope with.
+    /// The connection is left open on return, as a real sink does, and
+    /// [`serve_control_channel`] has to handle that.
     pub(crate) async fn run_negotiation<S: AsyncRead + AsyncWrite + Unpin>(
         peer: &mut FakePeer<S>,
         client_port: &str,
@@ -776,7 +772,7 @@ pub(crate) mod test_sink {
         assert!(m1.starts_with("OPTIONS"), "M1 was {m1:?}");
         peer.reply_ok(&m1).await;
 
-        // M2 is the sink's own OPTIONS, which the source must answer.
+        // M2 is the sink's own OPTIONS, and the source must reply to it.
         peer.send("OPTIONS * RTSP/1.0\r\nCSeq: 100\r\nRequire: org.wfa.wfd1.0\r\n\r\n")
             .await;
         let m2_resp = peer.recv().await;
@@ -789,7 +785,7 @@ pub(crate) mod test_sink {
         assert!(m3.starts_with("GET_PARAMETER"), "M3 was {m3:?}");
         peer.reply_with(&m3, &sink_capabilities()).await;
 
-        // M4 and M5 are both SET_PARAMETER; acknowledge each.
+        // Both M4 and M5 are SET_PARAMETER, acknowledge each one.
         for expected in ["wfd_video_formats", "wfd_trigger_method: SETUP"] {
             let req = peer.recv().await;
             assert!(
@@ -888,8 +884,8 @@ mod tests {
 
     #[test]
     fn response_code_comes_from_the_status_line_not_its_prefix() {
-        // The status line starts with the version, so a prefix test against
-        // "200" rejects every response a sink can send.
+        // The status line begins with the version, so checking for a "200" prefix
+        // rejects every response a sink can send.
         let ok = parse_response("RTSP/1.0 200 OK\r\nCSeq: 1\r\n\r\n");
         assert_eq!(ok.code, 200);
         assert!(!ok.status.starts_with("200"));
@@ -937,7 +933,7 @@ mod tests {
 
     #[test]
     fn framing_stops_at_the_end_of_the_first_message() {
-        // A sink is free to pipeline; the second message must be left in the buffer.
+        // A sink may pipeline, so the second message must stay in the buffer.
         let first = "RTSP/1.0 200 OK\r\nCSeq: 1\r\n\r\n";
         let two = format!("{first}RTSP/1.0 200 OK\r\nCSeq: 2\r\n\r\n");
         assert_eq!(framed_message_len(two.as_bytes()), Some(first.len()));
@@ -1020,8 +1016,8 @@ mod tests {
             .expect("negotiation should complete against a well-behaved sink");
 
         sink_task.await.unwrap();
-        // 19000, not the 1028 fallback the unparsed range used to produce —
-        // that fallback is why the sink received no RTP at all.
+        // It should be 19000, not the 1028 fallback we got earlier when the range was
+        // not parsed. Because of that fallback the sink received no RTP at all.
         assert_eq!(result.rtp_port, 19000);
         assert_eq!((result.width, result.height, result.fps), (1920, 1080, 30));
         assert_eq!(result.sink_addr, sink_addr());
@@ -1043,7 +1039,7 @@ mod tests {
                 let req = peer.recv().await;
                 peer.reply_ok(&req).await;
             }
-            // SETUP and PLAY in a single write, which a sink is entitled to do.
+            // SETUP and PLAY in one write, which a sink is allowed to do.
             peer.send(
                 "SETUP rtsp://localhost/wfd1.0 RTSP/1.0\r\nCSeq: 101\r\n\
                  Transport: RTP/AVP/UDP;unicast;client_port=15550-15551\r\n\r\n\
@@ -1083,8 +1079,8 @@ mod tests {
                  Transport: RTP/AVP/UDP;unicast\r\n\r\n",
             )
             .await;
-            // Hold the connection open so the source fails on the header rather
-            // than on an EOF that would prove nothing.
+            // Keep the connection open, so that the source fails because of the header and
+            // not because of an EOF, which would prove nothing.
             peer.wait_for_close().await;
         });
 
@@ -1110,7 +1106,7 @@ mod tests {
         });
 
         let mut conn = RtspConnection::new(source);
-        // The real RTSP_READ_TIMEOUT is 15s; drive the same path faster.
+        // Actual RTSP_READ_TIMEOUT is 15s. Test the same path with a shorter one.
         send_options(&mut conn, 1).await.unwrap();
         let err = conn
             .read_response(Duration::from_millis(50))
@@ -1128,7 +1124,7 @@ mod tests {
         let (sink, source) = tokio::io::duplex(4096);
         let sink_task = tokio::spawn(async move {
             let mut peer = FakePeer::new(sink);
-            // The sink's own keep-alive must come back as a 200 with its CSeq.
+            // The sink's own keep-alive must get a 200 back with the same CSeq.
             peer.send(
                 "GET_PARAMETER rtsp://localhost/wfd1.0 RTSP/1.0\r\nCSeq: 200\r\nSession: 1\r\n\r\n",
             )
@@ -1166,7 +1162,7 @@ mod tests {
         let (sink, source) = tokio::io::duplex(4096);
         let sink_task = tokio::spawn(async move {
             let mut peer = FakePeer::new(sink);
-            // Never answer. All three pings still have to arrive first.
+            // Never reply. Still, all three pings must arrive first.
             for _ in 0..MAX_UNANSWERED_KEEPALIVES {
                 let ping = peer.recv().await;
                 assert!(ping.starts_with("GET_PARAMETER"), "ping was {ping:?}");
@@ -1192,8 +1188,8 @@ mod tests {
         let (sink, source) = tokio::io::duplex(4096);
         let sink_task = tokio::spawn(async move {
             let mut peer = FakePeer::new(sink);
-            // Answer twice as many pings as it takes to be declared dead, to
-            // show an answered keep-alive resets the count.
+            // Reply to more than double the pings needed to be declared dead, to show that
+            // an answered keep-alive resets the count.
             for _ in 0..(MAX_UNANSWERED_KEEPALIVES * 2 + 2) {
                 let ping = peer.recv().await;
                 peer.reply_ok(&ping).await;

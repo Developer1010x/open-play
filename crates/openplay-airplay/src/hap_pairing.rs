@@ -2,21 +2,21 @@
 //!
 //! # Status
 //!
-//! The SRP-6a group this module uses was fabricated in an earlier revision and
-//! has been replaced with the real RFC 5054 appendix A 3072-bit group; see
-//! [`crate::srp`], whose tests re-derive it from RFC 3526's formula and check
-//! the client against an independent implementation of the server side.
+//! An earlier version of this module used a fabricated SRP-6a group. It is now
+//! replaced with the real RFC 5054 appendix A 3072-bit group. See
+//! [`crate::srp`]; its tests derive the group again from RFC 3526's formula and
+//! check the client against an independent implementation of the server side.
 //!
-//! That removes the known blocker to pairing with real hardware. It has not
-//! been confirmed against physical Apple hardware, so treat pairing as
-//! untested-in-the-field rather than proven.
+//! That removes the known blocker for pairing with real hardware. But it is not
+//! confirmed against physical Apple hardware, so treat pairing as untested in
+//! the field, not as proven.
 //!
-//! Note that a receiver requiring FairPlay will still fail later in the
-//! session, for an unrelated reason — see [`crate::fairplay`].
+//! Note that a receiver which requires FairPlay will still fail later in the
+//! session, for a different reason. See [`crate::fairplay`].
 //!
 //! Implements:
 //! - `pair-setup`: First-time pairing using SRP-6a with a 4-digit PIN
-//! - `pair-verify`: Subsequent connections using stored Ed25519 keys
+//! - `pair-verify`: Later connections using the stored Ed25519 keys
 //!
 //! Reference: Apple HomeKit Accessory Protocol Specification (non-commercial)
 
@@ -35,7 +35,7 @@ use x25519_dalek::{EphemeralSecret, PublicKey as X25519PublicKey};
 use crate::srp;
 use crate::tlv8;
 
-/// AirPlay pairing username (always "Pair-Setup" for pair-setup).
+/// Username for AirPlay pairing (always "Pair-Setup" for pair-setup).
 const PAIR_SETUP_USERNAME: &str = "Pair-Setup";
 
 /// Result of a successful pair-setup: the device's long-term Ed25519 key
@@ -46,15 +46,15 @@ pub struct PairSetupResult {
     pub client_ltsk: [u8; 32],
     /// Our (client) Ed25519 public key.
     pub client_ltpk: [u8; 32],
-    /// The `iOSDevicePairingID` we sent in M5, under which the accessory has
-    /// filed this pairing.
+    /// The `iOSDevicePairingID` which we sent in M5. The accessory has saved this
+    /// pairing under it.
     ///
     /// Pair-verify M3 must send *this* back as `kTLVType_Identifier` and sign
-    /// over it. It used to be generated inside pair-setup and dropped on the
-    /// floor, leaving callers to substitute [`Self::accessory_id`]; the
-    /// accessory then looked for a pairing filed under its own identifier,
-    /// found none, and failed M4 with `kTLVError_Authentication` — which reads
-    /// like a key mismatch rather than a lookup miss.
+    /// over it. Earlier it was generated inside pair-setup and then lost, so
+    /// callers used [`Self::accessory_id`] in its place. The accessory then looked
+    /// for a pairing under its own identifier, found nothing, and failed M4 with
+    /// `kTLVError_Authentication`. That looks like a key mismatch, but it is
+    /// actually a failed lookup.
     pub client_pairing_id: String,
     /// Accessory's Ed25519 public key.
     pub accessory_ltpk: [u8; 32],
@@ -69,19 +69,19 @@ pub struct PairVerifyResult {
     pub shared_key: [u8; 32],
 }
 
-/// Stored pairing information for a device.
+/// Stored pairing information for one device.
 ///
-/// Two identifiers, and they are not interchangeable: [`Self::device_id`] names
-/// the *accessory* and is what a pairing is looked up by here, while
-/// [`Self::client_pairing_id`] names *us* and is what pair-verify puts on the
-/// wire. Sending the accessory's identifier in M3 is a pairing that cannot be
-/// found, not a credential that is refused.
+/// There are two identifiers and you cannot use one in place of the other.
+/// [`Self::device_id`] names the *accessory*, and we look up a pairing by it
+/// here. [`Self::client_pairing_id`] names *us*, and pair-verify sends it on the
+/// wire. If we send the accessory's identifier in M3, the pairing is not found.
+/// It is not a case of the credential being refused.
 #[derive(Debug, Clone)]
 pub struct PairedDevice {
-    /// The accessory's identifier — the local storage key.
+    /// The accessory's identifier. It is the local storage key.
     pub device_id: String,
-    /// The `iOSDevicePairingID` this pairing was established under. Sent as
-    /// `kTLVType_Identifier` in pair-verify M3 and covered by its signature.
+    /// The `iOSDevicePairingID` under which this pairing was made. It is sent as
+    /// `kTLVType_Identifier` in pair-verify M3, and the signature covers it.
     pub client_pairing_id: String,
     pub accessory_ltpk: [u8; 32],
     pub client_ltsk: [u8; 32],
@@ -89,11 +89,10 @@ pub struct PairedDevice {
 }
 
 impl From<PairSetupResult> for PairedDevice {
-    /// Assembles the record pair-verify needs from a completed pair-setup.
+    /// Builds the record which pair-verify needs from a completed pair-setup.
     ///
-    /// Provided so the two identifiers cannot be crossed by hand at the call
-    /// site, which is how the accessory's own identifier ended up in
-    /// pair-verify M3.
+    /// It is given so that nobody swaps the two identifiers by hand at the call
+    /// site. That is how the accessory's own identifier went into pair-verify M3.
     fn from(result: PairSetupResult) -> Self {
         Self {
             device_id: result.accessory_id,
@@ -105,29 +104,29 @@ impl From<PairSetupResult> for PairedDevice {
     }
 }
 
-/// `kTLVType_Flags` value marking a pair-setup as transient.
+/// `kTLVType_Flags` value which marks a pair-setup as transient.
 ///
 /// pyatv 0.18.0 `pyatv/auth/hap_tlv8.py` defines `Flags.TransientPairing =
-/// 0x10`, and sends it as a single byte; the HAP specification's
-/// `kPairingFlag_Transient` is the same bit in a uint32.
+/// 0x10`, and sends it as a single byte. `kPairingFlag_Transient` in the HAP
+/// specification is the same bit in a uint32.
 ///
-/// This was `0x02` — a value that appears in no reference implementation and
-/// corresponds to no defined flag. Measurement against AirTunes/950.7.1 found
-/// the receiver ignores the TLV either way (`0x02`, `0x10`, and omitting
-/// `FLAGS` all return an identical M2), which is why the wrong value survived;
-/// it is not a reason to keep a fabricated constant, and a receiver that *does*
-/// read the flag would have seen a request that is not marked transient at all.
-/// What that receiver required instead was the `X-Apple-HKP` header — see
+/// Earlier this was `0x02`, a value which is in no reference implementation and
+/// matches no defined flag. We measured against AirTunes/950.7.1 and the
+/// receiver ignores the TLV anyway (`0x02`, `0x10`, and leaving out `FLAGS` all
+/// give the same M2). That is why the wrong value was not noticed. Still, it is
+/// no reason to keep a fabricated constant: a receiver which *does* read the
+/// flag would see a request that is not marked transient at all.
+/// What that receiver actually needed was the `X-Apple-HKP` header. See
 /// [`HKP_TRANSIENT`].
 const FLAG_TRANSIENT: u8 = 0x10;
 
-/// Perform transient pair-setup with an AirPlay 2 receiver (no PIN required).
+/// Does transient pair-setup with an AirPlay 2 receiver (no PIN needed).
 ///
 /// Transient pairing is used when the receiver allows "Everyone on the Same Network"
-/// access. Uses SRP-6a with PIN "3939" (standard AirPlay transient code).
+/// access. It uses SRP-6a with PIN "3939" (the standard AirPlay transient code).
 ///
 /// Returns a [`TransientSession`]: the SRP session key and the connection it
-/// belongs to. There is no long-term identity and so no pair-verify.
+/// belongs to. There is no long-term identity, so there is no pair-verify.
 pub async fn pair_setup_transient(addr: SocketAddr) -> anyhow::Result<TransientSession> {
     let (stream, session_key) = pair_setup_srp(addr, "3939", true).await?;
     info!("Transient pair-setup complete — session key established");
@@ -137,36 +136,36 @@ pub async fn pair_setup_transient(addr: SocketAddr) -> anyhow::Result<TransientS
     })
 }
 
-/// Outcome of a *transient* pair-setup.
+/// Result of a *transient* pair-setup.
 ///
-/// Transient pairing ends at M4. There is no M5/M6 identity exchange, so no
-/// long-term key pair exists, nothing is persisted, and there is no pair-verify
-/// to perform — the SRP session key keys the encrypted channel directly.
+/// Transient pairing ends at M4. There is no M5/M6 identity exchange. So there
+/// is no long-term key pair, nothing is saved, and there is no pair-verify to do.
+/// The SRP session key directly keys the encrypted channel.
 ///
-/// Running M5 anyway is what used to happen here, and the receiver responded by
-/// closing the connection immediately after a successful M4.
+/// Earlier we were running M5 anyway, and the receiver closed the connection
+/// just after a successful M4.
 ///
-/// The key is only meaningful on the connection it was negotiated over, so the
-/// stream is handed back rather than dropped. Everything sent on it from this
-/// point must be encrypted; the receiver drops the connection on plaintext.
+/// The key is valid only on the connection where it was negotiated, so we give
+/// the stream back instead of dropping it. From this point, everything sent on
+/// it must be encrypted. The receiver drops the connection if it gets plaintext.
 pub struct TransientSession {
-    /// Shared SRP session key (`K`).
+    /// The shared SRP session key (`K`).
     pub session_key: Vec<u8>,
-    /// The connection the key belongs to.
+    /// The connection to which the key belongs.
     pub stream: TcpStream,
 }
 
-/// Perform pair-setup with an AirPlay receiver using a 4-digit PIN.
+/// Does pair-setup with an AirPlay receiver using a 4-digit PIN.
 ///
-/// This is the first-time pairing flow using SRP-6a.
+/// This is the first-time pairing flow, with SRP-6a.
 pub async fn pair_setup(addr: SocketAddr, pin: &str) -> anyhow::Result<PairSetupResult> {
     let (stream, session_key) = pair_setup_srp(addr, pin, false).await?;
     pair_setup_identity_exchange(stream, &session_key).await
 }
 
-/// Runs pair-setup M1-M4 (the SRP half) and returns the connection plus the
-/// negotiated session key. Both pairing modes share this; only the PIN flow
-/// continues into M5/M6.
+/// Runs pair-setup M1-M4 (the SRP half). Returns the connection and the
+/// negotiated session key. Both pairing modes use this, but only the PIN flow
+/// goes on to M5/M6.
 async fn pair_setup_srp(
     addr: SocketAddr,
     pin: &str,
@@ -208,9 +207,9 @@ async fn pair_setup_srp(
         "M2 received"
     );
 
-    // SRP-6a client computation. The math and its tests live in `crate::srp`,
-    // which cross-checks this against an independent implementation of the
-    // server side.
+    // The SRP-6a client computation. The math and its tests are in `crate::srp`,
+    // which cross-checks it against an independent implementation of the server
+    // side.
     let a = srp::random_private_key();
     let client = srp::client_compute(PAIR_SETUP_USERNAME, pin, salt, server_pk_bytes, &a)?;
     let session_key = client.session_key;
@@ -240,15 +239,15 @@ async fn pair_setup_srp(
     Ok((stream, session_key))
 }
 
-/// Pair-setup M5/M6: exchange and verify long-term identities.
+/// Pair-setup M5/M6: exchange the long-term identities and verify them.
 ///
-/// PIN pairing only. Transient pairing has no identity to exchange and must not
-/// reach this.
+/// Only for PIN pairing. Transient pairing has no identity to exchange and must
+/// not come here.
 async fn pair_setup_identity_exchange(
     mut stream: TcpStream,
     session_key: &[u8],
 ) -> anyhow::Result<PairSetupResult> {
-    // Derive encryption key for M5/M6 exchange
+    // Derive the encryption key for the M5/M6 exchange
     let enc_key = hkdf_derive(
         b"Pair-Setup-Encrypt-Salt",
         session_key,
@@ -324,7 +323,7 @@ async fn pair_setup_identity_exchange(
     let accessory_sig = tlv8::lookup(&m6_sub, tlv8::tags::SIGNATURE)
         .ok_or_else(|| anyhow::anyhow!("M6: missing accessory signature"))?;
 
-    // Verify accessory signature
+    // Verify the accessory's signature
     let accessory_x = hkdf_derive(
         b"Pair-Setup-Accessory-Sign-Salt",
         session_key,
@@ -361,9 +360,9 @@ async fn pair_setup_identity_exchange(
     })
 }
 
-/// Perform pair-verify with a previously paired AirPlay receiver.
+/// Does pair-verify with an AirPlay receiver which is already paired.
 ///
-/// This establishes a shared session key for encrypted communication.
+/// This gives a shared session key for encrypted communication.
 pub async fn pair_verify(
     addr: SocketAddr,
     paired: &PairedDevice,
@@ -371,7 +370,7 @@ pub async fn pair_verify(
     let mut stream = TcpStream::connect(addr).await?;
     info!(%addr, "Starting HAP pair-verify");
 
-    // Generate ephemeral X25519 key pair
+    // Generate a temporary (ephemeral) X25519 key pair
     let client_secret = EphemeralSecret::random_from_rng(rand::thread_rng());
     let client_public = X25519PublicKey::from(&client_secret);
 
@@ -393,7 +392,7 @@ pub async fn pair_verify(
     let m2_encrypted = tlv8::lookup(&m2, tlv8::tags::ENCRYPTED_DATA)
         .ok_or_else(|| anyhow::anyhow!("M2: missing encrypted data"))?;
 
-    // Compute shared secret via X25519
+    // Compute the shared secret with X25519
     let server_epk: [u8; 32] = server_epk_bytes
         .try_into()
         .map_err(|_| anyhow::anyhow!("Invalid server EPK length"))?;
@@ -440,7 +439,7 @@ pub async fn pair_verify(
 
     debug!("Server signature verified");
 
-    // Build client proof over our *own* pairing identifier.
+    // Build the client proof over our *own* pairing identifier.
     let client_ltsk = SigningKey::from_bytes(&paired.client_ltsk);
     let sub_tlv = verify_m3_sub_tlv(
         &client_ltsk,
@@ -476,19 +475,20 @@ pub async fn pair_verify(
     ))
 }
 
-/// Builds the pair-verify M3 sub-TLV: our pairing identifier plus a signature
+/// Builds the pair-verify M3 sub-TLV: our pairing identifier and a signature
 /// over `iOSDeviceInfo`.
 ///
 /// ```text
 /// iOSDeviceInfo = iOSDeviceEphemeralPK || iOSDevicePairingID || AccessoryEphemeralPK
 /// ```
 ///
-/// `client_pairing_id` is the identifier *we* registered in pair-setup M5, and
-/// is the accessory's lookup key for this pairing. Split out from
-/// [`pair_verify`] so the choice of identifier is testable without a socket —
-/// it was the accessory's own identifier here, which no accessory can resolve.
+/// `client_pairing_id` is the identifier which *we* registered in pair-setup M5.
+/// The accessory uses it to look up this pairing. This is a separate function
+/// from [`pair_verify`] so that we can test the choice of identifier without a
+/// socket. Earlier the accessory's own identifier was used here, and no
+/// accessory can find a pairing with that.
 ///
-/// Matches pyatv 0.18.0 `pyatv/auth/hap_srp.py::SRPAuthHandler.verify1`, which
+/// It matches pyatv 0.18.0 `pyatv/auth/hap_srp.py::SRPAuthHandler.verify1`, which
 /// signs `public_key + self.pairing_id + atv_public_key` and sends
 /// `{Identifier: self.pairing_id, Signature: signature}`.
 fn verify_m3_sub_tlv(
@@ -513,22 +513,22 @@ fn verify_m3_sub_tlv(
     ])
 }
 
-/// Expands one of HAP's 8-byte pairing nonces to the 96 bits
-/// ChaCha20-Poly1305 wants, by padding with four zeros **in front**.
+/// Expands one of HAP's 8-byte pairing nonces to the 96 bits which
+/// ChaCha20-Poly1305 needs, by adding four zeros **in front**.
 ///
-/// The label occupies the *low* eight bytes. Three independent confirmations:
+/// The label takes the *low* eight bytes. This is confirmed from three places:
 ///
 /// - pyatv 0.18.0 `pyatv/support/chacha20.py`:
 ///   `return b"\x00" * (NONCE_LENGTH - len(nonce)) + nonce`
 /// - HAP-python `pyhap/hap_crypto.py`: `nonce.rjust(12, b"\x00")`
-/// - this crate's own [`crate::control_channel`], which writes its frame
-///   counter to `nonce[4..]` and leaves `nonce[..4]` zero
+/// - our own [`crate::control_channel`], which writes its frame counter to
+///   `nonce[4..]` and keeps `nonce[..4]` zero
 ///
-/// These nonces used to be written as `b"PS-Msg05\x00\x00\x00\x00"` — the
-/// padding on the wrong end, which is a different nonce and so a different
-/// keystream. Nothing decrypts, and the failure appears at M6/M4 as an
-/// authentication error. Only the PIN flow and pair-verify reach this code,
-/// which is why hardware testing of transient pairing never exercised it.
+/// Earlier these nonces were written as `b"PS-Msg05\x00\x00\x00\x00"`. The
+/// padding was on the wrong end, which gives a different nonce and so a
+/// different keystream. Nothing decrypts, and the failure shows up at M6/M4 as
+/// an authentication error. Only the PIN flow and pair-verify use this code, so
+/// hardware testing of transient pairing never touched it.
 fn pairing_nonce(label: &[u8; 8]) -> Nonce {
     let mut nonce = [0u8; 12];
     nonce[4..].copy_from_slice(label);
@@ -539,12 +539,12 @@ fn pairing_nonce(label: &[u8; 8]) -> Nonce {
 
 /// HomeKit pairing type, sent as `X-Apple-HKP`.
 ///
-/// Without this header the receiver answers **400 Bad Request** before looking
-/// at the body at all — it is how the endpoint selects a pairing flow, not an
-/// optional hint. Verified against a Mac running AirTunes/950.7.1: with the
-/// header, `/pair-setup` returns a real M2 (state, 16-byte salt, 384-byte
-/// public key); without it, 400 every time, regardless of `Host` or the value
-/// of the transient flag.
+/// Without this header the receiver replies **400 Bad Request** without even
+/// looking at the body. The endpoint uses it to select the pairing flow, so it
+/// is not an optional hint. Verified against a Mac running AirTunes/950.7.1:
+/// with the header, `/pair-setup` returns a real M2 (state, 16-byte salt,
+/// 384-byte public key). Without it, we get 400 every time, whatever the `Host`
+/// or the value of the transient flag.
 const HKP_TRANSIENT: u8 = 4;
 
 async fn send_pair_setup(stream: &mut TcpStream, body: &[u8]) -> anyhow::Result<()> {
@@ -586,7 +586,7 @@ async fn recv_response(stream: &mut TcpStream) -> anyhow::Result<Vec<u8>> {
     let mut buf = vec![0u8; 8192];
     let mut total = 0;
 
-    // Read HTTP response header + body
+    // Read the HTTP response header and body
     loop {
         let n = stream.read(&mut buf[total..]).await?;
         if n == 0 {
@@ -594,18 +594,17 @@ async fn recv_response(stream: &mut TcpStream) -> anyhow::Result<Vec<u8>> {
         }
         total += n;
 
-        // Find end of headers
+        // Find where the headers end
         if let Some(header_end) = find_header_end(&buf[..total]) {
             // Parse Content-Length
             let header_str = String::from_utf8_lossy(&buf[..header_end]);
 
-            // Check the status line before touching the body. A receiver that
-            // refuses the request answers with a non-2xx status and, usually,
-            // an empty body — which would otherwise surface downstream as
-            // "Missing state TLV" and read like a crypto failure. Observed
-            // against macOS AirPlay Receiver, which answers 403 to every
-            // endpoint except /info when its access setting does not admit
-            // this device.
+            // Check the status line before touching the body. When a receiver
+            // refuses the request, it replies with a non-2xx status and usually an
+            // empty body. Without this check it would show up later as "Missing
+            // state TLV" and look like a crypto failure. Seen with macOS AirPlay
+            // Receiver, which replies 403 to every endpoint except /info when its
+            // access setting does not allow this device.
             check_http_status(&header_str)?;
 
             let content_length = parse_content_length(&header_str).unwrap_or(0);
@@ -616,7 +615,7 @@ async fn recv_response(stream: &mut TcpStream) -> anyhow::Result<Vec<u8>> {
                 return Ok(buf[body_start..body_start + content_length].to_vec());
             }
 
-            // Need more body data
+            // We need more of the body
             if buf.len() < body_start + content_length {
                 buf.resize(body_start + content_length, 0);
             }
@@ -636,26 +635,26 @@ async fn recv_response(stream: &mut TcpStream) -> anyhow::Result<Vec<u8>> {
     }
 }
 
-/// Rejects a non-2xx HTTP response with a message naming the actual status.
+/// Rejects a non-2xx HTTP response, with a message which names the real status.
 ///
-/// Without this, an HTTP-level refusal reaches the TLV8 decoder as an empty
-/// body and is reported as a missing-TLV error, which reads like a protocol or
-/// crypto fault and sends the reader in entirely the wrong direction.
+/// Without this, a refusal at HTTP level reaches the TLV8 decoder as an empty
+/// body and gets reported as a missing-TLV error. That looks like a protocol or
+/// crypto fault and sends the reader in the wrong direction.
 ///
-/// 403 in particular is an access-policy answer, not a pairing failure: macOS
+/// 403 in particular is an access-policy reply and not a pairing failure. macOS
 /// AirPlay Receiver returns it for every endpoint except `/info` when its
-/// "AirPlay Receiver" setting does not admit the calling device — for example
-/// when it is set to "Current User" and the caller is not signed into the same
-/// Apple ID. No pairing credential can satisfy that; the setting has to change.
+/// "AirPlay Receiver" setting does not allow the calling device. For example,
+/// when it is set to "Current User" and the caller is not signed in with the same
+/// Apple ID. No pairing credential can fix that; the setting has to be changed.
 fn check_http_status(headers: &str) -> anyhow::Result<()> {
     if headers.lines().next().is_none() {
         anyhow::bail!("Empty HTTP response");
     }
 
-    // "HTTP/1.1 403 Forbidden" → 403, read off the first line only.
+    // "HTTP/1.1 403 Forbidden" → 403, read from the first line only.
     let code = match crate::http_session::status_code(headers) {
         Some(c) => c,
-        // Not a status line we recognise; let the body parser decide.
+        // We do not recognise this status line, so let the body parser decide.
         None => return Ok(()),
     };
 
@@ -707,17 +706,17 @@ fn check_state(items: &[tlv8::Tlv8Item], expected: u8) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The accessory answered `kTLVError_BackOff` (0x03).
+/// The accessory replied with `kTLVError_BackOff` (0x03).
 ///
-/// This is a rate limit, not a credential problem: the accessory is telling us
-/// to come back later, and until the delay elapses *every* attempt fails the
-/// same way no matter what PIN or key is offered. Reported as its own error
-/// type so a caller can tell the two apart rather than logging "authentication
-/// failed" and sending the reader after the crypto — which is how a whole round
-/// of hardware testing was invalidated (issue #27).
+/// This is a rate limit, not a problem with the credential. The accessory is
+/// asking us to come back later, and till the delay is over *every* attempt
+/// fails the same way, whatever PIN or key we give. It has its own error type so
+/// that the caller can tell the two apart. Otherwise it gets logged as
+/// "authentication failed" and the reader goes looking into the crypto. That is
+/// how one full round of hardware testing became invalid (issue #27).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HapBackOff {
-    /// Value of `kTLVType_RetryDelay`, when the accessory sent one.
+    /// Value of `kTLVType_RetryDelay`, if the accessory sent it.
     pub retry_after: Option<std::time::Duration>,
 }
 
@@ -742,10 +741,10 @@ impl std::error::Error for HapBackOff {}
 
 /// Reads `kTLVType_RetryDelay` (0x08).
 ///
-/// HAP integer TLVs are little-endian and only as wide as they need to be, so
-/// the delay can arrive as 1, 2, 4 or 8 bytes. pyatv 0.18.0
+/// HAP integer TLVs are little-endian and only as wide as required, so the delay
+/// can come as 1, 2, 4 or 8 bytes. pyatv 0.18.0
 /// `pyatv/auth/hap_tlv8.py::stringify` reads the same TLV as
-/// `int.from_bytes(value, byteorder="little")` and renders it as seconds.
+/// `int.from_bytes(value, byteorder="little")` and shows it as seconds.
 fn retry_delay_secs(items: &[tlv8::Tlv8Item]) -> Option<u64> {
     let raw = tlv8::lookup(items, tlv8::tags::RETRY_DELAY)?;
     if raw.is_empty() || raw.len() > 8 {
@@ -756,18 +755,19 @@ fn retry_delay_secs(items: &[tlv8::Tlv8Item]) -> Option<u64> {
     Some(u64::from_le_bytes(buf))
 }
 
-/// Turns a `kTLVType_Error` in a received message into an error, if it is one.
+/// If a received message has a `kTLVType_Error` which is really an error, this
+/// turns it into an error.
 ///
-/// An ERROR TLV that is absent, empty, or carries `kTLVError_None` is *not* a
-/// failure. This used to default a missing value to 0 and then report it, so a
-/// zero-length ERROR TLV — which some accessories send alongside a perfectly
-/// good message — became "HAP error 0: Unknown HAP error".
+/// An ERROR TLV which is absent, empty, or has `kTLVError_None` is *not* a
+/// failure. Earlier a missing value was taken as 0 and then reported. So a
+/// zero-length ERROR TLV, which some accessories send along with a perfectly
+/// good message, became "HAP error 0: Unknown HAP error".
 fn check_error(items: &[tlv8::Tlv8Item]) -> anyhow::Result<()> {
     let Some(err) = tlv8::lookup(items, tlv8::tags::ERROR) else {
         return Ok(());
     };
-    // A zero-length ERROR TLV carries no code; treat it as no error rather than
-    // inventing one.
+    // A zero-length ERROR TLV has no code. Treat it as no error; do not make up a
+    // code.
     let Some(code) = err.first().copied() else {
         return Ok(());
     };
@@ -806,11 +806,11 @@ fn hkdf_derive(salt: &[u8], ikm: &[u8], info: &[u8], len: usize) -> anyhow::Resu
 
 // --- Paired device storage ---
 
-/// Initialize the paired devices SQLite database.
+/// Sets up the SQLite database for paired devices.
 ///
-/// `client_pairing_id` is stored alongside the keys because pair-verify cannot
-/// be performed without it; a row that has the keys but not the identifier
-/// describes a pairing the accessory will not find.
+/// `client_pairing_id` is stored with the keys because pair-verify cannot be
+/// done without it. A row which has the keys but not the identifier is a pairing
+/// which the accessory will not find.
 pub fn init_paired_db(db_path: &std::path::Path) -> anyhow::Result<rusqlite::Connection> {
     let conn = rusqlite::Connection::open(db_path)?;
     conn.execute_batch(
@@ -826,7 +826,7 @@ pub fn init_paired_db(db_path: &std::path::Path) -> anyhow::Result<rusqlite::Con
     Ok(conn)
 }
 
-/// Store a paired device.
+/// Saves a paired device.
 pub fn store_paired_device(
     conn: &rusqlite::Connection,
     device: &PairedDevice,
@@ -846,7 +846,7 @@ pub fn store_paired_device(
     Ok(())
 }
 
-/// Load a paired device by ID.
+/// Loads a paired device by ID.
 pub fn load_paired_device(
     conn: &rusqlite::Connection,
     device_id: &str,
@@ -882,7 +882,7 @@ pub fn load_paired_device(
     }
 }
 
-/// List all paired device IDs.
+/// Lists the IDs of all paired devices.
 pub fn list_paired_devices(conn: &rusqlite::Connection) -> anyhow::Result<Vec<String>> {
     let mut stmt = conn.prepare("SELECT device_id FROM paired_devices")?;
     let ids = stmt
@@ -903,7 +903,7 @@ mod tests {
 
     #[test]
     fn http_status_rejects_403_with_an_actionable_message() {
-        // Observed against macOS AirPlay Receiver set to "Current User".
+        // Seen with macOS AirPlay Receiver set to "Current User".
         let err = check_http_status("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n")
             .expect_err("403 must be rejected");
         let msg = err.to_string();
@@ -926,7 +926,7 @@ mod tests {
 
     #[test]
     fn http_status_defers_when_there_is_no_status_line() {
-        // Not our job to reject something we cannot parse — let the body parser try.
+        // It is not our job to reject what we cannot parse. Let the body parser try.
         assert!(check_http_status("garbage without a code\r\n").is_ok());
     }
 
@@ -934,7 +934,7 @@ mod tests {
     fn test_hkdf_derive() {
         let key = hkdf_derive(b"salt", b"ikm", b"info", 32).unwrap();
         assert_eq!(key.len(), 32);
-        // Should be deterministic
+        // Output should be deterministic
         let key2 = hkdf_derive(b"salt", b"ikm", b"info", 32).unwrap();
         assert_eq!(key, key2);
     }
@@ -960,15 +960,15 @@ mod tests {
         assert_eq!(loaded.device_id, "test-device-001");
         assert_eq!(loaded.accessory_ltpk, [1u8; 32]);
         assert_eq!(loaded.client_ltsk, [2u8; 32]);
-        // Without this, pair-verify has nothing to send as kTLVType_Identifier
-        // and falls back to the accessory's own id, which resolves to no pairing.
+        // Without this, pair-verify has nothing to send as kTLVType_Identifier.
+        // It then falls back to the accessory's own id, which matches no pairing.
         assert_eq!(loaded.client_pairing_id, "0f1e2d3c-client");
 
         let ids = list_paired_devices(&conn).unwrap();
         assert_eq!(ids, vec!["test-device-001"]);
     }
 
-    /// The four HAP pairing nonces, byte for byte.
+    /// The four HAP pairing nonces, byte by byte.
     ///
     /// Reference: pyatv 0.18.0 `pyatv/support/chacha20.py`, which pads a short
     /// nonce as `b"\x00" * (NONCE_LENGTH - len(nonce)) + nonce` and calls
@@ -993,15 +993,15 @@ mod tests {
             b"\x00\x00\x00\x00PV-Msg03"
         );
 
-        // Stated the other way round, because this is the shape the bug had:
-        // trailing padding is a different nonce and therefore a different
-        // keystream, and nothing on the far side decrypts.
+        // Checking it the other way also, because this was the shape of the bug:
+        // padding at the end gives a different nonce and so a different keystream,
+        // and nothing decrypts on the other side.
         let n = pairing_nonce(b"PS-Msg05");
         assert_eq!(&n.as_slice()[..4], &[0, 0, 0, 0], "padding leads");
         assert_ne!(n.as_slice(), b"PS-Msg05\x00\x00\x00\x00");
 
-        // Same layout the control channel already uses for its frame counter,
-        // which is the in-repo contradiction that flagged this.
+        // The control channel already uses this same layout for its frame counter.
+        // This mismatch within our own repo is what showed the problem.
         assert_eq!(n.len(), 12);
     }
 
@@ -1023,7 +1023,7 @@ mod tests {
         );
     }
 
-    /// Pair-verify M3 must name *us*, not the accessory.
+    /// Pair-verify M3 must name *us* and not the accessory.
     #[test]
     fn verify_m3_sends_the_client_pairing_id() {
         let client_ltsk = SigningKey::from_bytes(&[9u8; 32]);
@@ -1045,8 +1045,8 @@ mod tests {
              pairing that cannot exist"
         );
 
-        // The signature covers the same identifier, so substituting one later
-        // would not help either.
+        // The signature also covers the same identifier, so swapping it later will
+        // not work either.
         let sig: [u8; 64] = tlv8::lookup(&items, tlv8::tags::SIGNATURE)
             .unwrap()
             .try_into()
@@ -1095,7 +1095,7 @@ mod tests {
         assert_eq!(ms(vec![0x2C, 0x01]), 300);
         assert_eq!(ms(vec![0x10, 0x0E, 0x00, 0x00]), 3600);
 
-        // Absent, empty, and over-wide values are "no delay stated", not zero.
+        // Absent, empty and too wide values mean "no delay given", not zero.
         assert_eq!(retry_delay_secs(&[]), None);
         assert_eq!(
             retry_delay_secs(&[tlv8::item(tlv8::tags::RETRY_DELAY, vec![])]),
@@ -1117,10 +1117,10 @@ mod tests {
 
     #[test]
     fn an_empty_or_none_error_tlv_is_success() {
-        // Zero-length ERROR TLV: no code was sent, so nothing failed. This used
-        // to be reported as "HAP error 0: Unknown HAP error".
+        // Zero-length ERROR TLV: no code was sent, so nothing has failed. Earlier this
+        // was reported as "HAP error 0: Unknown HAP error".
         assert!(check_error(&[tlv8::item(tlv8::tags::ERROR, vec![])]).is_ok());
-        // kTLVError_None is an explicit success.
+        // kTLVError_None means success, stated clearly.
         assert!(check_error(&[tlv8::item_u8(tlv8::tags::ERROR, tlv8::errors::NONE)]).is_ok());
         // No ERROR TLV at all.
         assert!(check_error(&[tlv8::item_u8(tlv8::tags::STATE, 2)]).is_ok());
@@ -1142,11 +1142,11 @@ mod tests {
         assert!(check_error(&[tlv8::item_u8(tlv8::tags::ERROR, 0x7F)]).is_err());
     }
 
-    /// Reference: pyatv 0.18.0 `pyatv/auth/hap_tlv8.py` —
+    /// Reference: pyatv 0.18.0 `pyatv/auth/hap_tlv8.py`,
     /// `class Flags(IntEnum): TransientPairing = 0x10`.
     ///
-    /// The previous value, `0x02`, is not a defined pairing flag in any
-    /// reference implementation.
+    /// The earlier value, `0x02`, is not a defined pairing flag in any reference
+    /// implementation.
     #[test]
     fn transient_flag_matches_pyatv() {
         assert_eq!(FLAG_TRANSIENT, 0x10);
@@ -1156,7 +1156,7 @@ mod tests {
             tlv8::item_u8(tlv8::tags::METHOD, tlv8::methods::PAIR_SETUP),
             tlv8::item_u8(tlv8::tags::FLAGS, FLAG_TRANSIENT),
         ]);
-        // Single byte, as pyatv writes it — tag 0x13, length 1, value 0x10.
+        // Single byte, the way pyatv writes it: tag 0x13, length 1, value 0x10.
         assert_eq!(&m1[m1.len() - 3..], &[0x13, 0x01, 0x10]);
     }
 }

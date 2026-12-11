@@ -1,7 +1,8 @@
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::PathBuf;
 use std::sync::Arc;
 
+use anyhow::Context as _;
 use gstreamer_app as gst_app;
 use tokio::runtime::Handle as TokioHandle;
 use tokio::sync::mpsc;
@@ -9,10 +10,12 @@ use tracing::{debug, error, info, warn};
 
 use openplay_airplay::session::{AirPlaySession, SessionEvent as AirPlayEvent};
 use openplay_capture::CaptureSession;
+use openplay_crypto::pairing::{self, CodeExchange, PairedStore, SessionKey, Side};
 use openplay_miracast::session::{MiracastSession, SessionEvent as MiracastEvent};
 use openplay_pipeline::{
-    probe_best_encoder, AirPlaySenderPipeline, CaptureConfig, EncoderType, MiracastSenderPipeline,
-    Role, SdpKind, SenderPipeline, WebRtcEvent, WebRtcPeer,
+    probe_best_encoder, system_audio_source, AirPlaySenderPipeline, CaptureConfig, Crop,
+    EncoderType, MiracastSenderPipeline, Role, SdpKind, SenderPipeline, StreamCounters,
+    WebRtcEvent, WebRtcPeer,
 };
 use openplay_protocol::{
     Capabilities, RejectReason, Resolution, SessionEndReason, SignalingMessage,
@@ -20,55 +23,32 @@ use openplay_protocol::{
 use openplay_signaling::SignalingClient;
 use url::Url;
 
-/// Handle that allows signalling an active cast to stop.
-#[derive(Clone)]
-pub struct CastStopHandle {
-    stop_flag: Arc<AtomicBool>,
-}
-
-impl CastStopHandle {
-    pub fn new() -> Self {
-        Self {
-            stop_flag: Arc::new(AtomicBool::new(false)),
-        }
-    }
-
-    pub fn stop(&self) {
-        self.stop_flag.store(true, Ordering::Relaxed);
-    }
-
-    /// The read side of [`CastStopHandle::stop`]. The UI polls the shared flag
-    /// via [`CastStopHandle::flag`] instead, so this is only exercised by the
-    /// unit tests below.
-    #[allow(dead_code)]
-    pub fn is_stopped(&self) -> bool {
-        self.stop_flag.load(Ordering::Relaxed)
-    }
-
-    pub fn flag(&self) -> Arc<AtomicBool> {
-        self.stop_flag.clone()
-    }
-}
+use crate::control::{CastControl, CastStats};
 
 // ─── AirPlay ──────────────────────────────────────────────────────────────────
 
-/// The parts of the configuration an AirPlay cast needs, built from
-/// `AppConfig` by the UI so the cast entry point does not grow a parameter
-/// every time the config gains a field.
+/// Config values needed for an AirPlay cast. The UI fills it from `AppConfig`,
+/// so we need not add a new function parameter for every new config field.
 #[derive(Debug, Clone)]
 pub struct CastSettings {
     pub bitrate_kbps: u32,
     pub framerate: u32,
     pub force_sw_encode: bool,
-    /// Shown by the receiver for this sender (`X-Apple-Device-Name`).
+    /// Name of this sender, shown on the receiver.
     pub display_name: String,
+    /// Send the computer's sound also. Only for OpenPlay.
+    pub share_audio: bool,
+    /// Edges to cut from the picture. Only for OpenPlay.
+    pub crop: Crop,
+    /// A taller picture is scaled down to this. Only for OpenPlay.
+    pub max_height: Option<u32>,
 }
 
 pub async fn start_airplay_cast(
     receiver_addr: SocketAddr,
     settings: CastSettings,
     tokio_handle: TokioHandle,
-    stop_handle: CastStopHandle,
+    control: CastControl,
     status_callback: impl Fn(&str) + 'static,
 ) {
     let CastSettings {
@@ -76,6 +56,7 @@ pub async fn start_airplay_cast(
         framerate,
         force_sw_encode,
         display_name,
+        ..
     } = settings;
 
     status_callback("Starting screen capture...");
@@ -96,7 +77,6 @@ pub async fn start_airplay_cast(
     info!(width, height, "Capture session started");
     status_callback("Connecting to AirPlay receiver...");
 
-    let stop_flag = stop_handle.flag();
     let result = tokio_handle
         .spawn(async move {
             run_airplay_pipeline(
@@ -105,7 +85,7 @@ pub async fn start_airplay_cast(
                 bitrate_kbps,
                 force_sw_encode,
                 display_name,
-                stop_flag,
+                control,
             )
             .await
         })
@@ -135,16 +115,16 @@ pub async fn start_airplay_cast(
 
 // ─── Miracast (Infrastructure / MICE) ─────────────────────────────────────────
 
-/// `sink_addr` carries the port the receiver was discovered or entered with.
-/// This used to take a bare `IpAddr` and re-attach a hardcoded 7236, which
-/// silently discarded the port from a manually added sink.
+/// `sink_addr` has the port with which the receiver was discovered or added.
+/// Earlier this took only an `IpAddr` and put a hardcoded 7236, so the port of a
+/// manually added sink was silently lost.
 pub async fn start_miracast_cast(
     sink_addr: SocketAddr,
     bitrate_kbps: u32,
     framerate: u32,
     force_sw_encode: bool,
     tokio_handle: TokioHandle,
-    stop_handle: CastStopHandle,
+    control: CastControl,
     status_callback: impl Fn(&str) + 'static,
 ) {
     status_callback("Starting screen capture...");
@@ -159,7 +139,6 @@ pub async fn start_miracast_cast(
     };
 
     let capture_config = make_capture_config(&capture, framerate);
-    let stop_flag = stop_handle.flag();
 
     status_callback("Connecting via Miracast...");
 
@@ -170,7 +149,7 @@ pub async fn start_miracast_cast(
                 capture_config,
                 bitrate_kbps,
                 force_sw_encode,
-                stop_flag,
+                control,
             )
             .await
         })
@@ -207,7 +186,7 @@ pub async fn start_miracast_p2p_cast(
     framerate: u32,
     force_sw_encode: bool,
     tokio_handle: TokioHandle,
-    stop_handle: CastStopHandle,
+    control: CastControl,
     status_callback: impl Fn(&str) + 'static,
 ) {
     status_callback("Starting screen capture...");
@@ -222,21 +201,15 @@ pub async fn start_miracast_p2p_cast(
     };
 
     let capture_config = make_capture_config(&capture, framerate);
-    let stop_flag = stop_handle.flag();
+
     let mac = peer_mac.to_string();
 
     status_callback("Forming Wi-Fi Direct P2P group...");
 
     let result = tokio_handle
         .spawn(async move {
-            run_miracast_p2p_pipeline(
-                &mac,
-                capture_config,
-                bitrate_kbps,
-                force_sw_encode,
-                stop_flag,
-            )
-            .await
+            run_miracast_p2p_pipeline(&mac, capture_config, bitrate_kbps, force_sw_encode, control)
+                .await
         })
         .await;
 
@@ -255,12 +228,11 @@ pub async fn start_miracast_p2p_cast(
 
 // ─── Internal pipeline runners ────────────────────────────────────────────────
 
-/// Picks the H.264 encoder for a cast.
+/// Selects the H.264 encoder for a cast.
 ///
-/// `force_sw_encode` comes straight from `config.toml` and exists to debug
-/// hardware-encoder problems: it skips registry probing entirely rather than
-/// probing and then discarding the result. Otherwise we probe, and fall back to
-/// x264 if nothing hardware-accelerated is available.
+/// `force_sw_encode` comes directly from `config.toml`. It is for debugging
+/// hardware encoder problems, so we do not probe the registry at all. Otherwise
+/// we probe, and use x264 if no hardware encoder is found.
 fn select_encoder(force_sw_encode: bool) -> EncoderType {
     if force_sw_encode {
         info!("force_sw_encode is set, skipping hardware encoder probe");
@@ -279,7 +251,7 @@ async fn run_airplay_pipeline(
     bitrate_kbps: u32,
     force_sw_encode: bool,
     display_name: String,
-    stop_flag: Arc<AtomicBool>,
+    control: CastControl,
 ) -> anyhow::Result<()> {
     let encoder_type = select_encoder(force_sw_encode);
     info!(
@@ -327,13 +299,14 @@ async fn run_airplay_pipeline(
     }
 
     pipeline.start()?;
+    control.mark_streaming();
     info!("AirPlay pipeline started — streaming");
 
     let mut sent_codec_data = false;
     let mut frame_count: u64 = 0;
 
     while let Some(data) = frame_rx.recv().await {
-        if stop_flag.load(Ordering::Relaxed) {
+        if control.is_stopped() {
             info!("AirPlay casting stopped by user");
             break;
         }
@@ -354,7 +327,6 @@ async fn run_airplay_pipeline(
             break;
         }
         frame_count += 1;
-        // `is_multiple_of` is stable only since 1.87; the workspace MSRV is 1.80.
         if frame_count.is_multiple_of(300) {
             info!(frame_count, "AirPlay streaming...");
         }
@@ -371,7 +343,7 @@ async fn run_miracast_pipeline(
     capture_config: CaptureConfig,
     bitrate_kbps: u32,
     force_sw_encode: bool,
-    stop_flag: Arc<AtomicBool>,
+    control: CastControl,
 ) -> anyhow::Result<()> {
     let encoder_type = select_encoder(force_sw_encode);
     info!(
@@ -414,10 +386,11 @@ async fn run_miracast_pipeline(
     )?;
 
     pipeline.start()?;
+    control.mark_streaming();
     info!("Miracast pipeline started — streaming to {sink_ip}:{rtp_port}");
 
     loop {
-        if stop_flag.load(Ordering::Relaxed) {
+        if control.is_stopped() {
             info!("Miracast casting stopped by user");
             break;
         }
@@ -447,7 +420,7 @@ async fn run_miracast_p2p_pipeline(
     capture_config: CaptureConfig,
     bitrate_kbps: u32,
     force_sw_encode: bool,
-    stop_flag: Arc<AtomicBool>,
+    control: CastControl,
 ) -> anyhow::Result<()> {
     let encoder_type = select_encoder(force_sw_encode);
     info!(
@@ -482,9 +455,10 @@ async fn run_miracast_p2p_pipeline(
         rtp_port,
     )?;
     pipeline.start()?;
+    control.mark_streaming();
 
     loop {
-        if stop_flag.load(Ordering::Relaxed) {
+        if control.is_stopped() {
             break;
         }
         tokio::select! {
@@ -590,86 +564,82 @@ fn find_nalu_starts(data: &[u8]) -> Vec<usize> {
 
 // ─── OpenPlay (WebRTC) ────────────────────────────────────────────────────────
 
-/// Where to cast, the identity to hold the far end to, and who we say we are.
-///
-/// The fingerprint travels with the address because the two are only meaningful
-/// together: the receiver serves a self-signed certificate, so the fingerprint
-/// from its mDNS `fp` TXT key is the sole thing distinguishing it from any
-/// other host that answers on that address.
+/// Where to cast.
 #[derive(Debug, Clone)]
 pub struct OpenPlayTarget {
-    /// Every address the receiver advertised, most-connectable first.
+    /// All addresses advertised by the receiver, best one first.
     ///
-    /// Not a single address: mDNS reports every interface a receiver has, and
-    /// on a machine running Docker the bridge addresses sort ahead of the real
-    /// one. Dialling only the first reaches the sender's own Docker bridge, so
-    /// these are tried in turn until the pinned certificate proves one of them
-    /// is the receiver.
+    /// We keep all of them because mDNS gives every interface of the receiver. On a
+    /// machine with Docker, the bridge addresses come before the real one. So we try
+    /// one by one till one answers as the receiver.
     pub addrs: Vec<SocketAddr>,
-    pub fingerprint: String,
-    /// Shown in the approval prompt on the receiver's screen.
+    /// Certificate fingerprint from mDNS. The connection is pinned to it.
     ///
-    /// This is the whole basis on which somebody decides to allow the cast, so
-    /// it comes from the user's configured display name rather than being
-    /// derived here — "OpenPlay Sender" for every device would make the
-    /// decision meaningless.
-    pub display_name: String,
+    /// It is `None` only for a receiver added by address. In that case we accept
+    /// whatever certificate comes, and the approval code (tied to that certificate)
+    /// proves who is on the other side.
+    pub fingerprint: Option<String>,
 }
 
-/// Status lines shown while an OpenPlay cast is alive.
+/// File in the data directory listing receivers which need no code again.
+const PAIRED_FILE: &str = "paired-receivers.json";
+
+/// File which stores the id of this install.
+const SENDER_ID_FILE: &str = "sender-id";
+
+/// Status lines shown while an OpenPlay cast is running.
 ///
-/// The UI treats any status containing "ended", "failed", "stopped" or "error"
-/// as the end of the cast, so none of these may contain those words.
+/// The UI takes any status having "ended", "failed", "stopped" or "error" as end
+/// of cast. So these lines must not have those words.
 const STATUS_CONNECTING: &str = "Connecting to OpenPlay receiver...";
 const STATUS_AWAITING_CONSENT: &str = "Waiting for Allow to be pressed on the receiver...";
+const STATUS_ENTER_CODE: &str = "Type the code shown on the receiver";
+const STATUS_CHECKING_CODE: &str = "Checking the code...";
 const STATUS_STREAMING: &str = "Casting";
 const STATUS_RECONNECTING: &str = "Connection lost — reconnecting...";
 
-/// How one attempt at a session finished, when it was not a final error.
+/// Result of one session attempt, when it is not a final error.
 #[derive(Debug)]
 enum SessionOutcome {
-    /// The receiver ended the cast on purpose.
+    /// Receiver ended the cast on purpose.
     Ended,
-    /// The receiver could not be reached or was busy. No media pipeline was
-    /// built, so the screen capture is still unused.
+    /// Could not reach the receiver, or it was busy. Media pipeline was not built,
+    /// so the screen capture is still unused.
     NotStarted(String),
-    /// The session was approved and then lost. The capture has been consumed.
+    /// Session was approved and then lost. The capture is already used up.
     Lost(String),
 }
 
-/// How long to wait before the next reconnect, after `failures` in a row.
+/// Wait time before the next reconnect, after `failures` failures in a row.
 ///
-/// There is no limit on how many are made: a cast lasts until somebody ends
-/// it, so only Stop, a refusal or the receiver ending the cast stops the retries.
+/// Retries are unlimited because a cast lasts till somebody ends it. Only Stop,
+/// a refusal, or the receiver ending the cast will stop the retries.
 fn reconnect_delay(failures: u32) -> std::time::Duration {
     std::time::Duration::from_secs((1u64 << failures.min(4)).min(10))
 }
 
-/// Sleeps for `delay`. Returns `false` at once if the user presses Stop.
-async fn sleep_unless_stopped(delay: std::time::Duration, stop_flag: &AtomicBool) -> bool {
+/// Sleeps for `delay`. Returns `false` immediately if Stop is pressed.
+async fn sleep_unless_stopped(delay: std::time::Duration, control: &CastControl) -> bool {
     let deadline = tokio::time::Instant::now() + delay;
     while tokio::time::Instant::now() < deadline {
-        if stop_flag.load(Ordering::Relaxed) {
+        if control.is_stopped() {
             return false;
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    !stop_flag.load(Ordering::Relaxed)
+    !control.is_stopped()
 }
 
-/// Casts to an OpenPlay receiver over WebRTC, reconnecting if the link drops.
+/// Casts to an OpenPlay receiver over WebRTC and reconnects if the link drops.
 ///
-/// A reconnect is a new session request, so the person at the receiver is asked
-/// again. That is deliberate: the consent prompt is the receiver's only
-/// security check, and nothing a returning sender presents proves that it is
-/// the one that was approved before.
+/// A reconnect is a new session request, so Allow has to be pressed again on the
+/// receiver. This is intentional. A remembered device skips only the code, never
+/// the prompt.
 pub async fn start_openplay_cast(
     target: OpenPlayTarget,
-    bitrate_kbps: u32,
-    framerate: u32,
-    force_sw_encode: bool,
+    settings: CastSettings,
     tokio_handle: TokioHandle,
-    stop_handle: CastStopHandle,
+    control: CastControl,
     status_callback: impl Fn(&str) + 'static,
 ) {
     status_callback("Starting screen capture...");
@@ -684,29 +654,29 @@ pub async fn start_openplay_cast(
     };
     status_callback(STATUS_CONNECTING);
 
-    let stop_flag = stop_handle.flag();
     let mut reconnecting = false;
     let mut failures: u32 = 0;
 
     let result: anyhow::Result<()> = loop {
-        let capture_config = make_capture_config(&capture, framerate);
+        let mut capture_config = make_capture_config(&capture, settings.framerate);
+        capture_config.crop = settings.crop;
+        capture_config.max_height = settings.max_height;
         info!(
             width = capture_config.width,
             height = capture_config.height,
             "Capture session started"
         );
 
-        // `status_callback` is not `Send`, so the task reports through this.
+        // `status_callback` is not `Send`, so the task sends status through this.
         let (status_tx, mut status_rx) = mpsc::unbounded_channel::<&'static str>();
         let task = tokio_handle.spawn(run_openplay_pipeline(
             target.clone(),
             capture_config,
-            bitrate_kbps,
-            force_sw_encode,
-            stop_flag.clone(),
+            settings.clone(),
+            control.clone(),
             status_tx,
         ));
-        // Ends when the task drops its sender, which it does by finishing.
+        // The loop ends when the task finishes and drops its sender.
         while let Some(status) = status_rx.recv().await {
             status_callback(status);
         }
@@ -733,13 +703,13 @@ pub async fn start_openplay_cast(
         };
 
         status_callback(STATUS_RECONNECTING);
-        if !sleep_unless_stopped(reconnect_delay(failures), &stop_flag).await {
+        if !sleep_unless_stopped(reconnect_delay(failures), &control).await {
             break Err(anyhow::anyhow!("Casting stopped by user"));
         }
 
-        // A portal's PipeWire connection serves one pipeline, so a used one is
-        // replaced. The portal remembers the chosen screen, so this does not
-        // normally ask again.
+        // One PipeWire connection of the portal serves only one pipeline, so take
+        // a new one if it was used. The portal remembers the chosen screen, so
+        // normally it does not ask again.
         if capture_used {
             capture = match CaptureSession::start().await {
                 Ok(c) => c,
@@ -748,9 +718,9 @@ pub async fn start_openplay_cast(
         }
     };
 
-    // Every branch must end in a message containing one of "ended", "failed",
-    // "stopped" or "error": that substring is how the UI learns the cast is
-    // over, and without it the Stop button never goes away.
+    // Every branch must end with a message having "ended", "failed", "stopped" or
+    // "error". The UI uses that to know the cast is over. Without it the Stop
+    // button never goes away.
     match result {
         Ok(()) => status_callback("Casting ended"),
         Err(e) if e.to_string().contains("stopped by user") => status_callback("Casting stopped"),
@@ -761,30 +731,32 @@ pub async fn start_openplay_cast(
     }
 }
 
-/// Connects to the first advertised address that proves it is the receiver.
+/// Open signaling channel to a receiver.
+struct Connection {
+    outgoing: mpsc::Sender<SignalingMessage>,
+    incoming: mpsc::Receiver<SignalingMessage>,
+    /// Fingerprint of the certificate presented on this connection.
+    fingerprint: String,
+}
+
+/// Connects to the first advertised address which proves it is the receiver.
 ///
-/// mDNS reports every address a receiver has, and a machine running Docker
-/// advertises `172.17.0.1` and `172.18.0.1` alongside the address that is
-/// actually reachable from another host. Those sort first, because
-/// `sort_by_connectability` ranks all routable IPv4 alike and breaks ties on
-/// the numeric value — so a sender that dials only the first address connects
-/// to its *own* Docker bridge and reports the receiver as unreachable.
+/// mDNS reports all addresses of a receiver. A machine with Docker advertises
+/// `172.17.0.1` and `172.18.0.1` also, along with the address which other hosts
+/// can actually reach. Those two come first, because `sort_by_connectability`
+/// ranks all routable IPv4 equally and breaks the tie on numeric value. If we
+/// dial only the first address, we reach our *own* Docker bridge and report the
+/// receiver as unreachable.
 ///
-/// Trying each address in turn is safe precisely because `tls_config` pins the
-/// receiver's certificate fingerprint: anything else that answers on port 7290
-/// fails the handshake rather than being mistaken for the receiver. The pin is
-/// what makes this a search rather than a guess.
+/// Trying each address is safe because `tls_config` pins the receiver's
+/// certificate fingerprint. Anything else answering on port 7290 fails the
+/// handshake and is not mistaken for the receiver. A receiver added by address
+/// has no fingerprint to pin, and there the approval code does the checking.
 ///
-/// A per-address timeout is needed because an unreachable address on a
-/// bridge network does not refuse the connection, it black-holes it, and the
-/// default TCP timeout would leave the user watching a spinner for minutes.
-async fn connect_to_receiver(
-    target: &OpenPlayTarget,
-    tls_config: Arc<openplay_crypto::ClientConfig>,
-) -> anyhow::Result<(
-    mpsc::Sender<SignalingMessage>,
-    mpsc::Receiver<SignalingMessage>,
-)> {
+/// Each address needs its own timeout. An unreachable bridge address does not
+/// refuse the connection, it just drops the packets. With the default TCP
+/// timeout the user would watch a spinner for minutes.
+async fn connect_to_receiver(target: &OpenPlayTarget) -> anyhow::Result<Connection> {
     const PER_ADDRESS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
     if target.addrs.is_empty() {
@@ -802,11 +774,32 @@ async fn connect_to_receiver(
             }
         };
 
-        let attempt = SignalingClient::new(url, tls_config.clone()).connect();
+        // When there is nothing to pin, `seen` records which certificate came.
+        let (tls_config, seen) = match &target.fingerprint {
+            Some(fingerprint) => (
+                openplay_crypto::client_config_pinned(fingerprint)
+                    .map_err(|e| anyhow::anyhow!("Receiver certificate is not usable: {e}"))?,
+                None,
+            ),
+            None => {
+                let (config, seen) = openplay_crypto::client_config_unpinned()?;
+                (config, Some(seen))
+            }
+        };
+
+        let attempt = SignalingClient::new(url, tls_config).connect();
         match tokio::time::timeout(PER_ADDRESS_TIMEOUT, attempt).await {
-            Ok(Ok(conn)) => {
+            Ok(Ok((outgoing, incoming))) => {
                 info!(%addr, "Connected to receiver");
-                return Ok(conn);
+                let fingerprint = match &seen {
+                    Some(seen) => seen.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+                    None => target.fingerprint.clone(),
+                };
+                return Ok(Connection {
+                    outgoing,
+                    incoming,
+                    fingerprint: fingerprint.context("The receiver showed no certificate")?,
+                });
             }
             Ok(Err(e)) => {
                 info!(%addr, %e, "Receiver did not answer on this address");
@@ -828,36 +821,40 @@ async fn connect_to_receiver(
 async fn run_openplay_pipeline(
     target: OpenPlayTarget,
     capture_config: CaptureConfig,
-    bitrate_kbps: u32,
-    force_sw_encode: bool,
-    stop_flag: Arc<AtomicBool>,
+    settings: CastSettings,
+    control: CastControl,
     status: mpsc::UnboundedSender<&'static str>,
 ) -> anyhow::Result<SessionOutcome> {
-    let encoder_type = select_encoder(force_sw_encode);
+    let encoder_type = select_encoder(settings.force_sw_encode);
     info!(
         encoder = encoder_type.factory_name(),
         "Using encoder for OpenPlay"
     );
 
-    let tls_config = openplay_crypto::client_config_pinned(&target.fingerprint)
-        .map_err(|e| anyhow::anyhow!("Receiver certificate is not usable: {e}"))?;
-
-    let (outgoing, mut incoming) = match connect_to_receiver(&target, tls_config).await {
+    let mut connection = match connect_to_receiver(&target).await {
         Ok(connection) => connection,
         Err(e) => return Ok(SessionOutcome::NotStarted(e.to_string())),
     };
 
-    // Ask for a session and wait to be let in. The receiver shows the user a
-    // prompt, so this can sit here for as long as it takes somebody to walk
-    // over and press a button — there is deliberately no timeout.
-    let request_sent = outgoing
+    let data_dir = openplay_common::data_dir();
+    let store = PairedStore::new(data_dir.join(PAIRED_FILE));
+    let secret = store.secret(&connection.fingerprint);
+
+    // Request a session and wait to be let in. Someone has to press a button on
+    // the other side, so no timeout here.
+    let request_sent = connection
+        .outgoing
         .send(SignalingMessage::SessionRequest {
-            sender_id: sender_id(),
-            display_name: sanitise_display_name(&target.display_name),
+            sender_id: sender_id(data_dir.join(SENDER_ID_FILE)),
+            display_name: sanitise_display_name(&settings.display_name),
             protocol_version: openplay_common::PROTOCOL_VERSION,
             capabilities: Capabilities {
                 video_codecs: vec!["h264".to_string()],
-                audio_codecs: vec![],
+                audio_codecs: settings
+                    .share_audio
+                    .then(|| "opus".to_string())
+                    .into_iter()
+                    .collect(),
                 max_resolution: Some(Resolution {
                     width: capture_config.width,
                     height: capture_config.height,
@@ -865,6 +862,7 @@ async fn run_openplay_pipeline(
                 max_framerate: Some(capture_config.framerate),
                 supports_cursor: true,
             },
+            paired: secret.is_some(),
         })
         .await;
     if request_sent.is_err() {
@@ -874,12 +872,25 @@ async fn run_openplay_pipeline(
     }
 
     let _ = status.send(STATUS_AWAITING_CONSENT);
-    if let Admission::NotNow(reason) = wait_for_session_accept(&mut incoming, &stop_flag).await? {
+    let handshake = Handshake {
+        fingerprint: &connection.fingerprint,
+        secret,
+        store: &store,
+        control: &control,
+        status: &status,
+    };
+    let admission =
+        wait_for_session_accept(&connection.outgoing, &mut connection.incoming, handshake).await;
+    control.clear_code();
+    if let Admission::NotNow(reason) = admission? {
         return Ok(SessionOutcome::NotStarted(reason));
     }
 
-    // Only now is it worth touching the GPU.
-    let pipeline = SenderPipeline::new(&capture_config, encoder_type, bitrate_kbps)?;
+    // Use the GPU only now, after we are let in.
+    let pipeline = SenderPipeline::new(&capture_config, encoder_type, settings.bitrate_kbps)?;
+    if settings.share_audio {
+        pipeline.add_audio(system_audio_source()?)?;
+    }
     if let Err(e) = pipeline.setup_bus_watch(openplay_pipeline::log_bus_message) {
         warn!(%e, "Could not watch the sender pipeline bus");
     }
@@ -887,84 +898,221 @@ async fn run_openplay_pipeline(
     let (webrtc_tx, mut webrtc_rx) = mpsc::unbounded_channel::<WebRtcEvent>();
     let peer = WebRtcPeer::new(pipeline.webrtcbin(), Role::Offerer, webrtc_tx);
 
-    // Playing the pipeline is what makes webrtcbin ask for negotiation, which
-    // produces the offer.
+    // Playing the pipeline makes webrtcbin ask for negotiation, which gives the offer.
     pipeline.start()?;
     info!("OpenPlay pipeline started — negotiating");
 
+    let mut meter = StatsMeter::new(pipeline.counters(), encoder_type.label());
     let outcome = drive_session(
         &peer,
-        &outgoing,
-        &mut incoming,
+        &connection.outgoing,
+        &mut connection.incoming,
         &mut webrtc_rx,
-        &stop_flag,
+        &mut meter,
+        &control,
         &status,
     )
     .await;
+    control.set_stats(None);
 
     let reason = match &outcome {
         Ok(SessionOutcome::Lost(_)) => SessionEndReason::NetworkLost,
         _ => SessionEndReason::UserStopped,
     };
-    let _ = outgoing.send(SignalingMessage::SessionEnd { reason }).await;
+    let _ = connection
+        .outgoing
+        .send(SignalingMessage::SessionEnd { reason })
+        .await;
     pipeline.stop()?;
 
     outcome
 }
 
-/// The receiver's answer to a session request, when it was not a refusal.
+/// Receiver's reply to a session request, when it is not a refusal.
 #[derive(Debug)]
 enum Admission {
     Accepted,
-    /// Not admitted, for a reason that may pass: the receiver is busy — which
-    /// it briefly is with the session just lost — or the link dropped.
+    /// Not let in for a temporary reason: receiver is busy (it is busy for a short
+    /// while with the session we just lost) or the link dropped.
     NotNow(String),
 }
 
-/// Waits for the receiver to accept the session, or for the user to give up.
+/// Things needed to prove ourselves and to check the receiver also.
+struct Handshake<'a> {
+    fingerprint: &'a str,
+    /// Secret remembered from an earlier cast to this receiver.
+    secret: Option<String>,
+    store: &'a PairedStore,
+    control: &'a CastControl,
+    status: &'a mpsc::UnboundedSender<&'static str>,
+}
+
+/// Progress of the handshake.
+enum Proof {
+    NotAsked,
+    CodeWanted {
+        challenge: String,
+    },
+    CodeSent {
+        key: SessionKey,
+    },
+    SecretSent {
+        receiver_nonce: String,
+        nonce: String,
+    },
+    /// Receiver has proved itself. Accept is believed only after this.
+    Verified,
+}
+
+/// Runs the approval till the receiver accepts or the user gives up.
 ///
-/// A refusal by the person at the receiver is an error rather than
-/// [`Admission::NotNow`], so a reconnect never asks again after a "no".
+/// A "no" from the person at the receiver, or a wrong code, is an error and not
+/// [`Admission::NotNow`]. So a reconnect never asks again after that.
 ///
-/// The receiver asks a human before answering, so the only bounds here are the
-/// user at the far end and the Stop button at this one.
+/// A `SessionAccept` from a receiver which has not proved the code is refused.
+/// Otherwise a fake receiver could just accept and get the screen.
 async fn wait_for_session_accept(
+    outgoing: &mpsc::Sender<SignalingMessage>,
     incoming: &mut mpsc::Receiver<SignalingMessage>,
-    stop_flag: &Arc<AtomicBool>,
+    handshake: Handshake<'_>,
 ) -> anyhow::Result<Admission> {
+    let Handshake {
+        fingerprint,
+        secret,
+        store,
+        control,
+        status,
+    } = handshake;
+    let mut proof = Proof::NotAsked;
+    let closed = || {
+        Ok(Admission::NotNow(
+            "Receiver closed the connection".to_string(),
+        ))
+    };
+
     loop {
-        if stop_flag.load(Ordering::Relaxed) {
+        if control.is_stopped() {
             return Err(anyhow::anyhow!("Casting stopped by user"));
         }
 
-        tokio::select! {
+        if let Proof::CodeWanted { challenge } = &proof {
+            if let Some(code) = control.take_code() {
+                let (exchange, message) = CodeExchange::start(Side::Sender, &code, fingerprint);
+                let key = exchange.finish(challenge)?;
+                let answer = SignalingMessage::PairingResponse {
+                    sender_pub_ecdh: message,
+                    pin_proof: key.proof(Side::Sender),
+                };
+                if outgoing.send(answer).await.is_err() {
+                    return closed();
+                }
+                let _ = status.send(STATUS_CHECKING_CODE);
+                proof = Proof::CodeSent { key };
+            }
+        }
+
+        let message = tokio::select! {
             message = incoming.recv() => match message {
-                Some(SignalingMessage::SessionAccept { receiver_id, negotiated }) => {
-                    info!(%receiver_id, codec = %negotiated.video_codec, "Session accepted");
-                    return Ok(Admission::Accepted);
-                }
-                Some(SignalingMessage::SessionReject { reason: RejectReason::Busy }) => {
-                    return Ok(Admission::NotNow(describe_rejection(&RejectReason::Busy)));
-                }
-                Some(SignalingMessage::SessionReject { reason }) => {
-                    return Err(anyhow::anyhow!("{}", describe_rejection(&reason)));
-                }
-                Some(other) => {
-                    debug!(msg = ?std::mem::discriminant(&other), "Ignoring pre-session message");
-                }
-                None => {
-                    return Ok(Admission::NotNow("Receiver closed the connection".to_string()))
-                }
+                Some(message) => message,
+                None => return closed(),
             },
-            // Poll the stop flag on a timer as well as on message arrival: a
-            // receiver waiting on its consent prompt sends nothing at all, and
-            // Stop has to work during that silence.
-            _ = tokio::time::sleep(std::time::Duration::from_millis(250)) => {}
+            // Receiver is silent while its prompt is up, so Stop and the typed code
+            // have to be checked on a timer also.
+            _ = tokio::time::sleep(std::time::Duration::from_millis(200)) => continue,
+        };
+
+        match message {
+            SignalingMessage::PairingChallenge { receiver_pub_ecdh } => {
+                control.request_code();
+                let _ = status.send(STATUS_ENTER_CODE);
+                proof = Proof::CodeWanted {
+                    challenge: receiver_pub_ecdh,
+                };
+            }
+            SignalingMessage::PairingConfirm { confirm, .. } => {
+                let Proof::CodeSent { key } = &proof else {
+                    anyhow::bail!("The receiver confirmed a code which was never sent");
+                };
+                if !key.verify(Side::Receiver, &confirm) {
+                    anyhow::bail!("The receiver could not prove it knows the code");
+                }
+                if let Err(e) = store.remember(fingerprint, &key.remembered_secret()) {
+                    warn!(%e, "Could not remember this receiver");
+                }
+                proof = Proof::Verified;
+            }
+            SignalingMessage::AuthChallenge { nonce } => {
+                let Some(secret) = &secret else {
+                    anyhow::bail!("The receiver expects a pairing which this device does not have");
+                };
+                let mine = pairing::random_hex();
+                let answer = SignalingMessage::AuthResponse {
+                    proof: pairing::auth_proof(secret, Side::Sender, &nonce, &mine, fingerprint),
+                    nonce: mine.clone(),
+                };
+                if outgoing.send(answer).await.is_err() {
+                    return closed();
+                }
+                proof = Proof::SecretSent {
+                    receiver_nonce: nonce,
+                    nonce: mine,
+                };
+            }
+            SignalingMessage::AuthConfirm { proof: theirs } => {
+                let (
+                    Proof::SecretSent {
+                        receiver_nonce,
+                        nonce,
+                    },
+                    Some(secret),
+                ) = (&proof, &secret)
+                else {
+                    anyhow::bail!("The receiver confirmed a pairing which was never offered");
+                };
+                if !pairing::verify_auth_proof(
+                    secret,
+                    Side::Receiver,
+                    receiver_nonce,
+                    nonce,
+                    fingerprint,
+                    &theirs,
+                ) {
+                    anyhow::bail!("This is not the receiver paired with earlier");
+                }
+                proof = Proof::Verified;
+            }
+            SignalingMessage::SessionAccept {
+                receiver_id,
+                negotiated,
+            } => {
+                if !matches!(proof, Proof::Verified) {
+                    anyhow::bail!(
+                        "The receiver accepted without checking the code, so not casting"
+                    );
+                }
+                info!(%receiver_id, codec = %negotiated.video_codec, "Session accepted");
+                return Ok(Admission::Accepted);
+            }
+            SignalingMessage::SessionReject {
+                reason: RejectReason::Busy,
+            } => return Ok(Admission::NotNow(describe_rejection(&RejectReason::Busy))),
+            SignalingMessage::SessionReject { reason } => {
+                // The secret is useless now. Next cast will ask for a code.
+                if reason == RejectReason::NotPaired {
+                    if let Err(e) = store.forget(fingerprint) {
+                        warn!(%e, "Could not forget the old pairing");
+                    }
+                }
+                return Err(anyhow::anyhow!("{}", describe_rejection(&reason)));
+            }
+            other => {
+                debug!(msg = ?std::mem::discriminant(&other), "Ignoring pre-session message");
+            }
         }
     }
 }
 
-/// Turns a rejection into something worth showing a person.
+/// Converts a rejection into a message for the user.
 fn describe_rejection(reason: &RejectReason) -> String {
     match reason {
         RejectReason::Busy => "Receiver is already showing another device".to_string(),
@@ -972,24 +1120,30 @@ fn describe_rejection(reason: &RejectReason) -> String {
             "Receiver runs a different OpenPlay version — update both ends".to_string()
         }
         RejectReason::NoCompatibleCodecs => "Receiver does not support H.264".to_string(),
-        RejectReason::NotPaired => "This device is not paired with the receiver".to_string(),
+        RejectReason::NotPaired => {
+            "The old pairing did not match. Cast again and type the new code".to_string()
+        }
         RejectReason::Denied => "The person at the receiver declined the cast".to_string(),
+        RejectReason::WrongCode => "Wrong code. Cast again to get a new one".to_string(),
     }
 }
 
-/// Pumps SDP and ICE in both directions until the cast ends.
+/// Passes SDP and ICE both ways till the cast ends.
 async fn drive_session(
     peer: &WebRtcPeer,
     outgoing: &mpsc::Sender<SignalingMessage>,
     incoming: &mut mpsc::Receiver<SignalingMessage>,
     webrtc_rx: &mut mpsc::UnboundedReceiver<WebRtcEvent>,
-    stop_flag: &Arc<AtomicBool>,
+    meter: &mut StatsMeter,
+    control: &CastControl,
     status: &mpsc::UnboundedSender<&'static str>,
 ) -> anyhow::Result<SessionOutcome> {
     let lost = |reason: &str| Ok(SessionOutcome::Lost(reason.to_string()));
+    let mut every_second = tokio::time::interval(std::time::Duration::from_secs(1));
+    every_second.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
     loop {
-        if stop_flag.load(Ordering::Relaxed) {
+        if control.is_stopped() {
             info!("OpenPlay casting stopped by user");
             return Err(anyhow::anyhow!("Casting stopped by user"));
         }
@@ -1026,6 +1180,7 @@ async fn drive_session(
                     }
                     WebRtcEvent::Connected => {
                         info!("Media session connected — streaming");
+                        control.mark_streaming();
                         let _ = status.send(STATUS_STREAMING);
                     }
                     WebRtcEvent::Disconnected => return lost("Media session disconnected"),
@@ -1046,6 +1201,9 @@ async fn drive_session(
                 Some(SignalingMessage::IceComplete) => {
                     debug!("Receiver finished gathering ICE candidates");
                 }
+                Some(SignalingMessage::Pong { timestamp_ms, .. }) => {
+                    meter.round_trip_ms = Some(now_millis().saturating_sub(timestamp_ms));
+                }
                 Some(SignalingMessage::SessionEnd { reason }) => {
                     info!(?reason, "Receiver ended the session");
                     return match reason {
@@ -1063,17 +1221,24 @@ async fn drive_session(
                 None => return lost("Receiver closed the connection"),
             },
 
+            _ = every_second.tick() => {
+                control.set_stats(Some(meter.sample()));
+                // No problem if a ping is lost, the next one goes after one second.
+                let _ = outgoing.try_send(SignalingMessage::Ping {
+                    timestamp_ms: now_millis(),
+                });
+            }
+
             _ = tokio::time::sleep(std::time::Duration::from_millis(250)) => {}
         }
     }
 }
 
-/// Makes a configured name safe to put in a `SessionRequest`.
+/// Makes the configured name safe for a `SessionRequest`.
 ///
-/// The receiver validates names and rejects the whole request if one is empty,
-/// over-long, or carries control characters — so trimming here turns a
-/// misconfigured name into a slightly shortened one rather than a cast that
-/// fails with an unexplained rejection.
+/// The receiver rejects the whole request if the name is empty, too long or has
+/// control characters. So we clean it here. A wrongly configured name then gets
+/// slightly shortened, instead of the cast failing without any explanation.
 fn sanitise_display_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
@@ -1088,38 +1253,71 @@ fn sanitise_display_name(name: &str) -> String {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_find_nalu_starts() {
-        let data = [
-            0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x1e, 0x00, 0x00, 0x00, 0x01, 0x68, 0xce,
-            0x38, 0x80,
-        ];
-        assert_eq!(find_nalu_starts(&data), vec![0, 8]);
+/// Random id of this install, created on first use. The receiver stores the
+/// remembered secret against it.
+fn sender_id(path: PathBuf) -> String {
+    if let Ok(saved) = std::fs::read_to_string(&path) {
+        let saved = saved.trim();
+        if !saved.is_empty() {
+            return saved.to_string();
+        }
     }
 
-    #[test]
-    fn test_stop_handle() {
-        let h = CastStopHandle::new();
-        assert!(!h.is_stopped());
-        h.stop();
-        assert!(h.is_stopped());
+    let id = format!("openplay-{}", &pairing::random_hex()[..32]);
+    let written = path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(&path, &id));
+    if let Err(e) = written {
+        warn!(%e, "Could not save the sender id, pairing will not be remembered");
     }
+    id
 }
 
-/// A stable identifier for this install.
-///
-/// Nothing authenticates it today, so it is only useful for correlating log
-/// lines — but it must at least be stable across runs, because it is what a
-/// future paired-device store would key on.
-fn sender_id() -> String {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    openplay_common::data_dir().hash(&mut hasher);
-    format!("openplay-{:016x}", hasher.finish())
+fn now_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Converts the pipeline's running totals into per-second values.
+struct StatsMeter {
+    counters: Arc<StreamCounters>,
+    encoder: &'static str,
+    last: (std::time::Instant, u64, u64, u64),
+    round_trip_ms: Option<u64>,
+}
+
+impl StatsMeter {
+    fn new(counters: Arc<StreamCounters>, encoder: &'static str) -> Self {
+        Self {
+            last: (std::time::Instant::now(), 0, 0, 0),
+            counters,
+            encoder,
+            round_trip_ms: None,
+        }
+    }
+
+    fn sample(&mut self) -> CastStats {
+        let now = (
+            std::time::Instant::now(),
+            self.counters.frames(),
+            self.counters.video_bytes(),
+            self.counters.audio_bytes(),
+        );
+        let seconds = now.0.duration_since(self.last.0).as_secs_f32().max(0.001);
+        let per_second = |new: u64, old: u64| new.saturating_sub(old) as f32 / seconds;
+        let stats = CastStats {
+            encoder: self.encoder,
+            fps: per_second(now.1, self.last.1),
+            video_kbps: per_second(now.2, self.last.2) * 8.0 / 1000.0,
+            audio_kbps: per_second(now.3, self.last.3) * 8.0 / 1000.0,
+            round_trip_ms: self.round_trip_ms,
+        };
+        self.last = now;
+        stats
+    }
 }
 
 #[cfg(test)]
@@ -1156,27 +1354,29 @@ mod openplay_tests {
     }
 
     #[test]
-    fn the_sender_id_is_stable_across_calls() {
-        assert_eq!(sender_id(), sender_id());
-        assert!(sender_id().starts_with("openplay-"));
+    fn the_sender_id_is_stable_and_differs_per_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = sender_id(dir.path().join("a"));
+        assert_eq!(first, sender_id(dir.path().join("a")));
+        assert_ne!(first, sender_id(dir.path().join("b")));
+        assert!(first.starts_with("openplay-"));
     }
     use openplay_crypto::CertificateManager;
     use openplay_signaling::{IncomingMessage, SignalingServer};
 
-    /// A sender must reach a receiver whose first advertised address is a dead
-    /// end, because that is the ordinary case rather than an edge case.
+    /// The sender must reach the receiver even when the first advertised address
+    /// is dead. This is the normal case, not a corner case.
     ///
-    /// mDNS advertises every interface. On a machine running Docker that means
-    /// `172.17.0.1` and `172.18.0.1` alongside the real address, and
-    /// `sort_by_connectability` puts them first — all three are routable IPv4,
-    /// so the tie breaks on the numeric value. A sender that dialled only
-    /// `addresses.first()` connected to its *own* Docker bridge and reported
-    /// the receiver as unreachable, which is consistent with OpenPlay never
-    /// having been reported working between two machines.
+    /// mDNS advertises every interface. With Docker that includes `172.17.0.1` and
+    /// `172.18.0.1` along with the real address, and `sort_by_connectability` puts
+    /// them first (all three are routable IPv4, so the tie is broken on numeric
+    /// value). A sender dialling only `addresses.first()` reached its *own* Docker
+    /// bridge and reported the receiver as unreachable. This matches the fact that
+    /// OpenPlay was never reported working between two machines.
     ///
-    /// The dead first address here is a closed loopback port, which is refused
-    /// immediately; a real bridge address black-holes instead, which is what
-    /// the per-address timeout covers. Either way the second address must win.
+    /// Here the dead first address is a closed loopback port, which refuses at once.
+    /// A real bridge address drops packets instead, which the per-address timeout
+    /// handles. In both cases the second address must win.
     #[tokio::test]
     async fn a_dead_first_address_does_not_stop_the_connection() {
         let cert_dir = tempfile::tempdir().expect("create a temporary data dir");
@@ -1195,40 +1395,51 @@ mod openplay_tests {
         let (inbox_tx, _inbox) = mpsc::channel::<IncomingMessage>(8);
         let server_task = tokio::spawn(server.run(inbox_tx));
 
-        // Port 1 on loopback: nothing listens there, so the connection is
-        // refused rather than merely failing the TLS pin.
+        // Nothing listens on loopback port 1, so the connection is refused. It does
+        // not even reach the TLS pin check.
         let dead = SocketAddr::from(([127, 0, 0, 1], 1));
         let target = OpenPlayTarget {
             addrs: vec![dead, live],
-            fingerprint: fingerprint.clone(),
-            display_name: "Test Sender".to_string(),
+            fingerprint: Some(fingerprint.clone()),
         };
 
-        let tls_config = openplay_crypto::client_config_pinned(&fingerprint)
-            .expect("build a pinned client config");
-
-        let connected = connect_to_receiver(&target, tls_config)
+        let connected = connect_to_receiver(&target)
             .await
             .expect("fall past the dead address and reach the live one");
         drop(connected);
         server_task.abort();
     }
 
-    async fn admission_for(message: Option<SignalingMessage>) -> anyhow::Result<Admission> {
-        let (tx, mut rx) = mpsc::channel(1);
-        if let Some(message) = message {
-            tx.send(message).await.expect("queue the reply");
+    /// Gives `replies` to the handshake of a sender which has no secret.
+    async fn admission_for(replies: Vec<SignalingMessage>) -> anyhow::Result<Admission> {
+        let (tx, mut rx) = mpsc::channel(4);
+        for reply in replies {
+            tx.send(reply).await.expect("queue the reply");
         }
         drop(tx);
-        wait_for_session_accept(&mut rx, &Arc::new(AtomicBool::new(false))).await
+        let (outgoing, _sent) = mpsc::channel(4);
+        let (status, _status_rx) = mpsc::unbounded_channel();
+        let dir = tempfile::tempdir().unwrap();
+        let handshake = Handshake {
+            fingerprint: "aabb",
+            secret: None,
+            store: &PairedStore::new(dir.path().join("paired.json")),
+            control: &CastControl::new(None),
+            status: &status,
+        };
+        wait_for_session_accept(&outgoing, &mut rx, handshake).await
     }
 
-    /// Reconnecting must not become a way to nag somebody who said no.
+    /// Reconnect must not become a way to keep troubling someone who said no.
     #[tokio::test]
     async fn a_denied_sender_is_not_allowed_to_retry() {
-        for reason in [RejectReason::Denied, RejectReason::VersionMismatch] {
+        for reason in [
+            RejectReason::Denied,
+            RejectReason::VersionMismatch,
+            RejectReason::WrongCode,
+        ] {
             let reply = SignalingMessage::SessionReject { reason };
-            assert!(admission_for(Some(reply)).await.is_err());
+            assert!(admission_for(vec![reply]).await.is_err());
         }
     }
 
@@ -1237,12 +1448,129 @@ mod openplay_tests {
         let busy = SignalingMessage::SessionReject {
             reason: RejectReason::Busy,
         };
-        for reply in [Some(busy), None] {
+        for replies in [vec![busy], vec![]] {
             assert!(matches!(
-                admission_for(reply).await,
+                admission_for(replies).await,
                 Ok(Admission::NotNow(_))
             ));
         }
+    }
+
+    /// A fake receiver which skips the code must not get the screen.
+    #[tokio::test]
+    async fn an_accept_without_proof_is_refused() {
+        let accept = SignalingMessage::SessionAccept {
+            receiver_id: "impostor".to_string(),
+            negotiated: openplay_protocol::NegotiatedParams {
+                video_codec: "h264".to_string(),
+                audio_codec: None,
+                max_bitrate_kbps: 1000,
+                framerate: 30,
+            },
+        };
+        assert!(admission_for(vec![accept]).await.is_err());
+    }
+
+    fn accept() -> SignalingMessage {
+        SignalingMessage::SessionAccept {
+            receiver_id: "receiver".to_string(),
+            negotiated: openplay_protocol::NegotiatedParams {
+                video_codec: "h264".to_string(),
+                audio_codec: None,
+                max_bitrate_kbps: 1000,
+                framerate: 30,
+            },
+        }
+    }
+
+    /// Full code flow with a receiver which knows the code. Then the next cast
+    /// uses only what was remembered from the first.
+    #[tokio::test]
+    async fn a_typed_code_pairs_and_the_next_cast_needs_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = PairedStore::new(dir.path().join("paired.json"));
+        let control = CastControl::new(None);
+        let (outgoing, mut sent) = mpsc::channel(4);
+        let (replies, mut incoming) = mpsc::channel(4);
+        let (status, _status_rx) = mpsc::unbounded_channel();
+        let handshake = |secret| Handshake {
+            fingerprint: "aabb",
+            secret,
+            store: &store,
+            control: &control,
+            status: &status,
+        };
+
+        let receiver = async {
+            let (exchange, message) = CodeExchange::start(Side::Receiver, "123456", "aabb");
+            replies
+                .send(SignalingMessage::PairingChallenge {
+                    receiver_pub_ecdh: message,
+                })
+                .await
+                .unwrap();
+            while !control.wants_code() {
+                tokio::task::yield_now().await;
+            }
+            control.submit_code("123456".to_string());
+
+            let Some(SignalingMessage::PairingResponse {
+                sender_pub_ecdh,
+                pin_proof,
+            }) = sent.recv().await
+            else {
+                panic!("expected the answer to the code");
+            };
+            let key = exchange.finish(&sender_pub_ecdh).unwrap();
+            assert!(key.verify(Side::Sender, &pin_proof));
+            replies
+                .send(SignalingMessage::PairingConfirm {
+                    confirm: key.proof(Side::Receiver),
+                    receiver_cert_fingerprint: "aabb".to_string(),
+                })
+                .await
+                .unwrap();
+            replies.send(accept()).await.unwrap();
+            key.remembered_secret()
+        };
+        let (admission, secret) = tokio::join!(
+            wait_for_session_accept(&outgoing, &mut incoming, handshake(None)),
+            receiver
+        );
+        assert!(matches!(admission, Ok(Admission::Accepted)));
+        assert_eq!(store.secret("aabb").as_deref(), Some(secret.as_str()));
+
+        let receiver = async {
+            replies
+                .send(SignalingMessage::AuthChallenge {
+                    nonce: "theirs".to_string(),
+                })
+                .await
+                .unwrap();
+            let Some(SignalingMessage::AuthResponse { nonce, proof }) = sent.recv().await else {
+                panic!("expected the proof of the secret");
+            };
+            assert!(pairing::verify_auth_proof(
+                &secret,
+                Side::Sender,
+                "theirs",
+                &nonce,
+                "aabb",
+                &proof
+            ));
+            let proof = pairing::auth_proof(&secret, Side::Receiver, "theirs", &nonce, "aabb");
+            replies
+                .send(SignalingMessage::AuthConfirm { proof })
+                .await
+                .unwrap();
+            replies.send(accept()).await.unwrap();
+        };
+        let (admission, ()) = tokio::join!(
+            wait_for_session_accept(&outgoing, &mut incoming, handshake(Some(secret.clone()))),
+            receiver
+        );
+        assert!(matches!(admission, Ok(Admission::Accepted)));
+        assert!(!control.wants_code());
     }
 
     #[test]
@@ -1255,16 +1583,20 @@ mod openplay_tests {
     async fn stop_interrupts_the_wait_before_a_reconnect() {
         let started = std::time::Instant::now();
         let long = std::time::Duration::from_secs(30);
-        assert!(!sleep_unless_stopped(long, &AtomicBool::new(true)).await);
+        let control = CastControl::new(None);
+        control.stop();
+        assert!(!sleep_unless_stopped(long, &control).await);
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 
-    /// The UI ends the cast on any status containing one of these words.
+    /// UI ends the cast on any status having one of these words.
     #[test]
     fn progress_messages_do_not_look_like_the_end_of_the_cast() {
         for status in [
             STATUS_CONNECTING,
             STATUS_AWAITING_CONSENT,
+            STATUS_ENTER_CODE,
+            STATUS_CHECKING_CODE,
             STATUS_STREAMING,
             STATUS_RECONNECTING,
         ] {
@@ -1274,11 +1606,11 @@ mod openplay_tests {
         }
     }
 
-    /// With no reachable address the failure has to name what was tried.
+    /// When no address is reachable, the error must say what was tried.
     ///
-    /// The pin is what makes trying several addresses safe, so the error a user
-    /// sees should still distinguish "nothing answered" from "something
-    /// answered and was not the receiver".
+    /// Pinning makes it safe to try many addresses. So the user's error should still
+    /// differentiate "nothing answered" from "something answered but it was not the
+    /// receiver".
     #[tokio::test]
     async fn every_address_dead_reports_what_was_tried() {
         let certs =
@@ -1288,20 +1620,26 @@ mod openplay_tests {
 
         let target = OpenPlayTarget {
             addrs: vec![SocketAddr::from(([127, 0, 0, 1], 1))],
-            fingerprint: fingerprint.clone(),
-            display_name: "Test Sender".to_string(),
+            fingerprint: Some(fingerprint),
         };
 
-        let tls_config = openplay_crypto::client_config_pinned(&fingerprint)
-            .expect("build a pinned client config");
-
-        let err = connect_to_receiver(&target, tls_config)
+        let err = connect_to_receiver(&target)
             .await
-            .expect_err("nothing is listening on port 1");
+            .err()
+            .expect("nothing is listening on port 1");
         let msg = err.to_string();
         assert!(
             msg.contains("127.0.0.1:1"),
             "the error should name the address that failed, got: {msg}"
         );
+    }
+
+    #[test]
+    fn finds_both_kinds_of_nalu_start_codes() {
+        let data = [
+            0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x1e, 0x00, 0x00, 0x00, 0x01, 0x68, 0xce,
+            0x38, 0x80,
+        ];
+        assert_eq!(find_nalu_starts(&data), vec![0, 8]);
     }
 }
