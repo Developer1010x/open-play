@@ -8,8 +8,10 @@ OpenPlay is an open-source screen casting system written in Rust. It is meant fo
 
 ## What it does
 
-There are two programs:
+A computer installs one app which does both. A smart board or TV installs only the
+receiver.
 
+- **openplay** is the PC app, with a **Share my screen** page and a **Receive** page. Receiving is off till you press **Start receiving**.
 - **openplay-sender** captures your screen and sends it to the receiver you pick.
 - **openplay-receiver** receives an OpenPlay cast and shows it.
 
@@ -131,11 +133,16 @@ is no config key for this; a deployment which needs STUN has to call
   | Sharp | 15 Mbps | 30 | |
 
 - Share only a part of the picture by cutting pixels from the edges (OpenPlay only)
+- Cast to up to 5 receivers at once (only one AirPlay and one Miracast among them)
 - "Share computer sound": Opus, taken from the default output, not the microphone
 - Casts have no time limit, unless you set "Stop after N min"
 - If an approved OpenPlay cast loses the connection, the sender tries again till
   you press Stop. Allow must be pressed again each time
 - Sender shows frames per second, video Mbps, audio kbps, round trip and encoder
+- Receiver: shows up to 5 senders together in a grid (4 by default). Each one needs
+  Allow, and can be disconnected on its own. Double-tap a tile to enlarge it
+- Receiver: works by touch (large buttons; tap the video for controls, double-tap
+  for fullscreen)
 - Receiver: fullscreen (F11, F or double-click; Esc to leave; `--fullscreen`) and
   a stats overlay (S)
 - Lightweight egui windows, no browser runtime
@@ -219,9 +226,17 @@ cargo build --release
 ```
 
 The programs will be at `target/release/openplay-sender` and
-`target/release/openplay-receiver`.
+`target/release/openplay-receiver`, with the PC app at `target/release/openplay`.
 
 ## Running
+
+On a computer, one app does both:
+
+```bash
+./target/release/openplay
+```
+
+The separate programs are below, for a smart board or for development.
 
 On the machine which will show the picture:
 
@@ -271,20 +286,23 @@ framerate = 30
 force_sw_encode = false
 airplay_enabled = true
 miracast_enabled = true
+max_screens = 4
 ```
 
 Values are checked on load: the name must not be empty, the port not zero,
-`max_bitrate_kbps` between 100 and 100000, and `framerate` between 1 and 240.
+`max_bitrate_kbps` between 100 and 100000, `framerate` between 1 and 240, and
+`max_screens` (senders the receiver shows together) between 1 and 5.
 See [docs/configuration.md](docs/configuration.md).
 
 ## Repository layout
 
-A flat Cargo workspace of twelve crates. The two programs are `openplay-sender`
-and `openplay-receiver`; the rest are libraries.
+A flat Cargo workspace of thirteen crates. The programs are `openplay` (PC app),
+`openplay-sender` and `openplay-receiver`; the rest are libraries.
 
 ```
 openplay/
   crates/
+    openplay-app/         Program: PC app, share and receive in one window
     openplay-sender/      Program: sender window, receiver list, casting logic
     openplay-receiver/    Program: receiver window, consent, code and video
     openplay-ui/          Common theme and widgets of both windows

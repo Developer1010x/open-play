@@ -12,6 +12,7 @@ members = [
     "crates/openplay-ui",
     "crates/openplay-sender",
     "crates/openplay-receiver",
+    "crates/openplay-app",
 ]
 resolver = "2"
 
@@ -38,6 +39,8 @@ openplay-pipeline = { path = "crates/openplay-pipeline" }
 openplay-signaling = { path = "crates/openplay-signaling" }
 openplay-airplay = { path = "crates/openplay-airplay" }
 openplay-miracast = { path = "crates/openplay-miracast" }
+openplay-sender = { path = "crates/openplay-sender" }
+openplay-receiver = { path = "crates/openplay-receiver" }
 openplay-ui = { path = "crates/openplay-ui" }
 
 # Serialization

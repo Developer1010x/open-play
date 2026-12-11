@@ -32,6 +32,7 @@ framerate        = 30            # target frames per second
 force_sw_encode  = false         # skip hardware encoder probing
 airplay_enabled  = true          # enable AirPlay support
 miracast_enabled = true          # enable Miracast support
+max_screens      = 4             # senders a receiver shows together
 ```
 
 | Key | Type | Default | Valid range |
@@ -43,6 +44,7 @@ miracast_enabled = true          # enable Miracast support
 | `force_sw_encode` | boolean | false | — |
 | `airplay_enabled` | boolean | true | — |
 | `miracast_enabled` | boolean | true | — |
+| `max_screens` | integer | 4 | 1–5 |
 
 `airplay_enabled` and `miracast_enabled` control whether the sender browses for
 that kind of receiver. You can still add one by address.

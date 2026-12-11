@@ -19,6 +19,7 @@ fn save_and_load_roundtrip() {
     let path = dir.path().join("config.toml");
 
     let original = AppConfig {
+        max_screens: 5,
         display_name: "TestDevice".to_string(),
         port: 9999,
         max_bitrate_kbps: 8000,

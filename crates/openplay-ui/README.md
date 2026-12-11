@@ -6,6 +6,7 @@ so sender and receiver stay looking the same.
 
 | Item | Use |
 |---|---|
+| `apply_touch_sizes` | Finger sized controls, used by the receiver |
 | `apply_theme` | Call once when the window is created |
 | `card` | A rounded box to group related things |
 | `primary_button` | The one main action of a screen |

@@ -1,8 +1,3 @@
-mod app;
-mod casting;
-mod control;
-mod receiver_list;
-
 use clap::Parser;
 use tracing::{info, warn};
 
@@ -67,7 +62,7 @@ fn main() -> anyhow::Result<()> {
     eframe::run_native(
         "OpenPlay",
         native_options,
-        Box::new(|cc| Ok(Box::new(app::SenderApp::new(cc, config)))),
+        Box::new(|cc| Ok(Box::new(openplay_sender::SenderApp::new(cc, config)))),
     )
     .map_err(|e| anyhow::anyhow!("GUI error: {e}"))
 }

@@ -1,6 +1,4 @@
 mod app;
-mod net;
-mod window;
 
 use clap::Parser;
 use tracing::info;

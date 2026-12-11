@@ -1,8 +1,8 @@
 use openplay_common::AppConfig;
 use tracing::error;
 
-use crate::net;
-use crate::window::ReceiverWindow;
+use openplay_receiver as net;
+use openplay_receiver::ReceiverWindow;
 
 /// Runs the receiver app.
 pub fn run(config: AppConfig, fullscreen: bool) -> anyhow::Result<()> {
@@ -28,7 +28,14 @@ pub fn run(config: AppConfig, fullscreen: bool) -> anyhow::Result<()> {
     eframe::run_native(
         "OpenPlay Receiver",
         native_options,
-        Box::new(|cc| Ok(Box::new(ReceiverWindow::new(cc, config, net, fullscreen)))),
+        Box::new(|cc| {
+            Ok(Box::new(ReceiverWindow::new(
+                &cc.egui_ctx,
+                config,
+                net,
+                fullscreen,
+            )))
+        }),
     )
     .map_err(|e| anyhow::anyhow!("GUI error: {e}"))
 }

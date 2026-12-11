@@ -1,7 +1,8 @@
 # Architecture
 
-OpenPlay is a flat Cargo workspace of twelve crates. Two are programs; the other
-ten are libraries, and each one is used by at least one program.
+OpenPlay is a flat Cargo workspace of thirteen crates. Three are programs and each
+library is used by at least one of them. `openplay-app` (binary `openplay`, the PC
+app) uses `openplay-sender` and `openplay-receiver` as libraries.
 
 For what actually works today versus what is merely connected, see the Status
 section of the [README](../README.md). This document describes the shape of the
@@ -35,8 +36,9 @@ receiver displays one, so the receiver does not depend on it.
 
 | Crate | Owns |
 |---|---|
-| `openplay-sender` | Program. egui UI, receiver list, `casting.rs` for all three protocols, `control.rs` (stop, time limit, code, live numbers) |
-| `openplay-receiver` | Program. egui window (waiting, prompt, code, video) plus `net.rs` — advertisement, signalling server, session loop |
+| `openplay-app` | Program `openplay`. The PC app: Share and Receive pages in one window |
+| `openplay-sender` | Program and library. egui UI, receiver list, `casting.rs` for all three protocols, `control.rs` (stop, time limit, code, live numbers) |
+| `openplay-receiver` | Program and library. egui window (waiting, prompt, code, video) plus `net.rs` — advertisement, signalling server, session loop |
 | `openplay-ui` | Theme and widgets of both windows. egui only |
 | `openplay-airplay` | AirPlay: HAP pairing, SRP, NTP, mirror stream, TLV8. Also `fairplay.rs`, which has no callers |
 | `openplay-miracast` | Miracast/WFD: RTSP, WFD params, Wi-Fi Direct (Linux) |

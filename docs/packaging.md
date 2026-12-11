@@ -14,10 +14,9 @@ distribution packages and for making Wi-Fi Direct work on a developer machine.
 | `dbus/org.openplay.wpa.conf` | `/etc/dbus-1/system.d/` | D-Bus policy for wpa_supplicant access |
 
 
-The desktop entry launches `openplay-sender`. There is no entry for
-`openplay-receiver`, which was correct when the receiver could not host a
-session and is now simply missing: the receiver advertises itself, listens and
-displays video, so it should have its own launcher.
+The desktop entry launches `openplay`, the PC app. There is no entry for
+`openplay-receiver`. The PC app can receive, so only a receive-only device (smart
+board) would need that launcher.
 
 Validate the first two after editing:
 

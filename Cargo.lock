@@ -3147,6 +3147,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "openplay-app"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "eframe",
+ "egui",
+ "openplay-capture",
+ "openplay-common",
+ "openplay-pipeline",
+ "openplay-receiver",
+ "openplay-sender",
+ "openplay-ui",
+ "tracing",
+]
+
+[[package]]
 name = "openplay-capture"
 version = "0.1.0"
 dependencies = [

@@ -36,6 +36,7 @@ The receiver builds no pipeline till both steps are done.
 
 | Crate | Responsibility |
 |---|---|
+| `openplay-app` | PC app: sharing and receiving in one window |
 | `openplay-sender` | Sender GUI, receiver list, orchestration of the three casting paths |
 | `openplay-receiver` | Receiver GUI, consent prompt and code, signalling session loop |
 | `openplay-airplay` | AirPlay negotiation, HAP pairing, NTP, mirror stream |

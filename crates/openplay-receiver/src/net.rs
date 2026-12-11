@@ -62,10 +62,6 @@ pub enum Status {
         code: String,
         connection: ConnectionId,
     },
-    /// Sender is approved and the media session is being negotiated.
-    Negotiating { sender_name: String },
-    /// Video is coming in.
-    Streaming { sender_name: String },
     /// Startup failed, so this receiver is not discoverable.
     Failed { reason: String },
 }
@@ -84,8 +80,19 @@ pub struct FrameSlot {
 /// Frame slot shared with the window. A GStreamer thread writes to it.
 pub type SharedFrame = Arc<Mutex<FrameSlot>>;
 
-/// Counters of the current session, for the stats overlay.
-pub type SharedCounters = Arc<Mutex<Option<Arc<StreamCounters>>>>;
+/// One sender which is let in, as the window shows it.
+#[derive(Clone)]
+pub struct Tile {
+    pub id: ConnectionId,
+    pub sender_name: String,
+    /// Media connection is up.
+    pub connected: bool,
+    pub frame: SharedFrame,
+    pub counters: Option<Arc<StreamCounters>>,
+}
+
+/// All the senders on screen now, in the order they joined.
+pub type SharedTiles = Arc<Mutex<Vec<Tile>>>;
 
 /// File in the data directory which holds the remembered senders.
 const PAIRED_FILE: &str = "paired-senders.json";
@@ -99,6 +106,14 @@ struct Decision {
     remember: bool,
 }
 
+/// What the window asks the session loop to do.
+#[derive(Debug, Clone, Copy)]
+enum Command {
+    Decide(Decision),
+    /// Take one sender off the screen.
+    Disconnect(ConnectionId),
+}
+
 /// Holds everything started for the network side.
 ///
 /// Dropping it unregisters the mDNS service (through the `Drop` of
@@ -108,9 +123,8 @@ pub struct NetHandle {
     _runtime: tokio::runtime::Runtime,
     _advertiser: Option<ReceiverAdvertiser>,
     status: SharedStatus,
-    frame: SharedFrame,
-    decisions: mpsc::UnboundedSender<Decision>,
-    counters: SharedCounters,
+    tiles: SharedTiles,
+    commands: mpsc::UnboundedSender<Command>,
     paired: PairedStore,
 }
 
@@ -120,14 +134,20 @@ impl NetHandle {
         Arc::clone(&self.status)
     }
 
-    /// Frame slot from which the window uploads.
-    pub fn frame(&self) -> SharedFrame {
-        Arc::clone(&self.frame)
+    /// Senders on screen now.
+    pub fn tiles(&self) -> Vec<Tile> {
+        self.tiles.lock().map(|t| t.clone()).unwrap_or_default()
     }
 
-    /// Totals of the current session, if any.
-    pub fn counters(&self) -> Option<Arc<StreamCounters>> {
-        self.counters.lock().ok()?.clone()
+    /// Ends the session of one sender.
+    pub fn disconnect(&self, connection: ConnectionId) {
+        self.send(Command::Disconnect(connection));
+    }
+
+    fn send(&self, command: Command) {
+        if self.commands.send(command).is_err() {
+            warn!("Consent channel closed — the signaling loop is gone");
+        }
     }
 
     /// Senders which can skip the code.
@@ -147,9 +167,7 @@ impl NetHandle {
             accept,
             remember,
         };
-        if self.decisions.send(decision).is_err() {
-            warn!("Consent channel closed — the signaling loop is gone");
-        }
+        self.send(Command::Decide(decision));
     }
 }
 
@@ -169,7 +187,6 @@ pub fn start(config: &AppConfig) -> Result<NetHandle> {
         .context("Failed to load or generate the TLS certificate")?;
 
     let status: SharedStatus = Arc::new(Mutex::new(Status::Waiting));
-    let frame: SharedFrame = Arc::new(Mutex::new(FrameSlot::default()));
 
     // Advertise first. The fingerprint in the TXT record must match the
     // certificate which the signaling server will present.
@@ -232,7 +249,7 @@ pub fn start(config: &AppConfig) -> Result<NetHandle> {
     }
 
     let (incoming_tx, incoming_rx) = mpsc::channel::<IncomingMessage>(32);
-    let (decisions_tx, decisions_rx) = mpsc::unbounded_channel::<Decision>();
+    let (commands_tx, commands_rx) = mpsc::unbounded_channel::<Command>();
 
     let server_status = Arc::clone(&status);
     runtime.spawn(async move {
@@ -247,27 +264,20 @@ pub fn start(config: &AppConfig) -> Result<NetHandle> {
         }
     });
 
-    let counters = SharedCounters::default();
+    let tiles = SharedTiles::default();
     let paired = PairedStore::new(data_dir.join(PAIRED_FILE));
     let security = Security {
         paired: paired.clone(),
         fingerprint: certs.fingerprint().to_string(),
     };
 
-    let loop_counters = Arc::clone(&counters);
+    let loop_tiles = Arc::clone(&tiles);
     let loop_config = config.clone();
     let loop_status = Arc::clone(&status);
-    let loop_frame = Arc::clone(&frame);
     runtime.spawn(async move {
-        let mut session = SessionLoop::new(
-            loop_config,
-            loop_status,
-            loop_frame,
-            undiscoverable,
-            security,
-        );
-        session.counters = loop_counters;
-        session.run(incoming_rx, decisions_rx).await;
+        let mut session = SessionLoop::new(loop_config, loop_status, undiscoverable, security);
+        session.tiles = loop_tiles;
+        session.run(incoming_rx, commands_rx).await;
     });
 
     info!(port = config.port, "Discovery and signaling started");
@@ -276,9 +286,8 @@ pub fn start(config: &AppConfig) -> Result<NetHandle> {
         _runtime: runtime,
         _advertiser: advertiser,
         status,
-        frame,
-        decisions: decisions_tx,
-        counters,
+        tiles,
+        commands: commands_tx,
         paired,
     })
 }
@@ -337,6 +346,8 @@ struct Active {
     display_name: String,
     /// Set once the SDP offer has come and the pipeline is built.
     media: Option<Media>,
+    frame: SharedFrame,
+    connected: bool,
 }
 
 /// GStreamer part of an accepted session.
@@ -345,49 +356,50 @@ struct Media {
     peer: WebRtcPeer,
 }
 
+/// A WebRTC event, tagged with the session it belongs to.
+type SessionEvent = (ConnectionId, WebRtcEvent);
+
 /// Keeps all session state and handles one message at a time.
 struct SessionLoop {
     config: AppConfig,
     status: SharedStatus,
-    frame: SharedFrame,
     pending: HashMap<ConnectionId, Pending>,
-    active: Option<Active>,
+    /// In joining order, which is also the order on screen.
+    active: Vec<Active>,
     /// Reason for not being discoverable, if any. Startup reports it only once. If
     /// we do not keep it, the window goes back to `Waiting` after the first session
     /// and claims the receiver is discoverable when it never was.
     undiscoverable: Option<String>,
     security: Security,
-    counters: SharedCounters,
+    tiles: SharedTiles,
 }
 
 impl SessionLoop {
     fn new(
         config: AppConfig,
         status: SharedStatus,
-        frame: SharedFrame,
         undiscoverable: Option<String>,
         security: Security,
     ) -> Self {
         Self {
             config,
             status,
-            frame,
             pending: HashMap::new(),
-            active: None,
+            active: Vec::new(),
             undiscoverable,
             security,
-            counters: SharedCounters::default(),
+            tiles: SharedTiles::default(),
         }
     }
 
     async fn run(
         mut self,
         mut incoming: mpsc::Receiver<IncomingMessage>,
-        mut decisions: mpsc::UnboundedReceiver<Decision>,
+        mut commands: mpsc::UnboundedReceiver<Command>,
     ) {
         // GStreamer threads send WebRTC events on this channel. We pass them on to
         // the connection which owns the current session.
-        let (webrtc_tx, mut webrtc_rx) = mpsc::unbounded_channel::<WebRtcEvent>();
+        let (webrtc_tx, mut webrtc_rx) = mpsc::unbounded_channel::<SessionEvent>();
 
         // The transport tells us about a dropped connection only by closing the reply
         // channel. Without this check, a sender which loses power would show as
@@ -400,11 +412,14 @@ impl SessionLoop {
                 Some(incoming) = incoming.recv() => {
                     self.handle_message(incoming, &webrtc_tx);
                 }
-                Some(decision) = decisions.recv() => {
-                    self.handle_decision(decision);
-                }
-                Some(event) = webrtc_rx.recv() => {
-                    self.handle_webrtc_event(event);
+                Some(command) = commands.recv() => match command {
+                    Command::Decide(decision) => self.handle_decision(decision),
+                    Command::Disconnect(connection) => {
+                        self.tear_down(connection, SessionEndReason::UserStopped);
+                    }
+                },
+                Some((connection, event)) = webrtc_rx.recv() => {
+                    self.handle_webrtc_event(connection, event);
                 }
                 _ = liveness.tick() => {
                     self.drop_dead_connections();
@@ -420,7 +435,7 @@ impl SessionLoop {
     fn handle_message(
         &mut self,
         incoming: IncomingMessage,
-        webrtc_tx: &mpsc::UnboundedSender<WebRtcEvent>,
+        webrtc_tx: &mpsc::UnboundedSender<SessionEvent>,
     ) {
         let IncomingMessage {
             message,
@@ -493,11 +508,11 @@ impl SessionLoop {
                 // network could stop someone's cast.
                 if self.owns_session(connection) {
                     info!(?reason, %connection, "Sender ended the session");
-                    self.tear_down(SessionEndReason::UserStopped);
-                } else {
+                    self.tear_down(connection, SessionEndReason::UserStopped);
+                } else if !self.pending.contains_key(&connection) {
                     warn!(%connection, "Ignoring SessionEnd from a non-owning connection");
                 }
-                if self.pending.remove(&connection).is_some() && self.active.is_none() {
+                if self.pending.remove(&connection).is_some() {
                     self.reset_status();
                 }
             }
@@ -541,16 +556,19 @@ impl SessionLoop {
             return;
         }
 
-        // One screen, so one session. The second sender gets a refusal, it does
-        // not silently replace the first.
-        if let Some(active) = &self.active {
-            if active.connection != connection {
-                warn!(sender = %display_name, "Rejecting session: already casting");
-                reply.send(SignalingMessage::SessionReject {
-                    reason: RejectReason::Busy,
-                });
-                return;
-            }
+        if self.owns_session(connection) {
+            debug!(%connection, "Ignoring a request from a sender already on screen");
+            return;
+        }
+
+        // Only so many fit on the screen. Whoever comes after that is refused,
+        // nobody already on screen gets replaced.
+        if self.active.len() >= self.config.max_screens as usize {
+            warn!(sender = %display_name, "Rejecting session: the screen is full");
+            reply.send(SignalingMessage::SessionReject {
+                reason: RejectReason::Busy,
+            });
+            return;
         }
 
         // A prompt on screen is as exclusive as an active session.
@@ -641,9 +659,9 @@ impl SessionLoop {
             pending.reply.send(SignalingMessage::AuthChallenge {
                 nonce: nonce.clone(),
             });
-            let sender_name = pending.display_name.clone();
             pending.stage = Stage::Remembered { secret, nonce };
-            set_status(&self.status, Status::Negotiating { sender_name });
+            // Prompt is answered. Nothing more to show till the proof comes.
+            set_status(&self.status, idle_status(self.undiscoverable.as_deref()));
             return;
         }
 
@@ -763,19 +781,16 @@ impl SessionLoop {
             },
         });
 
-        set_status(
-            &self.status,
-            Status::Negotiating {
-                sender_name: pending.display_name.clone(),
-            },
-        );
-
-        self.active = Some(Active {
+        self.active.push(Active {
             connection,
             reply: pending.reply,
             display_name: pending.display_name,
             media: None,
+            frame: SharedFrame::default(),
+            connected: false,
         });
+        self.reset_status();
+        self.publish();
     }
 
     /// Builds the media pipeline and answers the offer.
@@ -783,29 +798,26 @@ impl SessionLoop {
         &mut self,
         connection: ConnectionId,
         sdp: &str,
-        webrtc_tx: &mpsc::UnboundedSender<WebRtcEvent>,
+        webrtc_tx: &mpsc::UnboundedSender<SessionEvent>,
     ) {
-        let Some(active) = &mut self.active else {
+        let Some(index) = self.active.iter().position(|a| a.connection == connection) else {
             warn!(%connection, "Ignoring an SDP offer with no approved session");
             return;
         };
-        if active.connection != connection {
-            warn!(%connection, "Ignoring an SDP offer from a non-owning connection");
-            return;
-        }
+        let active = &self.active[index];
         if active.media.is_some() {
             warn!(%connection, "Ignoring a second SDP offer — renegotiation is not supported");
             return;
         }
 
-        let frame_slot = Arc::clone(&self.frame);
+        let frame_slot = Arc::clone(&active.frame);
         let pipeline = match ReceiverPipeline::with_frame_handler(Arc::new(move |frame| {
             store_frame(&frame_slot, frame);
         })) {
             Ok(p) => p,
             Err(e) => {
                 error!("Failed to build the receiver pipeline: {e:#}");
-                self.fail(&format!("Could not start video: {e}"));
+                self.fail(connection, &format!("Could not start video: {e}"));
                 return;
             }
         };
@@ -814,32 +826,44 @@ impl SessionLoop {
             warn!("Could not watch the receiver pipeline bus: {e:#}");
         }
 
-        let peer = WebRtcPeer::new(pipeline.webrtcbin(), Role::Answerer, webrtc_tx.clone());
+        // Each session has its own channel, and we tag its events with the
+        // connection before they reach the session loop.
+        let (events_tx, mut events_rx) = mpsc::unbounded_channel::<WebRtcEvent>();
+        let tagged = webrtc_tx.clone();
+        tokio::spawn(async move {
+            while let Some(event) = events_rx.recv().await {
+                if tagged.send((connection, event)).is_err() {
+                    break;
+                }
+            }
+        });
+        let peer = WebRtcPeer::new(pipeline.webrtcbin(), Role::Answerer, events_tx);
 
         // Pipeline must be playing before we create the answer. Else webrtcbin has
         // no clock and gives no ICE candidates.
         if let Err(e) = pipeline.start() {
             error!("Failed to start the receiver pipeline: {e:#}");
-            self.fail(&format!("Could not start video: {e}"));
+            self.fail(connection, &format!("Could not start video: {e}"));
             return;
         }
 
         if let Err(e) = peer.set_remote_description(SdpKind::Offer, sdp) {
             error!("Failed to apply the sender's offer: {e:#}");
-            self.fail(&format!("Could not accept the video offer: {e}"));
+            self.fail(
+                connection,
+                &format!("Could not accept the video offer: {e}"),
+            );
             return;
         }
 
         info!(%connection, "SDP offer accepted — answering");
-        if let Ok(mut counters) = self.counters.lock() {
-            *counters = Some(pipeline.counters());
-        }
-        active.media = Some(Media { pipeline, peer });
+        self.active[index].media = Some(Media { pipeline, peer });
+        self.publish();
     }
 
     /// Sends a WebRTC event to the sender, or shows it in the UI.
-    fn handle_webrtc_event(&mut self, event: WebRtcEvent) {
-        let Some(active) = &self.active else {
+    fn handle_webrtc_event(&mut self, connection: ConnectionId, event: WebRtcEvent) {
+        let Some(active) = self.active.iter_mut().find(|a| a.connection == connection) else {
             debug!("Dropping a WebRTC event with no active session");
             return;
         };
@@ -870,16 +894,16 @@ impl SessionLoop {
             }
             WebRtcEvent::Connected => {
                 info!(sender = %active.display_name, "Media session connected");
-                let sender_name = active.display_name.clone();
-                set_status(&self.status, Status::Streaming { sender_name });
+                active.connected = true;
+                self.publish();
             }
             WebRtcEvent::Disconnected => {
                 info!("Media session disconnected");
-                self.tear_down(SessionEndReason::NetworkLost);
+                self.tear_down(connection, SessionEndReason::NetworkLost);
             }
             WebRtcEvent::Failed(reason) => {
                 error!(%reason, "Media session failed");
-                self.fail_with(&reason, SessionEndReason::NetworkLost);
+                self.fail_with(connection, &reason, SessionEndReason::NetworkLost);
             }
         }
     }
@@ -895,85 +919,109 @@ impl SessionLoop {
             alive
         });
 
-        let active_dead = self
-            .active
-            .as_ref()
-            .is_some_and(|a| !a.reply.is_connected());
-        if active_dead {
-            info!("Sender disconnected — ending the session");
-            self.tear_down(SessionEndReason::NetworkLost);
-            return;
-        }
-
         // If the sender has gone, its prompt, code or check must be removed from
         // the screen. Else the user would approve a device which is not there.
-        if self.pending.len() < waiting && self.active.is_none() {
+        if self.pending.len() < waiting {
             self.reset_status();
+        }
+
+        let gone: Vec<ConnectionId> = self
+            .active
+            .iter()
+            .filter(|a| !a.reply.is_connected())
+            .map(|a| a.connection)
+            .collect();
+        for connection in gone {
+            info!(%connection, "Sender disconnected — ending the session");
+            self.tear_down(connection, SessionEndReason::NetworkLost);
         }
     }
 
-    /// Media of `connection`, only if it owns the active session.
+    /// Media of `connection`, only if it has a session.
     fn media_for(&self, connection: ConnectionId) -> Option<&Media> {
-        let active = self.active.as_ref()?;
-        (active.connection == connection).then_some(active.media.as_ref()?)
+        self.active
+            .iter()
+            .find(|a| a.connection == connection)?
+            .media
+            .as_ref()
     }
 
     fn owns_session(&self, connection: ConnectionId) -> bool {
-        self.active
-            .as_ref()
-            .is_some_and(|a| a.connection == connection)
+        self.active.iter().any(|a| a.connection == connection)
     }
 
-    /// Ends the session and goes back to the waiting page.
+    /// Takes one session off the screen. The others carry on.
     ///
     /// `reason` is sent to the sender and it acts on it. After a lost network it
     /// reconnects, after a deliberate stop it does not.
-    fn tear_down(&mut self, reason: SessionEndReason) {
-        if let Some(active) = self.active.take() {
-            if let Some(media) = &active.media {
-                if let Err(e) = media.pipeline.stop() {
-                    warn!("Failed to stop the receiver pipeline: {e:#}");
-                }
+    fn tear_down(&mut self, connection: ConnectionId, reason: SessionEndReason) {
+        let Some(index) = self.active.iter().position(|a| a.connection == connection) else {
+            return;
+        };
+        let active = self.active.remove(index);
+        if let Some(media) = &active.media {
+            if let Err(e) = media.pipeline.stop() {
+                warn!("Failed to stop the receiver pipeline: {e:#}");
             }
-            active.reply.send(SignalingMessage::SessionEnd { reason });
         }
-        clear_frame(&self.frame);
+        active.reply.send(SignalingMessage::SessionEnd { reason });
+        self.publish();
         self.reset_status();
     }
 
-    /// Ends the session for a fault which will only repeat on retry.
-    fn fail(&mut self, reason: &str) {
-        self.fail_with(reason, SessionEndReason::Error);
+    /// Ends one session for a fault which will only repeat on retry.
+    fn fail(&mut self, connection: ConnectionId, reason: &str) {
+        self.fail_with(connection, reason, SessionEndReason::Error);
     }
 
-    /// Ends the session and shows the reason.
-    fn fail_with(&mut self, reason: &str, end_reason: SessionEndReason) {
-        if let Some(active) = self.active.take() {
-            if let Some(media) = &active.media {
-                let _ = media.pipeline.stop();
-            }
-            active
-                .reply
-                .send(SignalingMessage::SessionEnd { reason: end_reason });
+    /// Ends one session and shows the reason.
+    fn fail_with(&mut self, connection: ConnectionId, reason: &str, end_reason: SessionEndReason) {
+        self.tear_down(connection, end_reason);
+        if self.pending.is_empty() {
+            set_status(
+                &self.status,
+                Status::Failed {
+                    reason: reason.to_string(),
+                },
+            );
         }
-        clear_frame(&self.frame);
-        set_status(
-            &self.status,
-            Status::Failed {
-                reason: reason.to_string(),
-            },
-        );
+    }
+
+    /// Tells the window who is on screen.
+    fn publish(&self) {
+        let tiles = self
+            .active
+            .iter()
+            .map(|a| Tile {
+                id: a.connection,
+                sender_name: a.display_name.clone(),
+                connected: a.connected,
+                frame: Arc::clone(&a.frame),
+                counters: a.media.as_ref().map(|m| m.pipeline.counters()),
+            })
+            .collect();
+        if let Ok(mut shared) = self.tiles.lock() {
+            *shared = tiles;
+        }
     }
 
     /// Goes back to `Waiting`, but keeps the startup failure if there was one.
+    ///
+    /// Does nothing while a prompt or a code is on screen. One sender leaving
+    /// must not wipe the question being asked about another.
     fn reset_status(&self) {
-        let next = match &self.undiscoverable {
-            Some(reason) => Status::Failed {
-                reason: reason.clone(),
-            },
-            None => Status::Waiting,
-        };
-        set_status(&self.status, next);
+        if self.pending.is_empty() {
+            set_status(&self.status, idle_status(self.undiscoverable.as_deref()));
+        }
+    }
+}
+
+fn idle_status(undiscoverable: Option<&str>) -> Status {
+    match undiscoverable {
+        Some(reason) => Status::Failed {
+            reason: reason.to_string(),
+        },
+        None => Status::Waiting,
     }
 }
 
@@ -984,13 +1032,6 @@ fn store_frame(slot: &SharedFrame, frame: VideoFrame) {
             guard.sequence = guard.sequence.wrapping_add(1);
         }
         Err(e) => warn!("Frame slot poisoned, dropping frame: {e}"),
-    }
-}
-
-fn clear_frame(slot: &SharedFrame) {
-    if let Ok(mut guard) = slot.lock() {
-        guard.frame = None;
-        guard.sequence = guard.sequence.wrapping_add(1);
     }
 }
 
@@ -1032,7 +1073,6 @@ mod consent_tests {
         SessionLoop::new(
             AppConfig::default(),
             Arc::new(Mutex::new(Status::Waiting)),
-            Arc::new(Mutex::new(FrameSlot::default())),
             None,
             security(),
         )
@@ -1157,7 +1197,6 @@ mod consent_tests {
         let session = SessionLoop::new(
             AppConfig::default(),
             Arc::new(Mutex::new(Status::Waiting)),
-            Arc::new(Mutex::new(FrameSlot::default())),
             Some(reason.clone()),
             security(),
         );
@@ -1226,7 +1265,7 @@ mod consent_tests {
         allow(&mut session, true);
         allow(&mut session, true);
 
-        assert!(session.active.is_none());
+        assert!(session.active.is_empty());
         assert_eq!(shown_code(&session).len(), pairing::CODE_DIGITS);
     }
 
@@ -1243,7 +1282,7 @@ mod consent_tests {
             rx.try_recv(),
             Ok(SignalingMessage::SessionAccept { .. })
         ));
-        assert!(session.active.is_some());
+        assert!(!session.active.is_empty());
         assert_eq!(session.security.paired.secret("sender-1"), Some(secret));
     }
 
@@ -1258,7 +1297,7 @@ mod consent_tests {
                 reason: RejectReason::WrongCode
             })
         ));
-        assert!(session.active.is_none());
+        assert!(session.active.is_empty());
         assert!(session.pending.is_empty());
         assert_eq!(session.security.paired.count(), 0);
         assert_eq!(status_of(&session), Status::Waiting);
@@ -1329,6 +1368,75 @@ mod consent_tests {
             rx.try_recv(),
             Ok(SignalingMessage::AuthConfirm { .. })
         ));
-        assert!(session.active.is_some());
+        assert!(!session.active.is_empty());
+    }
+
+    /// Lets one more sender in through both gates, on connection `number`.
+    fn join(session: &mut SessionLoop, number: u64) -> mpsc::Receiver<SignalingMessage> {
+        let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+        let id = ConnectionId::for_test(number);
+        let (reply, mut rx) = ConnectionHandle::for_test(id, 8);
+        session.handle_message(incoming(request("Guest"), &reply, id), &webrtc_tx);
+        session.handle_decision(Decision {
+            connection: id,
+            accept: true,
+            remember: false,
+        });
+        let Ok(SignalingMessage::PairingChallenge { receiver_pub_ecdh }) = rx.try_recv() else {
+            panic!("expected a pairing challenge");
+        };
+        let (exchange, message) =
+            CodeExchange::start(Side::Sender, &shown_code(session), FINGERPRINT);
+        let key = exchange.finish(&receiver_pub_ecdh).unwrap();
+        let answer = SignalingMessage::PairingResponse {
+            sender_pub_ecdh: message,
+            pin_proof: key.proof(Side::Sender),
+        };
+        session.handle_message(incoming(answer, &reply, id), &webrtc_tx);
+        std::mem::forget(reply);
+        rx
+    }
+
+    #[test]
+    fn several_senders_share_the_screen_up_to_the_limit() {
+        let mut session = loop_under_test();
+        session.config.max_screens = 3;
+        let _kept: Vec<_> = (1..=3).map(|n| join(&mut session, n)).collect();
+        assert_eq!(session.tiles.lock().unwrap().len(), 3);
+
+        let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+        let id = ConnectionId::for_test(4);
+        let (reply, mut rx) = ConnectionHandle::for_test(id, 8);
+        session.handle_message(incoming(request("Late"), &reply, id), &webrtc_tx);
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(SignalingMessage::SessionReject {
+                reason: RejectReason::Busy
+            })
+        ));
+        assert_eq!(status_of(&session), Status::Waiting);
+    }
+
+    #[test]
+    fn one_sender_leaving_keeps_the_others_and_the_prompt() {
+        let mut session = loop_under_test();
+        let _first = join(&mut session, 1);
+        let _second = join(&mut session, 2);
+
+        let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+        let id = ConnectionId::for_test(3);
+        let (reply, _rx) = ConnectionHandle::for_test(id, 8);
+        session.handle_message(incoming(request("Asking"), &reply, id), &webrtc_tx);
+
+        session.tear_down(ConnectionId::for_test(1), SessionEndReason::UserStopped);
+
+        assert_eq!(session.active.len(), 1);
+        assert_eq!(
+            status_of(&session),
+            Status::PendingConsent {
+                sender_name: "Asking".to_string(),
+                connection: id,
+            }
+        );
     }
 }

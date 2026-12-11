@@ -38,7 +38,7 @@ trap 'rm -rf "$root"' EXIT
 # own "./" entry — so without this the .deb ships a 0700 root directory.
 chmod 0755 "$root"
 
-for bin in openplay-sender openplay-receiver; do
+for bin in openplay openplay-sender openplay-receiver; do
   if [ ! -x "target/release/$bin" ]; then
     echo "error: target/release/$bin is missing — run 'cargo build --release' first" >&2
     exit 1
@@ -53,6 +53,7 @@ install -d "$root/DEBIAN" \
            "$root/usr/share/dbus-1/system.d" \
            "$root/usr/share/doc/openplay"
 
+install -m 0755 target/release/openplay          "$root/usr/bin/"
 install -m 0755 target/release/openplay-sender   "$root/usr/bin/"
 install -m 0755 target/release/openplay-receiver "$root/usr/bin/"
 
@@ -89,7 +90,7 @@ EOF
 shlib_deps="$(
   cd "$root"
   dpkg-shlibdeps -O --ignore-missing-info \
-    usr/bin/openplay-sender usr/bin/openplay-receiver 2>/dev/null \
+    usr/bin/openplay usr/bin/openplay-sender usr/bin/openplay-receiver 2>/dev/null \
     | sed 's/^shlibs:Depends=//'
 )"
 rm -rf "$root/debian"

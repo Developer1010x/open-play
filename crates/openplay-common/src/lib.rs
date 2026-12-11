@@ -11,7 +11,10 @@ mod error;
 mod logging;
 mod paths;
 
-pub use config::{AppConfig, MAX_BITRATE_KBPS, MAX_FRAMERATE, MIN_BITRATE_KBPS, MIN_FRAMERATE};
+pub use config::{
+    AppConfig, DEFAULT_SCREENS, MAX_BITRATE_KBPS, MAX_FRAMERATE, MAX_SCREENS, MIN_BITRATE_KBPS,
+    MIN_FRAMERATE,
+};
 pub use error::OpenPlayError;
 pub use logging::init_logging;
 pub use paths::{config_dir, data_dir, ensure_dirs};

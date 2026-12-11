@@ -5,7 +5,7 @@ sdk: org.gnome.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
 
-command: openplay-sender
+command: openplay
 
 finish-args:
   - --socket=wayland
@@ -29,6 +29,7 @@ modules:
     build-commands:
       - cargo --offline fetch --manifest-path Cargo.toml --verbose
       - cargo --offline build --release --verbose
+      - install -Dm755 target/release/openplay /app/bin/openplay
       - install -Dm755 target/release/openplay-sender /app/bin/openplay-sender
       - install -Dm755 target/release/openplay-receiver /app/bin/openplay-receiver
       - install -Dm644 data/org.openplay.OpenPlay.desktop /app/share/applications/org.openplay.OpenPlay.desktop

@@ -195,9 +195,17 @@ cargo build --release
 ```
 
 Binaries land at `target/release/openplay-sender` and
-`target/release/openplay-receiver`.
+`target/release/openplay-receiver`, with the PC app at `target/release/openplay`.
 
 ## Running
+
+On a computer, run the PC app, which shares and receives:
+
+```bash
+./target/release/openplay
+```
+
+A smart board needs only the receiver:
 
 ```bash
 ./target/release/openplay-receiver

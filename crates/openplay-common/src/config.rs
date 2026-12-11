@@ -21,6 +21,13 @@ pub const MIN_FRAMERATE: u32 = 1;
 /// Upper limit for the configured framerate, as a sanity check.
 pub const MAX_FRAMERATE: u32 = 240;
 
+/// Most senders a receiver can show together. More tiles than this are too small
+/// to read, and too much decoding for a smart board.
+pub const MAX_SCREENS: u32 = 5;
+
+/// Default for [`AppConfig::max_screens`].
+pub const DEFAULT_SCREENS: u32 = 4;
+
 /// Application configuration, loaded from `config.toml`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -45,6 +52,9 @@ pub struct AppConfig {
 
     /// Enable Miracast protocol support.
     pub miracast_enabled: bool,
+
+    /// How many senders may be on the receiver's screen together.
+    pub max_screens: u32,
 }
 
 impl Default for AppConfig {
@@ -57,6 +67,7 @@ impl Default for AppConfig {
             force_sw_encode: false,
             airplay_enabled: true,
             miracast_enabled: true,
+            max_screens: DEFAULT_SCREENS,
         }
     }
 }
@@ -169,6 +180,12 @@ impl AppConfig {
             )));
         }
 
+        if !(1..=MAX_SCREENS).contains(&self.max_screens) {
+            return Err(OpenPlayError::Config(format!(
+                "max_screens must be between 1 and {MAX_SCREENS}, got {}",
+                self.max_screens
+            )));
+        }
         Ok(())
     }
 

@@ -7,6 +7,9 @@ rust-version.workspace = true
 repository.workspace = true
 description = "OpenPlay sender — cast your screen to AirPlay, Miracast, or OpenPlay receivers"
 
+[lib]
+path = "src/lib.rs"
+
 [[bin]]
 name = "openplay-sender"
 path = "src/main.rs"

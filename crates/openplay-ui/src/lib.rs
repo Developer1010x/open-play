@@ -43,6 +43,21 @@ pub fn apply_theme(ctx: &egui::Context) {
     });
 }
 
+/// Smallest height of anything which is to be tapped.
+pub const TOUCH_TARGET: f32 = 48.0;
+
+/// Makes buttons and checkboxes big enough for a finger, for screens which may
+/// be touch screens. Call after [`apply_theme`].
+pub fn apply_touch_sizes(ctx: &egui::Context) {
+    ctx.style_mut(|style| {
+        style.spacing.interact_size = Vec2::new(TOUCH_TARGET, TOUCH_TARGET);
+        style.spacing.button_padding = Vec2::new(18.0, 12.0);
+        style.spacing.item_spacing = Vec2::new(12.0, 12.0);
+        style.spacing.icon_width = 26.0;
+        style.spacing.icon_width_inner = 16.0;
+    });
+}
+
 /// Rounded box using the full width.
 pub fn card<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::none()

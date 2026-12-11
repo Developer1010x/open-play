@@ -5,7 +5,7 @@ use std::sync::mpsc as std_mpsc;
 use std::time::Duration;
 
 use egui::{Color32, RichText, ScrollArea, Vec2};
-use openplay_common::AppConfig;
+use openplay_common::{AppConfig, MAX_SCREENS};
 use openplay_discovery::{AirPlayBrowser, DiscoveryEvent, MiracastBrowser, ReceiverBrowser};
 use openplay_pipeline::Crop;
 use openplay_ui as theme;
@@ -33,19 +33,15 @@ pub struct SenderApp {
     // Selection
     selected_key: Option<String>,
 
-    // Casting state
+    // Casting state. One entry per receiver we are casting to.
+    casts: Vec<Cast>,
+    /// What happened last, shown above the Start button.
     status: String,
-    is_casting: bool,
-    cast: Option<CastControl>,
-    /// Set when we paused the Wi-Fi Direct Find scan for this cast, so that we
-    /// resume only a scan which we paused. Linux only, same as `wifi_direct`, which
-    /// controls wpa_supplicant over D-Bus.
+    /// Set when we paused the Wi-Fi Direct Find scan, so that we resume only a
+    /// scan which we paused. Linux only, same as `wifi_direct`, which controls
+    /// wpa_supplicant over D-Bus.
     #[cfg(target_os = "linux")]
     p2p_discovery_paused: bool,
-    status_rx: std_mpsc::Receiver<String>,
-    status_tx: std_mpsc::SyncSender<String>,
-    /// Text typed so far in the approval code box.
-    code_input: String,
 
     // Cast options
     quality: Quality,
@@ -62,6 +58,36 @@ pub struct SenderApp {
     add_port: String,
     add_p2p: bool,
     add_error: Option<&'static str>,
+}
+
+/// One cast which is running or starting.
+struct Cast {
+    /// Key of the receiver in the list.
+    key: String,
+    name: String,
+    protocol: Protocol,
+    control: CastControl,
+    status: String,
+    status_rx: std_mpsc::Receiver<String>,
+    /// Text typed so far in the approval code box.
+    code_input: String,
+}
+
+/// Why another cast cannot be started now, if it cannot.
+///
+/// AirPlay and Miracast listen on a fixed port of this computer, so only one of
+/// each can run.
+fn why_not(active: &[(&str, Protocol)], key: &str, protocol: Protocol) -> Option<&'static str> {
+    if active.iter().any(|(k, _)| *k == key) {
+        return Some("Already casting to this receiver");
+    }
+    if active.len() >= MAX_SCREENS as usize {
+        return Some("That is the most receivers at one time");
+    }
+    if protocol != Protocol::OpenPlay && active.iter().any(|(_, p)| *p == protocol) {
+        return Some("Only one AirPlay and one Miracast cast can run at a time");
+    }
+    None
 }
 
 /// Options for picture quality.
@@ -123,7 +149,6 @@ impl SenderApp {
 
         // All discovery events go into one sync channel
         let (event_tx, event_rx) = std_mpsc::sync_channel::<DiscoveryEvent>(128);
-        let (status_tx, status_rx) = std_mpsc::sync_channel::<String>(32);
 
         // Start OpenPlay mDNS browser
         match ReceiverBrowser::start() {
@@ -215,13 +240,9 @@ impl SenderApp {
             receiver_keys: Vec::new(),
             selected_key: None,
             status: "Searching for receivers...".to_string(),
-            is_casting: false,
-            cast: None,
+            casts: Vec::new(),
             #[cfg(target_os = "linux")]
             p2p_discovery_paused: false,
-            status_rx,
-            status_tx,
-            code_input: String::new(),
             quality: Quality::Configured,
             // Off by default, since sound can carry private things.
             share_audio: false,
@@ -279,23 +300,43 @@ impl SenderApp {
         }
     }
 
+    /// Takes in what the discovery and cast threads have sent. The combined app
+    /// calls this even when the sharing page is not on screen.
+    pub fn poll(&mut self) {
+        self.poll_discovery();
+        self.poll_status();
+    }
+
+    /// Tells if anything is being shared now.
+    pub fn is_casting(&self) -> bool {
+        !self.casts.is_empty()
+    }
+
     fn poll_status(&mut self) {
-        while let Ok(msg) = self.status_rx.try_recv() {
-            let done = msg.to_lowercase().contains("ended")
-                || msg.to_lowercase().contains("failed")
-                || msg.to_lowercase().contains("stopped")
-                || msg.to_lowercase().contains("error");
-            self.status = msg;
-            if done {
-                if self.cast.as_ref().is_some_and(CastControl::is_expired) {
-                    self.status = "Casting ended: time limit reached".to_string();
+        let mut finished = Vec::new();
+        for (index, cast) in self.casts.iter_mut().enumerate() {
+            while let Ok(msg) = cast.status_rx.try_recv() {
+                let lower = msg.to_lowercase();
+                let done = ["ended", "failed", "stopped", "error"]
+                    .iter()
+                    .any(|word| lower.contains(word));
+                cast.status = msg;
+                if done {
+                    if cast.control.is_expired() {
+                        cast.status = "Casting ended: time limit reached".to_string();
+                    }
+                    finished.push(index);
+                    break;
                 }
-                self.is_casting = false;
-                self.cast = None;
-                self.code_input.clear();
-                #[cfg(target_os = "linux")]
-                self.resume_p2p_discovery();
             }
+        }
+        for index in finished.into_iter().rev() {
+            let cast = self.casts.remove(index);
+            self.status = format!("{}: {}", cast.name, cast.status);
+        }
+        #[cfg(target_os = "linux")]
+        if self.casts.is_empty() {
+            self.resume_p2p_discovery();
         }
     }
 
@@ -369,6 +410,17 @@ impl SenderApp {
             self.pause_p2p_discovery();
         }
 
+        let key = receiver.key();
+        let active: Vec<(&str, Protocol)> = self
+            .casts
+            .iter()
+            .map(|c| (c.key.as_str(), c.protocol))
+            .collect();
+        if let Some(reason) = why_not(&active, &key, receiver.protocol()) {
+            self.status = reason.to_string();
+            return;
+        }
+
         let (bitrate, fps) = self.quality.settings(&self.config);
         let force_sw = self.config.force_sw_encode;
         let settings = CastSettings {
@@ -389,12 +441,19 @@ impl SenderApp {
             .limit_enabled
             .then(|| Duration::from_secs(u64::from(self.limit_minutes) * 60));
         let control = CastControl::new(limit);
-        self.cast = Some(control.clone());
-        self.code_input.clear();
-        self.is_casting = true;
-        self.status = "Starting capture...".to_string();
+        // Unbounded, so a cast thread never waits for the window to be drawn.
+        let (tx, status_rx) = std_mpsc::channel::<String>();
+        self.casts.push(Cast {
+            key,
+            name: receiver.display_name().to_string(),
+            protocol: receiver.protocol(),
+            control: control.clone(),
+            status: "Starting capture...".to_string(),
+            status_rx,
+            code_input: String::new(),
+        });
+        self.status.clear();
 
-        let tx = self.status_tx.clone();
         let status_cb = move |msg: &str| {
             let _ = tx.send(msg.to_string());
         };
@@ -470,25 +529,25 @@ impl SenderApp {
         }
     }
 
-    /// Drops a cast which never started.
+    /// Drops the cast just added, which never got a thread.
     ///
-    /// By this time `start_cast` has already set `is_casting` and paused P2P
-    /// discovery, and no cast thread was spawned to send a status. Without this the
-    /// UI stays on a spinner with an active Stop button, and the Wi-Fi Direct scan
-    /// remains paused.
+    /// Without this the window would show a cast which sends no status, with a
+    /// Stop button which does nothing.
     fn fail_cast(&mut self, reason: &str) {
-        self.status = reason.to_string();
-        self.is_casting = false;
-        self.cast = None;
+        if let Some(cast) = self.casts.pop() {
+            self.status = format!("{}: {reason}", cast.name);
+        }
         #[cfg(target_os = "linux")]
-        self.resume_p2p_discovery();
+        if self.casts.is_empty() {
+            self.resume_p2p_discovery();
+        }
     }
 
-    fn stop_cast(&mut self) {
-        if let Some(cast) = &self.cast {
-            cast.stop();
+    fn stop_cast(&mut self, index: usize) {
+        if let Some(cast) = self.casts.get_mut(index) {
+            cast.control.stop();
+            cast.status = "Stopping...".to_string();
         }
-        self.status = "Stopping...".to_string();
     }
 }
 
@@ -540,7 +599,7 @@ impl SenderApp {
                 clicked = Some(key.clone());
             }
         }
-        if clicked.is_some() && !self.is_casting {
+        if clicked.is_some() {
             self.selected_key = clicked;
         }
     }
@@ -631,21 +690,24 @@ impl SenderApp {
         });
     }
 
-    /// Input box for the code shown on the receiver.
-    fn code_entry(&mut self, ui: &mut egui::Ui, cast: &CastControl) {
+    /// Input box for the code shown on the receiver of cast `index`.
+    fn code_entry(&mut self, ui: &mut egui::Ui, index: usize, focus: bool) {
+        let cast = &mut self.casts[index];
         theme::card(ui, |ui| {
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new("Type the code shown on the receiver").strong());
+                ui.label(RichText::new(format!("Type the code shown on {}", cast.name)).strong());
                 let field = ui.add(
-                    egui::TextEdit::singleline(&mut self.code_input)
+                    egui::TextEdit::singleline(&mut cast.code_input)
+                        .id_salt(&cast.key)
                         .font(egui::FontId::monospace(30.0))
                         .char_limit(CODE_DIGITS)
                         .desired_width(150.0)
                         .horizontal_align(egui::Align::Center),
                 );
-                self.code_input.retain(|c| c.is_ascii_digit());
-                let complete = self.code_input.len() == CODE_DIGITS;
-                let entered = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                cast.code_input.retain(|c| c.is_ascii_digit());
+                let complete = cast.code_input.len() == CODE_DIGITS;
+                // Enter takes the focus away, so check for that and not for focus.
+                let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 let clicked = theme::primary_button(
                     ui,
                     "Connect",
@@ -655,52 +717,84 @@ impl SenderApp {
                 )
                 .clicked();
                 if complete && (clicked || entered) {
-                    cast.submit_code(std::mem::take(&mut self.code_input));
-                } else if !field.has_focus() {
+                    cast.control
+                        .submit_code(std::mem::take(&mut cast.code_input));
+                } else if focus && ui.memory(|m| m.focused().is_none()) {
                     field.request_focus();
                 }
             });
         });
     }
 
-    /// Bottom bar with the main button and the current status.
+    /// The running casts, each with its own Stop button.
+    fn active_casts(&mut self, ui: &mut egui::Ui) {
+        let mut stop = None;
+        for (index, cast) in self.casts.iter().enumerate() {
+            theme::card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(RichText::new(&cast.name).strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Stop").clicked() {
+                            stop = Some(index);
+                        }
+                        if let Some(left) = cast.control.time_left() {
+                            let left = format!("{} left", clock(left));
+                            theme::badge(ui, &left, theme::WARNING);
+                        }
+                    });
+                });
+                ui.label(RichText::new(&cast.status).small().color(theme::MUTED));
+                if let Some(stats) = cast.control.stats() {
+                    stats_row(ui, &stats);
+                }
+            });
+        }
+        if let Some(index) = stop {
+            self.stop_cast(index);
+        }
+    }
+
+    /// Bottom bar with the main button.
     fn footer(&mut self, ui: &mut egui::Ui) {
         let full_width = Vec2::new(ui.available_width(), 44.0);
-        let Some(cast) = self.cast.clone() else {
+        if !self.status.is_empty() {
             ui.label(RichText::new(&self.status).small().color(theme::MUTED));
-            let selected = self
-                .selected_key
-                .as_ref()
-                .and_then(|key| self.receivers.get(key))
-                .cloned();
-            let text = match &selected {
-                Some(_) => "Start casting",
-                None => "Select a receiver",
-            };
-            if theme::primary_button(ui, text, theme::SUCCESS, full_width, selected.is_some())
-                .clicked()
-            {
-                if let Some(receiver) = selected {
-                    self.start_cast(receiver);
-                }
-            }
-            return;
-        };
-
-        ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label(&self.status);
-            if let Some(left) = cast.time_left() {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    theme::badge(ui, &format!("{} left", clock(left)), theme::WARNING);
-                });
-            }
-        });
-        if let Some(stats) = cast.stats() {
-            stats_row(ui, &stats);
         }
-        if theme::primary_button(ui, "Stop casting", theme::DANGER, full_width, true).clicked() {
-            self.stop_cast();
+        let selected = self
+            .selected_key
+            .as_ref()
+            .and_then(|key| self.receivers.get(key))
+            .cloned();
+        let active: Vec<(&str, Protocol)> = self
+            .casts
+            .iter()
+            .map(|c| (c.key.as_str(), c.protocol))
+            .collect();
+        let blocked = selected
+            .as_ref()
+            .and_then(|r| why_not(&active, &r.key(), r.protocol()));
+        let text = match (&selected, blocked) {
+            (None, _) => "Select a receiver",
+            (Some(_), Some(reason)) => reason,
+            (Some(_), None) if active.is_empty() => "Start casting",
+            (Some(_), None) => "Cast to this one also",
+        };
+        let ready = selected.is_some() && blocked.is_none();
+        if theme::primary_button(ui, text, theme::SUCCESS, full_width, ready).clicked() {
+            if let Some(receiver) = selected {
+                self.start_cast(receiver);
+            }
+        }
+        let stop_all = match self.casts.len() {
+            0 => return,
+            1 => "Stop casting",
+            _ => "Stop all",
+        };
+        if theme::primary_button(ui, stop_all, theme::DANGER, full_width, true).clicked() {
+            for index in 0..self.casts.len() {
+                self.stop_cast(index);
+            }
         }
     }
 
@@ -825,13 +919,12 @@ impl SenderApp {
 
 impl eframe::App for SenderApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.poll_discovery();
-        self.poll_status();
+        self.poll();
 
         // Discovery and status come from other threads, so we check again after
         // some time. Redrawing all the time would use up CPU and GPU which the
         // encoder needs.
-        ctx.request_repaint_after(Duration::from_millis(if self.is_casting {
+        ctx.request_repaint_after(Duration::from_millis(if self.is_casting() {
             200
         } else {
             500
@@ -851,13 +944,16 @@ impl eframe::App for SenderApp {
 
         egui::CentralPanel::default().show(ctx, |ui| {
             ScrollArea::vertical().show(ui, |ui| {
-                if let Some(cast) = self.cast.clone().filter(CastControl::wants_code) {
-                    self.code_entry(ui, &cast);
+                let waiting: Vec<usize> = (0..self.casts.len())
+                    .filter(|&i| self.casts[i].control.wants_code())
+                    .collect();
+                for (nth, index) in waiting.into_iter().enumerate() {
+                    self.code_entry(ui, index, nth == 0);
                 }
+                self.active_casts(ui);
                 self.receiver_list(ui);
                 ui.add_space(8.0);
-                let idle = !self.is_casting;
-                ui.add_enabled_ui(idle, |ui| self.options(ui));
+                self.options(ui);
             });
         });
 
@@ -1012,6 +1108,20 @@ fn receiver_subtitle(receiver: &DiscoveredReceiver) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn several_openplay_receivers_but_one_of_each_other_kind() {
+        let one = [("a", Protocol::OpenPlay), ("b", Protocol::AirPlay)];
+        assert_eq!(why_not(&one, "c", Protocol::OpenPlay), None);
+        assert_eq!(why_not(&one, "c", Protocol::Miracast), None);
+        assert!(why_not(&one, "c", Protocol::AirPlay).is_some());
+        assert!(why_not(&one, "a", Protocol::OpenPlay).is_some());
+
+        let full: Vec<(&str, Protocol)> = ["1", "2", "3", "4", "5"]
+            .map(|k| (k, Protocol::OpenPlay))
+            .to_vec();
+        assert!(why_not(&full, "6", Protocol::OpenPlay).is_some());
+    }
 
     #[test]
     fn parses_ordinary_ports() {
