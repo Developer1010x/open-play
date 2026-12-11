@@ -974,7 +974,7 @@ fn receiver_row(ui: &mut egui::Ui, receiver: &DiscoveredReceiver, selected: bool
 
     let row = egui::Frame::none()
         .fill(fill)
-        .stroke(egui::Stroke::new(1.0, border))
+        .stroke(egui::Stroke::new(1.0_f32, border))
         .rounding(10.0)
         .inner_margin(egui::Margin::symmetric(14.0, 10.0))
         .show(ui, |ui| {

@@ -23,11 +23,11 @@ pub fn apply_theme(ctx: &egui::Context) {
         let visuals = &mut style.visuals;
         visuals.panel_fill = BACKGROUND;
         visuals.window_fill = SURFACE;
-        visuals.window_stroke = Stroke::new(1.0, BORDER);
+        visuals.window_stroke = Stroke::new(1.0_f32, BORDER);
         visuals.window_rounding = Rounding::same(12.0);
         visuals.extreme_bg_color = Color32::from_rgb(11, 12, 17);
         visuals.selection.bg_fill = ACCENT.gamma_multiply(0.55);
-        visuals.selection.stroke = Stroke::new(1.0, TEXT);
+        visuals.selection.stroke = Stroke::new(1.0_f32, TEXT);
         visuals.override_text_color = Some(TEXT);
         for widget in [
             &mut visuals.widgets.inactive,
@@ -62,7 +62,7 @@ pub fn apply_touch_sizes(ctx: &egui::Context) {
 pub fn card<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::none()
         .fill(SURFACE)
-        .stroke(Stroke::new(1.0, BORDER))
+        .stroke(Stroke::new(1.0_f32, BORDER))
         .rounding(12.0)
         .inner_margin(Margin::same(14.0))
         .show(ui, |ui| {
