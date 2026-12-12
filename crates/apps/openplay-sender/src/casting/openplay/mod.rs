@@ -1,0 +1,218 @@
+//! Casting to an OpenPlay receiver.
+//!
+//! - `connect`: reaching the receiver over TLS, pinned or not
+//! - `handshake`: the Allow wait and the code / remembered-device proof
+//! - `session`: the media pipeline and the WebRTC offer/ICE loop
+//! - `identity`: this sender's name and id, and where pairings are remembered
+//!
+//! This file holds the cast loop which reconnects when a session is lost.
+
+mod connect;
+mod handshake;
+mod identity;
+mod session;
+
+use super::*;
+
+use session::run_openplay_pipeline;
+
+// ─── OpenPlay (WebRTC) ────────────────────────────────────────────────────────
+
+/// Where to cast.
+#[derive(Debug, Clone)]
+pub struct OpenPlayTarget {
+    /// All addresses advertised by the receiver, best one first.
+    ///
+    /// We keep all of them because mDNS gives every interface of the receiver. On a
+    /// machine with Docker, the bridge addresses come before the real one. So we try
+    /// one by one till one answers as the receiver.
+    pub addrs: Vec<SocketAddr>,
+    /// Certificate fingerprint from mDNS. The connection is pinned to it.
+    ///
+    /// It is `None` only for a receiver added by address. In that case we accept
+    /// whatever certificate comes, and the approval code (tied to that certificate)
+    /// proves who is on the other side.
+    pub fingerprint: Option<String>,
+}
+
+/// Status lines shown while an OpenPlay cast is running.
+///
+/// The UI takes any status having "ended", "failed", "stopped" or "error" as end
+/// of cast. So these lines must not have those words.
+const STATUS_CONNECTING: &str = "Connecting to OpenPlay receiver...";
+const STATUS_AWAITING_CONSENT: &str = "Waiting for Allow to be pressed on the receiver...";
+const STATUS_ENTER_CODE: &str = "Type the code shown on the receiver";
+const STATUS_CHECKING_CODE: &str = "Checking the code...";
+const STATUS_STREAMING: &str = "Casting";
+const STATUS_RECONNECTING: &str = "Connection lost — reconnecting...";
+
+/// Result of one session attempt, when it is not a final error.
+#[derive(Debug)]
+enum SessionOutcome {
+    /// Receiver ended the cast on purpose.
+    Ended,
+    /// Could not reach the receiver, or it was busy. Media pipeline was not built,
+    /// so the screen capture is still unused.
+    NotStarted(String),
+    /// Session was approved and then lost. The capture is already used up.
+    Lost(String),
+}
+
+/// Wait time before the next reconnect, after `failures` failures in a row.
+///
+/// Retries are unlimited because a cast lasts till somebody ends it. Only Stop,
+/// a refusal, or the receiver ending the cast will stop the retries.
+fn reconnect_delay(failures: u32) -> std::time::Duration {
+    std::time::Duration::from_secs((1u64 << failures.min(4)).min(10))
+}
+
+/// Sleeps for `delay`. Returns `false` immediately if Stop is pressed.
+async fn sleep_unless_stopped(delay: std::time::Duration, control: &CastControl) -> bool {
+    let deadline = tokio::time::Instant::now() + delay;
+    while tokio::time::Instant::now() < deadline {
+        if control.is_stopped() {
+            return false;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    !control.is_stopped()
+}
+
+/// Casts to an OpenPlay receiver over WebRTC and reconnects if the link drops.
+///
+/// A reconnect is a new session request, so Allow has to be pressed again on the
+/// receiver. This is intentional. A remembered device skips only the code, never
+/// the prompt.
+pub async fn start_openplay_cast(
+    target: OpenPlayTarget,
+    settings: CastSettings,
+    tokio_handle: TokioHandle,
+    control: CastControl,
+    status_callback: impl Fn(&str) + 'static,
+) {
+    status_callback("Starting screen capture...");
+
+    let mut capture = match start_capture(settings.second_screen).await {
+        Ok(c) => c,
+        Err(e) => {
+            error!(%e, "Screen capture failed");
+            status_callback(&format!("Capture failed: {e}"));
+            return;
+        }
+    };
+    status_callback(STATUS_CONNECTING);
+
+    let mut reconnecting = false;
+    let mut failures: u32 = 0;
+
+    let result: anyhow::Result<()> = loop {
+        let mut capture_config = make_capture_config(&capture, settings.framerate);
+        capture_config.crop = settings.crop;
+        capture_config.max_height = settings.max_height;
+        info!(
+            width = capture_config.width,
+            height = capture_config.height,
+            "Capture session started"
+        );
+
+        // `status_callback` is not `Send`, so the task sends status through this.
+        let (status_tx, mut status_rx) = mpsc::unbounded_channel::<&'static str>();
+        let task = tokio_handle.spawn(run_openplay_pipeline(
+            target.clone(),
+            capture_config,
+            settings.clone(),
+            control.clone(),
+            status_tx,
+        ));
+        // The loop ends when the task finishes and drops its sender.
+        while let Some(status) = status_rx.recv().await {
+            status_callback(status);
+        }
+
+        let capture_used = match task.await {
+            Ok(Ok(SessionOutcome::Ended)) => break Ok(()),
+            Ok(Ok(SessionOutcome::NotStarted(reason))) if !reconnecting => {
+                break Err(anyhow::anyhow!(reason))
+            }
+            Ok(Ok(SessionOutcome::NotStarted(reason))) => {
+                failures = failures.saturating_add(1);
+                info!(%reason, failures, "Reconnect did not succeed");
+                false
+            }
+            Ok(Ok(SessionOutcome::Lost(reason))) => {
+                warn!(%reason, "OpenPlay session lost");
+                reconnecting = true;
+                failures = 0;
+                true
+            }
+            Ok(Err(e)) => break Err(e),
+            Err(e) if e.is_cancelled() => break Err(anyhow::anyhow!("Casting stopped by user")),
+            Err(e) => break Err(anyhow::anyhow!("internal error: {e}")),
+        };
+
+        status_callback(STATUS_RECONNECTING);
+        if !sleep_unless_stopped(reconnect_delay(failures), &control).await {
+            break Err(anyhow::anyhow!("Casting stopped by user"));
+        }
+
+        // One PipeWire connection of the portal serves only one pipeline, so take
+        // a new one if it was used. The portal remembers the chosen screen, so
+        // normally it does not ask again.
+        if capture_used {
+            capture = match start_capture(settings.second_screen).await {
+                Ok(c) => c,
+                Err(e) => break Err(anyhow::anyhow!("Screen capture: {e}")),
+            };
+        }
+    };
+
+    // Every branch must end with a message having "ended", "failed", "stopped" or
+    // "error". The UI uses that to know the cast is over. Without it the Stop
+    // button never goes away.
+    match result {
+        Ok(()) => status_callback("Casting ended"),
+        Err(e) if e.to_string().contains("stopped by user") => status_callback("Casting stopped"),
+        Err(e) => {
+            error!(%e, "OpenPlay casting failed");
+            status_callback(&format!("Casting failed: {e}"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reconnecting_backs_off_but_never_gives_up() {
+        let delays = [0, 1, 2, 3, 4, 1000, u32::MAX].map(|n| reconnect_delay(n).as_secs());
+        assert_eq!(delays, [1, 2, 4, 8, 10, 10, 10]);
+    }
+
+    #[tokio::test]
+    async fn stop_interrupts_the_wait_before_a_reconnect() {
+        let started = std::time::Instant::now();
+        let long = std::time::Duration::from_secs(30);
+        let control = CastControl::new(None);
+        control.stop();
+        assert!(!sleep_unless_stopped(long, &control).await);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    /// UI ends the cast on any status having one of these words.
+    #[test]
+    fn progress_messages_do_not_look_like_the_end_of_the_cast() {
+        for status in [
+            STATUS_CONNECTING,
+            STATUS_AWAITING_CONSENT,
+            STATUS_ENTER_CODE,
+            STATUS_CHECKING_CODE,
+            STATUS_STREAMING,
+            STATUS_RECONNECTING,
+        ] {
+            for word in ["ended", "failed", "stopped", "error"] {
+                assert!(!status.to_lowercase().contains(word), "{status:?}");
+            }
+        }
+    }
+}
