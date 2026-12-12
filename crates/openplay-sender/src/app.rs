@@ -1088,32 +1088,19 @@ fn protocol_badge(protocol: Protocol) -> (&'static str, Color32) {
     (protocol.label(), color)
 }
 
+/// The grey line under a receiver's name. Never an address or a port: people
+/// pick a screen by its name, and a number tells them nothing. (The address is
+/// still in the log for anyone who needs it.)
 fn receiver_subtitle(receiver: &DiscoveredReceiver) -> String {
     match receiver {
-        DiscoveredReceiver::ManualOpenPlay { addr, .. } => format!("{addr} (added by hand)"),
-        DiscoveredReceiver::OpenPlay(r) => {
-            let addr = r
-                .addresses
-                .first()
-                .map(|a| a.to_string())
-                .unwrap_or_default();
-            format!("{addr}:{}", r.port)
-        }
-        DiscoveredReceiver::AirPlay(r) => {
-            let addr = r
-                .addresses
-                .first()
-                .map(|a| a.to_string())
-                .unwrap_or_default();
-            if r.model.is_empty() || r.model == "Manual" {
-                addr
-            } else {
-                format!("{} — {addr}:{}", r.model, r.port)
-            }
-        }
+        DiscoveredReceiver::ManualOpenPlay { .. } => "Added by hand".to_string(),
+        DiscoveredReceiver::OpenPlay(_) => "Ready to cast".to_string(),
+        DiscoveredReceiver::AirPlay(r) if r.model == "Manual" => "Added by hand".to_string(),
+        DiscoveredReceiver::AirPlay(r) if r.model.is_empty() => "AirPlay screen".to_string(),
+        DiscoveredReceiver::AirPlay(r) => r.model.clone(),
         DiscoveredReceiver::Miracast(r) => match &r.mode {
-            MiracastMode::Infrastructure { addr, port } => format!("{addr}:{port}"),
-            MiracastMode::WifiDirect { device_address } => format!("P2P {device_address}"),
+            MiracastMode::Infrastructure { .. } => "Miracast screen".to_string(),
+            MiracastMode::WifiDirect { .. } => "Nearby over Wi-Fi Direct".to_string(),
         },
     }
 }
@@ -1121,6 +1108,54 @@ fn receiver_subtitle(receiver: &DiscoveredReceiver) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_receiver_list_never_shows_an_address_or_port() {
+        use openplay_discovery::AirPlayReceiverInfo;
+        let ip: IpAddr = "192.168.1.50".parse().unwrap();
+        let airplay = |model: &str| {
+            DiscoveredReceiver::AirPlay(AirPlayReceiverInfo {
+                name: "tv".into(),
+                display_name: "TV".into(),
+                addresses: vec![ip],
+                port: 7000,
+                device_id: String::new(),
+                features: String::new(),
+                model: model.into(),
+            })
+        };
+        let all = [
+            DiscoveredReceiver::ManualOpenPlay {
+                display_name: "Board".into(),
+                addr: SocketAddr::new(ip, 7290),
+            },
+            airplay("Manual"),
+            airplay(""),
+            airplay("TV-Model"),
+            DiscoveredReceiver::Miracast(MiracastReceiver {
+                display_name: "Sink".into(),
+                mode: MiracastMode::Infrastructure {
+                    addr: ip,
+                    port: 7236,
+                },
+            }),
+            DiscoveredReceiver::Miracast(MiracastReceiver {
+                display_name: "Direct".into(),
+                mode: MiracastMode::WifiDirect {
+                    device_address: "aa:bb:cc:dd:ee:ff".into(),
+                },
+            }),
+        ];
+        for receiver in &all {
+            let line = receiver_subtitle(receiver);
+            for banned in ["192.168", "7290", "7000", "7236", "aa:bb", ":"] {
+                assert!(
+                    !line.contains(banned),
+                    "{receiver:?} shows {banned:?} in {line:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn several_openplay_receivers_but_one_of_each_other_kind() {
