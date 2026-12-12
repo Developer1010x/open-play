@@ -1,0 +1,416 @@
+//! Discovery, signaling and the media session on the receive side.
+//!
+//! Three things start at launch and run till the process exits:
+//!
+//! - a [`ReceiverAdvertiser`], which publishes this receiver over mDNS so that
+//!   senders browsing `_openplay._tcp.local.` can list it;
+//! - a [`SignalingServer`], which accepts TLS WebSocket connections on the
+//!   configured port and handles session negotiation;
+//! - a message loop which, after a sender is let in, builds a
+//!   [`ReceiverPipeline`] and answers its SDP offer.
+//!
+//! # Consent
+//!
+//! A sender has to cross two gates to reach this screen, in this order:
+//!
+//! 1. A person sitting in front of the screen approves that particular sender
+//!    ([`Status::PendingConsent`], answered by [`NetHandle::decide`]). mDNS is
+//!    unauthenticated and the sender chooses its own name. Without this gate any
+//!    device on the network could bring up a code or put pixels on the screen.
+//! 2. The sender proves that it can see this screen by sending back the code
+//!    shown on it ([`Status::ShowingCode`]), or proves it did so earlier using
+//!    the secret which both ends remembered. See [`openplay_crypto::pairing`].
+//!
+//! Neither gate has a timeout which accepts.
+//!
+//! There is one screen, so only one session runs at a time. A second sender is
+//! refused with [`RejectReason::Busy`].
+
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+
+use anyhow::{Context, Result};
+use openplay_common::{AppConfig, PROTOCOL_VERSION};
+use openplay_crypto::pairing::{self, CodeExchange, PairedStore, Side};
+use openplay_crypto::CertificateManager;
+use openplay_discovery::{ReceiverAdvertiser, TxtRecord};
+use openplay_pipeline::{
+    log_bus_message, ReceiverPipeline, Role, SdpKind, StreamCounters, VideoFrame, WebRtcEvent,
+    WebRtcPeer,
+};
+use openplay_protocol::{
+    Capabilities, NegotiatedParams, RejectReason, SessionEndReason, SignalingMessage,
+};
+use openplay_signaling::{ConnectionHandle, ConnectionId, IncomingMessage, SignalingServer};
+use tokio::sync::mpsc;
+use tracing::{debug, error, info, warn};
+
+/// Connection state shown by the window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Status {
+    /// Advertised over mDNS, no sender connected.
+    Waiting,
+    /// A sender has asked to cast and is waiting for the user to approve.
+    PendingConsent {
+        sender_name: String,
+        connection: ConnectionId,
+    },
+    /// Approved. Waiting for the code below to be typed at the sender.
+    ShowingCode {
+        sender_name: String,
+        code: String,
+        connection: ConnectionId,
+    },
+    /// Startup failed, so this receiver is not discoverable.
+    Failed { reason: String },
+}
+
+/// Status shared between the async tasks (writers) and the egui window (reader).
+pub type SharedStatus = Arc<Mutex<Status>>;
+
+/// Latest decoded frame. The counter tells the window whether it has already
+/// uploaded this frame.
+#[derive(Default)]
+pub struct FrameSlot {
+    pub frame: Option<VideoFrame>,
+    pub sequence: u64,
+}
+
+/// Frame slot shared with the window. A GStreamer thread writes to it.
+pub type SharedFrame = Arc<Mutex<FrameSlot>>;
+
+/// One sender which is let in, as the window shows it.
+#[derive(Clone)]
+pub struct Tile {
+    pub id: ConnectionId,
+    pub sender_name: String,
+    /// Media connection is up.
+    pub connected: bool,
+    pub frame: SharedFrame,
+    pub counters: Option<Arc<StreamCounters>>,
+}
+
+/// All the senders on screen now, in the order they joined.
+pub type SharedTiles = Arc<Mutex<Vec<Tile>>>;
+
+/// File in the data directory which holds the remembered senders.
+const PAIRED_FILE: &str = "paired-senders.json";
+
+/// What the user answered on a [`Status::PendingConsent`] prompt.
+#[derive(Debug, Clone, Copy)]
+struct Decision {
+    connection: ConnectionId,
+    accept: bool,
+    /// Next time this sender need not enter the code.
+    remember: bool,
+}
+
+/// What the window asks the session loop to do.
+#[derive(Debug, Clone, Copy)]
+enum Command {
+    Decide(Decision),
+    /// Take one sender off the screen.
+    Disconnect(ConnectionId),
+}
+
+/// Holds everything started for the network side.
+///
+/// Dropping it unregisters the mDNS service (through the `Drop` of
+/// `ReceiverAdvertiser`) and shuts down the runtime. So the app must keep it as
+/// long as the window is open.
+pub struct NetHandle {
+    _runtime: tokio::runtime::Runtime,
+    _advertiser: Option<ReceiverAdvertiser>,
+    status: SharedStatus,
+    tiles: SharedTiles,
+    commands: mpsc::UnboundedSender<Command>,
+    paired: PairedStore,
+}
+
+impl NetHandle {
+    /// Status cell which the window reads every frame.
+    pub fn status(&self) -> SharedStatus {
+        Arc::clone(&self.status)
+    }
+
+    /// Senders on screen now.
+    pub fn tiles(&self) -> Vec<Tile> {
+        self.tiles.lock().map(|t| t.clone()).unwrap_or_default()
+    }
+
+    /// Ends the session of one sender.
+    pub fn disconnect(&self, connection: ConnectionId) {
+        self.send(Command::Disconnect(connection));
+    }
+
+    fn send(&self, command: Command) {
+        if self.commands.send(command).is_err() {
+            warn!("Consent channel closed — the signaling loop is gone");
+        }
+    }
+
+    /// Senders which can skip the code.
+    pub fn paired(&self) -> &PairedStore {
+        &self.paired
+    }
+
+    /// Answers a pending consent prompt. Refusing also cancels a code which is
+    /// on screen.
+    ///
+    /// The connection id comes from the [`Status::PendingConsent`] which the window
+    /// is showing. So the answer cannot go to a different sender which connected in
+    /// between.
+    pub fn decide(&self, connection: ConnectionId, accept: bool, remember: bool) {
+        let decision = Decision {
+            connection,
+            accept,
+            remember,
+        };
+        self.send(Command::Decide(decision));
+    }
+}
+
+/// Starts mDNS advertisement, the signaling server and the session loop.
+///
+/// Failure to advertise is not fatal, because a sender which is given the
+/// address by hand can still connect. So both parts report errors separately
+/// and the app is not aborted.
+pub fn start(config: &AppConfig) -> Result<NetHandle> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("Failed to build the tokio runtime")?;
+
+    let data_dir = openplay_common::data_dir();
+    let certs = CertificateManager::load_or_generate(&data_dir)
+        .context("Failed to load or generate the TLS certificate")?;
+
+    let status: SharedStatus = Arc::new(Mutex::new(Status::Waiting));
+
+    // Advertise first. The fingerprint in the TXT record must match the
+    // certificate which the signaling server will present.
+    //
+    // mDNS registration has to happen inside the runtime, because the daemon
+    // spawns work which needs a reactor. That is why we `enter` it here.
+    let advertiser = {
+        let _guard = runtime.enter();
+        match ReceiverAdvertiser::new(&txt_record(config, certs.fingerprint())) {
+            Ok(adv) => Some(adv),
+            Err(e) => {
+                error!("mDNS advertisement failed, this receiver will not be listed: {e}");
+                None
+            }
+        }
+    };
+
+    // If advertising fails, the receiver still works for a sender which has the
+    // address. So tell the user that, instead of showing a hard error while the
+    // server is about to start listening.
+    let undiscoverable = advertiser.is_none().then(|| {
+        "Not discoverable on this network — senders must be pointed here by address".to_string()
+    });
+    if let Some(reason) = &undiscoverable {
+        set_status(
+            &status,
+            Status::Failed {
+                reason: reason.clone(),
+            },
+        );
+    }
+
+    let tls_config = certs
+        .server_config()
+        .context("Failed to build the TLS server config")?;
+
+    // Bind before reporting success. Then a port clash is shown to the user as an
+    // error, and not as a log line after the window already says "listening".
+    //
+    // `[::]` accepts IPv4 also on dual-stack hosts. This matters because mDNS
+    // advertises all interface addresses, IPv6 also. If we bind only IPv4, we
+    // publish addresses on which nothing is listening. Hosts with IPv6 disabled
+    // fall back to `0.0.0.0`.
+    let server = runtime
+        .block_on(async {
+            let v6 = SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, config.port));
+            match SignalingServer::bind(v6, Arc::clone(&tls_config)).await {
+                Ok(server) => Ok(server),
+                Err(e) => {
+                    debug!("Dual-stack bind failed ({e:#}), falling back to IPv4");
+                    let v4 = SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, config.port));
+                    SignalingServer::bind(v4, tls_config).await
+                }
+            }
+        })
+        .context("Failed to bind the signaling port")?;
+
+    if let Some(addr) = server.local_addr() {
+        info!(%addr, "Signaling socket bound");
+    }
+
+    let (incoming_tx, incoming_rx) = mpsc::channel::<IncomingMessage>(32);
+    let (commands_tx, commands_rx) = mpsc::unbounded_channel::<Command>();
+
+    let server_status = Arc::clone(&status);
+    runtime.spawn(async move {
+        if let Err(e) = server.run(incoming_tx).await {
+            error!("Signaling server stopped: {e}");
+            set_status(
+                &server_status,
+                Status::Failed {
+                    reason: format!("Signaling server stopped: {e}"),
+                },
+            );
+        }
+    });
+
+    let tiles = SharedTiles::default();
+    let paired = PairedStore::new(data_dir.join(PAIRED_FILE));
+    let security = Security {
+        paired: paired.clone(),
+        fingerprint: certs.fingerprint().to_string(),
+    };
+
+    let loop_tiles = Arc::clone(&tiles);
+    let loop_config = config.clone();
+    let loop_status = Arc::clone(&status);
+    runtime.spawn(async move {
+        let mut session = SessionLoop::new(loop_config, loop_status, undiscoverable, security);
+        session.tiles = loop_tiles;
+        session.run(incoming_rx, commands_rx).await;
+    });
+
+    info!(port = config.port, "Discovery and signaling started");
+
+    Ok(NetHandle {
+        _runtime: runtime,
+        _advertiser: advertiser,
+        status,
+        tiles,
+        commands: commands_tx,
+        paired,
+    })
+}
+
+/// Builds the TXT record. Senders read it to decide if they can cast here.
+fn txt_record(config: &AppConfig, fingerprint: &str) -> TxtRecord {
+    TxtRecord {
+        version: PROTOCOL_VERSION,
+        display_name: config.display_name.clone(),
+        capabilities: String::new(),
+        video_codecs: "h264".to_string(),
+        audio_codecs: String::new(),
+        // The receiver scales the incoming video to the window. So this is the
+        // maximum we tell senders, not the actual panel size.
+        resolution: "1920x1080".to_string(),
+        max_fps: config.framerate,
+        fingerprint: fingerprint.to_string(),
+        port: config.port,
+    }
+}
+
+/// A sender which has asked to cast and is not yet let in.
+struct Pending {
+    reply: ConnectionHandle,
+    display_name: String,
+    framerate: u32,
+    audio: bool,
+    sender_id: String,
+    /// Sender says it has a remembered secret for us.
+    paired: bool,
+    remember: bool,
+    stage: Stage,
+}
+
+/// How far the sender has reached in getting let in.
+enum Stage {
+    /// Allow is not yet pressed.
+    Consent,
+    /// Allow is pressed and the code is on screen.
+    Code(CodeExchange),
+    /// Allow is pressed and we asked it to prove the remembered secret.
+    Remembered { secret: String, nonce: String },
+}
+
+/// What is needed to check a code or a remembered sender.
+struct Security {
+    paired: PairedStore,
+    /// Fingerprint of the certificate which the signaling server presents.
+    fingerprint: String,
+}
+
+/// A sender which is let in, with its media session.
+struct Active {
+    connection: ConnectionId,
+    reply: ConnectionHandle,
+    display_name: String,
+    /// Set once the SDP offer has come and the pipeline is built.
+    media: Option<Media>,
+    frame: SharedFrame,
+    connected: bool,
+}
+
+/// GStreamer part of an accepted session.
+struct Media {
+    pipeline: ReceiverPipeline,
+    peer: WebRtcPeer,
+}
+
+/// A WebRTC event, tagged with the session it belongs to.
+type SessionEvent = (ConnectionId, WebRtcEvent);
+
+/// Keeps all session state and handles one message at a time.
+struct SessionLoop {
+    config: AppConfig,
+    status: SharedStatus,
+    pending: HashMap<ConnectionId, Pending>,
+    /// In joining order, which is also the order on screen.
+    active: Vec<Active>,
+    /// Reason for not being discoverable, if any. Startup reports it only once. If
+    /// we do not keep it, the window goes back to `Waiting` after the first session
+    /// and claims the receiver is discoverable when it never was.
+    undiscoverable: Option<String>,
+    security: Security,
+    tiles: SharedTiles,
+}
+
+mod gate;
+mod session;
+#[cfg(test)]
+mod tests;
+
+fn idle_status(undiscoverable: Option<&str>) -> Status {
+    match undiscoverable {
+        Some(reason) => Status::Failed {
+            reason: reason.to_string(),
+        },
+        None => Status::Waiting,
+    }
+}
+
+fn store_frame(slot: &SharedFrame, frame: VideoFrame) {
+    match slot.lock() {
+        Ok(mut guard) => {
+            guard.frame = Some(frame);
+            guard.sequence = guard.sequence.wrapping_add(1);
+        }
+        Err(e) => warn!("Frame slot poisoned, dropping frame: {e}"),
+    }
+}
+
+/// Milliseconds since the Unix epoch. Gives 0 if the clock is before it.
+fn now_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn set_status(status: &SharedStatus, next: Status) {
+    match status.lock() {
+        Ok(mut guard) => *guard = next,
+        // Lock is poisoned means a task panicked while updating. Status is only
+        // for display, so skip the update and keep the window running.
+        Err(e) => warn!("Status lock poisoned, dropping update: {e}"),
+    }
+}

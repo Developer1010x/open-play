@@ -218,7 +218,7 @@ lifecycle — `CertificateManager::load_or_generate`, `generate`, `cert_pem`,
 `key_pem`, `cert_der`, `fingerprint`, and path helpers — plus `tls.rs`, which
 builds the rustls configs the signalling channel uses.
 
-Both now have callers. `receiver/src/net.rs` calls `load_or_generate` against
+Both now have callers. `receiver/src/net/` calls `load_or_generate` against
 the data directory before anything else, so a certificate **is** generated on the
 receiver's first launch; it advertises the SHA-256 fingerprint in the mDNS `fp`
 TXT key and serves `server_config()`. `sender/src/casting.rs` calls
@@ -296,4 +296,4 @@ layer: a client pinning the wrong certificate is refused at the transport.
 
 The approval code is tested in `pairing.rs` (wrong code, wrong certificate,
 reflected proof, replayed nonce) and through the session loops in
-`receiver/src/net.rs` and `sender/src/casting.rs`.
+`receiver/src/net/` and `sender/src/casting.rs`.

@@ -55,11 +55,11 @@ crates/
   abilities/   openplay-second-screen  openplay-shared-input  openplay-clipboard
                openplay-quick-send  openplay-camera-link  openplay-pick-up
                openplay-sound-only  openplay-notice-sync  openplay-remote-view
-               (a README placeholder each for now; a crate is made here only when
-               the ability is built, so the workspace has no empty crates)
+               (none exists yet: a folder is made here only with its crate, when
+               the ability is built; the list lives in docs/roadmap.md)
   apps/        openplay-app  openplay-sender  openplay-receiver
   ui/          openplay-ui
-android/       later: the Android app and its Java/Kotlin capture source
+android/       later, made with the app: Android and its Java/Kotlin capture source
 ```
 
 ### The new pieces
@@ -84,7 +84,8 @@ android/       later: the Android app and its Java/Kotlin capture source
 ### Splitting the big files (no behaviour change)
 
 - `sender/src/casting.rs` becomes `casting/{mod, openplay, airplay, miracast, capture, stats}.rs`.
-- `receiver/src/net.rs` becomes `net/{mod, server, gate, sessions, advertise}.rs`.
+- `receiver/src/net.rs` became `net/{mod, gate, session, tests}.rs` (done).
+  `mod.rs` keeps startup and advertisement; split it further only if it grows.
   The Allow gate gets its own file so every change to it is easy to see in review.
 - `sender/src/app.rs` becomes `app/{mod, list, options, footer}.rs`.
 
@@ -106,7 +107,7 @@ Gaps to fill first, because a new ability multiplies them:
 
 | Area | Missing |
 |---|---|
-| Allow gate (`net.rs`) | A same-connection second request must not change the name on a prompt (the review found it can) |
+| Allow gate (`net/gate.rs`) | A same-connection second request must not change the name on a prompt (the review found it can) |
 | Signaling server | Silent connection limit, message-queue overflow, a peer that only answers pings |
 | Pairing store | A corrupt file must not erase remembered devices; two writers |
 | Sender | A failed `pipeline.stop()` must not hide a lost session; reconnect with Second Screen |
@@ -122,9 +123,11 @@ us once on a lint.
 
 - Done: crates moved into `core/ net/ media/ protocols/ ui/ apps/` (367 tests pass).
 - Done: `sender/src/casting.rs` split into `casting/{mod, airplay, miracast, openplay, capture}.rs`.
-- Done: placeholder folders with a README for every planned ability, plus
-  `crates/link/`, `crates/platform/` and `android/`.
-- Not yet: split `receiver/src/net.rs` and `sender/src/app.rs`; the test gaps;
+- Done: `receiver/src/net.rs` split into `net/{mod, gate, session, tests}.rs`.
+- Dropped: README-only placeholder folders for planned abilities, `link/`,
+  `platform/` and `android/`. Empty folders under `crates/` read as code that
+  exists; each folder is now made together with its crate.
+- Not yet: split `sender/src/app.rs` (after #62, which edits it); the test gaps;
   `openplay-link`; `openplay-platform`; the message envelope.
 
 ## Order of work

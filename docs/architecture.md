@@ -16,7 +16,7 @@ Arrows are dependencies the code actually uses today.
 openplay-sender (bin)                     openplay-receiver (bin)
       │                                             │
       ├── app.rs, receiver_list.rs                  ├── app.rs, window.rs
-      └── casting.rs, control.rs                    └── net.rs
+      └── casting.rs, control.rs                    └── net/
       │                                             │
       ▼                                             ▼
  openplay-airplay   openplay-capture         openplay-discovery
@@ -28,7 +28,7 @@ openplay-sender (bin)                     openplay-receiver (bin)
       └── openplay-common                    openplay-common
 ```
 
-In the receiver, `net.rs` owns mDNS advertisement, the TLS signalling server and
+In the receiver, `net/` owns mDNS advertisement, the TLS signalling server and
 the session loop.
 
 Only `openplay-capture` is asymmetric: the sender captures a screen, the
@@ -38,7 +38,7 @@ receiver displays one, so the receiver does not depend on it.
 |---|---|
 | `openplay-app` | Program `openplay`. The PC app: Share and Receive pages in one window |
 | `openplay-sender` | Program and library. egui UI, receiver list, `casting.rs` for all three protocols, `control.rs` (stop, time limit, code, live numbers) |
-| `openplay-receiver` | Program and library. egui window (waiting, prompt, code, video) plus `net.rs` — advertisement, signalling server, session loop |
+| `openplay-receiver` | Program and library. egui window (waiting, prompt, code, video) plus `net/` — advertisement, signalling server, session loop |
 | `openplay-ui` | Theme and widgets of both windows. egui only |
 | `openplay-airplay` | AirPlay: HAP pairing, SRP, NTP, mirror stream, TLV8. Also `fairplay.rs`, which has no callers |
 | `openplay-miracast` | Miracast/WFD: RTSP, WFD params, Wi-Fi Direct (Linux) |
@@ -198,7 +198,7 @@ This is the native protocol, used by both programs. Nothing in the repository
 records it working between two machines, and the automated tests all run in one
 process. Read this as "here is the call path", not "here is a proven feature".
 
-### Receiver: `receiver/src/net.rs`
+### Receiver: `receiver/src/net/`
 
 `net::start` runs before the window opens, and returns a `NetHandle` which the
 window holds till the process ends. In order:
@@ -289,7 +289,7 @@ request. See [install.md](install.md#the-nice-plugin-specifically).
   process, video alone and video with sound. It uses a test-source **look-alike**
   of `SenderPipeline`, because the real one needs a desktop portal and a click.
 - `crates/core/openplay-crypto/tests/tls_handshake_test.rs` — pinning.
-- Unit tests in `crypto/src/pairing.rs`, `receiver/src/net.rs` and
+- Unit tests in `crypto/src/pairing.rs`, `receiver/src/net/` and
   `sender/src/casting.rs` — the code, remembered devices and refusals.
 
 Not covered: two machines, a real network, mDNS between hosts, and the real

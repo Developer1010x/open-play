@@ -57,7 +57,7 @@ CI runs `fmt --check`, then `clippy -D warnings`, then `cargo test --all`, then 
 
 Do not assume a feature works because a type for it exists. Equally, do not assume it is unwired because this file once said so. As of this writing:
 
-- **OpenPlay (WebRTC) is wired to both binaries.** `crates/apps/openplay-receiver/src/net.rs` starts `ReceiverAdvertiser` and a TLS `SignalingServer`, gates every session behind Allow and then a proof, builds a `ReceiverPipeline` and answers the SDP offer. `start_openplay_cast` in `crates/apps/openplay-sender/src/casting.rs` is called from the `Protocol::OpenPlay` arm of `app.rs`. `crates/media/openplay-pipeline/src/webrtc.rs` drives offer/answer and trickle ICE. **It has never been reported working between two separate machines.** The coverage is in-process: `crates/net/openplay-signaling/tests/loopback.rs` and `crates/media/openplay-pipeline/tests/webrtc_loopback.rs` (video, and video with audio, using test sources in place of `SenderPipeline`).
+- **OpenPlay (WebRTC) is wired to both binaries.** `crates/apps/openplay-receiver/src/net/` starts `ReceiverAdvertiser` and a TLS `SignalingServer`, gates every session behind Allow and then a proof, builds a `ReceiverPipeline` and answers the SDP offer. `start_openplay_cast` in `crates/apps/openplay-sender/src/casting.rs` is called from the `Protocol::OpenPlay` arm of `app.rs`. `crates/media/openplay-pipeline/src/webrtc.rs` drives offer/answer and trickle ICE. **It has never been reported working between two separate machines.** The coverage is in-process: `crates/net/openplay-signaling/tests/loopback.rs` and `crates/media/openplay-pipeline/tests/webrtc_loopback.rs` (video, and video with audio, using test sources in place of `SenderPipeline`).
 - **Access to the receiver is Allow, then a 6-digit code.** `crates/core/openplay-crypto/src/pairing.rs`: SPAKE2 with the code as password, bound to the TLS certificate fingerprint, one guess per Allow. Remembered devices skip the code, **never the Allow button**; secrets are in `paired-senders.json` / `paired-receivers.json` (0600) in the data dir, and the receiver has "Forget remembered devices". The sender refuses a `SessionAccept` without the receiver's proof. Do not weaken any of this, and do not add a timeout that accepts. A prompt or code is exclusive: a second sender gets `Busy`. Up to `max_screens` (default 4, limit 5) approved senders are shown together; ending one must never clear another sender's prompt or code. The name on the prompt is the sender's configured `display_name`, sanitised, and chosen by the sender, so treat it as a security-relevant value. `PROTOCOL_VERSION` is 2; raise it when the wire format changes incompatibly.
 - **Receivers added by IP** (all three protocols) are supported. A manual OpenPlay receiver connects with `client_config_unpinned`, and the code is what authenticates it. Discovered receivers stay pinned with no fallback; `ManualOpenPlay` is a separate variant so that nothing from the network can switch pinning off.
 - **No time limit on casts by default.** The old 120 s disconnect is fixed by 30 s WebSocket pings from both ends. The sender has an optional "Stop after N min" for all protocols, and reconnects a lost OpenPlay session (Allow is asked again). Status text for a live cast must not contain "ended", "failed", "stopped" or "error".
@@ -75,7 +75,7 @@ OpenPlay is a Rust workspace. The two application binaries are `openplay-sender`
 
 ### Protocol flow — OpenPlay (WebRTC)
 
-Implemented in `receiver/src/net.rs` and `sender/src/casting.rs`. Untested between two machines.
+Implemented in `receiver/src/net/` and `sender/src/casting.rs`. Untested between two machines.
 
 1. **openplay-receiver** (`net::start`) generates or loads its certificate, registers `ReceiverAdvertiser` over mDNS with the SHA-256 fingerprint in the `fp` TXT key, then binds `SignalingServer` on `[::]:port` (falling back to `0.0.0.0` if the dual-stack bind fails) with the matching `ServerConfig`. Advertisement failing is degraded, not fatal — the server still accepts a sender given the address by hand.
 2. **openplay-sender** runs `ReceiverBrowser`. A discovered receiver needs **both** an address and a fingerprint, never falling back to unpinned TLS; only one added by IP connects unpinned. It tries each advertised address with `SignalingClient` over `wss://`.
@@ -130,7 +130,7 @@ AirPlay and Miracast have no part in this approval flow.
 (signaling, discovery), `media/` (capture, pipeline), `protocols/` (airplay,
 miracast), `ui/` (openplay-ui) and `apps/` (openplay-app, openplay-sender,
 openplay-receiver). Crate names did not change, only folders; paths are set once
-in the root `Cargo.toml`. `crates/abilities/` has a placeholder folder for each planned ability, and `crates/link/`, `crates/platform/` and `android/` are placeholders too; none is a workspace crate yet. The plan for what comes next is `docs/restructure-plan.md`.
+in the root `Cargo.toml`. Planned crates (`openplay-link`, `openplay-platform`, one per ability) get a folder only when the crate is created; do not add README-only placeholder folders under `crates/`. The plan for what comes next is `docs/restructure-plan.md`.
 
 ### Crate responsibilities at a glance
 
@@ -138,7 +138,7 @@ in the root `Cargo.toml`. `crates/abilities/` has a placeholder folder for each 
 |---|---|
 | openplay-app | Binary `openplay`: the PC app, Share and Receive pages |
 | openplay-sender | Library and binary: UI (egui), receiver list, calls into casting.rs |
-| openplay-receiver | Library and binary: egui window (waiting page, prompt, code, video, fullscreen, stats), plus `net.rs` — mDNS advertisement, TLS signaling server and the session loop |
+| openplay-receiver | Library and binary: egui window (waiting page, prompt, code, video, fullscreen, stats), plus `net/` (`gate.rs` holds Allow and the code) — mDNS advertisement, TLS signaling server and the session loop |
 | openplay-airplay | AirPlay protocol: HAP pairing, SRP-6a, NTP, mirror stream, TLV8, plus uncalled `fairplay.rs` |
 | openplay-miracast | Miracast protocol: RTSP, WFD params, Wi-Fi Direct (Linux) |
 | openplay-pipeline | GStreamer pipeline construction for all three protocols, encoder probing, and `webrtc.rs` — SDP offer/answer and trickle ICE over `webrtcbin` |
