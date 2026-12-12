@@ -69,7 +69,7 @@ gst-inspect-1.0 nice        # must print a plugin with nicesrc and nicesink
 
 `No such element or plugin 'nice'` means install the package for your
 distribution below. The same requirement applies to
-`cargo test --all`: `crates/openplay-pipeline/tests/webrtc_loopback.rs` asserts
+`cargo test --all`: `crates/media/openplay-pipeline/tests/webrtc_loopback.rs` asserts
 the plugin is present up front, so the suite fails loudly rather than obscurely
 on a machine without it.
 

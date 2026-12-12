@@ -15,8 +15,8 @@ Arrows are dependencies the code actually uses today.
 ```
 openplay-sender (bin)                     openplay-receiver (bin)
       │                                             │
-      ├── app.rs, receiver_list.rs                  ├── app.rs, window.rs
-      └── casting.rs, control.rs                    └── net.rs
+      ├── app/, receiver_list.rs                    ├── app.rs, window/
+      └── casting/, control.rs                      └── net/
       │                                             │
       ▼                                             ▼
  openplay-airplay   openplay-capture         openplay-discovery
@@ -28,7 +28,7 @@ openplay-sender (bin)                     openplay-receiver (bin)
       └── openplay-common                    openplay-common
 ```
 
-In the receiver, `net.rs` owns mDNS advertisement, the TLS signalling server and
+In the receiver, `net/` owns mDNS advertisement, the TLS signalling server and
 the session loop.
 
 Only `openplay-capture` is asymmetric: the sender captures a screen, the
@@ -37,8 +37,8 @@ receiver displays one, so the receiver does not depend on it.
 | Crate | Owns |
 |---|---|
 | `openplay-app` | Program `openplay`. The PC app: Share and Receive pages in one window |
-| `openplay-sender` | Program and library. egui UI, receiver list, `casting.rs` for all three protocols, `control.rs` (stop, time limit, code, live numbers) |
-| `openplay-receiver` | Program and library. egui window (waiting, prompt, code, video) plus `net.rs` — advertisement, signalling server, session loop |
+| `openplay-sender` | Program and library. egui UI, receiver list, `casting/` for all three protocols (one file each; `openplay/` split by concern), `control.rs` (stop, time limit, code, live numbers) |
+| `openplay-receiver` | Program and library. egui window (waiting, prompt, code, video) plus `net/` — advertisement, signalling server, session loop |
 | `openplay-ui` | Theme and widgets of both windows. egui only |
 | `openplay-airplay` | AirPlay: HAP pairing, SRP, NTP, mirror stream, TLV8. Also `fairplay.rs`, which has no callers |
 | `openplay-miracast` | Miracast/WFD: RTSP, WFD params, Wi-Fi Direct (Linux) |
@@ -104,7 +104,7 @@ Foundation → NVENC on Windows, with x264 as the universal fallback.
 
 **Never hardcode an encoder type.** The one legitimate bypass is
 `force_sw_encode` in the config, which is handled by `select_encoder()` in
-`sender/src/casting.rs` and exists for debugging hardware-encoder problems.
+`sender/src/casting/capture.rs` and exists for debugging hardware-encoder problems.
 
 ### Session events travel over channels
 
@@ -129,7 +129,7 @@ pub enum SessionEvent {
 
 The Miracast path must await `Ready` before constructing its pipeline, because
 the sink's RTP port is not known until M1–M7 completes. The negotiated width,
-height and framerate are carried in `Ready` too, but `casting.rs` does not apply
+height and framerate are carried in `Ready` too, but `casting/` does not apply
 them: the pipeline encodes at the capture size. On the AirPlay path `Ready` only
 signals that the mirror stream is open. Either way, a session that ends without
 ever emitting `Ready` is a failed handshake.
@@ -198,7 +198,7 @@ This is the native protocol, used by both programs. Nothing in the repository
 records it working between two machines, and the automated tests all run in one
 process. Read this as "here is the call path", not "here is a proven feature".
 
-### Receiver: `receiver/src/net.rs`
+### Receiver: `receiver/src/net/`
 
 `net::start` runs before the window opens, and returns a `NetHandle` which the
 window holds till the process ends. In order:
@@ -214,10 +214,10 @@ window holds till the process ends. In order:
 A failed advertisement is not fatal. The window says so, and the sender can add
 the receiver by IP address. A failed bind is fatal.
 
-### Sender: `sender/src/casting.rs`
+### Sender: `sender/src/casting/openplay/`
 
 `start_openplay_cast` is called from the `Protocol::OpenPlay` arm of
-`sender/src/app.rs`.
+`sender/src/app/casts.rs`.
 
 - A **discovered** receiver must publish a fingerprint, and the connection is
   pinned to it (`client_config_pinned`). There is no fallback.
@@ -283,14 +283,14 @@ request. See [install.md](install.md#the-nice-plugin-specifically).
 
 ### What covers it, and what does not
 
-- `crates/openplay-signaling/tests/loopback.rs` — over real loopback TLS: a full
+- `crates/net/openplay-signaling/tests/loopback.rs` — over real loopback TLS: a full
   exchange, a wrong pin, invalid messages, and the keepalive and idle timers.
-- `crates/openplay-pipeline/tests/webrtc_loopback.rs` — two `webrtcbin`s in one
+- `crates/media/openplay-pipeline/tests/webrtc_loopback.rs` — two `webrtcbin`s in one
   process, video alone and video with sound. It uses a test-source **look-alike**
   of `SenderPipeline`, because the real one needs a desktop portal and a click.
-- `crates/openplay-crypto/tests/tls_handshake_test.rs` — pinning.
-- Unit tests in `crypto/src/pairing.rs`, `receiver/src/net.rs` and
-  `sender/src/casting.rs` — the code, remembered devices and refusals.
+- `crates/core/openplay-crypto/tests/tls_handshake_test.rs` — pinning.
+- Unit tests in `crypto/src/pairing.rs`, `receiver/src/net/` and
+  `sender/src/casting/openplay/handshake.rs` — the code, remembered devices and refusals.
 
 Not covered: two machines, a real network, mDNS between hosts, and the real
 capture-fed sender pipeline. `SenderStateMachine` and `ReceiverStateMachine` are

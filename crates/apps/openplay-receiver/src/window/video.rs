@@ -1,0 +1,337 @@
+//! The senders' video: the grid of tiles, the controls which come up over it
+//! on touch, and the stats.
+
+use std::time::{Duration, Instant};
+
+use egui::{Color32, RichText, Vec2};
+use openplay_signaling::ConnectionId;
+use openplay_ui as theme;
+
+use super::{is_fullscreen, overlay, toggle_fullscreen, ReceiverWindow};
+use crate::net::Tile;
+
+/// Controls stay over the video for this long after the mouse stops.
+const CONTROLS_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Live numbers of one incoming cast.
+#[derive(Default)]
+struct Stats {
+    fps: f32,
+    video_kbps: f32,
+    audio_kbps: f32,
+}
+
+/// What the window keeps for one sender on screen.
+pub(super) struct TileView {
+    texture: Option<egui::TextureHandle>,
+    /// Frame sequence from which the texture was made.
+    sequence: u64,
+    stats: Stats,
+    /// Totals at the last sample, for the per-second figures.
+    last_sample: (Instant, u64, u64, u64),
+}
+
+impl Default for TileView {
+    fn default() -> Self {
+        Self {
+            texture: None,
+            sequence: 0,
+            stats: Stats::default(),
+            last_sample: (Instant::now(), 0, 0, 0),
+        }
+    }
+}
+
+impl ReceiverWindow {
+    /// All the senders, each in its own tile.
+    pub(super) fn video_page(&mut self, ui: &mut egui::Ui, tiles: &[Tile]) {
+        let ctx = ui.ctx().clone();
+        if ctx.input(user_is_active) {
+            self.last_pointer_move = Instant::now();
+        }
+        let controls = self.last_pointer_move.elapsed() < CONTROLS_TIMEOUT;
+        if !controls && is_fullscreen(&ctx) {
+            ctx.set_cursor_icon(egui::CursorIcon::None);
+        }
+
+        let shown: Vec<&Tile> = match tiles.iter().find(|t| Some(t.id) == self.focused) {
+            Some(tile) => vec![tile],
+            None => tiles.iter().collect(),
+        };
+        let area = ui.available_rect_before_wrap();
+        for (tile, rect) in shown.iter().zip(grid(area, shown.len())) {
+            self.tile(ui, tile, rect, tiles.len() > 1, controls);
+        }
+        if controls {
+            self.control_bar(&ctx, tiles);
+        }
+    }
+
+    /// One sender's video, letterboxed inside `rect`.
+    fn tile(
+        &mut self,
+        ui: &mut egui::Ui,
+        tile: &Tile,
+        rect: egui::Rect,
+        many: bool,
+        controls: bool,
+    ) {
+        let view = self.views.entry(tile.id).or_default();
+        refresh_texture(ui.ctx(), tile, view);
+        if self.show_stats {
+            sample_stats(tile, view);
+        }
+
+        let response = ui.interact(rect, egui::Id::new(("tile", tile.id)), egui::Sense::click());
+        let painter = ui.painter_at(rect);
+        let mut lines = Vec::new();
+        match &view.texture {
+            Some(texture) => {
+                let size = texture.size_vec2();
+                let scale = (rect.width() / size.x).min(rect.height() / size.y);
+                painter.image(
+                    texture.id(),
+                    egui::Rect::from_center_size(rect.center(), size * scale),
+                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+                if self.show_stats {
+                    lines.push(format!(
+                        "{:.0} x {:.0}  {:.0} fps  {:.1} Mbps",
+                        size.x,
+                        size.y,
+                        view.stats.fps,
+                        view.stats.video_kbps / 1000.0
+                    ));
+                    if view.stats.audio_kbps > 0.0 {
+                        lines.push(format!("audio {:.0} kbps", view.stats.audio_kbps));
+                    }
+                }
+            }
+            // Joined, but the first frame is still on the way.
+            None => {
+                let state = if tile.connected {
+                    "Receiving from"
+                } else {
+                    "Connecting to"
+                };
+                painter.text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    format!("{state} {}...", tile.sender_name),
+                    egui::FontId::proportional(18.0),
+                    theme::MUTED,
+                );
+            }
+        }
+        if many {
+            lines.insert(0, tile.sender_name.clone());
+        }
+        if !lines.is_empty() {
+            let galley = painter.layout_no_wrap(
+                lines.join("\n"),
+                egui::FontId::proportional(14.0),
+                theme::TEXT,
+            );
+            let at = rect.left_top() + Vec2::splat(10.0);
+            painter.rect_filled(
+                egui::Rect::from_min_size(at, galley.size()).expand(6.0),
+                6.0,
+                Color32::from_black_alpha(190),
+            );
+            painter.galley(at, galley, theme::TEXT);
+        }
+
+        if many && controls {
+            let corner = egui::Rect::from_min_size(
+                rect.right_top() + egui::vec2(-150.0, 8.0),
+                egui::vec2(142.0, theme::TOUCH_TARGET),
+            );
+            if ui.put(corner, egui::Button::new("Disconnect")).clicked() {
+                self.disconnect(tile.id);
+            }
+        }
+
+        if response.double_clicked() {
+            if many {
+                self.focused = match self.focused {
+                    Some(_) => None,
+                    None => Some(tile.id),
+                };
+            } else {
+                toggle_fullscreen(ui.ctx());
+            }
+        }
+    }
+
+    /// The buttons which come up on touch or mouse movement.
+    fn control_bar(&mut self, ctx: &egui::Context, tiles: &[Tile]) {
+        overlay(
+            ctx,
+            "controls",
+            egui::Align2::CENTER_BOTTOM,
+            [0.0, -16.0],
+            |ui| {
+                ui.horizontal(|ui| {
+                    if let [only] = tiles {
+                        ui.label(RichText::new(&only.sender_name).strong());
+                        if ui.button("Disconnect").clicked() {
+                            self.disconnect(only.id);
+                        }
+                        ui.separator();
+                    } else if self.focused.is_some() && ui.button("Show all").clicked() {
+                        self.focused = None;
+                    }
+                    if ui.button("Fullscreen (F11)").clicked() {
+                        toggle_fullscreen(ui.ctx());
+                    }
+                    if ui.selectable_label(self.show_stats, "Stats (S)").clicked() {
+                        self.show_stats = !self.show_stats;
+                    }
+                });
+            },
+        );
+    }
+
+    fn disconnect(&self, connection: ConnectionId) {
+        if let Some(net) = &self.net {
+            net.disconnect(connection);
+        }
+    }
+}
+
+/// Uploads the newest decoded frame, if it is not already shown.
+///
+/// The frame is taken out of the slot and converted after releasing the lock,
+/// so the decoder thread never waits for the UI.
+fn refresh_texture(ctx: &egui::Context, tile: &Tile, view: &mut TileView) {
+    let frame = {
+        let Ok(mut slot) = tile.frame.lock() else {
+            return;
+        };
+        if slot.sequence == view.sequence {
+            return;
+        }
+        view.sequence = slot.sequence;
+        slot.frame.take()
+    };
+    let Some(frame) = frame else { return };
+
+    // Video has no transparency, so the cheaper premultiplied conversion gives
+    // the same picture.
+    let image = egui::ColorImage::from_rgba_premultiplied(
+        [frame.width as usize, frame.height as usize],
+        &frame.rgba,
+    );
+    match &mut view.texture {
+        Some(texture) => texture.set(image, egui::TextureOptions::LINEAR),
+        None => {
+            let name = format!("video-{}", tile.id);
+            view.texture = Some(ctx.load_texture(name, image, egui::TextureOptions::LINEAR));
+        }
+    }
+}
+
+/// Calculates the per-second figures, once a second.
+fn sample_stats(tile: &Tile, view: &mut TileView) {
+    let elapsed = view.last_sample.0.elapsed();
+    if elapsed < Duration::from_secs(1) {
+        return;
+    }
+    let Some(counters) = &tile.counters else {
+        return;
+    };
+    let now = (
+        Instant::now(),
+        counters.frames(),
+        counters.video_bytes(),
+        counters.audio_bytes(),
+    );
+    let seconds = elapsed.as_secs_f32();
+    let per_second = |new: u64, old: u64| new.saturating_sub(old) as f32 / seconds;
+    view.stats = Stats {
+        fps: per_second(now.1, view.last_sample.1),
+        video_kbps: per_second(now.2, view.last_sample.2) * 8.0 / 1000.0,
+        audio_kbps: per_second(now.3, view.last_sample.3) * 8.0 / 1000.0,
+    };
+    view.last_sample = now;
+}
+
+/// Splits `area` into `count` tiles: side by side for two, then rows of two,
+/// then rows of three. A tall window stacks two instead.
+fn grid(area: egui::Rect, count: usize) -> Vec<egui::Rect> {
+    const GAP: f32 = 4.0;
+    let columns = match count {
+        0 | 1 => 1,
+        2 if area.height() > area.width() => 1,
+        2..=4 => 2,
+        _ => 3,
+    };
+    let rows = count.div_ceil(columns).max(1);
+    let size = egui::vec2(
+        (area.width() - GAP * (columns - 1) as f32) / columns as f32,
+        (area.height() - GAP * (rows - 1) as f32) / rows as f32,
+    );
+    (0..count)
+        .map(|i| {
+            let step = egui::vec2((i % columns) as f32, (i / columns) as f32);
+            egui::Rect::from_min_size(area.min + step * (size + egui::Vec2::splat(GAP)), size)
+        })
+        .collect()
+}
+
+/// Whether the mouse moved or the screen was touched. A quick tap can press and
+/// lift within one frame, so checking only "is it down now" is not enough.
+fn user_is_active(input: &egui::InputState) -> bool {
+    input.pointer.delta() != Vec2::ZERO
+        || input.pointer.any_down()
+        || input.pointer.any_pressed()
+        || input.pointer.any_released()
+        || input
+            .events
+            .iter()
+            .any(|e| matches!(e, egui::Event::Touch { .. }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn active_after(events: Vec<egui::Event>) -> bool {
+        let ctx = egui::Context::default();
+        let mut active = false;
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| active = ctx.input(user_is_active));
+        active
+    }
+
+    #[test]
+    fn tiles_never_overlap_and_stay_inside_the_window() {
+        let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0));
+        for count in 1..=5 {
+            let tiles = grid(area, count);
+            assert_eq!(tiles.len(), count);
+            for (i, a) in tiles.iter().enumerate() {
+                assert!(area.expand(0.5).contains_rect(*a), "{count}: {a:?}");
+                for b in &tiles[i + 1..] {
+                    assert!(!a.shrink(1.0).intersects(*b), "{count}: {a:?} {b:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_quick_tap_brings_up_the_controls() {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: egui::pos2(100.0, 100.0),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        assert!(active_after(vec![button(true), button(false)]));
+        assert!(!active_after(vec![]));
+    }
+}

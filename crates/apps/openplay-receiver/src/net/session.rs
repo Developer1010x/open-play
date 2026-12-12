@@ -1,0 +1,381 @@
+//! The session loop: signaling messages, the media session and teardown.
+//! The two gates a sender crosses first are in `gate.rs`.
+
+use super::*;
+
+impl SessionLoop {
+    pub(super) fn new(
+        config: AppConfig,
+        status: SharedStatus,
+        undiscoverable: Option<String>,
+        security: Security,
+    ) -> Self {
+        Self {
+            config,
+            status,
+            pending: HashMap::new(),
+            active: Vec::new(),
+            undiscoverable,
+            security,
+            tiles: SharedTiles::default(),
+        }
+    }
+
+    pub(super) async fn run(
+        mut self,
+        mut incoming: mpsc::Receiver<IncomingMessage>,
+        mut commands: mpsc::UnboundedReceiver<Command>,
+    ) {
+        // GStreamer threads send WebRTC events on this channel. We pass them on to
+        // the connection which owns the current session.
+        let (webrtc_tx, mut webrtc_rx) = mpsc::unbounded_channel::<SessionEvent>();
+
+        // The transport tells us about a dropped connection only by closing the reply
+        // channel. Without this check, a sender which loses power would show as
+        // connected forever.
+        let mut liveness = tokio::time::interval(std::time::Duration::from_secs(2));
+        liveness.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+        loop {
+            tokio::select! {
+                Some(incoming) = incoming.recv() => {
+                    self.handle_message(incoming, &webrtc_tx);
+                }
+                Some(command) = commands.recv() => match command {
+                    Command::Decide(decision) => self.handle_decision(decision),
+                    Command::Disconnect(connection) => {
+                        self.tear_down(connection, SessionEndReason::UserStopped);
+                    }
+                },
+                Some((connection, event)) = webrtc_rx.recv() => {
+                    self.handle_webrtc_event(connection, event);
+                }
+                _ = liveness.tick() => {
+                    self.drop_dead_connections();
+                }
+                else => break,
+            }
+        }
+
+        debug!("Signaling message loop ended");
+    }
+
+    /// Handles one signaling message.
+    pub(super) fn handle_message(
+        &mut self,
+        incoming: IncomingMessage,
+        webrtc_tx: &mpsc::UnboundedSender<SessionEvent>,
+    ) {
+        let IncomingMessage {
+            message,
+            reply,
+            connection,
+            peer,
+        } = incoming;
+
+        match message {
+            SignalingMessage::SessionRequest {
+                display_name,
+                protocol_version,
+                capabilities,
+                sender_id,
+                paired,
+            } => self.handle_session_request(
+                connection,
+                peer,
+                reply,
+                display_name,
+                protocol_version,
+                capabilities,
+                sender_id,
+                paired,
+            ),
+
+            SignalingMessage::PairingResponse {
+                sender_pub_ecdh,
+                pin_proof,
+            } => self.handle_code_answer(connection, &sender_pub_ecdh, &pin_proof),
+
+            SignalingMessage::AuthResponse { nonce, proof } => {
+                self.handle_remembered_answer(connection, &nonce, &proof);
+            }
+
+            SignalingMessage::SdpOffer { sdp } => {
+                self.handle_offer(connection, &sdp, webrtc_tx);
+            }
+
+            SignalingMessage::IceCandidate {
+                candidate,
+                sdp_mline_index,
+                ..
+            } => {
+                let Some(media) = self.media_for(connection) else {
+                    debug!(%connection, "Ignoring ICE for a connection with no session");
+                    return;
+                };
+                media
+                    .peer
+                    .add_ice_candidate(sdp_mline_index.unwrap_or(0), &candidate);
+            }
+
+            SignalingMessage::IceComplete => {
+                debug!(%connection, "Sender finished gathering ICE candidates");
+            }
+
+            SignalingMessage::Ping { timestamp_ms } => {
+                reply.send(SignalingMessage::Pong {
+                    timestamp_ms,
+                    // Send our own clock reading, do not echo. If we echo the sender's
+                    // value, every clock offset comes out as exactly -rtt/2. It looks
+                    // believable but is always wrong, and no test would catch it.
+                    receiver_timestamp_ms: now_millis(),
+                });
+            }
+
+            SignalingMessage::SessionEnd { reason } => {
+                // Only the owner of the session can end it. Else any peer on the
+                // network could stop someone's cast.
+                if self.owns_session(connection) {
+                    info!(?reason, %connection, "Sender ended the session");
+                    self.tear_down(connection, SessionEndReason::UserStopped);
+                } else if !self.pending.contains_key(&connection) {
+                    warn!(%connection, "Ignoring SessionEnd from a non-owning connection");
+                }
+                if self.pending.remove(&connection).is_some() {
+                    self.reset_status();
+                }
+            }
+
+            other => {
+                debug!(msg = ?std::mem::discriminant(&other), "Unhandled signaling message");
+            }
+        }
+    }
+
+    /// Builds the media pipeline and answers the offer.
+    pub(super) fn handle_offer(
+        &mut self,
+        connection: ConnectionId,
+        sdp: &str,
+        webrtc_tx: &mpsc::UnboundedSender<SessionEvent>,
+    ) {
+        let Some(index) = self.active.iter().position(|a| a.connection == connection) else {
+            warn!(%connection, "Ignoring an SDP offer with no approved session");
+            return;
+        };
+        let active = &self.active[index];
+        if active.media.is_some() {
+            warn!(%connection, "Ignoring a second SDP offer — renegotiation is not supported");
+            return;
+        }
+
+        let frame_slot = Arc::clone(&active.frame);
+        let pipeline = match ReceiverPipeline::with_frame_handler(Arc::new(move |frame| {
+            store_frame(&frame_slot, frame);
+        })) {
+            Ok(p) => p,
+            Err(e) => {
+                error!("Failed to build the receiver pipeline: {e:#}");
+                self.fail(connection, &format!("Could not start video: {e}"));
+                return;
+            }
+        };
+
+        if let Err(e) = pipeline.setup_bus_watch(log_bus_message) {
+            warn!("Could not watch the receiver pipeline bus: {e:#}");
+        }
+
+        // Each session has its own channel, and we tag its events with the
+        // connection before they reach the session loop.
+        let (events_tx, mut events_rx) = mpsc::unbounded_channel::<WebRtcEvent>();
+        let tagged = webrtc_tx.clone();
+        tokio::spawn(async move {
+            while let Some(event) = events_rx.recv().await {
+                if tagged.send((connection, event)).is_err() {
+                    break;
+                }
+            }
+        });
+        let peer = WebRtcPeer::new(pipeline.webrtcbin(), Role::Answerer, events_tx);
+
+        // Pipeline must be playing before we create the answer. Else webrtcbin has
+        // no clock and gives no ICE candidates.
+        if let Err(e) = pipeline.start() {
+            error!("Failed to start the receiver pipeline: {e:#}");
+            self.fail(connection, &format!("Could not start video: {e}"));
+            return;
+        }
+
+        if let Err(e) = peer.set_remote_description(SdpKind::Offer, sdp) {
+            error!("Failed to apply the sender's offer: {e:#}");
+            self.fail(
+                connection,
+                &format!("Could not accept the video offer: {e}"),
+            );
+            return;
+        }
+
+        info!(%connection, "SDP offer accepted — answering");
+        self.active[index].media = Some(Media { pipeline, peer });
+        self.publish();
+    }
+
+    /// Sends a WebRTC event to the sender, or shows it in the UI.
+    pub(super) fn handle_webrtc_event(&mut self, connection: ConnectionId, event: WebRtcEvent) {
+        let Some(active) = self.active.iter_mut().find(|a| a.connection == connection) else {
+            debug!("Dropping a WebRTC event with no active session");
+            return;
+        };
+
+        match event {
+            WebRtcEvent::LocalDescription { kind, sdp } => {
+                if kind != SdpKind::Answer {
+                    warn!(
+                        ?kind,
+                        "Receiver produced a description that is not an answer"
+                    );
+                    return;
+                }
+                active.reply.send(SignalingMessage::SdpAnswer { sdp });
+            }
+            WebRtcEvent::IceCandidate {
+                sdp_mline_index,
+                candidate,
+            } => {
+                active.reply.send(SignalingMessage::IceCandidate {
+                    candidate,
+                    sdp_mid: None,
+                    sdp_mline_index: Some(sdp_mline_index),
+                });
+            }
+            WebRtcEvent::IceGatheringComplete => {
+                active.reply.send(SignalingMessage::IceComplete);
+            }
+            WebRtcEvent::Connected => {
+                info!(sender = %active.display_name, "Media session connected");
+                active.connected = true;
+                self.publish();
+            }
+            WebRtcEvent::Disconnected => {
+                info!("Media session disconnected");
+                self.tear_down(connection, SessionEndReason::NetworkLost);
+            }
+            WebRtcEvent::Failed(reason) => {
+                error!(%reason, "Media session failed");
+                self.fail_with(connection, &reason, SessionEndReason::NetworkLost);
+            }
+        }
+    }
+
+    /// Ends sessions and prompts of senders which have gone away.
+    pub(super) fn drop_dead_connections(&mut self) {
+        let waiting = self.pending.len();
+        self.pending.retain(|connection, pending| {
+            let alive = pending.reply.is_connected();
+            if !alive {
+                info!(%connection, sender = %pending.display_name, "Pending sender disconnected");
+            }
+            alive
+        });
+
+        // If the sender has gone, its prompt, code or check must be removed from
+        // the screen. Else the user would approve a device which is not there.
+        if self.pending.len() < waiting {
+            self.reset_status();
+        }
+
+        let gone: Vec<ConnectionId> = self
+            .active
+            .iter()
+            .filter(|a| !a.reply.is_connected())
+            .map(|a| a.connection)
+            .collect();
+        for connection in gone {
+            info!(%connection, "Sender disconnected — ending the session");
+            self.tear_down(connection, SessionEndReason::NetworkLost);
+        }
+    }
+
+    /// Media of `connection`, only if it has a session.
+    pub(super) fn media_for(&self, connection: ConnectionId) -> Option<&Media> {
+        self.active
+            .iter()
+            .find(|a| a.connection == connection)?
+            .media
+            .as_ref()
+    }
+
+    pub(super) fn owns_session(&self, connection: ConnectionId) -> bool {
+        self.active.iter().any(|a| a.connection == connection)
+    }
+
+    /// Takes one session off the screen. The others carry on.
+    ///
+    /// `reason` is sent to the sender and it acts on it. After a lost network it
+    /// reconnects, after a deliberate stop it does not.
+    pub(super) fn tear_down(&mut self, connection: ConnectionId, reason: SessionEndReason) {
+        let Some(index) = self.active.iter().position(|a| a.connection == connection) else {
+            return;
+        };
+        let active = self.active.remove(index);
+        if let Some(media) = &active.media {
+            if let Err(e) = media.pipeline.stop() {
+                warn!("Failed to stop the receiver pipeline: {e:#}");
+            }
+        }
+        active.reply.send(SignalingMessage::SessionEnd { reason });
+        self.publish();
+        self.reset_status();
+    }
+
+    /// Ends one session for a fault which will only repeat on retry.
+    pub(super) fn fail(&mut self, connection: ConnectionId, reason: &str) {
+        self.fail_with(connection, reason, SessionEndReason::Error);
+    }
+
+    /// Ends one session and shows the reason.
+    pub(super) fn fail_with(
+        &mut self,
+        connection: ConnectionId,
+        reason: &str,
+        end_reason: SessionEndReason,
+    ) {
+        self.tear_down(connection, end_reason);
+        if self.pending.is_empty() {
+            set_status(
+                &self.status,
+                Status::Failed {
+                    reason: reason.to_string(),
+                },
+            );
+        }
+    }
+
+    /// Tells the window who is on screen.
+    pub(super) fn publish(&self) {
+        let tiles = self
+            .active
+            .iter()
+            .map(|a| Tile {
+                id: a.connection,
+                sender_name: a.display_name.clone(),
+                connected: a.connected,
+                frame: Arc::clone(&a.frame),
+                counters: a.media.as_ref().map(|m| m.pipeline.counters()),
+            })
+            .collect();
+        if let Ok(mut shared) = self.tiles.lock() {
+            *shared = tiles;
+        }
+    }
+
+    /// Goes back to `Waiting`, but keeps the startup failure if there was one.
+    ///
+    /// Does nothing while a prompt or a code is on screen. One sender leaving
+    /// must not wipe the question being asked about another.
+    pub(super) fn reset_status(&self) {
+        if self.pending.is_empty() {
+            set_status(&self.status, idle_status(self.undiscoverable.as_deref()));
+        }
+    }
+}

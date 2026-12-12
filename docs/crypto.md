@@ -218,12 +218,12 @@ lifecycle — `CertificateManager::load_or_generate`, `generate`, `cert_pem`,
 `key_pem`, `cert_der`, `fingerprint`, and path helpers — plus `tls.rs`, which
 builds the rustls configs the signalling channel uses.
 
-Both now have callers. `receiver/src/net.rs` calls `load_or_generate` against
+Both now have callers. `receiver/src/net/` calls `load_or_generate` against
 the data directory before anything else, so a certificate **is** generated on the
 receiver's first launch; it advertises the SHA-256 fingerprint in the mDNS `fp`
-TXT key and serves `server_config()`. `sender/src/casting.rs` calls
+TXT key and serves `server_config()`. `sender/src/casting/openplay/connect.rs` calls
 `client_config_pinned(fingerprint)` with the value it read from that TXT record,
-and the `Protocol::OpenPlay` arm in `sender/src/app.rs` refuses to connect if a
+and the `Protocol::OpenPlay` arm in `sender/src/app/casts.rs` refuses to connect if a
 discovered receiver advertised no fingerprint. There is no fallback. Only a
 receiver which the user added by IP uses `client_config_unpinned`, which records
 the fingerprint for the approval code to check.
@@ -284,16 +284,16 @@ an outside security expert or tried between two machines.
 
 ### Tests
 
-`crates/openplay-crypto/tests/tls_handshake_test.rs` runs a real handshake three
+`crates/core/openplay-crypto/tests/tls_handshake_test.rs` runs a real handshake three
 ways: it succeeds when the fingerprint matches; it fails when a different
 certificate is presented, which is what proves the verifier is not simply
 accepting everything; and a stock verifier with an empty trust store is shown to
 reject the very certificate the pinning verifier accepts, which is what makes
 pinning necessary here rather than merely convenient.
 
-`crates/openplay-signaling/tests/loopback.rs` carries the same property up a
+`crates/net/openplay-signaling/tests/loopback.rs` carries the same property up a
 layer: a client pinning the wrong certificate is refused at the transport.
 
 The approval code is tested in `pairing.rs` (wrong code, wrong certificate,
 reflected proof, replayed nonce) and through the session loops in
-`receiver/src/net.rs` and `sender/src/casting.rs`.
+`receiver/src/net/` and `sender/src/casting/openplay/`.

@@ -35,9 +35,9 @@ The 720p scaling of Light works for OpenPlay only.
 
 **`main.rs`** — arguments, GStreamer and config, then the window.
 
-**`app.rs`** (`SenderApp`) — the egui window. Runs the three mDNS browsers and Wi-Fi Direct discovery, keeps the list and starts casts on its tokio runtime.
+**`app/`** (`SenderApp`) — the egui window: `mod.rs` (state, browsers, frame), `list.rs` (receiver list), `options.rs`, `casts.rs` (start/stop), `cast_view.rs` (running casts, footer), `add_dialog.rs` (add by address). Runs the three mDNS browsers and Wi-Fi Direct discovery, keeps the list and starts casts on its tokio runtime.
 
-**`casting.rs`**
+**`casting/`** — one file per protocol (`airplay.rs`, `miracast.rs`), shared `capture.rs`, and `openplay/` split into `connect.rs`, `handshake.rs` (Allow wait and code proof, security-relevant), `identity.rs` and `session.rs`.
 - `start_openplay_cast()` — capture, connect (pinned if discovered, unpinned if added by IP), approval by code or remembered secret, then `SenderPipeline`, SDP and ICE. Reconnects if an approved session is lost.
 - `start_airplay_cast()` — capture, `AirPlaySession`, `AirPlaySenderPipeline`.
 - `start_miracast_cast()` — capture, RTSP negotiation, `MiracastSenderPipeline`.

@@ -36,9 +36,9 @@ openplay-receiver --config /path/to/config.toml
 
 **`app.rs`** — starts the network side, then the window.
 
-**`net.rs`** — certificate, `ReceiverAdvertiser`, `SignalingServer` and the session loop: Allow, code or remembered secret, then `ReceiverPipeline` and the SDP answer. One prompt at a time and up to `max_screens` sessions; others get `Busy`.
+**`net/`** — `mod.rs` (startup, advertisement), `gate.rs` (Allow, then the code or remembered secret), `session.rs` (messages, media, teardown), `tests.rs`. Together: certificate, `ReceiverAdvertiser`, `SignalingServer` and the session loop: Allow, code or remembered secret, then `ReceiverPipeline` and the SDP answer. One prompt at a time and up to `max_screens` sessions; others get `Busy`.
 
-**`window.rs`** — waiting, prompt, code, connecting, video and error pages.
+**`window/`** — one file per page: `prompt.rs` (Allow/Deny and the code, security-relevant), `waiting.rs`, `video.rs` (tiles, controls, stats); `mod.rs` holds the window state.
 
 Remembered senders are in `paired-senders.json` (owner only) in the data
 directory.

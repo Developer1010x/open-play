@@ -33,6 +33,8 @@
 
 ## Planned work
 
+- **[features-map.md](features-map.md)** — where each planned feature goes, what it must not touch, and how to change one crate without breaking the rest
+
 "Sound Only" casting and "Second Screen" (extend the desktop) are planned and
 not built. See [roadmap.md](roadmap.md).
 
