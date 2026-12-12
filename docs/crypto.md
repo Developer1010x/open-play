@@ -221,9 +221,9 @@ builds the rustls configs the signalling channel uses.
 Both now have callers. `receiver/src/net/` calls `load_or_generate` against
 the data directory before anything else, so a certificate **is** generated on the
 receiver's first launch; it advertises the SHA-256 fingerprint in the mDNS `fp`
-TXT key and serves `server_config()`. `sender/src/casting.rs` calls
+TXT key and serves `server_config()`. `sender/src/casting/openplay/connect.rs` calls
 `client_config_pinned(fingerprint)` with the value it read from that TXT record,
-and the `Protocol::OpenPlay` arm in `sender/src/app.rs` refuses to connect if a
+and the `Protocol::OpenPlay` arm in `sender/src/app/casts.rs` refuses to connect if a
 discovered receiver advertised no fingerprint. There is no fallback. Only a
 receiver which the user added by IP uses `client_config_unpinned`, which records
 the fingerprint for the approval code to check.
@@ -296,4 +296,4 @@ layer: a client pinning the wrong certificate is refused at the transport.
 
 The approval code is tested in `pairing.rs` (wrong code, wrong certificate,
 reflected proof, replayed nonce) and through the session loops in
-`receiver/src/net/` and `sender/src/casting.rs`.
+`receiver/src/net/` and `sender/src/casting/openplay/`.

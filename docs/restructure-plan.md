@@ -78,16 +78,19 @@ android/       later, made with the app: Android and its Java/Kotlin capture sou
   `windows/` module each and a fake for tests. Abilities talk to the trait, so the
   `cfg` lines live in one crate. Linux: portals `RemoteDesktop`, `InputCapture`
   and `ScreenCast` (all three exist on GNOME 50, checked on this machine).
-- **Each ability is its own crate**, built on `openplay-link` and
+- **Superseded (13 Dec 2026):** one `openplay-abilities` crate with a module per
+  ability instead of a crate each; only Camera Link gets its own crate (video
+  devices). See `docs/features-map.md`. Original text: each ability is its own crate, built on `openplay-link` and
   `openplay-platform`, and the apps only choose which to turn on.
 
 ### Splitting the big files (no behaviour change)
 
-- `sender/src/casting.rs` becomes `casting/{mod, openplay, airplay, miracast, capture, stats}.rs`.
+- `sender/src/casting.rs` became `casting/{mod, airplay, miracast, capture}.rs` plus `casting/openplay/{mod, connect, handshake, identity, session}.rs` (done).
 - `receiver/src/net.rs` became `net/{mod, gate, session, tests}.rs` (done).
   `mod.rs` keeps startup and advertisement; split it further only if it grows.
   The Allow gate gets its own file so every change to it is easy to see in review.
-- `sender/src/app.rs` becomes `app/{mod, list, options, footer}.rs`.
+- `sender/src/app.rs` became `app/{mod, list, options, casts, cast_view, add_dialog}.rs` (done).
+- `receiver/src/window.rs` became `window/{mod, prompt, waiting, video}.rs` (done); the prompt and code page are in `prompt.rs`.
 
 ## Tests
 
@@ -127,7 +130,9 @@ us once on a lint.
 - Dropped: README-only placeholder folders for planned abilities, `link/`,
   `platform/` and `android/`. Empty folders under `crates/` read as code that
   exists; each folder is now made together with its crate.
-- Not yet: split `sender/src/app.rs` (after #62, which edits it); the test gaps;
+- Done: `sender/src/app.rs`, `casting/openplay.rs` and `receiver/src/window.rs` split (no behaviour change; test counts unchanged).
+- Done: `docs/features-map.md` (where each planned feature goes) and `scripts/check`.
+- Not yet: the test gaps;
   `openplay-link`; `openplay-platform`; the message envelope.
 
 ## Order of work

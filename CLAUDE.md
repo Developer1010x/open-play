@@ -60,7 +60,7 @@ CI runs `fmt --check`, then `clippy -D warnings`, then `cargo test --all`, then 
 
 Do not assume a feature works because a type for it exists. Equally, do not assume it is unwired because this file once said so. As of this writing:
 
-- **OpenPlay (WebRTC) is wired to both binaries.** `crates/apps/openplay-receiver/src/net/` starts `ReceiverAdvertiser` and a TLS `SignalingServer`, gates every session behind Allow and then a proof, builds a `ReceiverPipeline` and answers the SDP offer. `start_openplay_cast` in `crates/apps/openplay-sender/src/casting.rs` is called from the `Protocol::OpenPlay` arm of `app.rs`. `crates/media/openplay-pipeline/src/webrtc.rs` drives offer/answer and trickle ICE. **It has never been reported working between two separate machines.** The coverage is in-process: `crates/net/openplay-signaling/tests/loopback.rs` and `crates/media/openplay-pipeline/tests/webrtc_loopback.rs` (video, and video with audio, using test sources in place of `SenderPipeline`).
+- **OpenPlay (WebRTC) is wired to both binaries.** `crates/apps/openplay-receiver/src/net/` starts `ReceiverAdvertiser` and a TLS `SignalingServer`, gates every session behind Allow and then a proof, builds a `ReceiverPipeline` and answers the SDP offer. `start_openplay_cast` in `crates/apps/openplay-sender/src/casting/openplay/` is called from the `Protocol::OpenPlay` arm of `app/casts.rs`. `crates/media/openplay-pipeline/src/webrtc.rs` drives offer/answer and trickle ICE. **It has never been reported working between two separate machines.** The coverage is in-process: `crates/net/openplay-signaling/tests/loopback.rs` and `crates/media/openplay-pipeline/tests/webrtc_loopback.rs` (video, and video with audio, using test sources in place of `SenderPipeline`).
 - **Access to the receiver is Allow, then a 6-digit code.** `crates/core/openplay-crypto/src/pairing.rs`: SPAKE2 with the code as password, bound to the TLS certificate fingerprint, one guess per Allow. Remembered devices skip the code, **never the Allow button**; secrets are in `paired-senders.json` / `paired-receivers.json` (0600) in the data dir, and the receiver has "Forget remembered devices". The sender refuses a `SessionAccept` without the receiver's proof. Do not weaken any of this, and do not add a timeout that accepts. A prompt or code is exclusive: a second sender gets `Busy`. Up to `max_screens` (default 4, limit 5) approved senders are shown together; ending one must never clear another sender's prompt or code. The name on the prompt is the sender's configured `display_name`, sanitised, and chosen by the sender, so treat it as a security-relevant value. `PROTOCOL_VERSION` is 2; raise it when the wire format changes incompatibly.
 - **Receivers added by IP** (all three protocols) are supported. A manual OpenPlay receiver connects with `client_config_unpinned`, and the code is what authenticates it. Discovered receivers stay pinned with no fallback; `ManualOpenPlay` is a separate variant so that nothing from the network can switch pinning off.
 - **No time limit on casts by default.** The old 120 s disconnect is fixed by 30 s WebSocket pings from both ends. The sender has an optional "Stop after N min" for all protocols, and reconnects a lost OpenPlay session (Allow is asked again). Status text for a live cast must not contain "ended", "failed", "stopped" or "error".
@@ -78,7 +78,7 @@ OpenPlay is a Rust workspace. The two application binaries are `openplay-sender`
 
 ### Protocol flow — OpenPlay (WebRTC)
 
-Implemented in `receiver/src/net/` and `sender/src/casting.rs`. Untested between two machines.
+Implemented in `receiver/src/net/` and `sender/src/casting/openplay/`. Untested between two machines.
 
 1. **openplay-receiver** (`net::start`) generates or loads its certificate, registers `ReceiverAdvertiser` over mDNS with the SHA-256 fingerprint in the `fp` TXT key, then binds `SignalingServer` on `[::]:port` (falling back to `0.0.0.0` if the dual-stack bind fails) with the matching `ServerConfig`. Advertisement failing is degraded, not fatal — the server still accepts a sender given the address by hand.
 2. **openplay-sender** runs `ReceiverBrowser`. A discovered receiver needs **both** an address and a fingerprint, never falling back to unpinned TLS; only one added by IP connects unpinned. It tries each advertised address with `SignalingClient` over `wss://`.
@@ -92,7 +92,7 @@ AirPlay and Miracast have no part in this approval flow.
 ### Protocol flow — AirPlay
 
 1. Sender discovers AirPlay receivers via `AirPlayBrowser` (discovery).
-2. User selects a receiver; `start_airplay_cast` in `casting.rs` is called.
+2. User selects a receiver; `start_airplay_cast` in `casting/airplay.rs` is called.
 3. `AirPlaySession` (airplay/session.rs) spawns `run_session`, which starts an NTP server on port 7010, then tries `http_session::negotiate` (`GET /info` → `POST /stream`). On a `401`/`403`/`404`/`470`/`501` **status line** it falls back to `negotiate_with_auth`: HAP **transient** pair-setup (airplay/hap_pairing.rs, SRP-6a math in airplay/srp.rs), then `POST /stream` over the encrypted control channel. The status code is parsed from the first line only — `AirPlayError::Negotiation` carries the whole header block, and `Content-Length: 1401` must not read as a `401`. **There is no FairPlay phase** — `fairplay.rs` has no callers, and a receiver that does not advertise transient-pairing support is refused before pairing is attempted.
 4. `AirPlaySenderPipeline` (pipeline) captures screen → encodes H.264 → emits NAL units to an appsink.
 5. The casting loop reads NAL units, copies the SPS/PPS out of the first frame and sends them once as codec data (`send_codec_data`), then forwards every access unit unmodified via `AirPlaySession::send_video_frame` (airplay/mirror_stream.rs).
@@ -113,7 +113,7 @@ AirPlay and Miracast have no part in this approval flow.
 
 **No STUN or TURN is configured**, so only host candidates are gathered. That is deliberate — casts are LAN-local and contacting a third-party STUN server would leak that a cast is happening. `WebRtcPeer::set_stun_server` exists for deployments that need it.
 
-**Encoder probing**: `probe_best_encoder()` in pipeline/encoder.rs queries the GStreamer registry at runtime *and* tries to instantiate each candidate, since a factory can be registered while the hardware is absent. Priority is VA-API → NVENC on Linux, VideoToolbox on macOS, Media Foundation → NVENC on Windows, x264 as universal fallback. **Never hardcode an encoder type.** The one bypass is the `force_sw_encode` config flag, handled by `select_encoder()` in sender/src/casting.rs.
+**Encoder probing**: `probe_best_encoder()` in pipeline/encoder.rs queries the GStreamer registry at runtime *and* tries to instantiate each candidate, since a factory can be registered while the hardware is absent. Priority is VA-API → NVENC on Linux, VideoToolbox on macOS, Media Foundation → NVENC on Windows, x264 as universal fallback. **Never hardcode an encoder type.** The one bypass is the `force_sw_encode` config flag, handled by `select_encoder()` in sender/src/casting/capture.rs.
 
 **Config validation runs twice**: `AppConfig::load_or_create_at()` writes defaults on first run and validates. Both binaries then call `validate()` **again** after applying CLI overrides, because `--port 0` and `--name ""` bypass the first check.
 
@@ -140,7 +140,7 @@ in the root `Cargo.toml`. Planned crates (`openplay-link`, `openplay-platform`, 
 | Crate | What it owns |
 |---|---|
 | openplay-app | Binary `openplay`: the PC app, Share and Receive pages |
-| openplay-sender | Library and binary: UI (egui), receiver list, calls into casting.rs |
+| openplay-sender | Library and binary: UI (egui, `app/`), receiver list, calls into `casting/` (one file per protocol; `casting/openplay/` split by concern, with the code proof in `handshake.rs`) |
 | openplay-receiver | Library and binary: egui window (waiting page, prompt, code, video, fullscreen, stats), plus `net/` (`gate.rs` holds Allow and the code) — mDNS advertisement, TLS signaling server and the session loop |
 | openplay-airplay | AirPlay protocol: HAP pairing, SRP-6a, NTP, mirror stream, TLV8, plus uncalled `fairplay.rs` |
 | openplay-miracast | Miracast protocol: RTSP, WFD params, Wi-Fi Direct (Linux) |

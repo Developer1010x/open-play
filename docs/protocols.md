@@ -102,7 +102,7 @@ the session flow at all** — see [crypto.md](crypto.md).
 ### Flow
 
 1. `AirPlayBrowser` discovers receivers via mDNS `_airplay._tcp.local.`
-2. `start_airplay_cast` in `sender/src/casting.rs` is called with the address
+2. `start_airplay_cast` in `sender/src/casting/airplay.rs` is called with the address
 3. `AirPlaySession::start` spawns `run_session`, which:
    - starts the **NTP server** on port 7010 (`ntp.rs`)
    - tries an unauthenticated `http_session::negotiate` — `GET /info`, then

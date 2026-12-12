@@ -148,7 +148,7 @@ needs to answer timing requests instead.
 ### 6. Display and UI — medium
 
 `openplay-receiver` already shows a consent prompt and renders decoded video for
-OpenPlay casts (`window.rs`, `net/`). An AirPlay mode would need its own
+OpenPlay casts (`window/`, `net/`). An AirPlay mode would need its own
 session handling feeding the same window.
 
 ## Suggested order
