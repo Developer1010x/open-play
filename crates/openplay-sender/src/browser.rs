@@ -1002,7 +1002,10 @@ mod tests {
                     let src = gstreamer::ElementFactory::make("videotestsrc")
                         .property("is-live", true)
                         .build()?;
+                    #[cfg(target_os = "linux")]
                     let config = CaptureConfig::new(0, 0, 1280, 720, 30);
+                    #[cfg(not(target_os = "linux"))]
+                    let config = CaptureConfig::new(1280, 720, 30);
                     let pipeline = SenderPipeline::new_with_source(
                         src,
                         &config,
