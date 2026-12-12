@@ -42,11 +42,13 @@ defect affects it. Paths are relative to `crates/`.
 | F18 | Crop the picture and choose a quality preset | Crop and 720p scaling are OpenPlay only; preset bitrate and frame rate apply to all | `openplay-sender/src/app/options.rs`, `openplay-pipeline/src/capture_config.rs` |
 | F19 | Reconnect after a lost OpenPlay session | Implemented; Allow is asked again | `openplay-sender/src/casting/openplay/mod.rs` |
 | F20 | Receiver fullscreen and stats; sender live numbers | Implemented | `openplay-receiver/src/window/video.rs`, `openplay-sender/src/app/cast_view.rs` |
+| F20a | Receiver presenter control (spotlight one sender, swap, even grid, remove) and drawing over the video (colours, undo, clear); receiver-local, nothing sent or saved | Implemented; unit-tested layout and strokes, not tested on a real touch board | `openplay-receiver/src/window/layout.rs`, `annotate.rs`, `video.rs` |
 | F21 | Receive AirPlay or Miracast | Not implemented | None |
 | F22 | Configure name, port, bitrate, frame rate, software encoding and protocols | Implemented; the OpenPlay receiver's bitrate is reported to the sender but not applied | `openplay-common/src/config.rs` |
 | F23 | "Sound Only" casting | Planned, not built | None |
 | F24 | "Second Screen": extend the desktop to the receiver | Planned, not built | None |
-| F25 | Room mode for boards: locked fullscreen behind an admin PIN, large waiting page that dims when idle, system-wide `/etc/openplay/receiver.toml` (Linux) that wins over the user's config, autostart entry | First slice built; config overlay and lock logic unit-tested; not tested on a real board. Never accepts a sender: Allow and the code are unchanged | `openplay-receiver/src/window/room.rs`, `window/mod.rs`, `window/waiting.rs`, `openplay-common/src/config.rs`, `data/autostart/` |
+| F25 | Pause the sender's notifications while casting, restore them after; on by default | Implemented for KDE Plasma and GNOME, never tried on a real desktop; other desktops, macOS and Windows do nothing | `openplay-sender/src/dnd.rs`, `app/casts.rs`, `app/options.rs` |
+| F27 | Room mode for boards: locked fullscreen behind an admin PIN, large waiting page that dims when idle, system-wide `/etc/openplay/receiver.toml` (Linux) that wins over the user's config, autostart entry | First slice built; config overlay and lock logic unit-tested; not tested on a real board. Never accepts a sender: Allow and the code are unchanged | `openplay-receiver/src/window/room.rs`, `window/mod.rs`, `window/waiting.rs`, `openplay-common/src/config.rs`, `data/autostart/` |
 
 ## Non-functional requirements
 

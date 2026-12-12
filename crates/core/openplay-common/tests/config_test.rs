@@ -27,6 +27,7 @@ fn save_and_load_roundtrip() {
         force_sw_encode: true,
         airplay_enabled: false,
         miracast_enabled: false,
+        do_not_disturb_while_casting: false,
         room_mode: true,
         room_admin_pin: "2468".to_string(),
     };
@@ -42,6 +43,22 @@ fn save_and_load_roundtrip() {
     assert!(loaded.force_sw_encode);
     assert!(!loaded.airplay_enabled);
     assert!(!loaded.miracast_enabled);
+    assert!(!loaded.do_not_disturb_while_casting);
+}
+
+#[test]
+fn do_not_disturb_is_on_by_default_and_for_old_files() {
+    assert!(AppConfig::default().do_not_disturb_while_casting);
+
+    // A config.toml written before the key existed must still get it on.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    fs::write(&path, b"display_name = \"X\"\nport = 7290\n").unwrap();
+    assert!(
+        AppConfig::load_from(&path)
+            .unwrap()
+            .do_not_disturb_while_casting
+    );
 }
 
 #[test]

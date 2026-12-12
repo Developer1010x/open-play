@@ -59,6 +59,10 @@ pub struct AppConfig {
     /// How many senders may be on the receiver's screen together.
     pub max_screens: u32,
 
+    /// Sender only: silence this computer's desktop notifications while a cast
+    /// runs, so pop-ups do not show on the shared screen.
+    pub do_not_disturb_while_casting: bool,
+
     /// Room mode for a board or meeting-room screen (receiver only): fullscreen,
     /// not closable without [`AppConfig::room_admin_pin`]. Never accepts a sender
     /// by itself; the Allow prompt and the code are unchanged.
@@ -80,6 +84,7 @@ impl Default for AppConfig {
             airplay_enabled: true,
             miracast_enabled: true,
             max_screens: DEFAULT_SCREENS,
+            do_not_disturb_while_casting: true,
             room_mode: false,
             room_admin_pin: String::new(),
         }
