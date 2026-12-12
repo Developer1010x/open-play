@@ -269,6 +269,28 @@ A status icon with a small menu and a quick panel, on Linux, macOS and Windows.
   extension, and KDE), macOS and Windows: icon appears, menu casts and stops,
   a cast request opens the prompt.
 
+### Adaptive bitrate (OpenPlay casts)
+
+The receiver watches what the network does to the video and asks the sender to
+encode at a different bitrate, with the existing `BitrateHint` message. No
+wire-format change and no `PROTOCOL_VERSION` bump.
+
+- **Lives in:** `crates/media/openplay-pipeline/src/bitrate.rs`
+  (`BitrateController`, pure and unit-tested; its rules are in the module
+  docs), `ReceiverPipeline::network_sample` (reads `webrtcbin`'s video
+  `inbound-rtp` stats), `set_encoder_bitrate` in `src/encoder.rs` and
+  `SenderPipeline::set_bitrate`. The receiver's 2-second tick in
+  `crates/apps/openplay-receiver/src/net/session.rs` samples and sends hints;
+  `drive_session` in `crates/apps/openplay-sender/src/casting/openplay/session.rs`
+  applies them.
+- **Must not touch:** the consent and code gates. Hints are only sent for an
+  admitted, connected session and only handled after admission.
+- **Proven by:** tier 1 for the controller; tier 2 for the stats being read
+  (`webrtc_loopback.rs`) and for a running `x264enc` / `vtenc_h264` lowering
+  its output when told (`tests/bitrate_live.rs`). The VA, NVENC and Media
+  Foundation encoders are checked against their docs only. Tier 4 on a lossy
+  Wi-Fi link has not been done.
+
 ## How to add an ability
 
 1. Check that `openplay-link`, data channels in `webrtc.rs` and the v3 envelope

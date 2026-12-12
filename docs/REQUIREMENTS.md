@@ -43,9 +43,10 @@ defect affects it. Paths are relative to `crates/`.
 | F19 | Reconnect after a lost OpenPlay session | Implemented; Allow is asked again | `openplay-sender/src/casting/openplay/mod.rs` |
 | F20 | Receiver fullscreen and stats; sender live numbers | Implemented | `openplay-receiver/src/window/video.rs`, `openplay-sender/src/app/cast_view.rs` |
 | F21 | Receive AirPlay or Miracast | Not implemented | None |
-| F22 | Configure name, port, bitrate, frame rate, software encoding and protocols | Implemented; the OpenPlay receiver's bitrate is reported to the sender but not applied | `openplay-common/src/config.rs` |
+| F22 | Configure name, port, bitrate, frame rate, software encoding and protocols | Implemented; the OpenPlay receiver's bitrate is reported to the sender and caps its bitrate hints, but the sender does not start at it | `openplay-common/src/config.rs` |
 | F23 | "Sound Only" casting | Planned, not built | None |
 | F24 | "Second Screen": extend the desktop to the receiver | Planned, not built | None |
+| F25 | Adapt an OpenPlay cast's bitrate to the network | Implemented: the receiver sends `BitrateHint` from loss and jitter, the sender changes the live encoder bitrate; never tried on a real lossy network | `openplay-pipeline/src/bitrate.rs`, `receiver/src/net/session.rs`, `sender/src/casting/openplay/session.rs` |
 
 ## Non-functional requirements
 

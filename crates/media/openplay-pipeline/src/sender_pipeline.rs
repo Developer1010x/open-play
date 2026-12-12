@@ -6,7 +6,7 @@ use gstreamer::prelude::*;
 use tracing::{debug, error, info};
 
 use crate::capture_config::{scaled_size, CaptureConfig};
-use crate::encoder::{build_capture_element, configure_encoder, EncoderType};
+use crate::encoder::{build_capture_element, configure_encoder, set_encoder_bitrate, EncoderType};
 use crate::stats::StreamCounters;
 use crate::PipelineError;
 
@@ -14,6 +14,7 @@ use crate::PipelineError;
 pub struct SenderPipeline {
     pipeline: gst::Pipeline,
     webrtcbin: gst::Element,
+    encoder: gst::Element,
     encoder_type: EncoderType,
     counters: Arc<StreamCounters>,
 }
@@ -283,6 +284,7 @@ impl SenderPipeline {
         Ok(Self {
             pipeline,
             webrtcbin,
+            encoder,
             encoder_type,
             counters,
         })
@@ -309,6 +311,13 @@ impl SenderPipeline {
 
     pub fn encoder_type(&self) -> EncoderType {
         self.encoder_type
+    }
+
+    /// Changes the video bitrate while the cast runs. See
+    /// [`set_encoder_bitrate`](crate::set_encoder_bitrate) for how each encoder
+    /// takes it. Returns `false` if this encoder cannot change it.
+    pub fn set_bitrate(&self, bitrate_kbps: u32) -> bool {
+        set_encoder_bitrate(&self.encoder, self.encoder_type, bitrate_kbps)
     }
 
     pub fn start(&self) -> Result<()> {

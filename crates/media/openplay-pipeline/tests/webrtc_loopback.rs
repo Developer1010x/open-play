@@ -258,6 +258,9 @@ async fn run_loopback(with_audio: bool) {
         }
     }
 
+    // The adaptive bitrate controller reads these. Ask while media still flows.
+    let network = receiver.network_sample().await;
+
     let _ = sender.set_state(gst::State::Null);
     let _ = receiver.stop();
 
@@ -285,6 +288,12 @@ async fn run_loopback(with_audio: bool) {
         (320, 240),
         "decoded frame size should match the source"
     );
+    let network = network.expect("webrtcbin reported no inbound video stats");
+    assert!(
+        network.packets_received > 0,
+        "inbound-rtp says no video packets arrived: {network:?}"
+    );
+    assert!(network.jitter_ms >= 0.0, "{network:?}");
     assert_eq!(
         received.audio_bytes() > 0,
         with_audio,
