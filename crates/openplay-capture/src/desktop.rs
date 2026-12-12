@@ -36,6 +36,14 @@ pub struct CaptureSession {
 }
 
 impl CaptureSession {
+    /// A second screen needs a virtual monitor from the desktop, which only
+    /// the Linux portal gives. Here it always fails.
+    pub async fn start_second_screen() -> Result<Self, CaptureError> {
+        Err(CaptureError::Portal(
+            "A second screen is only available on Linux for now".to_string(),
+        ))
+    }
+
     /// Starts a session by reading the primary display resolution.
     pub async fn start() -> Result<Self, CaptureError> {
         let (width, height) = query_primary_display_size();

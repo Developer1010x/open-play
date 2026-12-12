@@ -42,6 +42,20 @@ pub struct CastSettings {
     pub crop: Crop,
     /// A taller picture is scaled down to this. Only for OpenPlay.
     pub max_height: Option<u32>,
+    /// Show a new extra screen on the receiver instead of a copy of this one.
+    /// Only for OpenPlay.
+    pub second_screen: bool,
+}
+
+/// Starts capturing the screen, or a new virtual monitor for a second screen.
+async fn start_capture(
+    second_screen: bool,
+) -> Result<CaptureSession, openplay_capture::CaptureError> {
+    if second_screen {
+        CaptureSession::start_second_screen().await
+    } else {
+        CaptureSession::start().await
+    }
 }
 
 pub async fn start_airplay_cast(
@@ -644,7 +658,7 @@ pub async fn start_openplay_cast(
 ) {
     status_callback("Starting screen capture...");
 
-    let mut capture = match CaptureSession::start().await {
+    let mut capture = match start_capture(settings.second_screen).await {
         Ok(c) => c,
         Err(e) => {
             error!(%e, "Screen capture failed");
@@ -711,7 +725,7 @@ pub async fn start_openplay_cast(
         // a new one if it was used. The portal remembers the chosen screen, so
         // normally it does not ask again.
         if capture_used {
-            capture = match CaptureSession::start().await {
+            capture = match start_capture(settings.second_screen).await {
                 Ok(c) => c,
                 Err(e) => break Err(anyhow::anyhow!("Screen capture: {e}")),
             };

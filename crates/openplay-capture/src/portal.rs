@@ -46,10 +46,28 @@ impl CaptureSession {
     ///
     /// Returns a `CaptureSession` with the PipeWire fd and source details.
     pub async fn start() -> Result<Self, CaptureError> {
-        let remembered = restore_token::load();
+        Self::start_for(false).await
+    }
+
+    /// Asks the desktop for a new, empty monitor and captures that, so the
+    /// receiver shows an extra screen rather than a copy of this one.
+    ///
+    /// Only some desktops can do this (GNOME can). Where the portal does not
+    /// offer a virtual monitor this fails with [`CaptureError::Portal`] and
+    /// nothing is captured. The choice is not remembered between runs.
+    pub async fn start_second_screen() -> Result<Self, CaptureError> {
+        Self::start_for(true).await
+    }
+
+    async fn start_for(second_screen: bool) -> Result<Self, CaptureError> {
+        let remembered = if second_screen {
+            None
+        } else {
+            restore_token::load()
+        };
         info!(
             remembered_screen = remembered.is_some(),
-            "Starting portal screen capture session"
+            second_screen, "Starting portal screen capture session"
         );
 
         let proxy = ashpd::desktop::screencast::Screencast::new()
@@ -63,13 +81,22 @@ impl CaptureSession {
 
         // Old portals can capture only full screens, and the request fails if
         // we ask them for a window. So ask only for what this desktop has.
-        let wanted = ashpd::desktop::screencast::SourceType::Monitor
-            | ashpd::desktop::screencast::SourceType::Window;
+        let wanted = if second_screen {
+            ashpd::desktop::screencast::SourceType::Virtual.into()
+        } else {
+            ashpd::desktop::screencast::SourceType::Monitor
+                | ashpd::desktop::screencast::SourceType::Window
+        };
         let mut types = proxy
             .available_source_types()
             .await
             .map_or_else(|_| wanted, |available| available & wanted);
         if types.is_empty() {
+            if second_screen {
+                return Err(CaptureError::Portal(
+                    "This desktop cannot make a second screen".to_string(),
+                ));
+            }
             types = ashpd::desktop::screencast::SourceType::Monitor.into();
         }
 
@@ -101,12 +128,13 @@ impl CaptureSession {
         // Save the token the portal wants back next time. A backend which does
         // not persist gives no token. In that case delete any old one, so that
         // `remembered_screen` in the log stays correct.
-        match response.restore_token() {
+        match response.restore_token().filter(|_| !second_screen) {
             Some(token) => {
                 if let Err(e) = restore_token::save(token) {
                     warn!(%e, "Could not remember the screen choice; the picker will show again next time");
                 }
             }
+            None if second_screen => {}
             None => match restore_token::clear() {
                 Ok(true) => debug!("Portal returned no restore token; forgot the stale one"),
                 Ok(false) => {}

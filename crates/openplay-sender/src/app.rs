@@ -46,6 +46,7 @@ pub struct SenderApp {
     // Cast options
     quality: Quality,
     share_audio: bool,
+    second_screen: bool,
     limit_enabled: bool,
     limit_minutes: u32,
     crop: Crop,
@@ -246,6 +247,7 @@ impl SenderApp {
             quality: Quality::Configured,
             // Off by default, since sound can carry private things.
             share_audio: false,
+            second_screen: false,
             limit_enabled: false,
             limit_minutes: 60,
             crop: Crop::default(),
@@ -431,6 +433,7 @@ impl SenderApp {
             share_audio: self.share_audio,
             crop: self.crop,
             max_height: self.quality.max_height(),
+            second_screen: self.second_screen,
         };
         // All casts must run on the app's own runtime, never one per cast. ashpd
         // caches its D-Bus connection for the whole process, and the task which reads
@@ -634,6 +637,16 @@ impl SenderApp {
                 egui::Checkbox::new(&mut self.share_audio, "Share computer sound"),
             )
             .on_disabled_hover_text("Only OpenPlay receivers can play sound");
+
+            ui.add_enabled(
+                openplay && cfg!(target_os = "linux"),
+                egui::Checkbox::new(&mut self.second_screen, "Second Screen"),
+            )
+            .on_hover_text(
+                "Show an extra screen on the receiver instead of a copy of this one. \
+                 Works on desktops that can make a virtual monitor, such as GNOME.",
+            )
+            .on_disabled_hover_text("Only OpenPlay receivers on Linux can be a second screen");
 
             ui.horizontal(|ui| {
                 ui.checkbox(&mut self.limit_enabled, "Stop after");
