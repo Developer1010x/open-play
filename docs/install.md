@@ -16,7 +16,9 @@ Worth knowing before you spend time on the build:
 
 "Wired" means the call path exists. It does **not** mean anyone has reported a
 successful cast between two machines, or against a real receiver. If you run one,
-say so in an issue either way.
+say so in an issue either way. [two-machine-test.md](two-machine-test.md) is the
+checklist for the Linux-to-Linux OpenPlay cast, and `scripts/two-machine-test`
+collects the report.
 
 CI's `cross-platform-check` job checks the crates that need neither GStreamer nor
 PipeWire on macOS and Windows. On macOS it also installs GStreamer and runs
