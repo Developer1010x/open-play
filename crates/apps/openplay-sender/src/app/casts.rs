@@ -1,0 +1,263 @@
+use std::sync::mpsc as std_mpsc;
+use std::time::Duration;
+
+use openplay_common::MAX_SCREENS;
+#[cfg(target_os = "linux")]
+use tracing::warn;
+
+use super::{Cast, SenderApp};
+use crate::casting::{
+    start_airplay_cast, start_miracast_cast, start_openplay_cast, CastSettings, OpenPlayTarget,
+};
+use crate::control::CastControl;
+use crate::receiver_list::{DiscoveredReceiver, Protocol};
+
+/// Why another cast cannot be started now, if it cannot.
+///
+/// AirPlay and Miracast listen on a fixed port of this computer, so only one of
+/// each can run.
+pub(super) fn why_not(
+    active: &[(&str, Protocol)],
+    key: &str,
+    protocol: Protocol,
+) -> Option<&'static str> {
+    if active.iter().any(|(k, _)| *k == key) {
+        return Some("Already casting to this receiver");
+    }
+    if active.len() >= MAX_SCREENS as usize {
+        return Some("That is the most receivers at one time");
+    }
+    if protocol != Protocol::OpenPlay && active.iter().any(|(_, p)| *p == protocol) {
+        return Some("Only one AirPlay and one Miracast cast can run at a time");
+    }
+    None
+}
+impl SenderApp {
+    pub(super) fn poll_status(&mut self) {
+        let mut finished = Vec::new();
+        for (index, cast) in self.casts.iter_mut().enumerate() {
+            while let Ok(msg) = cast.status_rx.try_recv() {
+                let lower = msg.to_lowercase();
+                let done = ["ended", "failed", "stopped", "error"]
+                    .iter()
+                    .any(|word| lower.contains(word));
+                cast.status = msg;
+                if done {
+                    if cast.control.is_expired() {
+                        cast.status = "Casting ended: time limit reached".to_string();
+                    }
+                    finished.push(index);
+                    break;
+                }
+            }
+        }
+        for index in finished.into_iter().rev() {
+            let cast = self.casts.remove(index);
+            self.status = format!("{}: {}", cast.name, cast.status);
+        }
+        #[cfg(target_os = "linux")]
+        if self.casts.is_empty() {
+            self.resume_p2p_discovery();
+        }
+    }
+    /// Pauses the Wi-Fi Direct Find scan during a cast which does not need it.
+    ///
+    /// Find takes the radio away from its channel. On the LAN this shows as latency
+    /// spikes, and during connect as `No route to host`. All protocols other than
+    /// Wi-Fi Direct P2P use the same interface, so all of them need the scan off.
+    #[cfg(target_os = "linux")]
+    fn pause_p2p_discovery(&mut self) {
+        if self.p2p_discovery_paused {
+            return;
+        }
+        self.p2p_discovery_paused = true;
+        self.tokio_rt.spawn(async {
+            if let Err(e) = openplay_miracast::wifi_direct::pause_discovery().await {
+                warn!("Could not pause Wi-Fi Direct discovery: {e}");
+            }
+        });
+    }
+
+    /// Restarts the Find scan paused by [`Self::pause_p2p_discovery`], so that
+    /// peers show up again after the cast.
+    #[cfg(target_os = "linux")]
+    fn resume_p2p_discovery(&mut self) {
+        if !self.p2p_discovery_paused {
+            return;
+        }
+        self.p2p_discovery_paused = false;
+        self.tokio_rt.spawn(async {
+            if let Err(e) = openplay_miracast::wifi_direct::resume_discovery().await {
+                warn!("Could not resume Wi-Fi Direct discovery: {e}");
+            }
+        });
+    }
+
+    pub(super) fn start_cast(&mut self, receiver: DiscoveredReceiver) {
+        // P2P cast needs Find running for GO negotiation, all other casts get
+        // disturbed by it. So decide before building any pipeline.
+        #[cfg(target_os = "linux")]
+        if !receiver.is_wifi_direct() {
+            self.pause_p2p_discovery();
+        }
+
+        let key = receiver.key();
+        let active: Vec<(&str, Protocol)> = self
+            .casts
+            .iter()
+            .map(|c| (c.key.as_str(), c.protocol))
+            .collect();
+        if let Some(reason) = why_not(&active, &key, receiver.protocol()) {
+            self.status = reason.to_string();
+            return;
+        }
+
+        let (bitrate, fps) = self.quality.settings(&self.config);
+        let force_sw = self.config.force_sw_encode;
+        let settings = CastSettings {
+            bitrate_kbps: bitrate,
+            framerate: fps,
+            force_sw_encode: force_sw,
+            display_name: self.config.display_name.clone(),
+            share_audio: self.share_audio,
+            crop: self.crop,
+            max_height: self.quality.max_height(),
+            second_screen: self.second_screen,
+        };
+        // All casts must run on the app's own runtime, never one per cast. ashpd
+        // caches its D-Bus connection for the whole process, and the task which reads
+        // it dies with the runtime which created it. The next portal request would
+        // then wait forever.
+        let handle = self.tokio_rt.handle().clone();
+        let limit = self
+            .limit_enabled
+            .then(|| Duration::from_secs(u64::from(self.limit_minutes) * 60));
+        let control = CastControl::new(limit);
+        // Unbounded, so a cast thread never waits for the window to be drawn.
+        let (tx, status_rx) = std_mpsc::channel::<String>();
+        self.casts.push(Cast {
+            key,
+            name: receiver.display_name().to_string(),
+            protocol: receiver.protocol(),
+            control: control.clone(),
+            status: "Starting capture...".to_string(),
+            status_rx,
+            code_input: String::new(),
+        });
+        self.status.clear();
+
+        let status_cb = move |msg: &str| {
+            let _ = tx.send(msg.to_string());
+        };
+
+        match receiver.protocol() {
+            Protocol::AirPlay => {
+                let Some(addr) = receiver.addr() else {
+                    self.fail_cast("Receiver has no reachable address");
+                    return;
+                };
+                let rt_handle = handle.clone();
+                std::thread::spawn(move || {
+                    rt_handle.block_on(start_airplay_cast(
+                        addr, settings, handle, control, status_cb,
+                    ));
+                });
+            }
+            Protocol::Miracast => {
+                if receiver.is_wifi_direct() {
+                    #[cfg(target_os = "linux")]
+                    if let Some(mac) = receiver.wifi_direct_address() {
+                        let mac = mac.to_string();
+                        let rt_handle = handle.clone();
+                        std::thread::spawn(move || {
+                            rt_handle.block_on(crate::casting::start_miracast_p2p_cast(
+                                &mac, bitrate, fps, force_sw, handle, control, status_cb,
+                            ));
+                        });
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    {
+                        self.fail_cast("Wi-Fi Direct P2P is only available on Linux");
+                    }
+                } else if let Some(addr) = receiver.addr() {
+                    let rt_handle = handle.clone();
+                    std::thread::spawn(move || {
+                        rt_handle.block_on(start_miracast_cast(
+                            addr, bitrate, fps, force_sw, handle, control, status_cb,
+                        ));
+                    });
+                } else {
+                    self.fail_cast("Receiver has no reachable address");
+                }
+            }
+            Protocol::OpenPlay => {
+                let addrs = receiver.addrs();
+                if addrs.is_empty() {
+                    self.fail_cast("Receiver has no reachable address");
+                    return;
+                }
+                // A discovered receiver must publish its fingerprint. Only one added by
+                // hand can connect without pinning.
+                let fingerprint = match &receiver {
+                    DiscoveredReceiver::ManualOpenPlay { .. } => None,
+                    _ => match receiver.fingerprint().filter(|f| !f.is_empty()) {
+                        Some(fingerprint) => Some(fingerprint.to_string()),
+                        None => {
+                            self.fail_cast(
+                                "Receiver did not publish a certificate fingerprint, cannot connect safely",
+                            );
+                            return;
+                        }
+                    },
+                };
+                let target = OpenPlayTarget { addrs, fingerprint };
+                let rt_handle = handle.clone();
+                std::thread::spawn(move || {
+                    rt_handle.block_on(start_openplay_cast(
+                        target, settings, handle, control, status_cb,
+                    ));
+                });
+            }
+        }
+    }
+
+    /// Drops the cast just added, which never got a thread.
+    ///
+    /// Without this the window would show a cast which sends no status, with a
+    /// Stop button which does nothing.
+    fn fail_cast(&mut self, reason: &str) {
+        if let Some(cast) = self.casts.pop() {
+            self.status = format!("{}: {reason}", cast.name);
+        }
+        #[cfg(target_os = "linux")]
+        if self.casts.is_empty() {
+            self.resume_p2p_discovery();
+        }
+    }
+
+    pub(super) fn stop_cast(&mut self, index: usize) {
+        if let Some(cast) = self.casts.get_mut(index) {
+            cast.control.stop();
+            cast.status = "Stopping...".to_string();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn several_openplay_receivers_but_one_of_each_other_kind() {
+        let one = [("a", Protocol::OpenPlay), ("b", Protocol::AirPlay)];
+        assert_eq!(why_not(&one, "c", Protocol::OpenPlay), None);
+        assert_eq!(why_not(&one, "c", Protocol::Miracast), None);
+        assert!(why_not(&one, "c", Protocol::AirPlay).is_some());
+        assert!(why_not(&one, "a", Protocol::OpenPlay).is_some());
+
+        let full: Vec<(&str, Protocol)> = ["1", "2", "3", "4", "5"]
+            .map(|k| (k, Protocol::OpenPlay))
+            .to_vec();
+        assert!(why_not(&full, "6", Protocol::OpenPlay).is_some());
+    }
+}
