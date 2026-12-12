@@ -194,11 +194,11 @@ The single most valuable contribution right now needs no Rust at all: **run a
 cast and report what happened.** Every protocol path in this repository is connected and none has a confirmed success between real devices.
 
 - Running an OpenPlay cast between two real machines and reporting the result
-- Sending AirPlay video over the encrypted channel
+- Sending AirPlay video over the encrypted channel, see
+  [#66](https://github.com/Developer1010x/open-play/issues/66) (pairing itself is
+  confirmed against a Mac in [#27](https://github.com/Developer1010x/open-play/issues/27))
 - Testing against real AirPlay and Miracast hardware — no test in this repo can
   substitute for a dongle or an Apple TV
-- Confirming AirPlay HAP pairing against real hardware — one `pair_probe` run,
-  see [#27](https://github.com/Developer1010x/open-play/issues/27)
 - Reviewing the approval code design, see
   [crypto.md](crypto.md#the-approval-code)
 - Wiring `SenderStateMachine` and `ReceiverStateMachine` into the two session

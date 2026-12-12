@@ -245,9 +245,11 @@ to each other on the LAN.
 ### Rejected during pairing
 
 Pairing previously could never succeed — the SRP group was fabricated. That is
-fixed, but **has not been confirmed against physical hardware**. If you hit a
+fixed, and transient pairing is confirmed against a Mac (issue #27). If you hit a
 pairing failure, `RUST_LOG=openplay_airplay=debug` will show which message it
-died on, and that result is worth adding to issue #27 either way.
+died on, and that result is worth adding to issue #66 either way. A HAP error
+`0x03` is the receiver backing off after an earlier failure: wait two minutes
+and retry before reading anything into it.
 
 ### "does not advertise transient pairing support (feature bit 48)"
 
