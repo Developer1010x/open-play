@@ -5,6 +5,8 @@
 //!
 //! - `_openplay._tcp.local.`: other OpenPlay instances
 //! - `_airplay._tcp.local.`: AirPlay receivers
+//! - `_raop._tcp.local.`: an AirPlay receiver's audio service, looked up once
+//!   per audio cast by [`find_raop_service`]
 //! - `_display._tcp.local.`, `_miracast._tcp.local.`, `_wfd._tcp.local.`:
 //!   Miracast sinks, because different sinks advertise different types
 //!
@@ -17,6 +19,7 @@ pub mod airplay_browser;
 pub mod airplay_record;
 mod browser;
 pub mod miracast_browser;
+pub mod raop_lookup;
 mod record;
 
 pub use address::sort_by_connectability;
@@ -25,6 +28,7 @@ pub use airplay_browser::{AirPlayBrowser, AirPlayReceiverInfo};
 pub use airplay_record::AirPlayTxtRecord;
 pub use browser::{ReceiverBrowser, ReceiverInfo};
 pub use miracast_browser::{MiracastBrowser, MiracastReceiverInfo};
+pub use raop_lookup::{find_raop_service, RaopServiceInfo, RAOP_SERVICE_TYPE};
 pub use record::TxtRecord;
 
 use thiserror::Error;

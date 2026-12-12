@@ -70,7 +70,7 @@ elsewhere, or the store pages.
 | Quick Send | AirDrop | `openplay-abilities` (files module) | tier 2, then 4 |
 | Camera Link | Continuity Camera | `openplay-camera-link` | tier 3, then 4 |
 | Pick Up | Handoff | `openplay-abilities` (link module) + `openplay-platform` | tier 2, then 4 |
-| Sound Only | AirPlay audio | existing pipeline, sender and receiver crates | tier 4 |
+| Sound Only | AirPlay audio | to AirPlay: `openplay-airplay/src/raop/` + pipeline + sender (built); to OpenPlay: existing pipeline, sender and receiver crates | tier 2 (fake receiver); tier 4 not done |
 | Notice Sync | iPhone notifications | `openplay-abilities` (notices module) + `openplay-platform` | tier 2, then 4 |
 | Remote View | Screen Sharing | `openplay-abilities` (remote view module), reusing input | tier 4b |
 | Reach | (none) | `tools/openplay-relay` + ICE config in the pipeline | tier 4b |
@@ -187,6 +187,29 @@ because it exercises the whole Foundation.
 
 Cast only the audio, with no screen capture. OpenPlay already sends Opus audio
 next to video on Linux.
+
+**To AirPlay TVs and speakers: built, not tested against real AirPlay
+hardware.** Classic AirPlay audio (RAOP), implemented natively, Linux only. A
+**Sound only** checkbox in the sender's options applies when an AirPlay receiver
+is selected (disabled elsewhere, with a hover text).
+
+- **Lives in:** `crates/protocols/openplay-airplay/src/raop/` (RTSP, SDP, RTP,
+  uncompressed ALAC, RSA-OAEP/AES key handling, the receiver-TXT policy),
+  `crates/media/openplay-pipeline/src/airplay_audio_pipeline.rs` (`pulsesrc`
+  monitor → S16LE 44.1 kHz stereo → appsink),
+  `crates/net/openplay-discovery/src/raop_lookup.rs` (`_raop._tcp` lookup),
+  `crates/apps/openplay-sender/src/casting/airplay_audio.rs`.
+- **Must not touch:** `fairplay.rs` (refuse FairPlay receivers instead) and
+  `crates/media/openplay-capture` (no screen capture).
+- **Proven by:** tier 2: `raop/tests.rs` runs whole sessions, clear and
+  encrypted, against a fake receiver on localhost; the pipeline is run with
+  `audiotestsrc` in `openplay-pipeline/tests/airplay_audio_pipeline.rs`. Tier 4
+  (a real AirPlay device) is not done.
+- **Follow-ups:** serve retransmit requests; RTSP Digest passwords; pairing /
+  `auth-setup` for receivers that need it (newer Apple TVs set `sf` bit 9);
+  check `Apple-Response`; a volume slider; AirPlay 2 buffered audio.
+
+To OpenPlay receivers (planned, not built):
 
 - **Touches today:** `crates/media/openplay-pipeline/src/sender_pipeline.rs`
   (a mode with no video track) and `src/receiver_pipeline.rs`;

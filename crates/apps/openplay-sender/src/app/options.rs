@@ -84,6 +84,20 @@ impl SenderApp {
             )
             .on_disabled_hover_text("Only OpenPlay receivers can play sound");
 
+            let airplay = self
+                .selected_key
+                .as_ref()
+                .and_then(|key| self.receivers.get(key))
+                .is_some_and(|r| r.protocol() == Protocol::AirPlay);
+            ui.add_enabled(
+                airplay && cfg!(target_os = "linux"),
+                egui::Checkbox::new(&mut self.sound_only, "Sound only"),
+            )
+            .on_hover_text(
+                "Send this computer's sound, not the screen, to an AirPlay TV or speaker",
+            )
+            .on_disabled_hover_text("Only for AirPlay receivers, and only on Linux");
+
             ui.add_enabled(
                 openplay && cfg!(target_os = "linux"),
                 egui::Checkbox::new(&mut self.second_screen, "Second Screen"),

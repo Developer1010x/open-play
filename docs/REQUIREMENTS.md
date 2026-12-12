@@ -38,13 +38,13 @@ defect affects it. Paths are relative to `crates/`.
 | F14 | Check a new OpenPlay sender with a 6-digit code, and remember devices | Implemented | `openplay-crypto/src/pairing.rs`, `receiver/src/net/`, `sender/src/casting/openplay/handshake.rs` |
 | F15 | Stop a cast from the sender | Implemented | `openplay-sender/src/control.rs` (`CastControl`) |
 | F16 | Optional time limit; no limit by default (all protocols) | Implemented | `openplay-sender/src/control.rs`, `app/options.rs` |
-| F17 | Share computer sound | OpenPlay from Linux only, off by default. AirPlay and Miracast: not implemented | `openplay-pipeline/src/sender_pipeline.rs`, `receiver_pipeline.rs` |
+| F17 | Share computer sound | OpenPlay from Linux only, off by default. AirPlay: sound without the screen only ("Sound only", F23). Miracast: not implemented | `openplay-pipeline/src/sender_pipeline.rs`, `receiver_pipeline.rs` |
 | F18 | Crop the picture and choose a quality preset | Crop and 720p scaling are OpenPlay only; preset bitrate and frame rate apply to all | `openplay-sender/src/app/options.rs`, `openplay-pipeline/src/capture_config.rs` |
 | F19 | Reconnect after a lost OpenPlay session | Implemented; Allow is asked again | `openplay-sender/src/casting/openplay/mod.rs` |
 | F20 | Receiver fullscreen and stats; sender live numbers | Implemented | `openplay-receiver/src/window/video.rs`, `openplay-sender/src/app/cast_view.rs` |
 | F21 | Receive AirPlay or Miracast | Not implemented | None |
 | F22 | Configure name, port, bitrate, frame rate, software encoding and protocols | Implemented; the OpenPlay receiver's bitrate is reported to the sender but not applied | `openplay-common/src/config.rs` |
-| F23 | "Sound Only" casting | Planned, not built | None |
+| F23 | "Sound Only" casting | To AirPlay (classic RAOP) from Linux: implemented, **not tested against real AirPlay hardware**; refuses FairPlay, password and pairing receivers. To OpenPlay: planned, not built | `openplay-airplay/src/raop/`, `openplay-pipeline/src/airplay_audio_pipeline.rs`, `openplay-sender/src/casting/airplay_audio.rs` |
 | F24 | "Second Screen": extend the desktop to the receiver | Planned, not built | None |
 
 ## Non-functional requirements

@@ -157,6 +157,73 @@ only); X25519 ECDH is used in `pair_verify`.
 `store_paired_device`, `load_paired_device`), but nothing outside the module's
 own unit tests calls them — pairings are not actually persisted between runs.
 
+### Audio ("Sound only", RAOP)
+
+Sender only, Linux only (the sound comes from `pulsesrc` on the default output's
+monitor). **Not tested against real AirPlay hardware**: everything below is
+checked against the sources listed and against an in-process fake receiver
+(`openplay-airplay/src/raop/tests.rs`), nothing more.
+
+This is classic AirPlay audio (RAOP, "AirTunes v2"), not AirPlay 2 buffered
+audio. Code: `crates/protocols/openplay-airplay/src/raop/`; GStreamer side
+`crates/media/openplay-pipeline/src/airplay_audio_pipeline.rs`; sender
+`crates/apps/openplay-sender/src/casting/airplay_audio.rs`; the `_raop._tcp`
+lookup `crates/net/openplay-discovery/src/raop_lookup.rs`.
+
+Flow:
+
+1. Ticking **Sound only** with an AirPlay receiver selected calls
+   `start_airplay_audio_cast`. It browses `_raop._tcp` for up to 3 s for the
+   record named `<deviceid without colons>@<name>`. That record gives the
+   audio port (on old Apple TVs it is not the AirPlay port) and the TXT keys
+   `tp`, `pw`, `sf`, `et`, `ek`. With no record, it tries unencrypted on the
+   AirPlay port.
+2. `choose_encryption` (`raop/receiver_txt.rs`) refuses, with a reason, a
+   receiver that wants a password (`pw`), device verification (`sf` bit 9),
+   TCP only (`tp`), or only FairPlay / MFi-SAP (`et` without 0 or 1). It sends
+   **unencrypted** whenever `et` has 0 (every Apple TV listed by the sources
+   has `et=0,3,5`), and uses the RSA scheme when `et` has 1 and either lacks 0
+   or `ek=1` asks for it.
+3. RTSP on the audio port: `OPTIONS *`, `ANNOUNCE` (SDP: `AppleLossless`,
+   `a=fmtp:96 352 0 16 40 10 14 2 255 0 0 44100`, plus `rsaaeskey`/`aesiv` and
+   an `Apple-Challenge` header only when encrypting), `SETUP` with
+   `Transport: RTP/AVP/UDP;unicast;interleaved=0-1;mode=record;control_port=…;timing_port=…`,
+   `RECORD` with `Range: npt=0-` and `RTP-Info: seq=…;rtptime=…`, and
+   `SET_PARAMETER volume` only if a volume is given (the sender gives none, so
+   the receiver keeps its own). `OPTIONS *` every 25 s as a keep-alive.
+   `FLUSH` and `TEARDOWN` on stop. A 401, 403, 470 or 453 is turned into a
+   sentence saying what the receiver wanted.
+4. Audio: the pipeline gives S16LE 44.1 kHz stereo PCM; the session cuts it into
+   352-frame packets and wraps each in an **uncompressed ALAC** frame (1412
+   bytes), because `avenc_alac` ignores `frame-size` and always emits 4096-frame
+   frames. RTP payload type 96, marker bit on the first packet. If encrypting,
+   each payload is AES-128-CBC from the session IV over its whole 16-byte
+   blocks, the tail left clear.
+5. Control port: a sync packet (`0x90 0xd4`, then `0x80 0xd4` every 44100
+   frames) giving "now playing = next timestamp − latency", the NTP time, and
+   the next timestamp. Latency is 11025 frames or the receiver's
+   `Audio-Latency`, whichever is larger.
+6. Timing port: the receiver's 32-byte timing requests (type 82) are answered
+   (type 83) from the same clock. These are **not** NTP packets, so `ntp.rs`
+   (48-byte NTP for mirroring) is not used. Only packets from the receiver's
+   address are answered.
+
+Not done in this slice: retransmit requests (type 85) are read and ignored;
+the `Apple-Response` is not checked; no password (RTSP Digest), no pairing or
+`auth-setup` for audio, no FairPlay (and `fairplay.rs` must stay uncalled); no
+volume control in the UI; no AirPlay 2 (buffered audio, PTP).
+
+Sources: "Unofficial AirPlay Protocol Specification" sections 2.1, 5 and 5.5
+(<https://nto.github.io/AirPlay.html>); OwnTone `src/outputs/raop.c` and
+`rtp_common.c` (<https://github.com/owntone/owntone-server>); libraop
+`src/raop_client.c`, `raop_client.h` (<https://github.com/philippe44/libraop>);
+Apple's ALAC codec `ALACEncoder.cpp`, `ALACBitUtilities.h`
+(<https://github.com/macosforge/alac>); RFC 8017 7.1.1 for OAEP. Where they
+disagree (sync packet bytes 2–3: `00 04` in the spec's capture, `00 07` in both
+senders; base64 padding on `aesiv`: OwnTone keeps it, the spec and libraop do
+not; 0 % volume: OwnTone sends −30 dB, we send −144, "muted"), the comment at
+that spot in the code says which we follow and why.
+
 ---
 
 ## OpenPlay (WebRTC)
