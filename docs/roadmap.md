@@ -15,10 +15,6 @@ Remote input must wait till it has its own permission.
 
 ## Smart boards, phones and tablets
 
-Boards which cannot install an app can use the browser receiver already: press
-**Start browser sharing** on the sender and open the address in the board's
-browser. It has been tried only with Chrome on one machine.
-
 Computers get the PC app (`openplay`). Smart boards get only the receiver.
 
 | Target | State |

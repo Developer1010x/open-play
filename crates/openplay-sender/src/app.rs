@@ -11,7 +11,6 @@ use openplay_pipeline::Crop;
 use openplay_ui as theme;
 use tracing::{info, warn};
 
-use crate::browser::{self, Prompt, WebShare};
 use crate::casting::{
     start_airplay_cast, start_miracast_cast, start_openplay_cast, CastSettings, OpenPlayTarget,
 };
@@ -50,12 +49,6 @@ pub struct SenderApp {
     limit_enabled: bool,
     limit_minutes: u32,
     crop: Crop,
-
-    // Showing the screen in a web browser
-    web: Option<WebShare>,
-    web_error: Option<String>,
-    /// For the key of each cast which a browser starts.
-    browser_casts: u32,
 
     // "Add receiver" dialog
     show_add: bool,
@@ -256,9 +249,6 @@ impl SenderApp {
             limit_enabled: false,
             limit_minutes: 60,
             crop: Crop::default(),
-            web: None,
-            web_error: None,
-            browser_casts: 0,
             show_add: false,
             add_protocol: Protocol::OpenPlay,
             add_name: String::new(),
@@ -315,58 +305,6 @@ impl SenderApp {
     pub fn poll(&mut self) {
         self.poll_discovery();
         self.poll_status();
-        self.poll_web();
-    }
-
-    /// Settings of the next cast, from what is chosen in the window.
-    fn cast_settings(&self) -> CastSettings {
-        let (bitrate, fps) = self.quality.settings(&self.config);
-        CastSettings {
-            bitrate_kbps: bitrate,
-            framerate: fps,
-            force_sw_encode: self.config.force_sw_encode,
-            display_name: self.config.display_name.clone(),
-            share_audio: self.share_audio,
-            crop: self.crop,
-            max_height: self.quality.max_height(),
-        }
-    }
-
-    fn time_limit(&self) -> Option<Duration> {
-        self.limit_enabled
-            .then(|| Duration::from_secs(u64::from(self.limit_minutes) * 60))
-    }
-
-    fn web_options(&self) -> browser::Options {
-        browser::Options {
-            settings: self.cast_settings(),
-            limit: self.time_limit(),
-            room: (MAX_SCREENS as usize).saturating_sub(self.casts.len()),
-        }
-    }
-
-    /// Passes the current choices to the browser page, and takes in the casts
-    /// which browsers have started.
-    fn poll_web(&mut self) {
-        let Some(web) = &self.web else { return };
-        web.set_options(self.web_options());
-        for new in web.take_new_casts() {
-            // Window and the page can disagree for a moment about the room left.
-            if self.casts.len() >= MAX_SCREENS as usize {
-                new.control.stop();
-                continue;
-            }
-            self.browser_casts += 1;
-            self.casts.push(Cast {
-                key: format!("browser-{}", self.browser_casts),
-                name: new.name,
-                protocol: Protocol::OpenPlay,
-                control: new.control,
-                status: "Starting capture...".to_string(),
-                status_rx: new.status,
-                code_input: String::new(),
-            });
-        }
     }
 
     /// Tells if anything is being shared now.
@@ -483,15 +421,26 @@ impl SenderApp {
             return;
         }
 
-        let settings = self.cast_settings();
-        let (bitrate, fps) = (settings.bitrate_kbps, settings.framerate);
-        let force_sw = settings.force_sw_encode;
+        let (bitrate, fps) = self.quality.settings(&self.config);
+        let force_sw = self.config.force_sw_encode;
+        let settings = CastSettings {
+            bitrate_kbps: bitrate,
+            framerate: fps,
+            force_sw_encode: force_sw,
+            display_name: self.config.display_name.clone(),
+            share_audio: self.share_audio,
+            crop: self.crop,
+            max_height: self.quality.max_height(),
+        };
         // All casts must run on the app's own runtime, never one per cast. ashpd
         // caches its D-Bus connection for the whole process, and the task which reads
         // it dies with the runtime which created it. The next portal request would
         // then wait forever.
         let handle = self.tokio_rt.handle().clone();
-        let control = CastControl::new(self.time_limit());
+        let limit = self
+            .limit_enabled
+            .then(|| Duration::from_secs(u64::from(self.limit_minutes) * 60));
+        let control = CastControl::new(limit);
         // Unbounded, so a cast thread never waits for the window to be drawn.
         let (tx, status_rx) = std_mpsc::channel::<String>();
         self.casts.push(Cast {
@@ -777,78 +726,6 @@ impl SenderApp {
         });
     }
 
-    /// Showing the screen in a browser, for a board which cannot install an app.
-    fn web_card(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("Screen with only a web browser").strong());
-        theme::card(ui, |ui| {
-            let Some(web) = &self.web else {
-                ui.label("For a smart board or TV which cannot install an app.");
-                if ui.button("Start browser sharing").clicked() {
-                    let options = self.web_options();
-                    let name = self.config.display_name.clone();
-                    match WebShare::start(self.tokio_rt.handle(), name, options) {
-                        Ok(web) => {
-                            self.web = Some(web);
-                            self.web_error = None;
-                        }
-                        Err(e) => self.web_error = Some(format!("Could not start: {e:#}")),
-                    }
-                }
-                if let Some(error) = &self.web_error {
-                    ui.label(RichText::new(error).color(theme::DANGER));
-                }
-                return;
-            };
-
-            ui.label("On the board, open the web browser and type this address:");
-            ui.label(RichText::new(web.url()).monospace().size(20.0).strong());
-            ui.label(
-                RichText::new(
-                    "The browser will say the connection is not private, because this \
-                     computer made its own certificate. Choose Advanced, then Continue.",
-                )
-                .small()
-                .color(theme::MUTED),
-            );
-
-            match web.prompt() {
-                Prompt::None => {}
-                Prompt::Asking { id, peer } => {
-                    ui.separator();
-                    ui.label(
-                        RichText::new(format!("The browser at {peer} wants to see your screen."))
-                            .strong(),
-                    );
-                    ui.horizontal(|ui| {
-                        let size = Vec2::new(120.0, 40.0);
-                        if theme::primary_button(ui, "Allow", theme::SUCCESS, size, true).clicked()
-                        {
-                            web.decide(id, true);
-                        }
-                        if theme::primary_button(ui, "Deny", theme::DANGER, size, true).clicked() {
-                            web.decide(id, false);
-                        }
-                    });
-                }
-                Prompt::Code { peer, code, .. } => {
-                    ui.separator();
-                    ui.label(format!("Type this number in the browser at {peer}:"));
-                    let (first, second) = code.split_at(code.len() / 2);
-                    ui.label(
-                        RichText::new(format!("{first} {second}"))
-                            .monospace()
-                            .size(44.0)
-                            .strong(),
-                    );
-                }
-            }
-
-            if ui.button("Stop browser sharing").clicked() {
-                self.web = None;
-            }
-        });
-    }
-
     /// The running casts, each with its own Stop button.
     fn active_casts(&mut self, ui: &mut egui::Ui) {
         let mut stop = None;
@@ -1075,8 +952,6 @@ impl eframe::App for SenderApp {
                 }
                 self.active_casts(ui);
                 self.receiver_list(ui);
-                ui.add_space(8.0);
-                self.web_card(ui);
                 ui.add_space(8.0);
                 self.options(ui);
             });

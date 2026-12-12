@@ -2,7 +2,6 @@
 //! `openplay-sender` binary and the PC app use it.
 
 mod app;
-mod browser;
 mod casting;
 mod control;
 mod receiver_list;

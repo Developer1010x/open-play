@@ -233,7 +233,7 @@ pub async fn start_miracast_p2p_cast(
 /// `force_sw_encode` comes directly from `config.toml`. It is for debugging
 /// hardware encoder problems, so we do not probe the registry at all. Otherwise
 /// we probe, and use x264 if no hardware encoder is found.
-pub(crate) fn select_encoder(force_sw_encode: bool) -> EncoderType {
+fn select_encoder(force_sw_encode: bool) -> EncoderType {
     if force_sw_encode {
         info!("force_sw_encode is set, skipping hardware encoder probe");
         return EncoderType::X264;
@@ -478,7 +478,7 @@ async fn run_miracast_p2p_pipeline(
 
 // ─── Capture config builder ────────────────────────────────────────────────────
 
-pub(crate) fn make_capture_config(capture: &CaptureSession, framerate: u32) -> CaptureConfig {
+fn make_capture_config(capture: &CaptureSession, framerate: u32) -> CaptureConfig {
     #[cfg(target_os = "linux")]
     {
         let node_id = capture.primary_source().map(|s| s.node_id).unwrap_or(0);
@@ -600,7 +600,7 @@ const STATUS_RECONNECTING: &str = "Connection lost — reconnecting...";
 
 /// Result of one session attempt, when it is not a final error.
 #[derive(Debug)]
-pub(crate) enum SessionOutcome {
+enum SessionOutcome {
     /// Receiver ended the cast on purpose.
     Ended,
     /// Could not reach the receiver, or it was busy. Media pipeline was not built,
@@ -1129,7 +1129,7 @@ fn describe_rejection(reason: &RejectReason) -> String {
 }
 
 /// Passes SDP and ICE both ways till the cast ends.
-pub(crate) async fn drive_session(
+async fn drive_session(
     peer: &WebRtcPeer,
     outgoing: &mpsc::Sender<SignalingMessage>,
     incoming: &mut mpsc::Receiver<SignalingMessage>,
@@ -1282,7 +1282,7 @@ fn now_millis() -> u64 {
 }
 
 /// Converts the pipeline's running totals into per-second values.
-pub(crate) struct StatsMeter {
+struct StatsMeter {
     counters: Arc<StreamCounters>,
     encoder: &'static str,
     last: (std::time::Instant, u64, u64, u64),
@@ -1290,7 +1290,7 @@ pub(crate) struct StatsMeter {
 }
 
 impl StatsMeter {
-    pub(crate) fn new(counters: Arc<StreamCounters>, encoder: &'static str) -> Self {
+    fn new(counters: Arc<StreamCounters>, encoder: &'static str) -> Self {
         Self {
             last: (std::time::Instant::now(), 0, 0, 0),
             counters,
@@ -1299,7 +1299,7 @@ impl StatsMeter {
         }
     }
 
-    pub(crate) fn sample(&mut self) -> CastStats {
+    fn sample(&mut self) -> CastStats {
         let now = (
             std::time::Instant::now(),
             self.counters.frames(),

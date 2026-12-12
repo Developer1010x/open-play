@@ -3299,8 +3299,6 @@ dependencies = [
  "openplay-protocol",
  "openplay-signaling",
  "openplay-ui",
- "serde",
- "serde_json",
  "tempfile",
  "tokio",
  "tracing",

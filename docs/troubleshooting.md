@@ -6,14 +6,6 @@ Start by raising the log level — most of these are diagnosable from `debug`:
 RUST_LOG=debug ./target/release/openplay-sender
 ```
 
-## The board's browser shows a warning or does not connect
-
-The warning "connection is not private" is expected: the computer makes its own
-certificate. Choose **Advanced**, then **Continue**. If the page does not open at
-all, check that the board and computer are on the same network (not a guest
-network), and that the address was typed with `https://`. If it opens and shows
-no picture, the board's browser may be too old to play H.264 video in a web page.
-
 ## Before anything else: is it a known gap?
 
 Several symptoms that look like bugs are unimplemented features. Check here
