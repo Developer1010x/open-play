@@ -170,6 +170,33 @@ the whole list. That formula depends on `libnice`, but confirm with
 `gst-inspect-1.0 nice` rather than assuming, and confirm `x264enc` the same way.
 CI compile-checks this; capture is untested — see the table above.
 
+### AirPlay receiving (UxPlay)
+
+Optional. Only needed to build the vendored UxPlay with `scripts/build-uxplay`
+(see `third_party/README.md`); nothing in OpenPlay uses it yet. Package names
+are from UxPlay's own README (`third_party/uxplay/README.md`), plus the
+GStreamer plugins listed above.
+
+```bash
+# Debian / Ubuntu
+sudo apt install cmake pkg-config libssl-dev libplist-dev \
+  libavahi-compat-libdnssd-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+  gstreamer1.0-libav
+
+# Fedora
+sudo dnf install cmake openssl-devel libplist-devel avahi-compat-libdns_sd-devel \
+  gstreamer1-devel gstreamer1-plugins-base-devel
+
+# Arch
+sudo pacman -S cmake openssl libplist avahi gst-plugins-base
+
+# macOS (dns_sd is part of the system)
+brew install cmake libplist openssl@3
+```
+
+Built on macOS on 13 December 2026 (`UxPlay version 1.73.7`); not yet built on
+Linux by this project.
+
 ### Sound
 
 Sound is optional, works only with OpenPlay, and is captured only on Linux. It

@@ -75,6 +75,7 @@ elsewhere, or the store pages.
 | Remote View | Screen Sharing | `openplay-abilities` (remote view module), reusing input | tier 4b |
 | Reach | (none) | `tools/openplay-relay` + ICE config in the pipeline | tier 4b |
 | Menu bar / tray | (none) | the app crates and `openplay-ui` | tier 3 on each OS |
+| Board: presenter control and drawing | (none) | `crates/apps/openplay-receiver/src/window/` (`layout.rs`, `annotate.rs`, `video.rs`); receiver-local, no protocol change | tier 1 (layout, strokes) done; tier 3 on a real touch board not done |
 | Command line | (none) | `crates/apps/openplay-app/src/cli.rs` | tier 1, then 4 |
 
 ### Second Screen
@@ -270,6 +271,25 @@ A status icon with a small menu and a quick panel, on Linux, macOS and Windows.
   extension, and KDE), macOS and Windows: icon appears, menu casts and stops,
   a cast request opens the prompt.
 
+### Do Not Disturb while casting
+
+The sender pauses its own desktop notifications while any cast runs, and puts
+them back as they were when the last one ends. Built; not tried on a real
+desktop.
+
+- **Lives in:** `crates/apps/openplay-sender/src/dnd.rs`, hooked from
+  `app/casts.rs` (`poll_status`, every frame) and shown in `app/options.rs`.
+  The key is `do_not_disturb_while_casting` in `AppConfig`, on by default.
+- **How:** KDE Plasma: `Inhibit` on `org.freedesktop.Notifications` (a Plasma
+  extension), held with the D-Bus connection. GNOME: `gsettings`
+  `org.gnome.desktop.notifications show-banners`, old value read first and
+  written back. Other desktops, macOS and Windows: nothing, logged once. The
+  guard restores on drop, so closing the window mid-cast restores too; a
+  killed process restores on KDE (connection closes) but not on GNOME.
+- **Must not touch:** notification contents, which are never read or logged.
+- **Proven by:** tier 1 with a fake backend (first cast pauses, later ones do
+  nothing, last stop and drop restore, GNOME's previous value is kept); tier 3
+  on GNOME and KDE is still to do.
 ### Command line
 
 `openplay list` and `openplay cast --to <name|address>` on the PC app's

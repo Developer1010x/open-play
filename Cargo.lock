@@ -3307,6 +3307,7 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+ "zbus 5.19.0",
 ]
 
 [[package]]
