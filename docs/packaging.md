@@ -8,20 +8,24 @@ distribution packages and for making Wi-Fi Direct work on a developer machine.
 
 | File | Installs to | Purpose |
 |---|---|---|
-| `org.openplay.OpenPlay.desktop` | `/usr/share/applications/` | Desktop entry for the sender |
+| `org.openplay.OpenPlay.desktop` | `/usr/share/applications/` | Desktop entry for `openplay`, the PC app |
+| `org.openplay.OpenPlay.Receiver.desktop` | `/usr/share/applications/` | Desktop entry for `openplay-receiver`, the receive-only app |
 | `org.openplay.OpenPlay.metainfo.xml` | `/usr/share/metainfo/` | AppStream metadata for software centres |
 | `icons/hicolor/scalable/apps/org.openplay.OpenPlay.svg` | `/usr/share/icons/hicolor/scalable/apps/` | Application icon |
 | `dbus/org.openplay.wpa.conf` | `/etc/dbus-1/system.d/` | D-Bus policy for wpa_supplicant access |
 
 
-The desktop entry launches `openplay`, the PC app. There is no entry for
-`openplay-receiver`. The PC app can receive, so only a receive-only device (smart
-board) would need that launcher.
+The first desktop entry launches `openplay`, the PC app, which can share and
+receive. The second launches `openplay-receiver`, which only receives. It is
+for a receive-only device such as a smart board, where nobody has a terminal to
+start the receiver from. Both use the same icon. The `.deb` installs both; the
+Flatpak manifest installs only the first.
 
-Validate the first two after editing:
+Validate the first three after editing:
 
 ```bash
 desktop-file-validate data/org.openplay.OpenPlay.desktop
+desktop-file-validate data/org.openplay.OpenPlay.Receiver.desktop
 appstreamcli validate data/org.openplay.OpenPlay.metainfo.xml
 ```
 
