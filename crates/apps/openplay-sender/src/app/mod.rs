@@ -24,6 +24,7 @@ use openplay_ui as theme;
 use tracing::{info, warn};
 
 use crate::control::CastControl;
+use crate::dnd::DoNotDisturb;
 use crate::receiver_list::{DiscoveredReceiver, Protocol};
 
 use add_dialog::DEFAULT_PORT;
@@ -54,6 +55,9 @@ pub struct SenderApp {
     /// wpa_supplicant over D-Bus.
     #[cfg(target_os = "linux")]
     p2p_discovery_paused: bool,
+
+    /// Pauses notifications while casting, and restores them when dropped.
+    dnd: DoNotDisturb,
 
     // Cast options
     quality: Quality,
@@ -196,6 +200,7 @@ impl SenderApp {
             casts: Vec::new(),
             #[cfg(target_os = "linux")]
             p2p_discovery_paused: false,
+            dnd: DoNotDisturb::for_this_desktop(),
             quality: Quality::Configured,
             // Off by default, since sound can carry private things.
             share_audio: false,
