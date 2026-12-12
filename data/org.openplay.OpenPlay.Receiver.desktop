@@ -1,5 +1,6 @@
 [Desktop Entry]
 Name=OpenPlay Receiver
+GenericName=Screen receiver
 Comment=Show screens that are cast to this device
 Exec=openplay-receiver
 Icon=org.openplay.OpenPlay
