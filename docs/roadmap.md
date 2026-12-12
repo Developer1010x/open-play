@@ -30,6 +30,59 @@ Rules it must follow, because it lets one computer type on another:
 
 It pairs with Second Screen: the extra screen is where the pointer goes.
 
+## Bigger plan: what Mac users get, for everyone else
+
+Apple's devices work together out of the box. The plan is to give Linux users
+the same abilities, and Windows and Android users too, under OpenPlay's own
+names. **Do not use Apple's product names** (Sidecar, Handoff, AirDrop, Universal
+Control, Continuity); they are trademarks.
+
+| OpenPlay name | Does what | Mac name it matches | State |
+|---|---|---|---|
+| Second Screen | Use another device as an extra monitor | Sidecar | Capture and sender option built (Linux, GNOME); not tried with a real cast |
+| Shared Keyboard and Mouse | One mouse and keyboard across two computers | Universal Control | Planned (section above) |
+| Shared Clipboard | Copy on one device, paste on the other | Universal Clipboard | Planned |
+| Quick Send | Send files and folders to a nearby device | AirDrop | Planned |
+| Camera Link | Use a phone as the computer's webcam | Continuity Camera | Planned, needs the Android app |
+| Pick Up | Open the same link or page on the other device | Handoff | Planned, small |
+| Sound Only | Cast just the audio | AirPlay audio | Planned |
+| Notice Sync | Show phone notifications and calls on the computer | iPhone notifications and calls | Planned, needs the Android app |
+| Remote View | Look at and control another computer from afar | Screen Sharing | Later |
+
+Left out on purpose: automatic unlock by a nearby device (too risky to get
+wrong) and sharing a phone's mobile connection.
+
+### Rules for all of them
+
+- **One trust step.** Devices are paired once (Allow, then the 6-digit code, the
+  same as a cast), and the pairing is remembered, never the permission.
+- **A separate permission for each ability.** Allowing a screen cast never
+  turns on typing, the clipboard or files. Each is off until someone turns it on,
+  and each has one switch to stop it, on both devices.
+- **Private by default.** Nothing is recorded, logged or sent off the local
+  network. The clipboard can hold passwords, so it sends text only at first and
+  never sends a copy by itself without the switch being on.
+- **Linux first, honestly labelled.** Each feature says which desktops and
+  systems it has been tried on.
+
+### Be aware: KDE Connect already does some of this
+
+KDE Connect (and GSConnect on GNOME) already offers clipboard sharing, file
+sending, notifications and a shared keyboard and mouse between Linux and Android.
+OpenPlay should not copy all of it badly. Cast-related abilities (Second Screen,
+Sound Only, Shared Keyboard and Mouse with a screen) are where OpenPlay adds
+the most. For the rest, decide first whether to build, or to work alongside it.
+
+### Suggested order
+
+1. Finish Second Screen and prove it between two real machines.
+2. Shared Keyboard and Mouse, which goes with it.
+3. The common pairing and per-ability permission layer, used by everything after.
+4. Quick Send and Shared Clipboard (they share the same layer).
+5. Sound Only.
+6. Android app (needed for Camera Link and Notice Sync), then those two.
+7. Pick Up, then Remote View.
+
 ## Smart boards, phones and tablets
 
 Computers get the PC app (`openplay`). Smart boards get only the receiver.
