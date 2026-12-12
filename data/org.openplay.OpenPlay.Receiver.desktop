@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=OpenPlay Receiver
+Comment=Show screens that are cast to this device
+Exec=openplay-receiver
+Icon=org.openplay.OpenPlay
+Terminal=false
+Type=Application
+Categories=AudioVideo;Video;Network;
+Keywords=screen;cast;mirror;receive;display;stream;
+StartupNotify=true

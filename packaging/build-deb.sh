@@ -58,6 +58,9 @@ install -m 0755 target/release/openplay-sender   "$root/usr/bin/"
 install -m 0755 target/release/openplay-receiver "$root/usr/bin/"
 
 install -m 0644 data/org.openplay.OpenPlay.desktop     "$root/usr/share/applications/"
+# A second launcher, for the receive-only binary. A smart board or TV box runs
+# `openplay-receiver` and has no terminal to start it from.
+install -m 0644 data/org.openplay.OpenPlay.Receiver.desktop "$root/usr/share/applications/"
 install -m 0644 data/org.openplay.OpenPlay.metainfo.xml "$root/usr/share/metainfo/"
 install -m 0644 data/icons/hicolor/scalable/apps/org.openplay.OpenPlay.svg \
                 "$root/usr/share/icons/hicolor/scalable/apps/"
