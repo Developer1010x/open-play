@@ -94,6 +94,22 @@ impl SenderApp {
             )
             .on_disabled_hover_text("Only OpenPlay receivers on Linux can be a second screen");
 
+            ui.checkbox(
+                &mut self.config.do_not_disturb_while_casting,
+                "Pause notifications while casting",
+            )
+            .on_hover_text("So chat pop-ups do not show on the shared screen");
+            let dnd_note = if self.dnd.is_paused() {
+                Some("Notifications paused while casting")
+            } else if self.dnd.could_not_pause() {
+                Some("Notifications could not be paused on this desktop")
+            } else {
+                None
+            };
+            if let Some(note) = dnd_note {
+                ui.label(RichText::new(note).small().color(theme::MUTED));
+            }
+
             ui.horizontal(|ui| {
                 ui.checkbox(&mut self.limit_enabled, "Stop after");
                 ui.add_enabled(
