@@ -7,12 +7,16 @@ rust-version.workspace = true
 repository.workspace = true
 description = "OpenPlay receiver — display incoming screen casts"
 
+[lib]
+path = "src/lib.rs"
+
 [[bin]]
 name = "openplay-receiver"
 path = "src/main.rs"
 
 [dependencies]
 openplay-common = { workspace = true }
+openplay-ui = { workspace = true }
 openplay-crypto = { workspace = true }
 openplay-discovery = { workspace = true }
 openplay-pipeline = { workspace = true }

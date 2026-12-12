@@ -1,15 +1,15 @@
 //! mDNS service advertisement and browsing.
 //!
-//! Advertises OpenPlay receivers and browses for all three supported receiver
-//! kinds:
+//! Advertises OpenPlay receivers, and browses for all three receiver types that
+//! we support:
 //!
-//! - `_openplay._tcp.local.` — other OpenPlay instances
-//! - `_airplay._tcp.local.` — AirPlay receivers
-//! - `_display._tcp.local.`, `_miracast._tcp.local.`, `_wfd._tcp.local.` —
-//!   Miracast sinks, which disagree about which type to advertise
+//! - `_openplay._tcp.local.`: other OpenPlay instances
+//! - `_airplay._tcp.local.`: AirPlay receivers
+//! - `_display._tcp.local.`, `_miracast._tcp.local.`, `_wfd._tcp.local.`:
+//!   Miracast sinks, because different sinks advertise different types
 //!
-//! On Linux, Miracast peers can additionally be found over Wi-Fi Direct; that
-//! lives in `openplay-miracast`, not here.
+//! On Linux, Miracast peers can also be found over Wi-Fi Direct. That code is in
+//! `openplay-miracast`, not here.
 
 pub mod address;
 mod advertiser;

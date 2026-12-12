@@ -61,8 +61,8 @@ fn ntp_timestamp_increases() {
 
 #[test]
 fn ntp_timestamp_in_ntp_epoch() {
-    // NTP epoch starts Jan 1 1900. By 2024 we should have > 3.9e9 seconds elapsed.
-    // In NTP fixed-point (upper 32 bits = seconds), value >> 32 gives seconds.
+    // NTP epoch starts on Jan 1 1900. By 2024, more than 3.9e9 seconds should have passed.
+    // In NTP fixed-point (upper 32 bits = seconds), value >> 32 gives the seconds.
     let ts = ntp_timestamp_now();
     let seconds = ts >> 32;
     assert!(

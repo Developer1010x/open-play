@@ -1,18 +1,20 @@
-//! Shared foundations for every OpenPlay crate.
+//! Common base for all OpenPlay crates.
 //!
-//! Holds [`AppConfig`] (the `config.toml` model, with validation and first-run
-//! creation), XDG-style config and data paths, `tracing` initialisation, and the
-//! constants shared across crates such as the mDNS service types and the default
-//! signaling port.
+//! It has [`AppConfig`] (the `config.toml` model, with validation and creation on
+//! first run), XDG style config and data paths, `tracing` setup, and constants
+//! shared between crates like mDNS service types and the default signaling port.
 //!
-//! See `docs/configuration.md` for the user-facing description of every key.
+//! See `docs/configuration.md` for what each key means to the user.
 
 mod config;
 mod error;
 mod logging;
 mod paths;
 
-pub use config::{AppConfig, MAX_BITRATE_KBPS, MAX_FRAMERATE, MIN_BITRATE_KBPS, MIN_FRAMERATE};
+pub use config::{
+    AppConfig, DEFAULT_SCREENS, MAX_BITRATE_KBPS, MAX_FRAMERATE, MAX_SCREENS, MIN_BITRATE_KBPS,
+    MIN_FRAMERATE,
+};
 pub use error::OpenPlayError;
 pub use logging::init_logging;
 pub use paths::{config_dir, data_dir, ensure_dirs};
@@ -21,7 +23,7 @@ pub use paths::{config_dir, data_dir, ensure_dirs};
 pub const DEFAULT_PORT: u16 = 7290;
 
 /// Protocol version for signaling messages.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// mDNS service type.
 pub const MDNS_SERVICE_TYPE: &str = "_openplay._tcp.local.";

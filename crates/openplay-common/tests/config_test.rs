@@ -19,6 +19,7 @@ fn save_and_load_roundtrip() {
     let path = dir.path().join("config.toml");
 
     let original = AppConfig {
+        max_screens: 5,
         display_name: "TestDevice".to_string(),
         port: 9999,
         max_bitrate_kbps: 8000,
@@ -196,7 +197,7 @@ fn load_validated_from_accepts_good_config() {
 #[test]
 fn constants_have_expected_values() {
     assert_eq!(DEFAULT_PORT, 7290);
-    assert_eq!(openplay_common::PROTOCOL_VERSION, 1);
+    assert_eq!(openplay_common::PROTOCOL_VERSION, 2);
     assert!(openplay_common::MDNS_SERVICE_TYPE.contains("openplay"));
     assert!(openplay_common::AIRPLAY_MDNS_SERVICE_TYPE.contains("airplay"));
 }
@@ -215,7 +216,7 @@ fn load_or_create_at_writes_the_file_on_first_run() {
     );
     assert_eq!(cfg.port, DEFAULT_PORT);
 
-    // What was written must be what we returned, and must round-trip.
+    // The written file must match what we returned, and must round-trip.
     let reloaded = AppConfig::load_from(&path).unwrap();
     assert_eq!(reloaded.port, cfg.port);
     assert_eq!(reloaded.display_name, cfg.display_name);

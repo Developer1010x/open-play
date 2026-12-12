@@ -1,17 +1,18 @@
-//! Drives the real XDG Desktop Portal twice, to show that the screen choice
-//! survives between sessions.
+//! Runs the real XDG Desktop Portal twice, to check that the screen choice is
+//! remembered between sessions.
 //!
 //! The first session shows the desktop's screen-selection dialog (unless a
-//! choice is already remembered). The second must not: it hands back the token
-//! the first one saved. No unit test can check this, because it depends on the
-//! portal backend the desktop actually runs.
+//! choice is already saved). The second one must not show it, because it passes
+//! back the token saved by the first. A unit test cannot check this, as it
+//! depends on the portal backend which the desktop is running.
 //!
 //! ```console
 //! cargo run -p openplay-capture --example portal_probe            # two sessions
 //! cargo run -p openplay-capture --example portal_probe -- --forget  # picker again first
+//! cargo run -p openplay-capture --example portal_probe -- --second-screen  # virtual monitor
 //! ```
 //!
-//! Linux only. On other platforms it just says so.
+//! Works on Linux only. On other platforms it just prints that.
 
 #[cfg(target_os = "linux")]
 #[tokio::main]
@@ -24,6 +25,27 @@ async fn main() {
             Ok(false) => println!("── nothing was remembered"),
             Err(e) => println!("── could not forget: {e}"),
         }
+    }
+
+    if std::env::args().any(|a| a == "--second-screen") {
+        println!("── asking the desktop for a second screen");
+        match CaptureSession::start_second_screen().await {
+            Ok(session) => {
+                let src = session.primary_source().expect("portal returned a stream");
+                println!(
+                    "   ✅ node {} {}x{}",
+                    src.node_id,
+                    src.width.unwrap_or(0),
+                    src.height.unwrap_or(0)
+                );
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            }
+            Err(e) => {
+                println!("   ❌ {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
     }
 
     for attempt in 1..=2 {

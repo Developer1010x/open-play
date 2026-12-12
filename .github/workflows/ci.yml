@@ -134,6 +134,7 @@ jobs:
           --exclude openplay-pipeline
           --exclude openplay-sender
           --exclude openplay-receiver
+          --exclude openplay-app
 
       # Compiling is not the same as casting, and this job cannot press a
       # consent prompt or answer a screen-capture dialog. What it does catch is
@@ -146,6 +147,7 @@ jobs:
           -p openplay-pipeline
           -p openplay-sender
           -p openplay-receiver
+          -p openplay-app
 
   # `cargo check` on the oldest toolchain this workspace can actually be built
   # with, so a construct that needs a newer compiler cannot land unnoticed. Same
@@ -184,6 +186,7 @@ jobs:
           --exclude openplay-pipeline
           --exclude openplay-sender
           --exclude openplay-receiver
+          --exclude openplay-app
 
   test:
     name: Test (ubuntu-24.04)
@@ -235,6 +238,7 @@ jobs:
           path: |
             target/release/openplay-sender
             target/release/openplay-receiver
+            target/release/openplay
 
       # The .deb is built in the same job as the release binaries so it packages
       # exactly what was just tested, and because the ubuntu runner is the only

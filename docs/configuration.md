@@ -32,6 +32,7 @@ framerate        = 30            # target frames per second
 force_sw_encode  = false         # skip hardware encoder probing
 airplay_enabled  = true          # enable AirPlay support
 miracast_enabled = true          # enable Miracast support
+max_screens      = 4             # senders a receiver shows together
 ```
 
 | Key | Type | Default | Valid range |
@@ -43,9 +44,10 @@ miracast_enabled = true          # enable Miracast support
 | `force_sw_encode` | boolean | false | — |
 | `airplay_enabled` | boolean | true | — |
 | `miracast_enabled` | boolean | true | — |
+| `max_screens` | integer | 4 | 1–5 |
 
 `airplay_enabled` and `miracast_enabled` control whether the sender browses for
-that kind of receiver. They do not remove the manual "add by IP" buttons.
+that kind of receiver. You can still add one by address.
 
 Missing keys take their default because the struct is `#[serde(default)]`, and
 unknown keys are ignored because it does not set `#[serde(deny_unknown_fields)]`.
@@ -72,7 +74,9 @@ find it without being told. AirPlay uses 7000 and Miracast RTSP uses 7236;
 neither is configurable here. Port 0 is rejected — it means "any free port" to
 the OS, which makes a receiver effectively undiscoverable.
 
-**`max_bitrate_kbps` and `framerate`** are read on both ends of an OpenPlay
+**`max_bitrate_kbps` and `framerate`** are what the sender's "My config" quality
+preset uses. The other presets (Light, Low latency, Balanced, Sharp) use their
+own values for that cast. Both keys are also read on the receiver of an OpenPlay
 session, but only the sender's values actually take effect. The receiver caps the
 sender's requested framerate at its own and returns both in `NegotiatedParams`;
 the sender logs the accepted codec and then builds its pipeline from its own
@@ -114,6 +118,7 @@ openplay-receiver
   --config <path>   Use a custom config file
   --name <name>     Override the display name (window and mDNS record)
   --port <port>     Override the signaling port the receiver binds (default: 7290)
+  --fullscreen      Start in fullscreen
 ```
 
 Overrides apply on top of the file and are validated; they are not persisted
@@ -133,21 +138,27 @@ Target names use underscores, matching the crate names.
 
 ## Data directory
 
-Separate from config on Linux and Windows — on macOS the `directories` crate
-returns the same directory for both. Holds the receiver's TLS certificate and key, which `CertificateManager::load_or_generate`
-writes there on first launch, and on Linux `screencast-restore-token` — the
-portal's token for the screen the sender was last allowed to capture, kept so
-the screen-selection dialog appears once rather than on every cast:
+This is separate from the config directory on Linux and Windows. On macOS the
+`directories` crate gives the same folder for both.
 
 - Linux: `$XDG_DATA_HOME/openplay/` (usually `~/.local/share/openplay/`)
-- macOS and Windows: the `directories` crate's data directory for the same
-  qualifier
+- macOS and Windows: the `directories` crate's data directory
 
-Deleting it makes the receiver generate a fresh certificate on the next launch,
-with a new fingerprint. That is a supported way to reset the receiver's
-identity; senders will simply pin the new value, because there is no pairing
-that would notice the change.
+| File | Written by | What it is |
+|---|---|---|
+| `openplay.crt.pem`, `openplay.key.pem` | Receiver, first launch | TLS certificate and key |
+| `paired-senders.json` | Receiver | Secrets of remembered senders (owner only, 0600) |
+| `paired-receivers.json` | Sender | Secrets of remembered receivers (owner only, 0600) |
+| `sender-id` | Sender | Random ID of this install; the receiver files the secret under it |
+| `screencast-restore-token` | Sender, Linux | Remembers which screen or window was chosen |
 
-Logging at `RUST_LOG=debug` is also the fastest way to see the OpenPlay
-handshake — `openplay_receiver::net` reports the consent decision, and
-`openplay_pipeline::webrtc` reports each SDP and ICE step.
+To forget remembered devices, use **Forget remembered devices** on the receiver,
+or delete the paired file. The next cast will ask for a code again.
+
+If you delete the certificate, the receiver makes a new one with a new
+fingerprint. Remembered pairings are tied to the old fingerprint, so a code is
+asked again.
+
+`RUST_LOG=debug` is the quickest way to see the OpenPlay handshake:
+`openplay_receiver::net` logs the approval, and `openplay_pipeline::webrtc` logs
+each SDP and ICE step.

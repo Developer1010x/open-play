@@ -63,8 +63,8 @@ knowing by name, because they are the only thing standing in for a second
 machine:
 
 ```bash
-cargo test -p openplay-signaling --test loopback      # TLS + WebSocket + framing
-cargo test -p openplay-pipeline  --test webrtc_loopback   # two webrtcbins, real frames
+cargo test -p openplay-signaling --test loopback      # TLS + WebSocket + keepalive
+cargo test -p openplay-pipeline  --test webrtc_loopback   # two webrtcbins, video and sound
 ```
 
 The second needs GStreamer at runtime, including the `nice` plugin. The first
@@ -86,7 +86,7 @@ openplay-receiver` rather than as a list of names. That matters: a **new crate
 is covered automatically**, and only a crate that needs GStreamer or PipeWire
 should ever be added to the exclusions. Today the selection is
 `openplay-common`, `-protocol`, `-crypto`, `-capture`, `-discovery`,
-`-signaling`, `-airplay` and `-miracast`. The MSRV job needs no system packages
+`-signaling`, `-airplay`, `-miracast` and `-ui`. The MSRV job needs no system packages
 at all, which makes it the cheapest job here.
 
 **The Linux jobs' system packages come from `.github/actions/linux-deps`, and it
@@ -153,6 +153,13 @@ adding or moving a crate, edit only the root manifest.
 **Never hardcode an encoder.** Use `probe_best_encoder()`. The only bypass is
 the `force_sw_encode` config flag, handled in `select_encoder()`.
 
+**Raise `PROTOCOL_VERSION` when the wire format or handshake changes** in a way
+old builds cannot handle. It is in `openplay-common` and is now 2.
+
+**Status text from a cast** must not contain "ended", "failed", "stopped" or
+"error" while the cast is alive. The sender UI takes those words as the end of
+the cast.
+
 **Session status flows over channels**, not return values — see
 [architecture.md](architecture.md#session-events-travel-over-channels).
 
@@ -185,20 +192,18 @@ The single most valuable contribution right now needs no Rust at all: **run a
 cast and report what happened.** Every protocol path in this repository is connected and none has a confirmed success between real devices.
 
 - Running an OpenPlay cast between two real machines and reporting the result
-- Adding a signalling keepalive, so the receiver's 120-second idle timeout does
-  not end casts
 - Sending AirPlay video over the encrypted channel
 - Testing against real AirPlay and Miracast hardware — no test in this repo can
   substitute for a dongle or an Apple TV
 - Confirming AirPlay HAP pairing against real hardware — one `pair_probe` run,
   see [#27](https://github.com/Developer1010x/open-play/issues/27)
-- Pairing for OpenPlay, so the receiver's consent prompt is backed by an
-  identity rather than by an unauthenticated mDNS record. The
-  `PairingChallenge` / `PairingResponse` / `PairingConfirm` messages are already
-  defined and unused; see [crypto.md](crypto.md#what-pinning-does-and-does-not-buy)
+- Reviewing the approval code design, see
+  [crypto.md](crypto.md#the-approval-code)
 - Wiring `SenderStateMachine` and `ReceiverStateMachine` into the two session
   loops, which currently enforce ordering by hand
-- Audio, of which there is none anywhere
+- Sound on AirPlay and Miracast
+- "Sound Only" casting and "Second Screen" (extend the desktop). Both are planned
+  and not built; see [roadmap.md](roadmap.md)
 - macOS and Windows screen capture backends. GStreamer's capture elements are already used there but have never been verified
 - AirPlay and Miracast receiver support
 - Receiving AirPlay on Linux — see

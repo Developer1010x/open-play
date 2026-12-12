@@ -1,11 +1,11 @@
 //! Wi-Fi Direct (P2P) discovery and group formation for Miracast.
 //!
-//! Uses wpa_supplicant's D-Bus interface to:
-//! 1. Discover Miracast sinks via Wi-Fi Direct P2P
+//! We use the D-Bus interface of wpa_supplicant to:
+//! 1. Discover Miracast sinks over Wi-Fi Direct P2P
 //! 2. Form a P2P group with the sink
-//! 3. Obtain the IP address for RTSP connection
+//! 3. Get the IP address for the RTSP connection
 //!
-//! Requires: wpa_supplicant running with D-Bus enabled and P2P support.
+//! Needs wpa_supplicant running, with D-Bus enabled and P2P support.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -24,40 +24,41 @@ const WPA_INTERFACE: &str = "fi.w1.wpa_supplicant1";
 /// D-Bus interface for P2P device.
 const WPA_P2P_INTERFACE: &str = "fi.w1.wpa_supplicant1.Interface.P2PDevice";
 
-/// A discovered Wi-Fi Direct peer (potential Miracast sink).
+/// A Wi-Fi Direct peer that we discovered (may be a Miracast sink).
 #[derive(Debug, Clone)]
 pub struct WifiDirectPeer {
     /// Peer device name (display name).
     pub name: String,
-    /// Peer MAC address / device address (e.g. "AA:BB:CC:DD:EE:FF").
+    /// Peer MAC address, also called device address (e.g. "AA:BB:CC:DD:EE:FF").
     pub device_address: String,
     /// D-Bus object path for the peer.
     pub object_path: String,
     /// Whether the peer advertises WFD (Wi-Fi Display) support.
     pub wfd_supported: bool,
-    /// WFD device info (if available from the peer's WFD IE).
+    /// WFD device info, if the peer's WFD IE has it.
     pub wfd_device_info: Option<u16>,
-    /// Peer's primary device type.
+    /// Primary device type of the peer. Not filled in at present, always `None`.
     pub device_type: Option<String>,
 }
 
-/// Result of a P2P group formation.
+/// What we get after a P2P group is formed.
 #[derive(Debug, Clone)]
 pub struct P2PGroupInfo {
     /// The P2P group interface name (e.g., "p2p-wlan0-0").
     pub interface_name: String,
-    /// Our IP address in the P2P group.
+    /// Our IP address in the P2P group. Not filled in at present, always 0.0.0.0.
     pub local_ip: IpAddr,
-    /// Peer's IP address in the P2P group.
+    /// Peer IP address in the P2P group. It is 0.0.0.0 if the GroupStarted signal did
+    /// not give it, see [`resolve_peer_ip`].
     pub peer_ip: IpAddr,
-    /// Peer's device address.
+    /// Peer device address. Not filled in at present, always empty.
     pub peer_device_address: String,
 }
 
 /// Events from Wi-Fi Direct discovery.
 #[derive(Debug, Clone)]
 pub enum WifiDirectEvent {
-    /// A new Miracast-capable peer was found.
+    /// A peer was found. It may not support Miracast, check `wfd_supported`.
     PeerFound(WifiDirectPeer),
     /// A peer was lost.
     PeerLost { device_address: String },
@@ -76,17 +77,17 @@ pub struct WifiDirectManager {
 }
 
 impl WifiDirectManager {
-    /// Start Wi-Fi Direct P2P discovery (for the app's background scanner).
+    /// Starts Wi-Fi Direct P2P discovery. Used by the app's background scanner.
     ///
     /// Returns the manager and a receiver for discovery events.
     pub async fn start() -> anyhow::Result<(Self, mpsc::Receiver<WifiDirectEvent>)> {
         let (event_tx, event_rx) = mpsc::channel(64);
 
-        // Find the P2P-capable wireless interface
+        // Find the wireless interface which supports P2P
         let p2p_interface_path = find_p2p_interface().await?;
         info!(interface = %p2p_interface_path, "Found P2P-capable interface");
 
-        // Set WFD IEs so sinks recognize us as a Miracast source
+        // Set WFD IEs, so that sinks see us as a Miracast source
         set_wfd_ies().await;
 
         let manager = Self {
@@ -105,10 +106,10 @@ impl WifiDirectManager {
         Ok((manager, event_rx))
     }
 
-    /// Start Wi-Fi Direct manager for a connection session.
+    /// Starts the Wi-Fi Direct manager for a connection session.
     ///
-    /// Sets up WFD IEs, starts P2P Find scan, and listens for signals.
-    /// The Find scan must be active for Connect/GO negotiation to work.
+    /// Sets WFD IEs, starts the P2P Find scan and listens for signals. Find has to be
+    /// running for Connect / GO negotiation to work.
     pub async fn start_for_connect() -> anyhow::Result<(Self, mpsc::Receiver<WifiDirectEvent>)> {
         let (event_tx, event_rx) = mpsc::channel(64);
 
@@ -123,7 +124,7 @@ impl WifiDirectManager {
             p2p_interface_path: Some(p2p_interface_path.clone()),
         };
 
-        // Start P2P Find and signal listeners — Find MUST be active for Connect to work
+        // Start P2P Find and the signal listeners. Find MUST be running for Connect to work
         let tx = event_tx.clone();
         tokio::spawn(async move {
             if let Err(e) = run_p2p_discovery(&p2p_interface_path, tx).await {
@@ -131,16 +132,16 @@ impl WifiDirectManager {
             }
         });
 
-        // Give the signal listener a moment to register before connect() is called
+        // Give the signal listener some time to register before connect() is called
         tokio::time::sleep(Duration::from_millis(300)).await;
 
         Ok((manager, event_rx))
     }
 
-    /// Initiate P2P group formation with a specific peer by MAC address.
+    /// Starts P2P group formation with the peer having this MAC address.
     ///
-    /// NOTE: Do NOT stop P2P Find before Connect — wpa_supplicant needs
-    /// the active scan for GO negotiation to work.
+    /// NOTE: Do NOT stop P2P Find before Connect. wpa_supplicant needs the scan
+    /// running for GO negotiation to work.
     pub async fn connect(&self, peer_mac: &str) -> anyhow::Result<()> {
         let interface_path = self
             .p2p_interface_path
@@ -161,16 +162,16 @@ impl WifiDirectManager {
         )
         .await?;
 
-        // Remove stale persistent groups from previous connections
+        // Remove old persistent groups left from earlier connections
         let _ = proxy.call_method("RemoveAllPersistentGroups", &()).await;
 
         let peer_path = zbus::zvariant::ObjectPath::try_from(peer_object_path.as_str())
             .map_err(|e| anyhow::anyhow!("Invalid peer path '{peer_object_path}': {e}"))?;
 
         // GO intent = 0: prefer client role (like miraclecast).
-        // The sink (display) becomes the GO, we become the client.
-        // This is critical — default intent=7 causes GO negotiation failures
-        // with many displays that also want to be client.
+        // The sink (display) becomes the GO and we are the client.
+        // This is very important. With the default intent=7, GO negotiation fails with
+        // many displays which also want to be the client.
         let args: HashMap<&str, zbus::zvariant::Value> = HashMap::from([
             ("peer", zbus::zvariant::Value::from(peer_path)),
             ("wps_method", zbus::zvariant::Value::new("pbc")),
@@ -186,7 +187,7 @@ impl WifiDirectManager {
         Ok(())
     }
 
-    /// Stop P2P discovery and clean up.
+    /// Stops P2P discovery.
     pub async fn stop(&self) -> anyhow::Result<()> {
         if let Some(ref interface_path) = self.p2p_interface_path {
             let connection = zbus::Connection::system().await?;
@@ -204,14 +205,14 @@ impl WifiDirectManager {
         Ok(())
     }
 
-    /// Disconnect from P2P group.
+    /// Disconnects from the P2P group.
     ///
-    /// `Disconnect` belongs to the P2PDevice interface — the same one `Connect`
-    /// was called on — and tearing the group down is what it does there. Asking
-    /// for it under [`WPA_INTERFACE`] instead named the root interface, which has
-    /// no such method on an interface object path, so every call came back
-    /// UnknownMethod. Swallowing that error and logging success on the next line
-    /// is how a group that was never torn down looked like one that was.
+    /// `Disconnect` is a method of the P2PDevice interface, the same one used for
+    /// `Connect`, and there it removes the group. Earlier we called it under
+    /// [`WPA_INTERFACE`], which is the root interface and has no such method on an
+    /// interface object path, so every call returned UnknownMethod. We ignored that
+    /// error and logged success on the next line, so a group which was never removed
+    /// looked like it was removed.
     pub async fn disconnect(&self) -> anyhow::Result<()> {
         let Some(ref interface_path) = self.p2p_interface_path else {
             return Ok(());
@@ -236,7 +237,7 @@ impl WifiDirectManager {
     }
 }
 
-/// Set WFD (Wi-Fi Display) IEs on the global wpa_supplicant interface.
+/// Sets the WFD (Wi-Fi Display) IEs on the global wpa_supplicant object.
 async fn set_wfd_ies() {
     let wfd_ies = build_wfd_ie();
     match zbus::Connection::system().await {
@@ -253,12 +254,12 @@ async fn set_wfd_ies() {
     }
 }
 
-/// Find a P2P-capable wireless interface path (public for session use).
+/// Finds the path of a P2P-capable wireless interface (public, for session use).
 pub async fn find_p2p_interface_path() -> anyhow::Result<String> {
     find_p2p_interface().await
 }
 
-/// Resolve Linux ifname from a D-Bus object path (public for session use).
+/// Gets the Linux ifname for a D-Bus object path (public, for session use).
 pub async fn resolve_ifname(
     connection: &zbus::Connection,
     obj_path: &str,
@@ -266,7 +267,7 @@ pub async fn resolve_ifname(
     resolve_ifname_from_dbus(connection, obj_path).await
 }
 
-/// Find a P2P-capable wireless interface via wpa_supplicant D-Bus.
+/// Finds a P2P-capable wireless interface through wpa_supplicant D-Bus.
 async fn find_p2p_interface() -> anyhow::Result<String> {
     let connection = zbus::Connection::system().await.map_err(|e| {
         anyhow::anyhow!("Failed to connect to system D-Bus: {e}. Is wpa_supplicant running?")
@@ -286,7 +287,7 @@ async fn find_p2p_interface() -> anyhow::Result<String> {
         ));
     }
 
-    // Try to find one that supports P2P
+    // Look for one which supports P2P
     for iface_path in &interfaces {
         let p2p_proxy = zbus::Proxy::new(
             &connection,
@@ -296,7 +297,7 @@ async fn find_p2p_interface() -> anyhow::Result<String> {
         )
         .await?;
 
-        // Try a harmless P2P operation to check if the interface supports it
+        // Do a harmless P2P operation to see if the interface supports it
         match p2p_proxy
             .call_method("Find", &(HashMap::<&str, zbus::zvariant::Value>::new(),))
             .await
@@ -315,22 +316,21 @@ async fn find_p2p_interface() -> anyhow::Result<String> {
     Ok(interfaces[0].to_string())
 }
 
-/// Pause the P2P Find scan, leaving the discovery listener in place.
+/// Pauses the P2P Find scan. The discovery listener stays.
 ///
-/// wpa_supplicant's `Find` sweeps the radio across the P2P social channels,
-/// which takes the NIC off its associated channel for hundreds of milliseconds
-/// at a time. A cast that runs over the LAN on that same NIC — AirPlay,
-/// OpenPlay, or Miracast over infrastructure — sees those gaps as latency
-/// spikes, packet loss, or an outright `No route to host` on connect. Stop
-/// scanning for the duration of such a cast and call [`resume_discovery`]
-/// afterwards.
+/// The wpa_supplicant `Find` scans across the P2P social channels, which takes
+/// the NIC away from its associated channel for hundreds of milliseconds each
+/// time. A cast over the LAN on the same NIC (AirPlay, OpenPlay, or Miracast over
+/// infrastructure) then sees latency spikes, packet loss, or even `No route to
+/// host` on connect. So stop scanning during such a cast and call
+/// [`resume_discovery`] after it.
 ///
-/// A Wi-Fi Direct P2P cast must NOT call this: `Connect` needs Find active for
-/// GO negotiation. See the note on [`WifiDirectManager::connect`].
+/// A Wi-Fi Direct P2P cast must NOT call this, because `Connect` needs Find
+/// running for GO negotiation. See the note on [`WifiDirectManager::connect`].
 ///
-/// Best-effort by design. Discovery is a convenience, the cast is the point, so
-/// a missing interface or a D-Bus denial is logged and shrugged off rather than
-/// failing the cast that asked for the pause.
+/// This is best-effort on purpose. Discovery is only a convenience, the cast is
+/// what matters. So callers should just log a missing interface or D-Bus denial
+/// and not fail the cast because of it.
 pub async fn pause_discovery() -> anyhow::Result<()> {
     let interface_path = find_p2p_interface_path().await?;
     let connection = zbus::Connection::system().await?;
@@ -349,11 +349,11 @@ pub async fn pause_discovery() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Resume the P2P Find scan stopped by [`pause_discovery`].
+/// Starts the P2P Find scan again after [`pause_discovery`].
 ///
-/// The listener task set up by [`WifiDirectManager::start`] is still on the
-/// signal stream, so restarting `Find` is enough to make peers reappear; the
-/// manager does not need to be rebuilt.
+/// The listener task started by [`WifiDirectManager::start`] is still on the
+/// signal stream, so restarting `Find` is enough for peers to show up again. No
+/// need to rebuild the manager.
 pub async fn resume_discovery() -> anyhow::Result<()> {
     let interface_path = find_p2p_interface_path().await?;
     let connection = zbus::Connection::system().await?;
@@ -373,7 +373,7 @@ pub async fn resume_discovery() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Run P2P discovery: start Find scan and listen for events.
+/// Runs P2P discovery: starts the Find scan and listens for events.
 async fn run_p2p_discovery(
     interface_path: &str,
     event_tx: mpsc::Sender<WifiDirectEvent>,
@@ -383,7 +383,7 @@ async fn run_p2p_discovery(
     let proxy =
         zbus::Proxy::new(&connection, WPA_SERVICE, interface_path, WPA_P2P_INTERFACE).await?;
 
-    // Start P2P find
+    // Start P2P Find
     let find_args: HashMap<&str, zbus::zvariant::Value> = HashMap::new();
     proxy
         .call_method("Find", &(find_args,))
@@ -395,7 +395,7 @@ async fn run_p2p_discovery(
     listen_for_signals(&connection, interface_path, event_tx).await
 }
 
-/// Shared signal listener for both discovery and connect modes.
+/// Signal listener, used by both discovery and connect.
 async fn listen_for_signals(
     connection: &zbus::Connection,
     interface_path: &str,
@@ -508,16 +508,16 @@ async fn listen_for_signals(
                 if let Ok(args) = body.deserialize::<(HashMap<String, zbus::zvariant::OwnedValue>,)>() {
                     let props = args.0;
 
-                    // Log all properties for debugging
+                    // Log all properties, helps in debugging
                     for (k, v) in &props {
                         info!(key = %k, value = ?v, "GroupStarted property");
                     }
 
-                    // Get the interface object path (D-Bus path, not Linux ifname)
-                    // The value is an ObjectPath, so try ObjectPath extraction first, then String
+                    // Get the interface object path (D-Bus path, not the Linux ifname).
+                    // The value is an ObjectPath, so try that first and then String
                     let iface_obj_path = props.get("interface_object")
                         .and_then(|v| {
-                            // Try as ObjectPath first (wpa_supplicant sends ObjectPath type)
+                            // Try ObjectPath first (that is the type wpa_supplicant sends)
                             zbus::zvariant::OwnedObjectPath::try_from(v.clone())
                                 .map(|p| p.to_string())
                                 .ok()
@@ -538,7 +538,7 @@ async fn listen_for_signals(
 
                     info!(iface_obj = %iface_obj_path, role = %role, "P2P group details");
 
-                    // Resolve the Linux network interface name from the D-Bus object path
+                    // Get the Linux interface name from the D-Bus object path
                     let ifname = if !iface_obj_path.is_empty() {
                         match resolve_ifname_from_dbus(connection, &iface_obj_path).await {
                             Ok(name) => {
@@ -554,7 +554,7 @@ async fn listen_for_signals(
                         iface_obj_path.clone()
                     };
 
-                    // Try to extract peer IP from signal properties
+                    // Try to get the peer IP from the signal properties
                     let peer_ip = props.get("IpAddr")
                         .and_then(|v| <Vec<u8>>::try_from(v.clone()).ok())
                         .filter(|b| b.len() == 4)
@@ -580,7 +580,7 @@ async fn listen_for_signals(
     Ok(())
 }
 
-/// Get detailed info about a discovered P2P peer.
+/// Gets the details of a discovered P2P peer.
 async fn get_peer_info(
     connection: &zbus::Connection,
     peer_path: &str,
@@ -598,7 +598,7 @@ async fn get_peer_info(
         .await
         .unwrap_or_else(|_| "Unknown".to_string());
 
-    // DeviceAddress is a byte array (ay) in wpa_supplicant D-Bus, not a string
+    // In wpa_supplicant D-Bus, DeviceAddress is a byte array (ay), not a string
     let device_address = match proxy.get_property::<Vec<u8>>("DeviceAddress").await {
         Ok(bytes) if bytes.len() == 6 => {
             format!(
@@ -625,8 +625,8 @@ async fn get_peer_info(
     })
 }
 
-/// Extract MAC address from a wpa_supplicant peer object path.
-/// Handles both formats:
+/// Gets the MAC address from a wpa_supplicant peer object path.
+/// Both formats are handled:
 ///   /fi/w1/wpa_supplicant1/Interfaces/0/Peers/fa1ccdff7d5f  (hex, no separators)
 ///   /fi/w1/wpa_supplicant1/Peers/aa_bb_cc_dd_ee_ff           (underscore-separated)
 fn extract_mac_from_path(path: &str) -> String {
@@ -657,7 +657,7 @@ fn extract_mac_from_path(path: &str) -> String {
     }
 }
 
-/// Resolve the Linux network interface name from a wpa_supplicant D-Bus object path.
+/// Gets the Linux network interface name for a wpa_supplicant D-Bus object path.
 async fn resolve_ifname_from_dbus(
     connection: &zbus::Connection,
     interface_obj_path: &str,
@@ -678,7 +678,8 @@ async fn resolve_ifname_from_dbus(
     Ok(ifname)
 }
 
-/// Build WFD (Wi-Fi Display) Information Element for advertising as a WFD source.
+/// Builds the WFD (Wi-Fi Display) Information Element which advertises us as a
+/// WFD source.
 fn build_wfd_ie() -> Vec<u8> {
     let mut ie = Vec::new();
 
@@ -706,7 +707,7 @@ fn build_wfd_ie() -> Vec<u8> {
     ie
 }
 
-/// Check if Wi-Fi P2P IEs contain a WFD Information Element.
+/// Checks whether the Wi-Fi P2P IEs have a WFD Information Element.
 fn has_wfd_ie(ies: &[u8]) -> bool {
     if ies.len() >= 6 {
         ies[0] == 0x00 && ies[1] == 0x00 && ies[2] == 0x06
@@ -715,7 +716,7 @@ fn has_wfd_ie(ies: &[u8]) -> bool {
     }
 }
 
-/// Parse WFD device info from IEs.
+/// Parses the WFD device info from the IEs.
 fn parse_wfd_device_info(ies: &[u8]) -> Option<u16> {
     if ies.len() >= 5 && ies[0] == 0x00 && ies[2] >= 0x02 {
         Some(((ies[3] as u16) << 8) | ies[4] as u16)
@@ -724,7 +725,7 @@ fn parse_wfd_device_info(ies: &[u8]) -> Option<u16> {
     }
 }
 
-/// Get the IP address of a P2P peer after group formation.
+/// Gets the IP address of a P2P peer after the group is formed.
 pub async fn resolve_peer_ip(interface_name: &str, timeout: Duration) -> anyhow::Result<IpAddr> {
     let start = tokio::time::Instant::now();
 
@@ -744,7 +745,7 @@ pub async fn resolve_peer_ip(interface_name: &str, timeout: Duration) -> anyhow:
     }
 }
 
-/// Look up peer IP from ARP table for a given interface.
+/// Looks up the peer IP in the ARP table of the given interface.
 async fn get_peer_ip_from_arp(interface_name: &str) -> anyhow::Result<IpAddr> {
     let output = tokio::process::Command::new("ip")
         .args(["neigh", "show", "dev", interface_name])
@@ -772,11 +773,10 @@ mod tests {
 
     #[test]
     fn p2p_methods_are_not_addressed_to_the_root_interface() {
-        // Connect, StopFind and Disconnect are all P2PDevice methods on an
-        // *interface* object path. Naming the root interface on that path — the
-        // two constants differ by a suffix, so it is an easy slip — answers
-        // UnknownMethod for every one of them, and nothing about the call site
-        // looks wrong afterwards.
+        // Connect, StopFind and Disconnect are all P2PDevice methods, called on an
+        // *interface* object path. It is easy to use the root interface there by mistake,
+        // as the two constants differ only in the suffix. Then all of them return
+        // UnknownMethod, and the call site still looks fine.
         assert_eq!(WPA_INTERFACE, "fi.w1.wpa_supplicant1");
         assert_eq!(
             WPA_P2P_INTERFACE,

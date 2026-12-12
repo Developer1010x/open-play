@@ -5,6 +5,8 @@
 - **[REQUIREMENTS.md](REQUIREMENTS.md)** — purpose, users and requirements with
   their implementation status
 - **[DESIGN.md](DESIGN.md)** — short design overview and the main trade-offs
+- **[standards.md](standards.md)** — standards
+- **[roadmap.md](roadmap.md)** — roadmap
 
 ## Using it
 
@@ -30,6 +32,9 @@
   the D-Bus setup Wi-Fi Direct needs
 
 ## Planned work
+
+"Sound Only" casting and "Second Screen" (extend the desktop) are planned and
+not built. See [roadmap.md](roadmap.md).
 
 - **[airplay-receiver-design.md](airplay-receiver-design.md)** — design for
   receiving AirPlay on Linux (iPhone or Mac casting *to* this machine). Design

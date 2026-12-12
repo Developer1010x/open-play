@@ -1,21 +1,21 @@
-// Non-Linux capture stub.
+// Capture support for non-Linux platforms.
 //
-// On Windows and macOS, screen capture is handled directly by GStreamer capture
-// elements (d3d11screencapturesrc on Windows, avfvideosrc/screencapturesrc on macOS).
-// This module provides a lightweight CaptureSession that queries the screen resolution
-// so the pipeline can be configured correctly before capture starts.
+// On Windows and macOS, GStreamer's capture elements do the actual screen capture
+// (d3d11screencapturesrc on Windows, avfvideosrc/screencapturesrc on macOS).
+// This CaptureSession only reads the screen resolution, so that the pipeline can
+// be configured correctly before capture starts.
 
 use crate::CaptureError;
 use tracing::info;
 
-/// Session type placeholder for non-Linux platforms.
+/// Placeholder session type for non-Linux platforms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionType {
-    /// Native platform capture (no portal needed).
+    /// Native capture of the platform (portal not needed).
     Native,
 }
 
-/// Information about a display to capture.
+/// Details of a display to be captured.
 #[derive(Debug, Clone)]
 pub struct CaptureSource {
     /// Display index (0 = primary).
@@ -26,17 +26,25 @@ pub struct CaptureSource {
     pub height: Option<u32>,
 }
 
-/// A capture session handle for non-Linux platforms.
+/// Capture session handle for non-Linux platforms.
 ///
-/// On Windows/macOS, GStreamer's built-in capture elements (d3d11screencapturesrc,
-/// avfvideosrc) are used directly — no portal or PipeWire fd is needed. This struct
-/// just carries the screen resolution so the pipeline can be configured.
+/// On Windows/macOS we use GStreamer's built-in capture elements
+/// (d3d11screencapturesrc, avfvideosrc) directly, so no portal or PipeWire fd is
+/// needed. This struct only holds the screen resolution for configuring the pipeline.
 pub struct CaptureSession {
     sources: Vec<CaptureSource>,
 }
 
 impl CaptureSession {
-    /// Starts a capture session by querying the primary display resolution.
+    /// A second screen needs a virtual monitor from the desktop, which only
+    /// the Linux portal gives. Here it always fails.
+    pub async fn start_second_screen() -> Result<Self, CaptureError> {
+        Err(CaptureError::Portal(
+            "A second screen is only available on Linux for now".to_string(),
+        ))
+    }
+
+    /// Starts a session by reading the primary display resolution.
     pub async fn start() -> Result<Self, CaptureError> {
         let (width, height) = query_primary_display_size();
         info!(
@@ -53,12 +61,12 @@ impl CaptureSession {
         })
     }
 
-    /// Returns the primary capture source.
+    /// The primary capture source.
     pub fn primary_source(&self) -> Option<&CaptureSource> {
         self.sources.first()
     }
 
-    /// Returns all capture sources.
+    /// All the capture sources.
     pub fn sources(&self) -> &[CaptureSource] {
         &self.sources
     }
@@ -74,7 +82,7 @@ impl CaptureSession {
     }
 }
 
-/// Queries the primary display resolution using platform APIs.
+/// Reads the primary display resolution using platform APIs.
 fn query_primary_display_size() -> (u32, u32) {
     #[cfg(target_os = "windows")]
     {
@@ -90,16 +98,16 @@ fn query_primary_display_size() -> (u32, u32) {
 
     #[cfg(target_os = "macos")]
     {
-        // CoreGraphics, declared directly rather than through a wrapper crate:
-        // six symbols is less to carry than a dependency, and this is the only
-        // place the framework is needed.
+        // We declare CoreGraphics directly instead of using a wrapper crate.
+        // It is only six symbols, less than adding a dependency, and the
+        // framework is not needed anywhere else.
         //
-        // The *pixel* dimensions are what matter. `CGDisplayPixelsWide` reports
-        // points, which on any Retina display is roughly half the real pixel
-        // width — encoding at that size would quietly halve the resolution of
-        // every Mac cast. `CGDisplayModeGetPixelWidth` reports the backing
-        // pixels, so it is tried first and the points API is only a fallback
-        // for the case where the mode cannot be read at all.
+        // We need the *pixel* dimensions. `CGDisplayPixelsWide` gives points,
+        // which on a Retina display is about half the real pixel width. If we
+        // encode at that size, every Mac cast silently gets half resolution.
+        // `CGDisplayModeGetPixelWidth` gives the backing pixels, so we try it
+        // first. The points API is only a fallback when the mode cannot be
+        // read at all.
         type CGDirectDisplayID = u32;
         enum CGDisplayMode {}
         type CGDisplayModeRef = *mut CGDisplayMode;
@@ -115,11 +123,11 @@ fn query_primary_display_size() -> (u32, u32) {
             fn CGDisplayModeRelease(mode: CGDisplayModeRef);
         }
 
-        // SAFETY: every call takes a display id obtained from CoreGraphics
-        // itself. `CGDisplayCopyDisplayMode` follows the Copy rule, so the mode
-        // it returns is owned here and released on both exits; it is checked
-        // for null first, which is what CoreGraphics returns for a display that
-        // has gone away mid-call.
+        // SAFETY: every call takes a display id which CoreGraphics itself gave.
+        // `CGDisplayCopyDisplayMode` follows the Copy rule, so we own the
+        // returned mode and release it on both exits. We check for null first,
+        // as CoreGraphics returns null if the display goes away in the middle
+        // of the call.
         unsafe {
             let display = CGMainDisplayID();
 
@@ -141,6 +149,6 @@ fn query_primary_display_size() -> (u32, u32) {
         }
     }
 
-    // Default fallback — GStreamer source will use actual resolution
+    // Default fallback. The GStreamer source will use the actual resolution.
     (1920, 1080)
 }

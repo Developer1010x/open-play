@@ -10,7 +10,7 @@ Worth knowing before you spend time on the build:
 
 | Platform | Sender | Receiver |
 |---|---|---|
-| Linux | All three protocols wired, none complete (see the README Status section) | Advertises, listens, prompts for consent and displays video — no cross-machine run on record |
+| Linux | All three protocols wired, none complete (see the README Status section) | Advertises, asks Allow and a code, shows video and plays sound — no cross-machine run on record |
 | macOS | Capture untested; compile-checked by CI | Compile-checked by CI; untested |
 | Windows | Capture untested; not built by CI | Not built by CI; untested |
 
@@ -45,6 +45,8 @@ section before exposing a receiver to a network you do not control.
   the D-Bus policy file from `data/dbus/` and membership of the `netdev` group** —
   see [packaging.md](packaging.md#wi-fi-direct-needs-d-bus-permission). Without
   this, Wi-Fi Direct silently finds no peers
+- Linux, only for "Share computer sound": PulseAudio, or PipeWire with
+  `pipewire-pulse`. See [Sound](#sound)
 
 ### The `nice` plugin, specifically
 
@@ -168,6 +170,22 @@ the whole list. That formula depends on `libnice`, but confirm with
 `gst-inspect-1.0 nice` rather than assuming, and confirm `x264enc` the same way.
 CI compile-checks this; capture is untested — see the table above.
 
+### Sound
+
+Sound is optional, works only with OpenPlay, and is captured only on Linux. It
+needs these elements:
+
+| Element | Needed on | Ubuntu package |
+|---|---|---|
+| `pulsesrc` | Sender | `gstreamer1.0-plugins-good` |
+| `opusenc` | Sender | `gstreamer1.0-plugins-base` |
+| `rtpopuspay` | Sender | `gstreamer1.0-plugins-good` |
+| `rtpopusdepay` | Receiver | `gstreamer1.0-plugins-good` |
+| `opusdec` | Receiver | `gstreamer1.0-plugins-base` |
+| `autoaudiosink` | Receiver | `gstreamer1.0-plugins-good` |
+
+Check any one with `gst-inspect-1.0 <element>`.
+
 ## Building
 
 ```bash
@@ -177,45 +195,51 @@ cargo build --release
 ```
 
 Binaries land at `target/release/openplay-sender` and
-`target/release/openplay-receiver`.
+`target/release/openplay-receiver`, with the PC app at `target/release/openplay`.
 
 ## Running
 
+On a computer, run the PC app, which shares and receives:
+
 ```bash
-./target/release/openplay-sender
+./target/release/openplay
 ```
 
-The sender scans the local network automatically. Select a receiver from the list
-— its protocol badge (AirPlay, Miracast or OpenPlay) determines how it is cast
-to; there is no separate protocol chooser — then click **▶ Start Casting**.
-
-On Linux the first cast raises an XDG Desktop Portal dialog asking which screen
-to share (monitors only, not individual windows). OpenPlay asks the portal to
-remember the choice, so later casts normally skip the dialog; run the sender with
-`--pick-screen` to choose again.
+A smart board needs only the receiver:
 
 ```bash
 ./target/release/openplay-receiver
 ```
 
-Starts the receiver: it generates a TLS certificate on first launch (in the data
-directory — see [configuration.md](configuration.md#data-directory)), registers
-itself over mDNS with that certificate's fingerprint, binds the signalling port
-from the config, and sits on the waiting screen.
+On first launch the receiver makes a TLS certificate in the data directory (see
+[configuration.md](configuration.md#data-directory)), advertises itself over
+mDNS, listens on the configured port and shows the waiting page.
 
-When a sender asks to cast, the receiver shows an **Allow / Deny** prompt naming
-the sender. Nothing is accepted, no pipeline is built and no pixel is displayed
-until somebody presses Allow — there is no timeout that accepts, and one session
-runs at a time. That prompt is the only access control there is: there is no
-pairing and no authentication behind it, and the mDNS fingerprint is
-unauthenticated. See the README's Security model section.
+```bash
+./target/release/openplay-sender
+```
 
-If mDNS registration fails, the receiver says so on screen and keeps listening. The sender UI has no way to add an OpenPlay receiver by address, though, so such a receiver cannot currently be reached from it.
+The sender looks for receivers on the local network. Pick one from the list, or
+press **+ Add by address**. The badge (OpenPlay, AirPlay or Miracast) shows how
+it will be cast to. Then press **Start casting**.
+
+On Linux the first cast opens the XDG Desktop Portal dialog, where you choose a
+screen or a single window (screens only on old portals). The choice is
+remembered. Press **Choose another screen or window** in the sender, or start it
+with `--pick-screen`, to choose again.
+
+For an OpenPlay receiver, somebody has to press **Allow** on it. Then type the
+6-digit code shown there into the sender. A remembered device does not need the
+code, but Allow is always needed. See the README's
+[Security model](../README.md#security-model).
+
+If mDNS registration fails, the receiver says so on screen and keeps listening.
+Add it on the sender by IP address and port.
 
 ### Verifying your setup without a receiver
 
 The encoder is only probed once a cast starts, so you need something in the list
-first. Use **+ Miracast IP** to add any reachable address, then:
+first. Use **+ Add by address**, choose Miracast, add any reachable address, then:
 
 ```bash
 RUST_LOG=openplay_pipeline=debug ./target/release/openplay-sender

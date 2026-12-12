@@ -7,10 +7,10 @@ use crate::capture_config::CaptureConfig;
 use crate::encoder::{build_capture_element, configure_encoder, EncoderType};
 use crate::PipelineError;
 
-/// GStreamer pipeline for Miracast sending.
+/// Miracast sending pipeline.
 ///
-/// Captures the screen, encodes to H.264, muxes into MPEG2-TS,
-/// wraps in RTP, and sends via UDP to the Miracast sink.
+/// Captures the screen, encodes to H.264, muxes into MPEG2-TS, wraps it in RTP
+/// and sends it over UDP to the Miracast sink.
 ///
 /// Pipeline: [capture src] → capsfilter(fps) → queue → encoder → h264parse → mpegtsmux → rtpmp2tpay → udpsink
 pub struct MiracastSenderPipeline {
@@ -29,7 +29,7 @@ impl MiracastSenderPipeline {
     ) -> Result<Self> {
         let pipeline = gst::Pipeline::with_name("openplay-miracast-sender");
 
-        // Platform-specific screen capture source
+        // Screen capture source for this platform
         let src = build_capture_element(
             #[cfg(target_os = "linux")]
             capture.pw_fd,
@@ -37,8 +37,8 @@ impl MiracastSenderPipeline {
             capture.node_id,
         )?;
 
-        // The portal chooses the pixel format and may offer a variable
-        // framerate, so both have to be converted before the capsfilter.
+        // The portal decides the pixel format and may give a variable framerate,
+        // so we have to convert both before the capsfilter.
         let videoconvert = gst::ElementFactory::make("videoconvert")
             .build()
             .map_err(|e| PipelineError::MissingElement(format!("videoconvert: {e}")))?;
@@ -51,7 +51,7 @@ impl MiracastSenderPipeline {
             .property(
                 "caps",
                 gst::Caps::builder("video/x-raw")
-                    // 4:2:0, so the encoder never picks 4:4:4 for an RGB desktop.
+                    // Force 4:2:0, so the encoder never picks 4:4:4 for an RGB desktop.
                     .field("format", "NV12")
                     .field("framerate", gst::Fraction::new(capture.framerate as i32, 1))
                     .build(),
@@ -77,7 +77,7 @@ impl MiracastSenderPipeline {
             .build()
             .map_err(|e| PipelineError::MissingElement(format!("h264parse: {e}")))?;
 
-        // MPEG-TS muxer (align=7 → 1316-byte packets for WFD compliance)
+        // MPEG-TS muxer. align=7 gives 1316-byte packets, as WFD requires.
         let mpegtsmux = gst::ElementFactory::make("mpegtsmux")
             .property("alignment", 7i32)
             .build()

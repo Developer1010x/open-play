@@ -1,6 +1,10 @@
 # openplay-sender
 
-The sender binary. Discovers receivers on the local network and casts the screen to one of them using AirPlay, Miracast, or the native OpenPlay WebRTC protocol.
+The sender program. It finds receivers on the local network and casts the screen
+to one of them by OpenPlay (WebRTC), AirPlay or Miracast.
+
+> **Status:** all three paths are wired. None is confirmed on real hardware or on
+> a second machine. See the [README](../../README.md#status).
 
 ## Running
 
@@ -15,25 +19,35 @@ openplay-sender --config /path/to/config.toml
 openplay-sender --pick-screen        # forget the remembered screen (Linux)
 ```
 
-## Architecture
+## What the window has
 
-The binary is structured in four modules (`main.rs`, `app.rs`, `casting.rs`,
-`receiver_list.rs`):
+- Receiver list, and **+ Add by address** for all three protocols
+- Quality presets: My config, Light (720p, 20 fps, 2 Mbps), Low latency, Balanced, Sharp
+- "Share computer sound" (OpenPlay only, off by default)
+- "Stop after N min" (off by default, so casts have no time limit)
+- Choose another screen or window; cut pixels from the edges (OpenPlay only)
+- A box to type the code shown on the receiver
+- While casting: frames per second, video Mbps, audio kbps, round trip and encoder
 
-**`main.rs`** — parses CLI arguments, initialises GStreamer and logging, loads `AppConfig`, and launches the egui window.
+The 720p scaling of Light works for OpenPlay only.
 
-**`app.rs`** (`SenderApp`) — the egui application. Runs three mDNS browsers (OpenPlay, AirPlay, Miracast) and maintains the receiver list. Shows the configured bitrate and framerate (read-only), dialogs for adding AirPlay and Miracast receivers by address, and the Start/Stop Casting button. There is no protocol selector — the protocol comes from each receiver's discovery record. Bridges the egui main thread to the tokio runtime for async casting operations.
+## Code layout
 
-**`casting.rs`** — the async casting entry points:
-- `start_openplay_cast()` — starts `CaptureSession`, connects to the receiver with its pinned fingerprint, waits for consent, then builds `SenderPipeline` and exchanges SDP and ICE.
-- `start_airplay_cast()` — starts `CaptureSession`, builds `AirPlaySenderPipeline`, runs `AirPlaySession` handshake, then feeds NAL units frame-by-frame.
-- `start_miracast_cast()` — starts `CaptureSession`, runs RTSP WFD negotiation via `MiracastSession`, then builds `MiracastSenderPipeline` and streams RTP/UDP.
-- `start_miracast_p2p_cast()` (Linux only) — same as above but forms a Wi-Fi Direct group first.
+**`main.rs`** — arguments, GStreamer and config, then the window.
 
-`CastStopHandle` — an `Arc<AtomicBool>` wrapper that the UI uses to signal the casting loop to stop.
+**`app.rs`** (`SenderApp`) — the egui window. Runs the three mDNS browsers and Wi-Fi Direct discovery, keeps the list and starts casts on its tokio runtime.
 
-**`receiver_list.rs`** — a thin data structure that merges events from all three browsers into a single displayable list.
+**`casting.rs`**
+- `start_openplay_cast()` — capture, connect (pinned if discovered, unpinned if added by IP), approval by code or remembered secret, then `SenderPipeline`, SDP and ICE. Reconnects if an approved session is lost.
+- `start_airplay_cast()` — capture, `AirPlaySession`, `AirPlaySenderPipeline`.
+- `start_miracast_cast()` — capture, RTSP negotiation, `MiracastSenderPipeline`.
+- `start_miracast_p2p_cast()` (Linux) — forms a Wi-Fi Direct group first.
 
-## Configuration
+**`control.rs`** — `CastControl`, shared between window and cast: Stop, time limit, typed code and live numbers.
 
-All runtime settings come from `AppConfig` (see `openplay-common`). The most relevant fields for the sender are `max_bitrate_kbps`, `framerate`, `airplay_enabled`, and `miracast_enabled`.
+**`receiver_list.rs`** — one list type for receivers from all sources.
+
+## Files and settings
+
+Settings come from `AppConfig` (`openplay-common`). The data directory holds
+`paired-receivers.json` (owner only) and `sender-id`.

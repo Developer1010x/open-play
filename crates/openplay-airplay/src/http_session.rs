@@ -9,21 +9,20 @@ use tracing::{debug, info, warn};
 use crate::features::AirPlayFeatures;
 use crate::AirPlayError;
 
-/// AirPlay client version string — must match a known AirPlay version to avoid
-/// rejection by third-party receivers (LG TVs, Samsung TVs, NOVO boards, etc.).
+/// AirPlay client version string. It must match a known AirPlay version, else
+/// third-party receivers (LG TVs, Samsung TVs, NOVO boards, etc.) reject us.
 const AIRPLAY_USER_AGENT: &str = "AirPlay/550.10";
-/// Device name sent to the receiver when the caller has no usable one.
+/// Device name sent to the receiver when the caller does not have a usable one.
 pub const DEFAULT_DEVICE_NAME: &str = "OpenPlay";
 
-/// Makes a display name safe to send as the `X-Apple-Device-Name` header.
+/// Makes a display name safe for sending in the `X-Apple-Device-Name` header.
 ///
 /// The name comes from `config.toml` or `--name`. An HTTP header ends at the
-/// first line break, so a name containing one would cut the request short and
-/// let the rest of the name be read as further headers. Control characters
-/// are dropped, surrounding whitespace is trimmed, and a name with nothing
-/// left falls back to [`DEFAULT_DEVICE_NAME`] rather than sending an empty
-/// header. Anything else — including non-ASCII, which Apple's own senders
-/// use — is kept as typed.
+/// first line break. So a name with a line break would cut the request short,
+/// and the rest of the name would be read as more headers. We drop control
+/// characters and trim the surrounding whitespace. If nothing is left, we use
+/// [`DEFAULT_DEVICE_NAME`] instead of sending an empty header. Everything else
+/// is kept as typed, including non-ASCII, which Apple's own senders also use.
 pub fn header_safe_device_name(name: &str) -> String {
     let cleaned: String = name.chars().filter(|c| !c.is_control()).collect();
     let cleaned = cleaned.trim();
@@ -34,15 +33,15 @@ pub fn header_safe_device_name(name: &str) -> String {
     }
 }
 
-/// Result of AirPlay HTTP negotiation.
+/// Result of the AirPlay HTTP negotiation.
 pub struct NegotiatedStream {
-    /// The TCP stream, now in binary mirror mode.
+    /// The TCP stream, which is now in binary mirror mode.
     pub stream: TcpStream,
-    /// Server info from GET /info.
+    /// Server info received from GET /info.
     pub server_info: ServerInfo,
 }
 
-/// Parsed server info from AirPlay GET /info response.
+/// Server info parsed from the AirPlay GET /info response.
 #[derive(Debug, Clone, Default)]
 pub struct ServerInfo {
     /// Device model (e.g. "AppleTV5,3", "LG Smart TV", etc.).
@@ -57,15 +56,15 @@ pub struct ServerInfo {
     pub mac_address: String,
 }
 
-/// Performs AirPlay HTTP negotiation with a receiver.
+/// Does the AirPlay HTTP negotiation with a receiver.
 ///
-/// 1. GET /info — query capabilities
-/// 2. POST /stream — send binary plist with mirror parameters, transitions connection to raw binary
+/// 1. GET /info: ask for capabilities
+/// 2. POST /stream: send binary plist with mirror parameters. This switches the connection to raw binary
 ///
-/// Includes proper AirPlay headers required by third-party receivers (LG, Samsung, NOVO boards).
-/// The mirroring capability check is lenient: if the device returns features=0 or unknown,
-/// we proceed anyway rather than rejecting — many commercial and education displays don't
-/// populate the features bitmask correctly.
+/// It sends the proper AirPlay headers which third-party receivers (LG, Samsung, NOVO boards) need.
+/// The mirroring capability check is lenient. If the device returns features=0 or unknown,
+/// we still go ahead and do not reject it, because many commercial and education displays
+/// do not fill the features bitmask correctly.
 pub async fn negotiate(
     addr: SocketAddr,
     width: u32,
@@ -89,9 +88,9 @@ pub async fn negotiate(
         "AirPlay receiver info"
     );
 
-    // Lenient mirroring check: only reject if features are explicitly non-zero AND
-    // mirroring is absent. Many third-party receivers (LG, NOVO, etc.) return features=0
-    // or skip the /info response body entirely — we should still attempt mirroring.
+    // Lenient mirroring check: reject only if features are clearly non-zero AND
+    // mirroring is missing. Many third-party receivers (LG, NOVO, etc.) return features=0
+    // or do not send any /info response body. We should still try mirroring with them.
     if server_info.features.raw() != 0 && !server_info.features.supports_mirroring() {
         warn!(
             model = %server_info.model,
@@ -136,7 +135,7 @@ async fn get_info(
     parse_info_response(&body)
 }
 
-/// Sends POST /stream with binary plist body and proper AirPlay headers.
+/// Sends POST /stream with a binary plist body and proper AirPlay headers.
 async fn post_stream(
     stream: &mut TcpStream,
     width: u32,
@@ -187,14 +186,13 @@ async fn post_stream(
         .await
         .map_err(|e| AirPlayError::Http(format!("Failed to send POST /stream body: {e}")))?;
 
-    // Read response status.
+    // Read the response status.
     //
-    // The status has to be read off the first line and nowhere else: the whole
-    // header block of a 500 can contain "200" three times over, and treating
-    // that as success would hand the caller a failed connection to write video
-    // into. A failure goes back as `AirPlayError::HttpStatus`, carrying the
-    // code as a number, so the caller's retry logic never has to read it out
-    // of a message.
+    // The status must be read from the first line only. The header block of a
+    // 500 can contain "200" three times, and if we treat that as success, the
+    // caller gets a failed connection and writes video into it. A failure is
+    // returned as `AirPlayError::HttpStatus` with the code as a number, so the
+    // caller's retry logic never has to read it out of a message.
     let (headers, _body) = read_http_response(stream).await?;
     if !status_is_success(&headers) {
         return Err(http_failure("POST /stream", &headers));
@@ -204,11 +202,11 @@ async fn post_stream(
     Ok(())
 }
 
-/// Reads an HTTP response (headers + body).
+/// Reads one HTTP response (headers + body).
 async fn read_http_response(stream: &mut TcpStream) -> Result<(String, Vec<u8>), AirPlayError> {
     let mut buf = BytesMut::with_capacity(4096);
 
-    // Read until we find \r\n\r\n
+    // Keep reading till we get \r\n\r\n
     let header_end = loop {
         let n = stream
             .read_buf(&mut buf)
@@ -243,7 +241,7 @@ async fn read_http_response(stream: &mut TcpStream) -> Result<(String, Vec<u8>),
         body.extend_from_slice(&buf[body_start..]);
     }
 
-    // Read remaining body
+    // Read the rest of the body
     if already_read < content_length {
         let remaining = content_length - already_read;
         let mut rest = vec![0u8; remaining];
@@ -261,17 +259,17 @@ fn find_header_end(buf: &[u8]) -> Option<usize> {
     buf.windows(4).position(|w| w == b"\r\n\r\n")
 }
 
-/// Reads the status code off the **first line** of a response, and nowhere
-/// else.
+/// Reads the status code from the **first line** of a response, and from
+/// nowhere else.
 ///
-/// `headers` is the whole header block. Headers are full of digits —
-/// `Content-Length: 1401`, `Server: AirTunes/470.8.1`, a `Date` — so any parse
-/// that looks past the first line will eventually read one of them as a
-/// status. `HTTP/1.1 404 Not Found` gives `Some(404)`; a first line that is
-/// not a status line gives `None`.
+/// `headers` is the full header block. Headers have many numbers in them
+/// (`Content-Length: 1401`, `Server: AirTunes/470.8.1`, a `Date`), so any
+/// parsing which goes beyond the first line will some day read one of them as
+/// the status. `HTTP/1.1 404 Not Found` gives `Some(404)`. If the first line
+/// is not a status line, it gives `None`.
 ///
-/// This is the one status-line parse in the crate. `status_is_success`,
-/// `http_failure` and `hap_pairing::check_http_status` all go through it.
+/// This is the only status-line parser in the crate. `status_is_success`,
+/// `http_failure` and `hap_pairing::check_http_status` all use it.
 pub(crate) fn status_code(headers: &str) -> Option<u16> {
     headers
         .lines()
@@ -280,25 +278,25 @@ pub(crate) fn status_code(headers: &str) -> Option<u16> {
         .and_then(|code| code.parse::<u16>().ok())
 }
 
-/// Whether a response's **status line** reports success.
+/// Tells whether the **status line** of a response reports success.
 ///
-/// This was `headers.contains("200")`, which every one of
-/// `Content-Length: 1200`, `Server: AirTunes/200.20` and a `Date` containing
-/// "200" satisfies — so a 500 or a 403 was accepted as a working mirror
-/// session, and the failure surfaced later as an unexplained stall.
+/// Earlier this was `headers.contains("200")`. `Content-Length: 1200`,
+/// `Server: AirTunes/200.20` and a `Date` containing "200" all satisfy that.
+/// So a 500 or a 403 was accepted as a working mirror session, and the failure
+/// showed up later as a stall with no explanation.
 ///
-/// An unparseable first line is not success: if the status cannot be read there
-/// is nothing to justify sending video down the connection.
+/// A first line which cannot be parsed is not success. If we cannot read the
+/// status, we have no reason to send video on that connection.
 pub(crate) fn status_is_success(headers: &str) -> bool {
     matches!(status_code(headers), Some(200..=299))
 }
 
 /// The error for a response whose status line is not a success.
 ///
-/// A readable code becomes [`AirPlayError::HttpStatus`], so the caller can act
-/// on the number. A first line that is not a status line at all stays a plain
-/// [`AirPlayError::Negotiation`]: there is no code to act on, so nothing
-/// downstream should ever treat it as one.
+/// If the code is readable, it becomes [`AirPlayError::HttpStatus`], so the
+/// caller can act on the number. If the first line is not a status line at all,
+/// it stays a plain [`AirPlayError::Negotiation`]. There is no code to act on,
+/// so nothing downstream should ever treat it as having one.
 pub(crate) fn http_failure(request: &'static str, headers: &str) -> AirPlayError {
     let status_line = headers
         .lines()
@@ -327,15 +325,15 @@ fn parse_content_length(headers: &str) -> Option<usize> {
     None
 }
 
-/// Public alias for use in FairPlay negotiation flow.
+/// Public alias, used in the FairPlay negotiation flow.
 pub fn parse_info_response_pub(body: &[u8]) -> Result<ServerInfo, AirPlayError> {
     parse_info_response(body)
 }
 
 fn parse_info_response(body: &[u8]) -> Result<ServerInfo, AirPlayError> {
     if body.is_empty() {
-        // Many third-party AirPlay receivers (LG, NOVO, etc.) return empty /info bodies.
-        // Return a default ServerInfo rather than failing — we still try to mirror.
+        // Many third-party AirPlay receivers (LG, NOVO, etc.) return an empty /info body.
+        // We return a default ServerInfo instead of failing, and still try to mirror.
         debug!("GET /info returned empty body — using default ServerInfo (third-party device)");
         return Ok(ServerInfo::default());
     }
@@ -366,8 +364,8 @@ fn parse_info_response(body: &[u8]) -> Result<ServerInfo, AirPlayError> {
             .and_then(|v| AirPlayFeatures::parse(&format!("0x{v:X}")))
             .unwrap_or_default()
     } else {
-        // A receiver advertising a malformed `features` string is treated as
-        // advertising nothing, rather than failing the whole /info parse.
+        // If a receiver advertises a malformed `features` string, we treat it as
+        // advertising nothing. We do not fail the whole /info parsing for it.
         AirPlayFeatures::parse(&features_str).unwrap_or_default()
     };
 
@@ -380,8 +378,8 @@ fn parse_info_response(body: &[u8]) -> Result<ServerInfo, AirPlayError> {
     })
 }
 
-/// Sends a GET /info request with AirPlay headers and returns raw headers + body.
-/// Used by the auth flow in session.rs.
+/// Sends a GET /info request with AirPlay headers and returns the raw headers + body.
+/// The auth flow in session.rs uses this.
 pub async fn get_info_raw(
     stream: &mut TcpStream,
     session_id: &str,
@@ -403,12 +401,12 @@ pub async fn get_info_raw(
     read_http_response(stream).await
 }
 
-/// Sends POST /stream with AirPlay headers on an already-open stream.
-/// Used by the auth flow after pair-verify.
-/// Builds a complete `POST /stream` request — headers and binary-plist body.
+/// Sends POST /stream with AirPlay headers on a stream which is already open.
+/// The auth flow uses this after pair-verify.
+/// Builds the complete `POST /stream` request, with headers and binary-plist body.
 ///
-/// Split out so the same request can be sent either straight down a socket or
-/// wrapped in encrypted control-channel frames after a transient pair-setup.
+/// It is kept separate so that the same request can be sent directly on a socket,
+/// or wrapped in encrypted control-channel frames after a transient pair-setup.
 pub fn build_stream_request(
     width: u32,
     height: u32,
@@ -468,7 +466,7 @@ pub async fn post_stream_on(
 mod tests {
     use super::*;
 
-    /// Everything before the blank line that ends the headers.
+    /// Everything before the blank line which ends the headers.
     fn header_block(request: &[u8]) -> String {
         let text = String::from_utf8_lossy(request);
         text.split("\r\n\r\n").next().unwrap_or("").to_string()
@@ -511,7 +509,7 @@ mod tests {
         );
     }
 
-    /// A real 500, with three separate headers that contain "200".
+    /// A real 500, with three different headers which contain "200".
     const FIVE_HUNDRED: &str = "HTTP/1.1 500 Internal Server Error\r\n\
          Server: AirTunes/200.20\r\n\
          Date: Mon, 06 Jan 2003 12:00:14 GMT\r\n\
@@ -524,8 +522,8 @@ mod tests {
             "the status line says 500; only the status line counts"
         );
 
-        // The check this replaced. Kept as an assertion rather than a comment
-        // so the reason for the rewrite cannot quietly stop being true.
+        // The check which we replaced. It is kept as an assertion and not a comment,
+        // so that the reason for the rewrite cannot silently stop being true.
         assert!(
             FIVE_HUNDRED.contains("200"),
             "substring matching accepted this response as success"
@@ -603,7 +601,7 @@ mod tests {
     }
 
     /// `session.rs` decides whether to retry with HAP pairing by looking for
-    /// "501"/"403" in this error text, so the status line has to survive into it.
+    /// "501"/"403" in this error text, so the status line must be present in it.
     #[test]
     fn the_rejection_message_keeps_the_status_code() {
         let status_line = FIVE_HUNDRED.lines().next().unwrap();

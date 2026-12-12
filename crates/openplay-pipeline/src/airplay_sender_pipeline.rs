@@ -8,9 +8,9 @@ use crate::capture_config::CaptureConfig;
 use crate::encoder::{build_capture_element, configure_encoder, EncoderType};
 use crate::PipelineError;
 
-/// GStreamer pipeline for AirPlay sending.
+/// AirPlay sending pipeline.
 ///
-/// Captures the screen, encodes to H.264, and outputs raw NALUs via `appsink`
+/// Captures the screen, encodes to H.264 and gives raw NALUs through `appsink`
 /// for the AirPlay mirror stream protocol.
 ///
 /// Pipeline: [capture src] → capsfilter(fps) → queue → encoder → h264parse → capsfilter(h264,byte-stream) → appsink
@@ -29,7 +29,7 @@ impl AirPlaySenderPipeline {
     ) -> Result<Self> {
         let pipeline = gst::Pipeline::with_name("openplay-airplay-sender");
 
-        // Platform-specific screen capture source
+        // Screen capture source for this platform
         let src = build_capture_element(
             #[cfg(target_os = "linux")]
             capture.pw_fd,
@@ -37,8 +37,8 @@ impl AirPlaySenderPipeline {
             capture.node_id,
         )?;
 
-        // The portal chooses the pixel format and may offer a variable
-        // framerate, so both have to be converted before the capsfilter.
+        // The portal decides the pixel format and may give a variable framerate,
+        // so we have to convert both before the capsfilter.
         let videoconvert = gst::ElementFactory::make("videoconvert")
             .build()
             .map_err(|e| PipelineError::MissingElement(format!("videoconvert: {e}")))?;
@@ -51,7 +51,7 @@ impl AirPlaySenderPipeline {
             .property(
                 "caps",
                 gst::Caps::builder("video/x-raw")
-                    // 4:2:0, so the encoder never picks 4:4:4 for an RGB desktop.
+                    // Force 4:2:0, so the encoder never picks 4:4:4 for an RGB desktop.
                     .field("format", "NV12")
                     .field("framerate", gst::Fraction::new(capture.framerate as i32, 1))
                     .build(),
@@ -59,7 +59,7 @@ impl AirPlaySenderPipeline {
             .build()
             .map_err(|e| PipelineError::MissingElement(format!("capsfilter: {e}")))?;
 
-        // Video queue (leaky to avoid stalling on slow encode)
+        // Video queue. Leaky, so that a slow encoder does not stall things.
         let video_queue = gst::ElementFactory::make("queue")
             .name("video_queue")
             .property("max-size-buffers", 1u32)
@@ -75,18 +75,17 @@ impl AirPlaySenderPipeline {
             })?;
         configure_encoder(&encoder, encoder_type, bitrate_kbps);
 
-        // H.264 output caps (byte-stream for raw NALUs).
+        // H.264 output caps (byte-stream, for raw NALUs).
         //
-        // This is linked *after* h264parse, not before it. `vtenc_h264` offers
-        // only `stream-format=avc` on its src pad, so demanding byte-stream
-        // straight out of the encoder leaves an empty caps intersection and the
-        // link fails outright on macOS. h264parse is the element that converts
-        // avc to byte-stream. `x264enc` advertises both formats, which is why
-        // the old order linked fine on Linux and hid this.
+        // This is linked *after* h264parse, not before. `vtenc_h264` gives only
+        // `stream-format=avc` on its src pad. If we ask byte-stream directly
+        // from the encoder, no caps match and the link fails on macOS. h264parse
+        // does the avc to byte-stream conversion. `x264enc` supports both
+        // formats, so the old order worked on Linux and the bug was hidden.
         //
-        // `profile` is deliberately not constrained: `vtenc_h264` has no profile
-        // property and does not advertise the field, so pinning it here would
-        // just move the negotiation failure one element downstream.
+        // We do not restrict `profile` on purpose. `vtenc_h264` has no profile
+        // property and does not give that field, so fixing it here will only
+        // move the negotiation failure to the next element.
         let h264_caps = gst::ElementFactory::make("capsfilter")
             .property(
                 "caps",
@@ -98,17 +97,17 @@ impl AirPlaySenderPipeline {
             .build()
             .map_err(|e| PipelineError::MissingElement(format!("h264 capsfilter: {e}")))?;
 
-        // H.264 parser (normalizes NALUs)
+        // H.264 parser, normalizes the NALUs
         let h264parse = gst::ElementFactory::make("h264parse")
             .build()
             .map_err(|e| PipelineError::MissingElement(format!("h264parse: {e}")))?;
 
-        // App sink — pull buffers and send over AirPlay mirror stream
+        // App sink. We pull buffers from here and send over the mirror stream.
         let appsink = gst_app::AppSink::builder()
             .name("airplay_sink")
-            // Never drop here: these are encoded frames, and later ones depend
-            // on earlier ones. Back-pressure reaches the raw-frame queue, which
-            // is the safe place to skip.
+            // Never drop here. These are encoded frames and later frames depend
+            // on earlier ones. Back-pressure goes to the raw frame queue, and
+            // skipping is safe there.
             .max_buffers(2)
             .drop(false)
             .sync(false)
