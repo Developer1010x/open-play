@@ -75,6 +75,7 @@ elsewhere, or the store pages.
 | Remote View | Screen Sharing | `openplay-abilities` (remote view module), reusing input | tier 4b |
 | Reach | (none) | `tools/openplay-relay` + ICE config in the pipeline | tier 4b |
 | Menu bar / tray | (none) | the app crates and `openplay-ui` | tier 3 on each OS |
+| Command line | (none) | `crates/apps/openplay-app/src/cli.rs` | tier 1, then 4 |
 
 ### Second Screen
 
@@ -269,6 +270,30 @@ A status icon with a small menu and a quick panel, on Linux, macOS and Windows.
   extension, and KDE), macOS and Windows: icon appears, menu casts and stops,
   a cast request opens the prompt.
 
+### Command line
+
+`openplay list` and `openplay cast --to <name|address>` on the PC app's
+binary, for scripts and hotkeys. Built; `list` has been run on a real network,
+a real cast from the command line has not.
+
+- **Touches today:** `crates/apps/openplay-app/src/cli.rs` (parsing, finding
+  the receiver, the code prompt, Ctrl-C) and `main.rs`; the `pub use` lines
+  in `crates/apps/openplay-sender/src/lib.rs` that export the casting
+  functions, `CastControl` and the receiver types.
+- **Must not touch:** casting logic. The command line calls the same
+  `start_*_cast` functions and `CastControl` as the window. The security rules
+  hold unchanged: a discovered OpenPlay receiver is pinned to its published
+  fingerprint and refused without one; one given by address is unpinned and
+  relies on the 6-digit code, the same as "Add receiver"; Allow is still
+  pressed on the receiver.
+- **Not yet:** `openplay stop` (needs a way to reach a running instance),
+  Wi-Fi Direct Miracast (the command line browses mDNS only), and the window's
+  quality, crop, sound and second-screen options (the command line uses the
+  config file's bitrate and frame rate).
+- **Proven by:** tier 1 for argument parsing, name and address matching,
+  pinning and the code's shape (`cargo test -p openplay-app`); tier 4 for a
+  cast.
+
 ## How to add an ability
 
 1. Check that `openplay-link`, data channels in `webrtc.rs` and the v3 envelope
@@ -312,7 +337,7 @@ target-specific ones):
 | `openplay-signaling` | `-protocol` (`-crypto` dev only) | `-sender`, `-receiver`, `-app` |
 | `openplay-receiver` | `-common`, `-crypto`, `-discovery`, `-pipeline`, `-protocol`, `-signaling`, `-ui` | `-app` |
 | `openplay-sender` | `-airplay`, `-capture`, `-common`, `-crypto`, `-discovery`, `-miracast`, `-pipeline`, `-protocol`, `-signaling`, `-ui` | `-app` |
-| `openplay-app` | `-capture`, `-common`, `-pipeline`, `-receiver`, `-sender`, `-ui` | none |
+| `openplay-app` | `-capture`, `-common`, `-crypto`, `-discovery`, `-pipeline`, `-receiver`, `-sender`, `-ui` | none |
 
 Re-derive it with
 `cargo tree -i <crate> --workspace -e normal,build,dev --prefix none` (add
