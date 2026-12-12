@@ -316,6 +316,38 @@ fn system_overlay_keys_win_and_the_rest_stay() {
 }
 
 #[test]
+fn system_room_mode_never_uses_the_users_pin() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("receiver.toml");
+    fs::write(&path, "room_mode = true\n").unwrap();
+    let user = AppConfig {
+        room_admin_pin: "1111".to_string(),
+        ..user_config()
+    };
+
+    let (cfg, _) = user.with_system_overlay(&path).unwrap();
+    assert!(cfg.room_mode);
+    // The user chose this PIN, so it must not unlock a board IT locked: with no
+    // PIN the receiver refuses room mode instead.
+    assert!(cfg.room_admin_pin.is_empty());
+}
+
+#[test]
+fn users_own_room_mode_keeps_the_users_pin() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("receiver.toml");
+    fs::write(&path, "display_name = \"Room 4.12\"\n").unwrap();
+    let user = AppConfig {
+        room_mode: true,
+        room_admin_pin: "1111".to_string(),
+        ..user_config()
+    };
+
+    let (cfg, _) = user.with_system_overlay(&path).unwrap();
+    assert_eq!(cfg.room_admin_pin, "1111");
+}
+
+#[test]
 fn system_overlay_missing_file_changes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let (cfg, locked) = user_config()

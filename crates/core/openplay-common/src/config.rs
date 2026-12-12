@@ -254,7 +254,16 @@ impl AppConfig {
                 warn!(path = %path.display(), key = %key, "Unknown key in system config, ignored");
             }
         }
-        let merged: Self = merged.try_into().map_err(|e| bad(&e))?;
+        let mut merged: Self = merged.try_into().map_err(|e| bad(&e))?;
+        // A board locked by IT must not unlock with a PIN the user chose. If the
+        // system file turns room mode on without its own PIN, drop the user's:
+        // the receiver then refuses room mode and says why, rather than locking
+        // the screen behind a PIN anyone with the user's account can set.
+        let system_sets = |key: &str| locked.iter().any(|k| k == key);
+        if system_sets("room_mode") && merged.room_mode && !system_sets("room_admin_pin") {
+            warn!(path = %path.display(), "System config turns on room_mode without room_admin_pin; the user's PIN is not used");
+            merged.room_admin_pin.clear();
+        }
         Ok((merged, locked))
     }
 
