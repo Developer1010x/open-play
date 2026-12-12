@@ -283,12 +283,12 @@ request. See [install.md](install.md#the-nice-plugin-specifically).
 
 ### What covers it, and what does not
 
-- `crates/openplay-signaling/tests/loopback.rs` — over real loopback TLS: a full
+- `crates/net/openplay-signaling/tests/loopback.rs` — over real loopback TLS: a full
   exchange, a wrong pin, invalid messages, and the keepalive and idle timers.
-- `crates/openplay-pipeline/tests/webrtc_loopback.rs` — two `webrtcbin`s in one
+- `crates/media/openplay-pipeline/tests/webrtc_loopback.rs` — two `webrtcbin`s in one
   process, video alone and video with sound. It uses a test-source **look-alike**
   of `SenderPipeline`, because the real one needs a desktop portal and a click.
-- `crates/openplay-crypto/tests/tls_handshake_test.rs` — pinning.
+- `crates/core/openplay-crypto/tests/tls_handshake_test.rs` — pinning.
 - Unit tests in `crypto/src/pairing.rs`, `receiver/src/net.rs` and
   `sender/src/casting.rs` — the code, remembered devices and refusals.
 
