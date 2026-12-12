@@ -4,6 +4,7 @@
 mod app;
 mod casting;
 mod control;
+mod dnd;
 mod receiver_list;
 
 pub use app::SenderApp;

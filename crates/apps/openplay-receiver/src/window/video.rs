@@ -1,5 +1,5 @@
 //! The senders' video: the grid of tiles, the controls which come up over it
-//! on touch, and the stats.
+//! on touch (spotlight, remove, draw), and the stats.
 
 use std::time::{Duration, Instant};
 
@@ -7,7 +7,8 @@ use egui::{Color32, RichText, Vec2};
 use openplay_signaling::ConnectionId;
 use openplay_ui as theme;
 
-use super::{is_fullscreen, overlay, toggle_fullscreen, ReceiverWindow};
+use super::annotate::PENS;
+use super::{is_fullscreen, layout, overlay, toggle_fullscreen, ReceiverWindow};
 use crate::net::Tile;
 
 /// Controls stay over the video for this long after the mouse stops.
@@ -49,7 +50,8 @@ impl ReceiverWindow {
         if ctx.input(user_is_active) {
             self.last_pointer_move = Instant::now();
         }
-        let controls = self.last_pointer_move.elapsed() < CONTROLS_TIMEOUT;
+        // While drawing, the pens and the way out stay on screen.
+        let controls = self.board.drawing || self.last_pointer_move.elapsed() < CONTROLS_TIMEOUT;
         if !controls && is_fullscreen(&ctx) {
             ctx.set_cursor_icon(egui::CursorIcon::None);
         }
@@ -59,7 +61,14 @@ impl ReceiverWindow {
             None => tiles.iter().collect(),
         };
         let area = ui.available_rect_before_wrap();
-        for (tile, rect) in shown.iter().zip(grid(area, shown.len())) {
+        let big = shown
+            .iter()
+            .position(|t| Some(t.id) == self.board.spotlight);
+        let rects = match big {
+            Some(big) => layout::spotlight(area, shown.len(), big),
+            None => layout::grid(area, shown.len()),
+        };
+        for (tile, rect) in shown.iter().zip(rects) {
             self.tile(ui, tile, rect, tiles.len() > 1, controls);
         }
         if controls {
@@ -82,16 +91,25 @@ impl ReceiverWindow {
             sample_stats(tile, view);
         }
 
-        let response = ui.interact(rect, egui::Id::new(("tile", tile.id)), egui::Sense::click());
+        let sense = if self.board.drawing {
+            egui::Sense::click_and_drag()
+        } else {
+            egui::Sense::click()
+        };
+        let response = ui.interact(rect, egui::Id::new(("tile", tile.id)), sense);
         let painter = ui.painter_at(rect);
         let mut lines = Vec::new();
+        // Strokes are kept relative to the picture, not the tile, so they stay
+        // on the content when the letterbox bars change.
+        let mut picture = rect;
         match &view.texture {
             Some(texture) => {
                 let size = texture.size_vec2();
                 let scale = (rect.width() / size.x).min(rect.height() / size.y);
+                picture = egui::Rect::from_center_size(rect.center(), size * scale);
                 painter.image(
                     texture.id(),
-                    egui::Rect::from_center_size(rect.center(), size * scale),
+                    picture,
                     egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
                     Color32::WHITE,
                 );
@@ -124,6 +142,15 @@ impl ReceiverWindow {
                 );
             }
         }
+        self.board.paint(&painter, tile.id, picture);
+        if self.board.drawing {
+            let down_at = response
+                .is_pointer_button_down_on()
+                .then(|| response.interact_pointer_pos())
+                .flatten();
+            self.board.pointer(tile.id, picture, down_at);
+        }
+
         if many {
             lines.insert(0, tile.sender_name.clone());
         }
@@ -142,16 +169,39 @@ impl ReceiverWindow {
             painter.galley(at, galley, theme::TEXT);
         }
 
+        // While drawing, a touch on a tile is ink, never a button.
+        if self.board.drawing {
+            return;
+        }
+        let spotlit = self.board.spotlight == Some(tile.id);
         if many && controls {
-            let corner = egui::Rect::from_min_size(
-                rect.right_top() + egui::vec2(-150.0, 8.0),
-                egui::vec2(142.0, theme::TOUCH_TARGET),
-            );
-            if ui.put(corner, egui::Button::new("Disconnect")).clicked() {
+            let button = |right: f32| {
+                egui::Rect::from_min_size(
+                    rect.right_top() + egui::vec2(-right, 8.0),
+                    egui::vec2(142.0, theme::TOUCH_TARGET),
+                )
+            };
+            if ui
+                .put(button(150.0), egui::Button::new("Disconnect"))
+                .clicked()
+            {
                 self.disconnect(tile.id);
+            }
+            // A narrow tile in the strip has room for one button; a tap on it
+            // makes it large anyway.
+            let label = if spotlit { "Even grid" } else { "Make large" };
+            if self.focused.is_none()
+                && rect.width() >= 310.0
+                && ui.put(button(300.0), egui::Button::new(label)).clicked()
+            {
+                self.board.spotlight = (!spotlit).then_some(tile.id);
             }
         }
 
+        // One tap on a small tile in the strip swaps it with the large one.
+        if response.clicked() && self.board.spotlight.is_some() && !spotlit {
+            self.board.spotlight = Some(tile.id);
+        }
         if response.double_clicked() {
             if many {
                 self.focused = match self.focused {
@@ -181,7 +231,24 @@ impl ReceiverWindow {
                         ui.separator();
                     } else if self.focused.is_some() && ui.button("Show all").clicked() {
                         self.focused = None;
+                    } else if self.board.spotlight.is_some() && ui.button("Even grid").clicked() {
+                        self.board.spotlight = None;
                     }
+                    if ui.selectable_label(self.board.drawing, "Draw").clicked() {
+                        self.board.drawing = !self.board.drawing;
+                    }
+                    if self.board.drawing {
+                        self.pens(ui);
+                    }
+                    if self.board.has_strokes() {
+                        if ui.button("Undo").clicked() {
+                            self.board.undo();
+                        }
+                        if ui.button("Clear").clicked() {
+                            self.board.clear();
+                        }
+                    }
+                    ui.separator();
                     if ui.button("Fullscreen (F11)").clicked() {
                         toggle_fullscreen(ui.ctx());
                     }
@@ -191,6 +258,23 @@ impl ReceiverWindow {
                 });
             },
         );
+    }
+
+    /// One round swatch per pen colour, the chosen one ringed.
+    fn pens(&mut self, ui: &mut egui::Ui) {
+        for (i, colour) in PENS.iter().enumerate() {
+            let (rect, response) =
+                ui.allocate_exact_size(Vec2::splat(theme::TOUCH_TARGET), egui::Sense::click());
+            let radius = theme::TOUCH_TARGET * 0.3;
+            ui.painter().circle_filled(rect.center(), radius, *colour);
+            if self.board.pen == i {
+                ui.painter()
+                    .circle_stroke(rect.center(), radius + 4.0, (2.0, theme::TEXT));
+            }
+            if response.clicked() {
+                self.board.pen = i;
+            }
+        }
     }
 
     fn disconnect(&self, connection: ConnectionId) {
@@ -257,29 +341,6 @@ fn sample_stats(tile: &Tile, view: &mut TileView) {
     view.last_sample = now;
 }
 
-/// Splits `area` into `count` tiles: side by side for two, then rows of two,
-/// then rows of three. A tall window stacks two instead.
-fn grid(area: egui::Rect, count: usize) -> Vec<egui::Rect> {
-    const GAP: f32 = 4.0;
-    let columns = match count {
-        0 | 1 => 1,
-        2 if area.height() > area.width() => 1,
-        2..=4 => 2,
-        _ => 3,
-    };
-    let rows = count.div_ceil(columns).max(1);
-    let size = egui::vec2(
-        (area.width() - GAP * (columns - 1) as f32) / columns as f32,
-        (area.height() - GAP * (rows - 1) as f32) / rows as f32,
-    );
-    (0..count)
-        .map(|i| {
-            let step = egui::vec2((i % columns) as f32, (i / columns) as f32);
-            egui::Rect::from_min_size(area.min + step * (size + egui::Vec2::splat(GAP)), size)
-        })
-        .collect()
-}
-
 /// Whether the mouse moved or the screen was touched. A quick tap can press and
 /// lift within one frame, so checking only "is it down now" is not enough.
 fn user_is_active(input: &egui::InputState) -> bool {
@@ -306,21 +367,6 @@ mod tests {
         };
         let _ = ctx.run(input, |ctx| active = ctx.input(user_is_active));
         active
-    }
-
-    #[test]
-    fn tiles_never_overlap_and_stay_inside_the_window() {
-        let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0));
-        for count in 1..=5 {
-            let tiles = grid(area, count);
-            assert_eq!(tiles.len(), count);
-            for (i, a) in tiles.iter().enumerate() {
-                assert!(area.expand(0.5).contains_rect(*a), "{count}: {a:?}");
-                for b in &tiles[i + 1..] {
-                    assert!(!a.shrink(1.0).intersects(*b), "{count}: {a:?} {b:?}");
-                }
-            }
-        }
     }
 
     #[test]

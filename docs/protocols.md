@@ -11,7 +11,7 @@ AirPlay and Miracast send **video only**. OpenPlay can also send computer sound
 |---|---|---|---|---|
 | OpenPlay | mDNS `_openplay._tcp`, or by IP | TLS WebSocket signalling + Allow + code | WebRTC | Wired at both ends; no run between two machines on record |
 | Miracast | mDNS + Wi-Fi Direct | RTSP M1–M7, then a control channel held open | RTP/MPEG2-TS over UDP | Wired end to end; never verified against a real sink |
-| AirPlay | mDNS `_airplay._tcp` | HTTP/plist, then HAP if asked | Mirror stream (TCP) | Video only without authentication; unconfirmed against Apple hardware; no FairPlay |
+| AirPlay | mDNS `_airplay._tcp` | HTTP/plist, then HAP if asked | Mirror stream (TCP) | Video only without authentication; pairing confirmed on a Mac, video after pairing not built (#66); no FairPlay |
 
 ---
 

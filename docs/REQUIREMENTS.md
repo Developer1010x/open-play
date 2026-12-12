@@ -42,11 +42,13 @@ defect affects it. Paths are relative to `crates/`.
 | F18 | Crop the picture and choose a quality preset | Crop and 720p scaling are OpenPlay only; preset bitrate and frame rate apply to all | `openplay-sender/src/app/options.rs`, `openplay-pipeline/src/capture_config.rs` |
 | F19 | Reconnect after a lost OpenPlay session | Implemented; Allow is asked again | `openplay-sender/src/casting/openplay/mod.rs` |
 | F20 | Receiver fullscreen and stats; sender live numbers | Implemented | `openplay-receiver/src/window/video.rs`, `openplay-sender/src/app/cast_view.rs` |
+| F20a | Receiver presenter control (spotlight one sender, swap, even grid, remove) and drawing over the video (colours, undo, clear); receiver-local, nothing sent or saved | Implemented; unit-tested layout and strokes, not tested on a real touch board | `openplay-receiver/src/window/layout.rs`, `annotate.rs`, `video.rs` |
 | F21 | Receive AirPlay or Miracast | Not implemented | None |
 | F22 | Configure name, port, bitrate, frame rate, software encoding and protocols | Implemented; the OpenPlay receiver's bitrate is reported to the sender and caps its bitrate hints, but the sender does not start at it | `openplay-common/src/config.rs` |
 | F23 | "Sound Only" casting | Planned, not built | None |
 | F24 | "Second Screen": extend the desktop to the receiver | Planned, not built | None |
-| F25 | Adapt an OpenPlay cast's bitrate to the network | Implemented: the receiver sends `BitrateHint` from loss and jitter, the sender changes the live encoder bitrate; never tried on a real lossy network | `openplay-pipeline/src/bitrate.rs`, `receiver/src/net/session.rs`, `sender/src/casting/openplay/session.rs` |
+| F25 | Pause the sender's notifications while casting, restore them after; on by default | Implemented for KDE Plasma and GNOME, never tried on a real desktop; other desktops, macOS and Windows do nothing | `openplay-sender/src/dnd.rs`, `app/casts.rs`, `app/options.rs` |
+| F26 | Adapt an OpenPlay cast's bitrate to the network | Implemented: the receiver sends `BitrateHint` from loss and jitter, the sender changes the live encoder bitrate; never tried on a real lossy network | `openplay-pipeline/src/bitrate.rs`, `receiver/src/net/session.rs`, `sender/src/casting/openplay/session.rs` |
 
 ## Non-functional requirements
 
