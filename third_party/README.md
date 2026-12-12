@@ -1,0 +1,47 @@
+# Third-party code
+
+Code in this folder was written by other projects and is included here
+**unmodified**. It keeps its own licence and authors. Do not edit it in place:
+fix problems upstream, then update the copy.
+
+## UxPlay
+
+| | |
+|---|---|
+| What | An AirPlay mirroring and audio receiver (lets iPhones, iPads and Macs mirror to this machine) |
+| Upstream | https://github.com/FDH2/UxPlay |
+| Version | v1.73.7, commit `df67c212a433cf6dda3676dd40c097900d24e645` |
+| Vendored | 13 December 2026 |
+| Licence | GPL-3.0 (`uxplay/LICENSE`); parts under LGPL-2.1+ and MIT, listed below |
+| Folder | `third_party/uxplay/` |
+| Build | `scripts/build-uxplay` (CMake) → `target/uxplay/uxplay` |
+
+**Thank you** to the people whose work this is. From UxPlay's own list of
+authors (`uxplay/README.md`, "UxPlay authors"):
+
+- **F. Duncanh** (FDH2) and contributors: maintain UxPlay today.
+- **antimof**: created UxPlay from RPiPlay, with GStreamer rendering for desktop Linux.
+- **Florian Draschbacher** (FD-) and contributors: [RPiPlay](https://github.com/FD-/RPiPlay), GPL-3.0.
+- **dsafa22**: the AirPlay 2 mirroring server and protocol analysis that made RPiPlay possible (all mirroring code in `lib/`), LGPL-2.1+.
+- **Juho Vähä-Herttua** and contributors: [ShairPlay](https://github.com/juhovh/shairplay), the origin of most of `lib/`, LGPL-2.1+.
+- **EstebanKubata**: [PlayFair](https://github.com/EstebanKubata/playfair), the FairPlay library in `lib/playfair`, GPL.
+- **Fedor Indutny** and contributors: [llhttp](https://github.com/nodejs/llhttp) in `lib/llhttp`, MIT.
+
+All of these licences are compatible with OpenPlay's GPL-3.0-or-later.
+
+**`lib/playfair` implements Apple's FairPlay handshake**, which iPhones and Macs
+require before they will mirror. Including it is a deliberate decision recorded
+in `docs/crypto.md` ("Revised 13 December 2026"). It is used only by UxPlay, for
+receiving. OpenPlay's own AirPlay *sender* still has no FairPlay
+(`crates/protocols/openplay-airplay/src/fairplay.rs` has no callers).
+
+### Updating
+
+1. Pick a release tag at https://github.com/FDH2/UxPlay/releases.
+2. Replace the folder with that tag's contents, unchanged:
+   ```bash
+   rm -rf third_party/uxplay && mkdir third_party/uxplay
+   git -C /path/to/UxPlay archive <tag> | tar -x -C third_party/uxplay
+   ```
+3. Update the version and commit above, run `scripts/build-uxplay --clean`, and
+   note the change in the PR.

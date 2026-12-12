@@ -25,6 +25,9 @@ openplay-sender --pick-screen        # forget the remembered screen (Linux)
 - Quality presets: My config, Light (720p, 20 fps, 2 Mbps), Low latency, Balanced, Sharp
 - "Share computer sound" (OpenPlay only, off by default)
 - "Stop after N min" (off by default, so casts have no time limit)
+- "Pause notifications while casting" (on by default, `do_not_disturb_while_casting`):
+  KDE Plasma and GNOME only, restored when the last cast ends or the window
+  closes. Not yet tried on a real desktop
 - Choose another screen or window; cut pixels from the edges (OpenPlay only)
 - A box to type the code shown on the receiver
 - While casting: frames per second, video Mbps, audio kbps, round trip and encoder
@@ -42,6 +45,8 @@ The 720p scaling of Light works for OpenPlay only.
 - `start_airplay_cast()` — capture, `AirPlaySession`, `AirPlaySenderPipeline`.
 - `start_miracast_cast()` — capture, RTSP negotiation, `MiracastSenderPipeline`.
 - `start_miracast_p2p_cast()` (Linux) — forms a Wi-Fi Direct group first.
+
+**`dnd.rs`** — Do Not Disturb while casting: Plasma's notification inhibition or GNOME's `show-banners`, behind a small trait with a test fake.
 
 **`control.rs`** — `CastControl`, shared between window and cast: Stop, time limit, typed code and live numbers.
 
