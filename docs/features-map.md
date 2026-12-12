@@ -75,6 +75,7 @@ elsewhere, or the store pages.
 | Remote View | Screen Sharing | `openplay-abilities` (remote view module), reusing input | tier 4b |
 | Reach | (none) | `tools/openplay-relay` + ICE config in the pipeline | tier 4b |
 | Menu bar / tray | (none) | the app crates and `openplay-ui` | tier 3 on each OS |
+| Present from a browser | (none) | `openplay-signaling` (page on the same port), receiver, a wasm build of `pairing.rs`; design and spike in [browser-sender.md](browser-sender.md) | tier 3 per browser, then 4 |
 
 ### Second Screen
 
