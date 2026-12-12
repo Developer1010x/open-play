@@ -37,13 +37,13 @@ receiver displays one, so the receiver does not depend on it.
 | Crate | Owns |
 |---|---|
 | `openplay-app` | Program `openplay`. The PC app: Share and Receive pages in one window |
-| `openplay-sender` | Program and library. egui UI, receiver list, `casting.rs` for all three protocols, `control.rs` (stop, time limit, code, live numbers) |
+| `openplay-sender` | Program and library. `browser.rs` lets a web browser be the receiver: Allow, code, then the same pipeline and `drive_session` as an OpenPlay cast. egui UI, receiver list, `casting.rs` for all three protocols, `control.rs` (stop, time limit, code, live numbers) |
 | `openplay-receiver` | Program and library. egui window (waiting, prompt, code, video) plus `net.rs` — advertisement, signalling server, session loop |
 | `openplay-ui` | Theme and widgets of both windows. egui only |
 | `openplay-airplay` | AirPlay: HAP pairing, SRP, NTP, mirror stream, TLV8. Also `fairplay.rs`, which has no callers |
 | `openplay-miracast` | Miracast/WFD: RTSP, WFD params, Wi-Fi Direct (Linux) |
 | `openplay-pipeline` | GStreamer pipeline construction, encoder probing, and `webrtc.rs` — SDP and trickle ICE over `webrtcbin` |
-| `openplay-signaling` | TLS WebSocket signalling client and server |
+| `openplay-signaling` | TLS WebSocket signalling client and server, and `web.rs` — the HTTPS server and page (`viewer.html`) of the browser receiver |
 | `openplay-discovery` | mDNS advertisement and browsing |
 | `openplay-protocol` | `SignalingMessage` wire format and connection state machines. The messages are used; **the state machines still have no callers** |
 | `openplay-crypto` | Certificate lifecycle, `tls.rs` (server, pinned and unpinned client configs) and `pairing.rs` (SPAKE2 code, remembered devices) |

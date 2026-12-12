@@ -10,9 +10,11 @@
 
 mod client;
 mod server;
+mod web;
 
 pub use client::SignalingClient;
 pub use server::{ConnectionHandle, ConnectionId, IncomingMessage, SignalingServer};
+pub use web::{WebConnection, WebServer};
 
 use thiserror::Error;
 

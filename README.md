@@ -38,6 +38,8 @@ second machine. These are not the same thing.
 - Computer sound (OpenPlay only, Linux, off by default)
 - Cropping the picture (OpenPlay only)
 - Live numbers on both ends, and fullscreen on the receiver
+- **Show on a screen with only a web browser** (see below). A real Chrome played
+  the stream in a test on one machine, with a test picture
 
 **Partly working**
 
@@ -87,6 +89,19 @@ button. The receiver keeps its secrets in `paired-senders.json` and the sender i
 `paired-receivers.json`, both in the data directory and readable only by you.
 The "Remember this device" box on the receiver is ticked by default. The
 **Forget remembered devices** button on the receiver clears its list.
+
+**Browser receiver.** For a board or TV where no app can be installed, press
+**Start browser sharing** on the sender and open the address it shows in the
+board's web browser. The same two steps apply: you press **Allow** on the
+computer for the browser at that address, then type the 6-digit code shown there
+into the page. Again one guess for each Allow, and nothing is accepted by timeout.
+
+The browser cannot check the computer's self-made certificate, so it shows a
+warning which you must accept once. For the same reason the code is *not* tied to
+the certificate here, as it is for OpenPlay receivers. The two steps stop a
+stranger who opens the address. They do **not** stop someone who controls the
+network between the two and answers in place of the computer. Use an OpenPlay
+receiver on networks you do not trust.
 
 **Keep in mind:**
 

@@ -31,6 +31,8 @@ gstreamer = { workspace = true }
 gstreamer-app = { workspace = true }
 tokio = { workspace = true }
 url = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 clap = { workspace = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }

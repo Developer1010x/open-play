@@ -25,8 +25,18 @@ impl SenderPipeline {
         encoder_type: EncoderType,
         bitrate_kbps: u32,
     ) -> Result<Self> {
-        let pipeline = gst::Pipeline::with_name("openplay-sender");
+        Self::new_with_profile(capture, encoder_type, bitrate_kbps, false)
+    }
 
+    /// Like [`Self::new`]. With `browser_safe` the video is limited to the H.264
+    /// profile which every web browser can play (constrained baseline). Without
+    /// it, some encoders choose High, which many browsers and TVs cannot decode.
+    pub fn new_with_profile(
+        capture: &CaptureConfig,
+        encoder_type: EncoderType,
+        bitrate_kbps: u32,
+        browser_safe: bool,
+    ) -> Result<Self> {
         // Screen capture source for this platform
         let src = build_capture_element(
             #[cfg(target_os = "linux")]
@@ -34,6 +44,20 @@ impl SenderPipeline {
             #[cfg(target_os = "linux")]
             capture.node_id,
         )?;
+        Self::new_with_source(src, capture, encoder_type, bitrate_kbps, browser_safe)
+    }
+
+    /// Like [`Self::new_with_profile`], with the video taken from `src` instead of
+    /// the screen. Tests use it to put a test picture through the real encoder
+    /// and WebRTC chain, because the screen needs a person to approve the portal.
+    pub fn new_with_source(
+        src: gst::Element,
+        capture: &CaptureConfig,
+        encoder_type: EncoderType,
+        bitrate_kbps: u32,
+        browser_safe: bool,
+    ) -> Result<Self> {
+        let pipeline = gst::Pipeline::with_name("openplay-sender");
 
         // The compositor decides the pixel format of `pipewiresrc`, and a portal
         // stream often gives only a *maximum* framerate, not a fixed one. If we
@@ -89,13 +113,15 @@ impl SenderPipeline {
         // The AirPlay pipeline had the same bug. This chain has no h264parse to
         // convert, but it is not needed: `rtph264pay` accepts both avc and
         // byte-stream, so let them negotiate. It is correct and also simpler.
+        let mut h264 = gst::Caps::builder("video/x-h264").field("alignment", "au");
+        if browser_safe {
+            h264 = h264.field(
+                "profile",
+                gst::List::new(["constrained-baseline", "baseline"]),
+            );
+        }
         let h264_caps = gst::ElementFactory::make("capsfilter")
-            .property(
-                "caps",
-                gst::Caps::builder("video/x-h264")
-                    .field("alignment", "au")
-                    .build(),
-            )
+            .property("caps", h264.build())
             .build()
             .map_err(|e| PipelineError::MissingElement(format!("h264 capsfilter: {e}")))?;
 

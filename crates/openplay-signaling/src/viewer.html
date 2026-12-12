@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenPlay</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #0e1116; color: #e8ecf1;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  #panel { min-height: 100%; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 18px; padding: 24px; text-align: center; }
+  h1 { margin: 0; font-size: 2.2rem; }
+  p { margin: 0; font-size: 1.25rem; color: #aab4c0; max-width: 32rem; line-height: 1.4; }
+  form { display: flex; flex-direction: column; align-items: center; gap: 16px; }
+  input { font: 700 3rem ui-monospace, Menlo, Consolas, monospace; letter-spacing: .3em;
+    width: 9.5em; text-align: center; padding: 10px; border-radius: 12px; border: 2px solid #3a4452;
+    background: #161b22; color: #fff; }
+  button { font-family: inherit; font-weight: 600; font-size: 1.4rem; min-height: 56px; min-width: 180px; padding: 12px 28px;
+    border: 0; border-radius: 12px; background: #3b82f6; color: #fff; cursor: pointer; }
+  button.quiet { background: #2a323d; }
+  [hidden] { display: none !important; }
+  #video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 18px; display: flex; gap: 14px;
+    justify-content: center; }
+  #bar button { background: rgba(20, 24, 30, .85); }
+</style>
+</head>
+<body>
+<main id="panel">
+  <h1 id="title">OpenPlay</h1>
+  <p id="msg">Connecting...</p>
+  <form id="codeform" hidden autocomplete="off">
+    <input id="code" inputmode="numeric" pattern="[0-9]*" maxlength="6"
+           autocomplete="one-time-code" aria-label="Code shown on the computer">
+    <button type="submit">Connect</button>
+  </form>
+  <button id="retry" class="quiet" hidden>Try again</button>
+</main>
+<video id="video" autoplay playsinline hidden></video>
+<div id="bar" hidden>
+  <button id="full" class="quiet">Fullscreen</button>
+  <button id="stop" class="quiet">Stop</button>
+</div>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const video = $('video');
+
+  let socket = null;
+  let peer = null;
+  let computer = 'the computer';
+  let over = false;
+  let queued = [];
+  let hideTimer = null;
+  let wake = null;
+
+  // Everything from the computer goes in through textContent, never as HTML.
+  function say(title, message) {
+    $('title').textContent = title;
+    $('msg').textContent = message;
+  }
+
+  function showPanel(on) {
+    $('panel').hidden = !on;
+    video.hidden = on;
+    $('bar').hidden = on;
+  }
+
+  function send(message) {
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify(message));
+    }
+  }
+
+  function finish(title, message) {
+    if (over) return;
+    over = true;
+    teardown();
+    showPanel(true);
+    $('codeform').hidden = true;
+    $('retry').hidden = false;
+    say(title, message);
+  }
+
+  function teardown() {
+    if (peer) { peer.close(); peer = null; }
+    if (socket) { socket.onclose = null; socket.close(); socket = null; }
+    video.srcObject = null;
+    if (wake) { wake.release().catch(() => {}); wake = null; }
+    queued = [];
+  }
+
+  function start() {
+    teardown();
+    over = false;
+    showPanel(true);
+    $('retry').hidden = true;
+    $('codeform').hidden = true;
+    say('OpenPlay', 'Connecting...');
+
+    socket = new WebSocket('wss://' + location.host + '/ws');
+    socket.onmessage = (event) => {
+      let message;
+      try { message = JSON.parse(event.data); } catch (e) { return; }
+      handle(message);
+    };
+    socket.onclose = () => finish('Disconnected',
+      'The connection to ' + computer + ' was lost.');
+  }
+
+  function handle(m) {
+    switch (m.t) {
+      case 'hello':
+        computer = String(m.name || 'the computer');
+        say('Waiting', 'Contacting ' + computer + '...');
+        break;
+      case 'wait':
+        say('Waiting for permission',
+          'Ask the person at ' + computer + ' to press Allow.');
+        break;
+      case 'code':
+        say('Type the code', 'Type the 6-digit number shown on ' + computer + '.');
+        $('codeform').hidden = false;
+        $('code').value = '';
+        $('code').focus();
+        break;
+      case 'wrong':
+        finish('Wrong code', 'Press Try again, and ask for Allow once more.');
+        break;
+      case 'denied':
+        finish('Not allowed', 'The person at ' + computer + ' said no.');
+        break;
+      case 'busy':
+        finish('Busy', 'Another screen is being connected, or there is no room. Try again in a moment.');
+        break;
+      case 'offer':
+        answer(String(m.sdp)).catch((e) => finish('Could not play', String(e && e.message || e)));
+        break;
+      case 'ice':
+        addIce(m);
+        break;
+      case 'end':
+        finish('Sharing ended', computer + ' stopped sharing.');
+        break;
+    }
+  }
+
+  function addIce(m) {
+    const candidate = { candidate: String(m.candidate), sdpMLineIndex: Number(m.mline) || 0 };
+    if (peer && peer.remoteDescription) {
+      peer.addIceCandidate(candidate).catch(() => {});
+    } else {
+      queued.push(candidate);
+    }
+  }
+
+  async function answer(sdp) {
+    // No STUN or TURN: this is the same network, and nothing should leave it.
+    peer = new RTCPeerConnection({ iceServers: [] });
+    const stream = new MediaStream();
+
+    peer.onicecandidate = (event) => {
+      if (event.candidate) {
+        send({ t: 'ice', candidate: event.candidate.candidate,
+               mline: event.candidate.sdpMLineIndex || 0 });
+      }
+    };
+    peer.ontrack = (event) => {
+      stream.addTrack(event.track);
+      video.srcObject = stream;
+      showPanel(false);
+      video.play().catch(() => {});
+      poke();
+    };
+    peer.onconnectionstatechange = () => {
+      if (peer && (peer.connectionState === 'failed' || peer.connectionState === 'closed')) {
+        finish('Disconnected', 'The picture stopped coming.');
+      }
+    };
+
+    await peer.setRemoteDescription({ type: 'offer', sdp });
+    for (const candidate of queued) peer.addIceCandidate(candidate).catch(() => {});
+    queued = [];
+    const reply = await peer.createAnswer();
+    await peer.setLocalDescription(reply);
+    send({ t: 'answer', sdp: reply.sdp });
+
+    if (navigator.wakeLock) {
+      navigator.wakeLock.request('screen').then((lock) => { wake = lock; }).catch(() => {});
+    }
+  }
+
+  // Buttons come up when the screen is touched, and go away after a while.
+  function poke() {
+    if (video.hidden) return;
+    $('bar').hidden = false;
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => { $('bar').hidden = true; }, 5000);
+  }
+
+  $('codeform').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const code = $('code').value.replace(/\D/g, '');
+    if (code.length !== 6) return;
+    $('codeform').hidden = true;
+    say('Checking...', '');
+    send({ t: 'code', code });
+  });
+  $('retry').addEventListener('click', start);
+  $('stop').addEventListener('click', () => {
+    send({ t: 'bye' });
+    finish('Stopped', 'You stopped watching.');
+  });
+  $('full').addEventListener('click', () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen();
+  });
+  document.addEventListener('pointerdown', poke);
+  document.addEventListener('mousemove', poke);
+
+  start();
+})();
+</script>
+</body>
+</html>
