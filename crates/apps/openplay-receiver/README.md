@@ -30,6 +30,40 @@ openplay-receiver --config /path/to/config.toml
 - F11, F or double-click on the video for fullscreen; Esc to leave.
 - S shows the stats overlay (picture size, fps, video Mbps, audio kbps).
 
+## Room mode (boards and meeting rooms)
+
+Not tested on a real board. Set in `config.toml`, or better in the system-wide
+file IT deploys:
+
+```toml
+# /etc/openplay/receiver.toml (Linux). Keys here win over the user's
+# config.toml and over --name/--port. Same keys, same validation.
+display_name   = "Room 4.12"
+room_mode      = true
+room_admin_pin = "2468"   # 4 to 12 digits
+```
+
+- The window starts fullscreen. Esc, F11, F and the window's close open a PIN
+  pad instead; double-click and the Fullscreen buttons do nothing. The right
+  PIN unlocks until **Lock room
+  mode** is pressed or the screen sits idle. Five wrong PINs lock the pad for a
+  minute.
+- With `room_mode = true` and no PIN, room mode stays off and the waiting page
+  says why: it does not lock you out.
+- The waiting page shows the name and the address in large text, and dims after
+  5 minutes idle. A touch, a key or a sender asking wakes it; the waking touch
+  is meant to land on the dim layer, not a button under it.
+- Room mode never accepts a sender. **Allow** and the code work exactly as
+  without it.
+- The PIN is stored as plain text, so the system file should be readable only by
+  the receiver's user (`chmod 640`, group of that user).
+- Autostart: copy `data/autostart/org.openplay.OpenPlay.Receiver.desktop`
+  (installed by the .deb under `/usr/share/doc/openplay/examples/autostart/`) to
+  `/etc/xdg/autostart/`.
+- Only the `openplay-receiver` binary has room mode; the combined `openplay` app
+  ignores it. Alt+Tab and other window-manager keys are not blocked: use a kiosk
+  session on the board for that.
+
 ## Code layout
 
 **`main.rs`** — arguments, config, GStreamer, then `app::run`.
@@ -38,7 +72,7 @@ openplay-receiver --config /path/to/config.toml
 
 **`net/`** — `mod.rs` (startup, advertisement), `gate.rs` (Allow, then the code or remembered secret), `session.rs` (messages, media, teardown), `tests.rs`. Together: certificate, `ReceiverAdvertiser`, `SignalingServer` and the session loop: Allow, code or remembered secret, then `ReceiverPipeline` and the SDP answer. One prompt at a time and up to `max_screens` sessions; others get `Busy`.
 
-**`window/`** — one file per page: `prompt.rs` (Allow/Deny and the code, security-relevant), `waiting.rs`, `video.rs` (tiles, controls, stats); `mod.rs` holds the window state.
+**`window/`** — one file per page: `prompt.rs` (Allow/Deny and the code, security-relevant), `waiting.rs`, `video.rs` (tiles, controls, stats), `room.rs` (room mode: PIN pad, lock, dimming); `mod.rs` holds the window state.
 
 Remembered senders are in `paired-senders.json` (owner only) in the data
 directory.

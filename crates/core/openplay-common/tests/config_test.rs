@@ -27,6 +27,8 @@ fn save_and_load_roundtrip() {
         force_sw_encode: true,
         airplay_enabled: false,
         miracast_enabled: false,
+        room_mode: true,
+        room_admin_pin: "2468".to_string(),
     };
 
     original.save_to(&path).unwrap();
@@ -246,4 +248,127 @@ fn load_or_create_at_rejects_an_out_of_range_value() {
         matches!(err, OpenPlayError::Config(_)),
         "expected a config error, got {err:?}"
     );
+}
+
+// --- room mode and the system-wide overlay ---------------------------------
+
+#[test]
+fn room_mode_is_off_by_default() {
+    let cfg = AppConfig::default();
+    assert!(!cfg.room_mode);
+    assert!(cfg.room_admin_pin.is_empty());
+}
+
+#[test]
+fn validate_checks_the_room_admin_pin() {
+    let with_pin = |pin: &str| AppConfig {
+        room_admin_pin: pin.to_string(),
+        ..AppConfig::default()
+    };
+    assert!(with_pin("").validate().is_ok(), "empty means not set");
+    assert!(with_pin("1234").validate().is_ok());
+    assert!(with_pin("123456789012").validate().is_ok());
+    for bad in ["123", "1234567890123", "12a4", " 1234", "１２３４"] {
+        let err = with_pin(bad).validate().unwrap_err();
+        assert!(err.to_string().contains("room_admin_pin"), "{bad:?}: {err}");
+    }
+}
+
+#[test]
+fn room_mode_without_a_pin_still_validates() {
+    // The receiver must start (in normal mode, saying why) rather than refuse to
+    // run at all, so this is not a config error.
+    let cfg = AppConfig {
+        room_mode: true,
+        ..AppConfig::default()
+    };
+    assert!(cfg.validate().is_ok());
+}
+
+fn user_config() -> AppConfig {
+    AppConfig {
+        display_name: "User Name".to_string(),
+        port: 9000,
+        framerate: 60,
+        ..AppConfig::default()
+    }
+}
+
+#[test]
+fn system_overlay_keys_win_and_the_rest_stay() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("receiver.toml");
+    fs::write(
+        &path,
+        "display_name = \"Room 4.12\"\nroom_mode = true\nroom_admin_pin = \"9876\"\n",
+    )
+    .unwrap();
+
+    let (cfg, mut locked) = user_config().with_system_overlay(&path).unwrap();
+    assert_eq!(cfg.display_name, "Room 4.12");
+    assert!(cfg.room_mode);
+    assert_eq!(cfg.room_admin_pin, "9876");
+    // Not in the system file: the user's values.
+    assert_eq!(cfg.port, 9000);
+    assert_eq!(cfg.framerate, 60);
+    locked.sort();
+    assert_eq!(locked, ["display_name", "room_admin_pin", "room_mode"]);
+}
+
+#[test]
+fn system_overlay_missing_file_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (cfg, locked) = user_config()
+        .with_system_overlay(&dir.path().join("absent.toml"))
+        .unwrap();
+    assert_eq!(cfg.display_name, "User Name");
+    assert_eq!(cfg.port, 9000);
+    assert!(locked.is_empty());
+}
+
+#[test]
+fn system_overlay_is_validated_like_the_user_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("receiver.toml");
+    for (contents, field) in [
+        ("port = 0\n", "port"),
+        ("framerate = 999\n", "framerate"),
+        ("room_admin_pin = \"12\"\n", "room_admin_pin"),
+    ] {
+        fs::write(&path, contents).unwrap();
+        let err = user_config().with_system_overlay(&path).unwrap_err();
+        assert!(matches!(err, OpenPlayError::Config(_)));
+        let text = err.to_string();
+        assert!(text.contains(field), "{contents:?}: {text}");
+        assert!(text.contains("receiver.toml"), "names the file: {text}");
+    }
+
+    fs::write(&path, "port = \"not a number\"\n").unwrap();
+    assert!(user_config().with_system_overlay(&path).is_err());
+    fs::write(&path, "this is not toml").unwrap();
+    assert!(user_config().with_system_overlay(&path).is_err());
+}
+
+#[test]
+fn system_overlay_ignores_unknown_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("receiver.toml");
+    fs::write(&path, "room_mod = true\nport = 7300\n").unwrap();
+    let (cfg, locked) = user_config().with_system_overlay(&path).unwrap();
+    assert!(!cfg.room_mode);
+    assert_eq!(cfg.port, 7300);
+    assert_eq!(locked, ["port"]);
+}
+
+#[test]
+fn system_receiver_config_path_is_etc_on_linux_only() {
+    let path = AppConfig::system_receiver_config_path();
+    if cfg!(target_os = "linux") {
+        assert_eq!(
+            path.as_deref(),
+            Some(std::path::Path::new("/etc/openplay/receiver.toml"))
+        );
+    } else {
+        assert!(path.is_none());
+    }
 }

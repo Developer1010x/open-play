@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tracing::{info, warn};
 
 use crate::error::OpenPlayError;
@@ -28,6 +28,9 @@ pub const MAX_SCREENS: u32 = 5;
 /// Default for [`AppConfig::max_screens`].
 pub const DEFAULT_SCREENS: u32 = 4;
 
+/// Shortest and longest accepted [`AppConfig::room_admin_pin`], in digits.
+const ROOM_PIN_DIGITS: std::ops::RangeInclusive<usize> = 4..=12;
+
 /// Application configuration, loaded from `config.toml`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -55,6 +58,15 @@ pub struct AppConfig {
 
     /// How many senders may be on the receiver's screen together.
     pub max_screens: u32,
+
+    /// Room mode for a board or meeting-room screen (receiver only): fullscreen,
+    /// not closable without [`AppConfig::room_admin_pin`]. Never accepts a sender
+    /// by itself; the Allow prompt and the code are unchanged.
+    pub room_mode: bool,
+
+    /// Digits that unlock a receiver in room mode. Empty means not set, and then
+    /// room mode refuses to start rather than lock everyone out.
+    pub room_admin_pin: String,
 }
 
 impl Default for AppConfig {
@@ -68,6 +80,8 @@ impl Default for AppConfig {
             airplay_enabled: true,
             miracast_enabled: true,
             max_screens: DEFAULT_SCREENS,
+            room_mode: false,
+            room_admin_pin: String::new(),
         }
     }
 }
@@ -186,7 +200,62 @@ impl AppConfig {
                 self.max_screens
             )));
         }
+
+        // Empty means "not set"; anything else must be a PIN the pad can type.
+        let pin = &self.room_admin_pin;
+        let pin_ok = pin.is_empty()
+            || (ROOM_PIN_DIGITS.contains(&pin.len()) && pin.bytes().all(|b| b.is_ascii_digit()));
+        if !pin_ok {
+            return Err(OpenPlayError::Config(format!(
+                "room_admin_pin must be {} to {} digits",
+                ROOM_PIN_DIGITS.start(),
+                ROOM_PIN_DIGITS.end()
+            )));
+        }
         Ok(())
+    }
+
+    /// Where IT puts the receiver's system-wide config, whose keys win over the
+    /// user's. `None` on an OS that has no such place yet (only Linux has one).
+    pub fn system_receiver_config_path() -> Option<PathBuf> {
+        if cfg!(target_os = "linux") {
+            Some(PathBuf::from("/etc/openplay/receiver.toml"))
+        } else {
+            None
+        }
+    }
+
+    /// Lays the system-wide file at `path` over this config: every key it sets
+    /// replaces the user's value, the rest stay. A missing file changes nothing.
+    ///
+    /// The file uses the same keys as `config.toml` and must pass the same
+    /// [`AppConfig::validate`] on its own. Returns the merged config and the keys
+    /// the file set, so the caller can say what was locked.
+    pub fn with_system_overlay(self, path: &Path) -> Result<(Self, Vec<String>), OpenPlayError> {
+        if !path.exists() {
+            return Ok((self, Vec::new()));
+        }
+        let bad =
+            |e: &dyn std::fmt::Display| OpenPlayError::Config(format!("{}: {e}", path.display()));
+        let contents = std::fs::read_to_string(path).map_err(|e| bad(&e))?;
+        let system: toml::Table = toml::from_str(&contents).map_err(|e| bad(&e))?;
+        // Alone, with defaults for what it leaves out: the same rules as the
+        // user's file, and an error that names the system file.
+        let alone: Self = system.clone().try_into().map_err(|e| bad(&e))?;
+        alone.validate().map_err(|e| bad(&e))?;
+
+        let mut merged = toml::Table::try_from(&self).map_err(|e| bad(&e))?;
+        let mut locked = Vec::new();
+        for (key, value) in system {
+            if merged.contains_key(&key) {
+                merged.insert(key.clone(), value);
+                locked.push(key);
+            } else {
+                warn!(path = %path.display(), key = %key, "Unknown key in system config, ignored");
+            }
+        }
+        let merged: Self = merged.try_into().map_err(|e| bad(&e))?;
+        Ok((merged, locked))
     }
 
     /// Saves config to `$XDG_CONFIG_HOME/openplay/config.toml`.

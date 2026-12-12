@@ -46,6 +46,7 @@ defect affects it. Paths are relative to `crates/`.
 | F22 | Configure name, port, bitrate, frame rate, software encoding and protocols | Implemented; the OpenPlay receiver's bitrate is reported to the sender but not applied | `openplay-common/src/config.rs` |
 | F23 | "Sound Only" casting | Planned, not built | None |
 | F24 | "Second Screen": extend the desktop to the receiver | Planned, not built | None |
+| F25 | Room mode for boards: locked fullscreen behind an admin PIN, large waiting page that dims when idle, system-wide `/etc/openplay/receiver.toml` (Linux) that wins over the user's config, autostart entry | First slice built; config overlay and lock logic unit-tested; not tested on a real board. Never accepts a sender: Allow and the code are unchanged | `openplay-receiver/src/window/room.rs`, `window/mod.rs`, `window/waiting.rs`, `openplay-common/src/config.rs`, `data/autostart/` |
 
 ## Non-functional requirements
 

@@ -75,6 +75,7 @@ elsewhere, or the store pages.
 | Remote View | Screen Sharing | `openplay-abilities` (remote view module), reusing input | tier 4b |
 | Reach | (none) | `tools/openplay-relay` + ICE config in the pipeline | tier 4b |
 | Menu bar / tray | (none) | the app crates and `openplay-ui` | tier 3 on each OS |
+| Room mode | (none) | `crates/apps/openplay-receiver/src/window/room.rs`; `openplay-common` config | tier 1 for the logic, then tier 3 on a board |
 
 ### Second Screen
 
@@ -268,6 +269,25 @@ A status icon with a small menu and a quick panel, on Linux, macOS and Windows.
 - **Proven by:** tier 3 on each of Linux (GNOME with the AppIndicator
   extension, and KDE), macOS and Windows: icon appears, menu casts and stops,
   a cast request opens the prompt.
+
+### Room mode
+
+A receiver on a smart board or meeting-room screen. First slice built; **not
+tested on a real board**.
+
+- **Lives in:** `crates/apps/openplay-receiver/src/window/room.rs` (PIN lock,
+  lockout after wrong PINs, idle dimming), hooks in `window/mod.rs` and
+  `window/waiting.rs`, `with_room_mode` called from `src/app.rs` only (the PC
+  app does not lock). `room_mode`, `room_admin_pin` and the system overlay
+  (`AppConfig::with_system_overlay`, `system_receiver_config_path`) in
+  `crates/core/openplay-common/src/config.rs`. Autostart entry in
+  `data/autostart/`, shipped as an example in the .deb.
+- **Must not touch:** consent. Room mode locks the window only; it never
+  accepts a sender, and the Allow prompt and the code are unchanged. Without a
+  PIN, room mode refuses to start rather than lock everyone out.
+- **Proven by:** tier 1 (`config_test.rs`, `window/room.rs` tests) for the
+  overlay precedence, validation, PIN check, lockout and dimming; tier 3 on a
+  real board (fullscreen kept, close refused, dim and wake by touch) not done.
 
 ## How to add an ability
 

@@ -87,6 +87,10 @@ install -m 0644 data/dbus/org.openplay.wpa.conf     "$root/usr/share/dbus-1/syst
 # copyright file is policy-invalid, so a missing or renamed LICENSE must stop
 # the build rather than silently ship an unshippable .deb.
 install -m 0644 LICENSE "$root/usr/share/doc/openplay/copyright"
+# Autostart entry for meeting-room screens, as an example IT copies into
+# /etc/xdg/autostart; installing it there would start the receiver for everyone.
+install -D -m 0644 data/autostart/org.openplay.OpenPlay.Receiver.desktop \
+                   "$root/usr/share/doc/openplay/examples/autostart/org.openplay.OpenPlay.Receiver.desktop"
 
 # dpkg-shlibdeps wants a debian/control to exist relative to CWD. Give it a
 # throwaway one inside the staging root rather than polluting the repo.

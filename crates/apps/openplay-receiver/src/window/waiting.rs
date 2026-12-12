@@ -5,42 +5,52 @@ use egui::RichText;
 use openplay_ui as theme;
 use tracing::warn;
 
-use super::{centred_column, is_fullscreen, toggle_fullscreen, ReceiverWindow};
+use super::{
+    centred_column, centred_column_width, is_fullscreen, toggle_fullscreen, ReceiverWindow,
+};
 
 impl ReceiverWindow {
-    /// Page shown when no sender is connected.
+    /// Page shown when no sender is connected. In room mode everything is
+    /// large enough to read from the back of a meeting room.
     pub(super) fn waiting_page(&mut self, ui: &mut egui::Ui) {
-        centred_column(ui, |ui| {
-            ui.label(RichText::new(&self.config.display_name).size(34.0).strong());
-            ui.label(
-                RichText::new("Ready to cast")
-                    .size(16.0)
-                    .color(theme::SUCCESS),
-            );
+        let room = self.room.is_some();
+        let width = if room { 1000.0 } else { 520.0 };
+        // Room sizes, or the text unchanged outside room mode.
+        let big = |text: RichText, size: f32| if room { text.size(size) } else { text };
+        centred_column_width(ui, width, |ui| {
+            ui.label(big(RichText::new(&self.config.display_name).size(34.0), 72.0).strong());
+            ui.label(big(RichText::new("Ready to cast").size(16.0), 28.0).color(theme::SUCCESS));
             ui.add_space(8.0);
             theme::card(ui, |ui| {
                 ui.vertical_centered(|ui| {
-                    ui.label("Pick this name in OpenPlay on the other computer.");
+                    ui.label(big(
+                        RichText::new("Pick this name in OpenPlay on the other computer."),
+                        30.0,
+                    ));
                     let address = self
                         .local_address
                         .map_or_else(|| "this computer".to_string(), |ip| ip.to_string());
-                    ui.label(
-                        RichText::new(format!(
-                            "Not listed there? Add {address}, port {}",
-                            self.config.port
-                        ))
-                        .small()
-                        .color(theme::MUTED),
-                    );
+                    let hint = RichText::new(format!(
+                        "Not listed there? Add {address}, port {}",
+                        self.config.port
+                    ));
+                    ui.label(if room { hint.size(24.0) } else { hint.small() }.color(theme::MUTED));
                 });
             });
+            if let Some(why) = self.room_refused {
+                ui.label(RichText::new(why).color(theme::WARNING));
+            }
             ui.add_space(8.0);
-            self.view_buttons(ui);
+            if room {
+                self.room_buttons(ui);
+            } else {
+                self.view_buttons(ui);
+            }
             self.forget_button(ui);
         });
     }
 
-    fn view_buttons(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn view_buttons(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             // Keep the two buttons in the centre.
             ui.add_space(((ui.available_width() - 320.0) / 2.0).max(0.0));
@@ -79,7 +89,11 @@ impl ReceiverWindow {
         centred_column(ui, |ui| {
             ui.label(RichText::new(&self.config.display_name).size(28.0).strong());
             ui.label(RichText::new(reason).color(theme::WARNING));
-            self.view_buttons(ui);
+            if self.room.is_some() {
+                self.room_buttons(ui);
+            } else {
+                self.view_buttons(ui);
+            }
         });
     }
 }
