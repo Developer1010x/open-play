@@ -26,6 +26,8 @@ install `gstreamer1.0-nice` (Debian/Ubuntu), `libnice-gstreamer1` (Fedora) or
 
 ## The commands CI runs
 
+`scripts/check` runs all of this in CI's order; `scripts/check <crate>` checks one crate and its dependents (see [features-map.md](features-map.md#how-to-change-one-module-without-breaking-the-rest)).
+
 Run these before pushing. CI runs the same commands (adding `--locked`), split across jobs:
 `fmt --check` then `clippy` in one job (a fmt failure stops clippy), `cargo test
 --all` in a separate job, and the release build gated on both.

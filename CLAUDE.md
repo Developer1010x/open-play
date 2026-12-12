@@ -43,6 +43,9 @@ cargo fmt --all
 # Check without producing binaries
 cargo check --all-targets
 
+# Run what CI runs, in CI's order (or one crate plus its dependents)
+scripts/check            # scripts/check openplay-protocol
+
 # Probe a real AirPlay receiver (hardware check, see docs/crypto.md)
 cargo run -p openplay-airplay --example pair_probe -- 192.168.1.11:7000
 ```

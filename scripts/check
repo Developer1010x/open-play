@@ -1,0 +1,181 @@
+#!/bin/sh
+# Run what CI runs, in CI's order, so "it passes here" means "it passes in CI".
+#
+#   scripts/check                 everything, as CI does
+#   scripts/check <crate>         fmt + clippy + test for <crate> and every
+#                                 workspace crate that depends on it
+#
+# Mirrors .github/workflows/ci.yml. Keep the two in step: when a `run:` line
+# there changes, change it here in the same commit. The steps mirrored are:
+#
+#   check (Check & Lint):
+#     run: cargo fmt --all -- --check
+#     run: cargo clippy --locked --all-targets --all-features -- -D warnings
+#   test:
+#     run: cargo test --locked --all
+#   cross-platform-check (macos-15, windows-2022 runners only):
+#     run: cargo check --locked --all-targets --workspace
+#          --exclude openplay-pipeline --exclude openplay-sender
+#          --exclude openplay-receiver --exclude openplay-app
+#     run (macOS): cargo check --locked --all-targets
+#          -p openplay-pipeline -p openplay-sender -p openplay-receiver -p openplay-app
+#   msrv (toolchain 1.88.0):
+#     run: cargo check --locked --all-targets --workspace (same --exclude list)
+#   build (needs: check, test):
+#     run: cargo build --locked --release
+#     run: packaging/build-deb.sh dist
+#
+# CI's jobs run in parallel; here they run one after another and stop at the
+# first failure. fmt runs before clippy for the same reason it does in CI.
+#
+# Steps that cannot run on this machine are reported as SKIPPED with the reason,
+# never silently dropped. The script installs nothing and uses no network
+# beyond what cargo itself needs to fetch locked dependencies.
+
+set -eu
+
+cd "$(dirname "$0")/.."
+
+PORTABLE_EXCLUDES="--exclude openplay-pipeline --exclude openplay-sender --exclude openplay-receiver --exclude openplay-app"
+MSRV=1.88.0
+
+step() {
+    printf '\n==> %s\n' "$*"
+    "$@"
+}
+
+skip() {
+    printf '\n==> SKIPPED: %s\n' "$*"
+}
+
+# --- dependency graph, read from the manifests --------------------------------
+#
+# Every member path is listed once in the root Cargo.toml `members = [...]`.
+# A crate's internal dependencies are the `openplay-*` keys in its own
+# Cargo.toml, in any section: normal, dev, build or target-specific. Dev and
+# target-specific edges count, because a change can break a dependent's tests
+# or its build on one OS.
+
+members() {
+    sed -n '/^members *= *\[/,/\]/p' Cargo.toml | grep -o '"[^"]*"' | tr -d '"'
+}
+
+crate_name() {
+    sed -n 's/^name *= *"\(.*\)"/\1/p' "$1/Cargo.toml" | head -n 1
+}
+
+direct_deps() {
+    grep -oE '^openplay-[a-z0-9-]+' "$1/Cargo.toml" | sort -u
+}
+
+# Prints every member that depends on $1, directly or transitively.
+dependents_of() {
+    found=" $1 "
+    changed=1
+    while [ "$changed" -eq 1 ]; do
+        changed=0
+        for dir in $(members); do
+            name=$(crate_name "$dir")
+            case "$found" in *" $name "*) continue ;; esac
+            for dep in $(direct_deps "$dir"); do
+                case "$found" in
+                    *" $dep "*)
+                        found="$found$name "
+                        changed=1
+                        break
+                        ;;
+                esac
+            done
+        done
+    done
+    for name in $found; do
+        [ "$name" = "$1" ] || echo "$name"
+    done
+}
+
+# --- one crate and its dependents ---------------------------------------------
+
+if [ "$#" -gt 1 ]; then
+    echo "usage: scripts/check [crate]" >&2
+    exit 2
+fi
+
+if [ "$#" -eq 1 ]; then
+    crate=$1
+    known=0
+    for dir in $(members); do
+        if [ "$(crate_name "$dir")" = "$crate" ]; then known=1; fi
+    done
+    if [ "$known" -ne 1 ]; then
+        echo "error: '$crate' is not a workspace member. Members:" >&2
+        for dir in $(members); do crate_name "$dir" >&2; done
+        exit 2
+    fi
+
+    pkgs="-p $crate"
+    deps=$(dependents_of "$crate")
+    for d in $deps; do pkgs="$pkgs -p $d"; done
+    printf 'crate: %s\ndependents: %s\n' "$crate" "$(echo $deps)"
+
+    # $pkgs is unquoted on purpose: it is a list of -p flags built only from
+    # names that were checked against the workspace members above.
+    # shellcheck disable=SC2086
+    step cargo fmt $pkgs -- --check
+    # shellcheck disable=SC2086
+    step cargo clippy --locked $pkgs --all-targets --all-features -- -D warnings
+    # shellcheck disable=SC2086
+    step cargo test --locked $pkgs
+
+    printf '\nscripts/check %s: all steps passed\n' "$crate"
+    exit 0
+fi
+
+# --- everything, as CI runs it ------------------------------------------------
+
+os=$(uname -s)
+
+# check job
+step cargo fmt --all -- --check
+step cargo clippy --locked --all-targets --all-features -- -D warnings
+
+# test job
+step cargo test --locked --all
+
+# cross-platform-check job: CI runs this on macOS and Windows runners only.
+case "$os" in
+    Darwin)
+        # shellcheck disable=SC2086
+        step cargo check --locked --all-targets --workspace $PORTABLE_EXCLUDES
+        step cargo check --locked --all-targets \
+            -p openplay-pipeline -p openplay-sender -p openplay-receiver -p openplay-app
+        ;;
+    MINGW* | MSYS* | CYGWIN*)
+        # shellcheck disable=SC2086
+        step cargo check --locked --all-targets --workspace $PORTABLE_EXCLUDES
+        ;;
+    *)
+        skip "cross-platform-check runs on macOS and Windows runners; this is $os"
+        ;;
+esac
+
+# msrv job
+if rustup toolchain list 2>/dev/null | grep -q "^$MSRV"; then
+    # shellcheck disable=SC2086
+    step cargo "+$MSRV" check --locked --all-targets --workspace $PORTABLE_EXCLUDES
+else
+    skip "msrv: toolchain $MSRV not installed (rustup toolchain install $MSRV)"
+fi
+
+# build job
+step cargo build --locked --release
+if [ "$os" != Linux ]; then
+    skip "build-deb.sh: CI builds the .deb on Linux only; this is $os"
+elif ! command -v dpkg-deb >/dev/null 2>&1; then
+    skip "build-deb.sh: dpkg-deb not found"
+elif [ -n "${CARGO_TARGET_DIR:-}" ]; then
+    skip "build-deb.sh: it packages ./target/release, but CARGO_TARGET_DIR is set"
+else
+    step packaging/build-deb.sh dist
+fi
+
+printf '\nscripts/check: all steps passed\n'

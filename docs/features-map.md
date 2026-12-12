@@ -1,0 +1,353 @@
+# Where each feature goes
+
+A map for contributors: for each planned feature, which code it touches today,
+where its new code will live, what it must leave alone, and which test tier is
+allowed to call it working. None of these features is finished. The plan behind
+this file is the team's plan book (sections 4, 5, 9 and 14) and
+[restructure-plan.md](restructure-plan.md); the user-facing list is
+[roadmap.md](roadmap.md).
+
+Paths marked *planned* do not exist yet. A folder or crate is created only in
+the same change as its first real code, never as an empty placeholder.
+
+## The planned pieces
+
+| Planned crate | Path | What it owns |
+|---|---|---|
+| `openplay-link` | `crates/link/openplay-link` (*planned*) | Which devices are paired and which abilities each may use: the `Ability` enum and grants of (device, ability, until when). Reuses `PairedStore` and `auth_proof` from `crates/core/openplay-crypto/src/pairing.rs` rather than rewriting them |
+| `openplay-platform` | `crates/platform/openplay-platform` (*planned*) | One small trait per OS service (`InputCapture`, `InputInjector`, `Clipboard`, `Notifier`, `VirtualDisplay`, `UrlOpener`), each with a Linux implementation and a test fake. All `#[cfg(target_os)]` for these services lives here. A trait exists only once it has two implementations (Linux plus the fake) |
+| `openplay-abilities` | `crates/abilities/openplay-abilities` (*planned*) | One module per ability. An ability moves to its own crate only when it brings a heavy dependency the others should not pay for |
+| `openplay-camera-link` | `crates/abilities/openplay-camera-link` (*planned*) | The one ability with its own crate, because of video-device dependencies |
+| `openplay-relay` | `tools/openplay-relay` (*planned*) | Reach rendezvous server: a separate binary with no database |
+
+Shared rules that every row below depends on:
+
+- **Transport.** Every ability that is not video travels over a WebRTC data
+  channel, labelled by ability, on the peer connection that
+  `crates/media/openplay-pipeline/src/webrtc.rs` already builds. No second
+  socket protocol.
+- **Wire format.** Signaling gains a protocol v3 envelope: `Session` (today's
+  messages in `crates/core/openplay-protocol/src/message.rs`) and
+  `Ability { kind, request | grant | deny | stop }`. `PROTOCOL_VERSION` in
+  `crates/core/openplay-common/src/lib.rs` goes from 2 to 3 in the same change.
+- **Consent.** One prompt per ability per session, on the device it affects,
+  with the same exclusive rule as the cast prompt in
+  `crates/apps/openplay-receiver/src/net/gate.rs`: one prompt at a time, a
+  second asker gets `Busy`. Allowing a cast never grants anything else.
+- **Privacy.** No keystrokes, clipboard contents, notification text or file
+  names in logs, at any level.
+
+These apply to the planned rows: the Shared Keyboard and Mouse, Clipboard,
+Quick Send, Pick Up, Notice Sync, Camera Link and Remote View rows all assume
+`openplay-link`, the data channel and the v3 envelope exist. Build those first.
+
+## Test tiers
+
+From [restructure-plan.md](restructure-plan.md#tests). Every claim names the
+tier that proves it.
+
+| Tier | Where | Proves |
+|---|---|---|
+| 1. Unit | CI | Logic: grants, prompts, sanitising, message shapes |
+| 2. In-process loopback | CI | Two real peers in one process, fake platform underneath: request, prompt, grant, data, stop. Today's examples: `crates/net/openplay-signaling/tests/loopback.rs`, `crates/media/openplay-pipeline/tests/webrtc_loopback.rs` |
+| 3. Real desktop, one machine | By hand, `#[ignore]` | The portals actually prompt and deliver |
+| 4. Two real machines | By hand, checklist | The feature itself. Nothing is called working without this tier, with a log |
+
+Tiers 1 and 2 are what `cargo test --all` and `scripts/check` run. Tiers 3 and 4
+are not run by CI, and no tier-4 run has been recorded for any feature yet.
+
+## Feature by feature
+
+The comparison column is there only so the team can say what each feature is
+like. Those names are trademarks and do not belong in the app, the docs
+elsewhere, or the store pages.
+
+| Feature | Comparison only: closest Apple feature | Lives in | Proven by |
+|---|---|---|---|
+| Second Screen | Sidecar | existing capture, sender and receiver crates; grant in `openplay-link` | tier 4 |
+| Shared Keyboard and Mouse | Universal Control | `openplay-abilities` (input module) + `openplay-platform` | tier 3, then 4 |
+| Shared Clipboard | Universal Clipboard | `openplay-abilities` (clipboard module) + `openplay-platform` | tier 3, then 4 |
+| Quick Send | AirDrop | `openplay-abilities` (files module) | tier 2, then 4 |
+| Camera Link | Continuity Camera | `openplay-camera-link` | tier 3, then 4 |
+| Pick Up | Handoff | `openplay-abilities` (link module) + `openplay-platform` | tier 2, then 4 |
+| Sound Only | AirPlay audio | existing pipeline, sender and receiver crates | tier 4 |
+| Notice Sync | iPhone notifications | `openplay-abilities` (notices module) + `openplay-platform` | tier 2, then 4 |
+| Remote View | Screen Sharing | `openplay-abilities` (remote view module), reusing input | tier 4b |
+| Reach | (none) | `tools/openplay-relay` + ICE config in the pipeline | tier 4b |
+| Menu bar / tray | (none) | the app crates and `openplay-ui` | tier 3 on each OS |
+
+### Second Screen
+
+Use another device as an extra monitor, not a mirror. The capture side exists.
+
+- **Touches today:** `crates/media/openplay-capture/src/portal.rs` and
+  `src/desktop.rs` (`start_second_screen`, the ScreenCast portal's virtual
+  monitor); `crates/apps/openplay-sender` (the Second Screen option);
+  `crates/apps/openplay-receiver` (full-screen, unscaled display, and reporting
+  its resolution back so the virtual monitor matches it);
+  `crates/core/openplay-protocol` if the resolution report needs a message.
+- **Will live in:** the existing crates above. The `SecondScreen` grant goes in
+  `openplay-link`. The virtual monitor moves behind `VirtualDisplay` in
+  `openplay-platform` only when that trait has its fake.
+- **Must not touch:** input of any kind. Touch on the receiver going back as
+  input belongs to Shared Keyboard and Mouse, behind its own grant.
+  `crates/protocols/` (the other casting protocols) is out of scope.
+- **Proven by:** tier 3 for the portal producing a virtual monitor; tier 4
+  (two Linux machines, a window dragged across and back) for the feature.
+  Linux GNOME only; Windows and macOS are cut for 2027.
+
+### Shared Keyboard and Mouse
+
+One mouse and keyboard across two computers. The most dangerous ability in
+the list.
+
+- **Touches today:** `crates/media/openplay-pipeline/src/webrtc.rs` (data
+  channels, once added for the Foundation); `crates/core/openplay-protocol`
+  (v3 `Ability` messages); the receiver's prompt in
+  `crates/apps/openplay-receiver` and the sender's switch in
+  `crates/apps/openplay-sender`.
+- **Will live in:** an input module in `openplay-abilities`; `InputCapture`
+  (InputCapture portal) and `InputInjector` (RemoteDesktop portal) in
+  `openplay-platform`; the `Input` grant in `openplay-link`, per session only,
+  never "always".
+- **Must not touch:** the cast consent in
+  `crates/apps/openplay-receiver/src/net/gate.rs` beyond calling through
+  `openplay-link`; allowing a cast must never grant input. No logging of key
+  or button events at any level. No X11 code.
+- **Proven by:** tier 1 for "no key reaches the logs" (a CI test with a marker
+  string) and for "release all keys on disconnect"; tier 2 with the fake
+  injector; tier 3 for the portals; tier 4 on two GNOME machines, including
+  pulling the network cable with a key held.
+
+### Shared Clipboard
+
+Copy on one device, paste on the other. Text first.
+
+- **Touches today:** `crates/media/openplay-pipeline/src/webrtc.rs` (data
+  channel); `crates/core/openplay-protocol` (v3 envelope); a switch in each app
+  crate.
+- **Will live in:** a clipboard module in `openplay-abilities`; the `Clipboard`
+  trait in `openplay-platform`; the `Clipboard` grant in `openplay-link`.
+- **Must not touch:** files (that is Quick Send). It must not send anything
+  while its switch is off, must not send entries marked by a password manager,
+  and must not log contents. No GNOME Shell extension.
+- **Proven by:** tier 1 for the password-manager rule; tier 2 with a fake
+  clipboard; tier 3 per desktop (automatic sync where the compositor allows a
+  background clipboard reader, on demand on GNOME); tier 4 between two
+  machines.
+
+### Quick Send
+
+Send files or a folder to a nearby paired device.
+
+- **Touches today:** `crates/media/openplay-pipeline/src/webrtc.rs` (a
+  reliable data channel); `crates/core/openplay-protocol`; a prompt and a
+  progress view in each app crate.
+- **Will live in:** a files module in `openplay-abilities`; the `Files` grant
+  in `openplay-link`.
+- **Must not touch:** `openplay-platform` should not be needed. A downloads
+  directory helper belongs beside `config_dir` and `data_dir` in
+  `crates/core/openplay-common/src/paths.rs` (there is none yet). Never overwrite an existing file, never open or run a
+  received file, never log file names.
+- **Proven by:** tier 1 for file-name sanitising (`..`, absolute paths, control
+  characters); tier 2 for a transfer with checksums and cancel on both sides;
+  tier 4 for a large folder between two machines.
+
+### Camera Link
+
+A phone's camera as the computer's webcam. Needs the Android app, which does
+not exist in this repository yet.
+
+- **Touches today:** the WebRTC receive path in
+  `crates/media/openplay-pipeline/src/receiver_pipeline.rs` and
+  `src/webrtc.rs`; the receiver side in `crates/apps/openplay-receiver`.
+- **Will live in:** its own crate, `crates/abilities/openplay-camera-link`
+  (*planned*), because a virtual camera (`v4l2loopback` first) is a dependency
+  the other abilities should not carry. The `Camera` grant in `openplay-link`.
+- **Must not touch:** `openplay-abilities` must not depend on it. The other
+  apps' casting paths stay unchanged.
+- **Proven by:** tier 3 for the virtual camera showing a test pattern in a
+  video-call app; tier 4 with a real phone.
+
+### Pick Up
+
+Open the same link on the other device. The smallest ability, built first
+because it exercises the whole Foundation.
+
+- **Touches today:** `crates/media/openplay-pipeline/src/webrtc.rs` (data
+  channel); `crates/core/openplay-protocol`; a prompt in each app crate.
+- **Will live in:** a link module in `openplay-abilities`; `UrlOpener`
+  (OpenURI portal) in `openplay-platform`; the `Link` grant in `openplay-link`.
+- **Must not touch:** anything but `http` and `https` URLs. It always asks
+  before opening and shows the full domain.
+- **Proven by:** tier 1 for the scheme check; tier 2 for request, prompt,
+  grant, URL delivered to the fake opener, stop; tier 4 between two devices.
+
+### Sound Only
+
+Cast only the audio, with no screen capture. OpenPlay already sends Opus audio
+next to video on Linux.
+
+- **Touches today:** `crates/media/openplay-pipeline/src/sender_pipeline.rs`
+  (a mode with no video track) and `src/receiver_pipeline.rs`;
+  `crates/apps/openplay-sender` (the mode switch, no capture prompt);
+  `crates/apps/openplay-receiver` (a "playing sound" page with volume instead
+  of video).
+- **Will live in:** those existing crates. It is a cast mode, not a data-channel
+  ability; its grant is `Audio` once `openplay-link` exists.
+- **Must not touch:** `crates/media/openplay-capture` (no screen capture means
+  no capture call). `crates/protocols/` stays out of scope.
+- **Proven by:** tier 2 by extending
+  `crates/media/openplay-pipeline/tests/webrtc_loopback.rs` with an audio-only
+  session; tier 4 for 30 minutes with no audible drift.
+
+### Notice Sync
+
+Phone notifications shown on the computer. Needs the Android app.
+
+- **Touches today:** `crates/media/openplay-pipeline/src/webrtc.rs` (data
+  channel); `crates/core/openplay-protocol`.
+- **Will live in:** a notices module in `openplay-abilities`; the `Notifier`
+  trait in `openplay-platform`; the `Notices` grant in `openplay-link`.
+- **Must not touch:** storage. Notification text is never written to disk or
+  logged. Calls are shown with Decline only; no call audio.
+- **Proven by:** tier 2 with a fake notifier; tier 3 for the desktop
+  notification service; tier 4 with a real phone.
+
+### Remote View
+
+See, and with a second permission control, another computer from another
+network. Comes after Reach and Shared Keyboard and Mouse.
+
+- **Touches today:** the same capture and pipeline crates as a cast, in
+  reverse (`crates/media/openplay-capture`, `crates/media/openplay-pipeline`).
+- **Will live in:** a remote view module in `openplay-abilities`, reusing the
+  input module and `openplay-platform`'s `InputInjector`. Two separate grants
+  in `openplay-link`: view, then control.
+- **Must not touch:** no unattended mode, no address book, no start from the
+  remote side alone. It must not add a second transport; it rides Reach.
+- **Proven by:** tier 2 for the two-grant order; tier 4b (two machines on
+  different networks).
+
+### Reach (across networks)
+
+The same OpenPlay session carried across the internet.
+
+- **R0** needs no code: both machines on a VPN, then add the receiver by
+  address, which the sender already offers (`crates/apps/openplay-sender`).
+  mDNS discovery does not cross a VPN, so `crates/net/openplay-discovery` is
+  not involved.
+- **R1** touches `crates/apps/openplay-receiver` (show a VPN address) and
+  `crates/apps/openplay-sender` (label receivers reached through a VPN).
+- **R2 will live in:** `tools/openplay-relay` (*planned*) for the rendezvous;
+  STUN and TURN in Reach mode only, through `WebRtcPeer::set_stun_server` in
+  `crates/media/openplay-pipeline/src/webrtc.rs` and TURN alongside it.
+- **Must not touch:** the trust model. TLS, the certificate, Allow and the
+  6-digit code run unchanged inside the relay's pipe, so the relay cannot read
+  or impersonate. LAN casts stay host-candidate only (no STUN). The relay has
+  no database and no accounts.
+- **Proven by:** tier 2 for the relay's pairing and forwarding (two clients and
+  the relay in one process); tier 4b on two different networks, including one
+  strict-NAT pair for the TURN path.
+
+### Menu bar / tray
+
+A status icon with a small menu and a quick panel, on Linux, macOS and Windows.
+
+- **Touches today:** `crates/apps/openplay-app` (the combined PC app and its
+  eframe event loop), `crates/ui/openplay-ui` (palette; a light twin for
+  window polish), and the sender and receiver app crates for the actions the
+  menu triggers.
+- **Will live in:** not settled in the plan book. The tray has to sit beside
+  the eframe event loop, which points to a module in `crates/apps/openplay-app`.
+  Libraries: `tray-icon` and `muda` on macOS and Windows, `ksni` on Linux
+  (none of these is a dependency yet).
+- **Must not touch:** consent. The tray never offers **Allow** as a menu item;
+  "someone wants to cast" opens the real prompt window. Closing the window
+  hides it and does not quit; Quit really quits.
+- **Proven by:** tier 3 on each of Linux (GNOME with the AppIndicator
+  extension, and KDE), macOS and Windows: icon appears, menu casts and stops,
+  a cast request opens the prompt.
+
+## How to add an ability
+
+1. Check that `openplay-link`, data channels in `webrtc.rs` and the v3 envelope
+   exist. If not, that is the work, not the ability.
+2. Add the `Ability` variant and its grant rules in `openplay-link`: per
+   session by default; "always" only for low-risk abilities, never for input
+   or control.
+3. Add the module in `openplay-abilities` (or a crate under
+   `crates/abilities/`, only if it brings a heavy dependency). Create the
+   folder in the same change as the code.
+4. If it needs an OS service, add one small trait to `openplay-platform` with
+   its Linux implementation **and** its fake in the same change. No stubs for
+   other systems.
+5. Wire the prompt and the stop switch in both app crates. The prompt is
+   exclusive and named; Stop works on both devices.
+6. Tests: tier 1 for the logic and any input sanitising; tier 2 with the fake
+   platform covering request, prompt, grant, data, stop and a second asker
+   getting `Busy`; a tier 1 check that the ability's content never reaches the
+   logs.
+7. Write down which tier-3 and tier-4 runs have been done, on which desktop and
+   system. Until tier 4 is done, the docs say "built", not "works".
+8. Run `scripts/check <crate>` for each crate you changed, then `scripts/check`.
+
+## How to change one module without breaking the rest
+
+**Keep the direction of dependencies.** Today's internal dependencies, read
+from each crate's `Cargo.toml` (all sections, including dev and
+target-specific ones):
+
+| Crate | Depends on (internal) | Depended on by (directly or not) |
+|---|---|---|
+| `openplay-common` | none | `-capture` (Linux only), `-airplay`, `-sender`, `-receiver`, `-app` |
+| `openplay-protocol` | none | `-signaling`, `-sender`, `-receiver`, `-app` |
+| `openplay-crypto` | none | `-signaling` (dev only), `-sender`, `-receiver`, `-app` |
+| `openplay-discovery` | none | `-sender`, `-receiver`, `-app` |
+| `openplay-pipeline` | none | `-sender`, `-receiver`, `-app` |
+| `openplay-ui` | none | `-sender`, `-receiver`, `-app` |
+| `openplay-miracast` | none | `-sender`, `-app` |
+| `openplay-capture` | `-common` (Linux only) | `-sender`, `-app` |
+| `openplay-airplay` | `-common` | `-sender`, `-app` |
+| `openplay-signaling` | `-protocol` (`-crypto` dev only) | `-sender`, `-receiver`, `-app` |
+| `openplay-receiver` | `-common`, `-crypto`, `-discovery`, `-pipeline`, `-protocol`, `-signaling`, `-ui` | `-app` |
+| `openplay-sender` | `-airplay`, `-capture`, `-common`, `-crypto`, `-discovery`, `-miracast`, `-pipeline`, `-protocol`, `-signaling`, `-ui` | `-app` |
+| `openplay-app` | `-capture`, `-common`, `-pipeline`, `-receiver`, `-sender`, `-ui` | none |
+
+Re-derive it with
+`cargo tree -i <crate> --workspace -e normal,build,dev --prefix none` (add
+`--target all` to include other systems' dependencies) whenever a manifest
+changes; `scripts/check <crate>` reads the same edges from the manifests.
+
+Rules that keep this working:
+
+- Library crates never depend on an app crate. Only `crates/apps/` sits on top.
+- The planned crates slot in below the apps: `openplay-platform` depends on no
+  other OpenPlay crate except possibly `-common`; `openplay-link` on `-crypto`
+  and `-protocol`; `openplay-abilities` on `-link`, `-platform` and
+  `-protocol`. No ability depends on `crates/protocols/`, and `-platform`
+  never depends on `-link` or `-abilities`.
+- A manifest lists what is actually used. Drop a call path, drop the
+  dependency.
+
+**Test what you changed and what sits above it.** `scripts/check <crate>` runs
+fmt, clippy (`-D warnings`) and tests for that crate plus every crate that
+depends on it. So a change in `openplay-protocol` also runs `-signaling`,
+`-sender`, `-receiver` and `-app`; a change in `openplay-ui` runs the three app
+crates. Before pushing, run `scripts/check` with no argument: it runs what CI
+runs.
+
+**What CI runs** (`.github/workflows/ci.yml`; details in
+[contributing.md](contributing.md#ci-jobs)):
+
+| Job | Commands |
+|---|---|
+| Check & Lint | `cargo fmt --all -- --check`, then `cargo clippy --locked --all-targets --all-features -- -D warnings` |
+| Test | `cargo test --locked --all` |
+| Cross-platform check (macOS, Windows) | `cargo check --locked --all-targets --workspace` minus `-pipeline`, `-sender`, `-receiver`, `-app`; on macOS those four are checked too |
+| MSRV (1.88.0) | the same portable `cargo check` on Rust 1.88.0 |
+| Build Release | `cargo build --locked --release`, then `packaging/build-deb.sh dist`; runs only after Check & Lint and Test pass |
+
+A new library crate is covered by the cross-platform and MSRV jobs
+automatically. Add it to their `--exclude` lists only if it needs GStreamer or
+PipeWire, and say why in the workflow comment.
