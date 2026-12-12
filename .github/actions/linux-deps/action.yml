@@ -66,7 +66,7 @@ runs:
           libgstreamer-plugins-base1.0-dev
 
           # gstreamer-webrtc-1.0.pc, for the `gstreamer-webrtc` crate that
-          # crates/openplay-pipeline/src/webrtc.rs uses. See the note in this
+          # crates/media/openplay-pipeline/src/webrtc.rs uses. See the note in this
           # file's description: this is the libopencv-dev one, it is unavoidable
           # while openplay-pipeline depends on gstreamer-webrtc, and removing it
           # breaks the build outright rather than degrading it.
@@ -79,7 +79,7 @@ runs:
           # Needed because tests now load a real element graph. Until the
           # WebRTC path was wired up, no test called gstreamer::init(), so no
           # plugin was ever loaded and none of these was installed.
-          # crates/openplay-pipeline/tests/webrtc_loopback.rs now negotiates two
+          # crates/media/openplay-pipeline/tests/webrtc_loopback.rs now negotiates two
           # webrtcbins and asserts decoded frames come out the far end.
           # Element -> package below was checked with `gst-inspect-1.0 <element>`
           # and `dpkg -S` on the same ubuntu-24.04 base the runners use.

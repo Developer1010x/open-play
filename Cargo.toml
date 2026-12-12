@@ -1,18 +1,18 @@
 [workspace]
 members = [
-    "crates/openplay-common",
-    "crates/openplay-protocol",
-    "crates/openplay-discovery",
-    "crates/openplay-crypto",
-    "crates/openplay-capture",
-    "crates/openplay-pipeline",
-    "crates/openplay-signaling",
-    "crates/openplay-airplay",
-    "crates/openplay-miracast",
-    "crates/openplay-ui",
-    "crates/openplay-sender",
-    "crates/openplay-receiver",
-    "crates/openplay-app",
+    "crates/core/openplay-common",
+    "crates/core/openplay-protocol",
+    "crates/net/openplay-discovery",
+    "crates/core/openplay-crypto",
+    "crates/media/openplay-capture",
+    "crates/media/openplay-pipeline",
+    "crates/net/openplay-signaling",
+    "crates/protocols/openplay-airplay",
+    "crates/protocols/openplay-miracast",
+    "crates/ui/openplay-ui",
+    "crates/apps/openplay-sender",
+    "crates/apps/openplay-receiver",
+    "crates/apps/openplay-app",
 ]
 resolver = "2"
 
@@ -30,18 +30,18 @@ rust-version = "1.88"
 
 [workspace.dependencies]
 # Internal crates
-openplay-common = { path = "crates/openplay-common" }
-openplay-protocol = { path = "crates/openplay-protocol" }
-openplay-discovery = { path = "crates/openplay-discovery" }
-openplay-crypto = { path = "crates/openplay-crypto" }
-openplay-capture = { path = "crates/openplay-capture" }
-openplay-pipeline = { path = "crates/openplay-pipeline" }
-openplay-signaling = { path = "crates/openplay-signaling" }
-openplay-airplay = { path = "crates/openplay-airplay" }
-openplay-miracast = { path = "crates/openplay-miracast" }
-openplay-sender = { path = "crates/openplay-sender" }
-openplay-receiver = { path = "crates/openplay-receiver" }
-openplay-ui = { path = "crates/openplay-ui" }
+openplay-common = { path = "crates/core/openplay-common" }
+openplay-protocol = { path = "crates/core/openplay-protocol" }
+openplay-discovery = { path = "crates/net/openplay-discovery" }
+openplay-crypto = { path = "crates/core/openplay-crypto" }
+openplay-capture = { path = "crates/media/openplay-capture" }
+openplay-pipeline = { path = "crates/media/openplay-pipeline" }
+openplay-signaling = { path = "crates/net/openplay-signaling" }
+openplay-airplay = { path = "crates/protocols/openplay-airplay" }
+openplay-miracast = { path = "crates/protocols/openplay-miracast" }
+openplay-sender = { path = "crates/apps/openplay-sender" }
+openplay-receiver = { path = "crates/apps/openplay-receiver" }
+openplay-ui = { path = "crates/ui/openplay-ui" }
 
 # Serialization
 serde = { version = "1", features = ["derive"] }

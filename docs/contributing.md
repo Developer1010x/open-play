@@ -17,7 +17,7 @@ cargo build
 ```
 
 One dependency will bite you at *test* time rather than build time: the `nice`
-GStreamer plugin. `crates/openplay-pipeline/tests/webrtc_loopback.rs` asserts it
+GStreamer plugin. `crates/media/openplay-pipeline/tests/webrtc_loopback.rs` asserts it
 is installed before doing anything, because without it `webrtcbin` builds fine
 and then refuses every pad request. Check with `gst-inspect-1.0 nice`, and
 install `gstreamer1.0-nice` (Debian/Ubuntu), `libnice-gstreamer1` (Fedora) or
@@ -139,7 +139,7 @@ temporarily rewrite the cfg value to one that never matches and lint with the
 resulting noise suppressed:
 
 ```bash
-sed -i 's/target_os = "linux"/target_os = "notlinux"/g' crates/openplay-miracast/src/*.rs
+sed -i 's/target_os = "linux"/target_os = "notlinux"/g' crates/protocols/openplay-miracast/src/*.rs
 cargo clippy -p openplay-miracast --all-targets --all-features -- -D warnings -A unexpected_cfgs
 # revert when done
 ```

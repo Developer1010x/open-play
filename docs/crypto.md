@@ -284,14 +284,14 @@ an outside security expert or tried between two machines.
 
 ### Tests
 
-`crates/openplay-crypto/tests/tls_handshake_test.rs` runs a real handshake three
+`crates/core/openplay-crypto/tests/tls_handshake_test.rs` runs a real handshake three
 ways: it succeeds when the fingerprint matches; it fails when a different
 certificate is presented, which is what proves the verifier is not simply
 accepting everything; and a stock verifier with an empty trust store is shown to
 reject the very certificate the pinning verifier accepts, which is what makes
 pinning necessary here rather than merely convenient.
 
-`crates/openplay-signaling/tests/loopback.rs` carries the same property up a
+`crates/net/openplay-signaling/tests/loopback.rs` carries the same property up a
 layer: a client pinning the wrong certificate is refused at the transport.
 
 The approval code is tested in `pairing.rs` (wrong code, wrong certificate,
