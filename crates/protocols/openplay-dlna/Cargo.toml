@@ -1,0 +1,19 @@
+[package]
+name = "openplay-dlna"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "Play a media file on a UPnP/DLNA MediaRenderer (smart TV) for OpenPlay"
+
+[dependencies]
+tokio = { workspace = true }
+url = { workspace = true }
+rand = { workspace = true }
+quick-xml = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

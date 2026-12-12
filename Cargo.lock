@@ -3222,6 +3222,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "openplay-dlna"
+version = "0.1.0"
+dependencies = [
+ "quick-xml 0.42.0",
+ "rand 0.8.8",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "openplay-miracast"
 version = "0.1.0"
 dependencies = [
@@ -3294,6 +3307,7 @@ dependencies = [
  "openplay-common",
  "openplay-crypto",
  "openplay-discovery",
+ "openplay-dlna",
  "openplay-miracast",
  "openplay-pipeline",
  "openplay-protocol",

@@ -144,6 +144,7 @@ in the root `Cargo.toml`. Planned crates (`openplay-link`, `openplay-platform`, 
 | openplay-receiver | Library and binary: egui window (waiting page, prompt, code, video, fullscreen, stats), plus `net/` (`gate.rs` holds Allow and the code) — mDNS advertisement, TLS signaling server and the session loop |
 | openplay-airplay | AirPlay protocol: HAP pairing, SRP-6a, NTP, mirror stream, TLV8, plus uncalled `fairplay.rs` |
 | openplay-miracast | Miracast protocol: RTSP, WFD params, Wi-Fi Direct (Linux) |
+| openplay-dlna | "Play a file on a TV": SSDP discovery of UPnP/DLNA MediaRenderers, AVTransport over SOAP, and a one-file HTTP server (random path, Range). Never tried on a real TV |
 | openplay-pipeline | GStreamer pipeline construction for all three protocols, encoder probing, and `webrtc.rs` — SDP offer/answer and trickle ICE over `webrtcbin` |
 | openplay-signaling | TLS WebSocket signaling client (sender side) and server (receiver side) |
 | openplay-discovery | mDNS advertisement and browsing for OpenPlay, AirPlay, and Miracast |

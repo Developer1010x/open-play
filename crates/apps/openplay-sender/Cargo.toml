@@ -22,6 +22,7 @@ openplay-capture = { workspace = true }
 openplay-pipeline = { workspace = true }
 openplay-airplay = { workspace = true }
 openplay-miracast = { workspace = true }
+openplay-dlna = { workspace = true }
 openplay-signaling = { workspace = true }
 openplay-protocol = { workspace = true }
 openplay-crypto = { workspace = true }
