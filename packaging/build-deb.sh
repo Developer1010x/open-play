@@ -45,6 +45,13 @@ for bin in openplay openplay-sender openplay-receiver; do
   fi
 done
 
+for f in data/org.openplay.OpenPlay.desktop data/org.openplay.OpenPlay.Receiver.desktop; do
+  if [ ! -f "$f" ]; then
+    echo "error: $f is missing" >&2
+    exit 1
+  fi
+done
+
 install -d "$root/DEBIAN" \
            "$root/usr/bin" \
            "$root/usr/share/applications" \
@@ -57,8 +64,11 @@ install -m 0755 target/release/openplay          "$root/usr/bin/"
 install -m 0755 target/release/openplay-sender   "$root/usr/bin/"
 install -m 0755 target/release/openplay-receiver "$root/usr/bin/"
 
-install -m 0644 data/org.openplay.OpenPlay.desktop     "$root/usr/share/applications/"
-install -m 0644 data/org.openplay.OpenPlay.metainfo.xml "$root/usr/share/metainfo/"
+# Two launchers. The second is for the receive-only binary: a smart board or TV
+# box runs `openplay-receiver` and has no terminal to start it from.
+install -m 0644 data/org.openplay.OpenPlay.desktop          "$root/usr/share/applications/"
+install -m 0644 data/org.openplay.OpenPlay.Receiver.desktop "$root/usr/share/applications/"
+install -m 0644 data/org.openplay.OpenPlay.metainfo.xml     "$root/usr/share/metainfo/"
 install -m 0644 data/icons/hicolor/scalable/apps/org.openplay.OpenPlay.svg \
                 "$root/usr/share/icons/hicolor/scalable/apps/"
 
