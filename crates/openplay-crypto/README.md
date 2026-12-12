@@ -1,12 +1,11 @@
 # openplay-crypto
 
-Self-signed ECDSA P-256 certificate lifecycle for the OpenPlay WebRTC connection:
-generate, persist, load and fingerprint.
+Security parts of OpenPlay: the self-signed ECDSA P-256 certificate, the TLS
+settings, the approval code and the remembered devices.
 
 > **Status: in use.** The receiver calls `CertificateManager::load_or_generate`
-> and serves `server_config()`; the sender uses `client_config_pinned`. Pinning
-> is **not** authentication — see
-> [docs/crypto.md](../../docs/crypto.md#tls-certificates-and-the-signalling-channel).
+> and serves `server_config()`. Pinning is **not** authentication; the approval
+> code is — see [docs/crypto.md](../../docs/crypto.md#the-approval-code).
 
 ## What it contains
 
@@ -22,6 +21,10 @@ generate, persist, load and fingerprint.
 **`server_config()`** — builds the rustls server configuration from the certificate.
 
 **`client_config_pinned(fingerprint)`** (`tls.rs`) — builds a rustls client configuration that accepts only the certificate with that SHA-256 fingerprint.
+
+**`client_config_unpinned()`** — accepts any certificate and records its fingerprint. Only for a receiver added by IP, where the approval code does the checking.
+
+**`pairing`** (`pairing.rs`) — `generate_code()` (6 digits), `CodeExchange` (SPAKE2, tied to the certificate fingerprint), `auth_proof()` / `verify_auth_proof()` for remembered devices, and `PairedStore`, an owner-only JSON file of secrets.
 
 ## Why a dedicated crate
 

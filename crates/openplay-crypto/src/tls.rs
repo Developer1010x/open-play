@@ -1,21 +1,21 @@
-//! rustls configuration for the OpenPlay signaling channel.
+//! rustls setup for the OpenPlay signaling channel.
 //!
 //! The receiver's certificate is self-signed and its address is a bare LAN IP,
-//! so neither end can use webpki's usual path: there is no CA to chain to and
-//! no hostname to match. Instead the sender pins the SHA-256 fingerprint of the
-//! receiver's certificate, which mDNS already advertises in the `fp` TXT key.
+//! so the normal webpki way does not work for either end: there is no CA to
+//! chain to and no hostname to match. Instead, the sender pins the SHA-256
+//! fingerprint of the receiver's certificate. mDNS already advertises it in the
+//! `fp` TXT key.
 //!
 //! # What pinning does and does not buy
 //!
-//! The TXT record is unauthenticated, so an attacker on the same LAN can
-//! advertise a receiver with their own fingerprint and a sender that has never
-//! seen the real one will pin the attacker's certificate. Pinning therefore
-//! gives confidentiality against a passive eavesdropper, and detects a
-//! substituted certificate on any *later* connection, but it is not by itself
-//! authentication of the receiver. That requires the user to confirm a code
-//! shown on both screens — which is what the `PairingChallenge` /
-//! `PairingConfirm` messages in `openplay-protocol` are for. They are not
-//! wired up yet.
+//! The TXT record is not authenticated. An attacker on the same LAN can
+//! advertise a receiver with their own fingerprint, and a sender which has
+//! never seen the real one will pin the attacker's certificate. So pinning
+//! protects against a passive eavesdropper, and catches a changed certificate
+//! on any *later* connection. But pinning alone does not authenticate the
+//! receiver. That is done by the approval code in [`crate::pairing`], which is
+//! bound to the fingerprint of the certificate actually shown on the
+//! connection.
 
 use anyhow::{anyhow, Context, Result};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -24,14 +24,14 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{
     ClientConfig, DigitallySignedStruct, Error as TlsError, ServerConfig, SignatureScheme,
 };
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::{certificate_fingerprint, CertificateManager};
 
 impl CertificateManager {
-    /// Builds a rustls [`ServerConfig`] presenting this manager's certificate.
+    /// Makes a rustls [`ServerConfig`] with this manager's certificate.
     ///
-    /// Client certificates are not requested: the sender is authenticated by the
+    /// We do not ask for client certificates. The sender is authenticated by the
     /// pairing exchange, not by TLS.
     pub fn server_config(&self) -> Result<Arc<ServerConfig>> {
         let certs = rustls_pemfile::certs(&mut self.cert_pem().as_bytes())
@@ -54,12 +54,12 @@ impl CertificateManager {
     }
 }
 
-/// Builds a rustls [`ClientConfig`] that accepts exactly one certificate: the
-/// one whose SHA-256 fingerprint matches `expected_fingerprint`.
+/// Makes a rustls [`ClientConfig`] which accepts only one certificate: the one
+/// whose SHA-256 fingerprint matches `expected_fingerprint`.
 ///
-/// `expected_fingerprint` is the value from the receiver's mDNS `fp` TXT key.
-/// Comparison ignores case and separators, so `A3:B2:...`, `a3b2...` and
-/// `a3-b2-...` are equivalent.
+/// `expected_fingerprint` comes from the `fp` TXT key of the receiver's mDNS
+/// record. Case and separators are ignored in comparison, so `A3:B2:...`,
+/// `a3b2...` and `a3-b2-...` are the same.
 ///
 /// See the module documentation for what this does not protect against.
 pub fn client_config_pinned(expected_fingerprint: &str) -> Result<Arc<ClientConfig>> {
@@ -90,7 +90,80 @@ pub fn client_config_pinned(expected_fingerprint: &str) -> Result<Arc<ClientConf
     Ok(Arc::new(config))
 }
 
-/// Lowercases and strips separators so fingerprints compare by value.
+/// [`client_config_unpinned`] puts the certificate it saw here.
+pub type SeenFingerprint = Arc<Mutex<Option<String>>>;
+
+/// Makes a rustls [`ClientConfig`] which accepts any certificate and notes down
+/// its fingerprint. Used for a receiver added by address.
+///
+/// On its own this authenticates nothing. The caller must run the code exchange
+/// of [`crate::pairing`] against the noted fingerprint, and must not send
+/// anything it would not show a stranger until the receiver has proved it.
+pub fn client_config_unpinned() -> Result<(Arc<ClientConfig>, SeenFingerprint)> {
+    let provider = CryptoProvider::get_default()
+        .cloned()
+        .unwrap_or_else(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()));
+
+    let seen = SeenFingerprint::default();
+    let verifier = RecordingCertVerifier {
+        seen: Arc::clone(&seen),
+        algorithms: provider.signature_verification_algorithms,
+    };
+
+    let config = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .context("Failed to select TLS protocol versions")?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(verifier))
+        .with_no_client_auth();
+
+    Ok((Arc::new(config), seen))
+}
+
+#[derive(Debug)]
+struct RecordingCertVerifier {
+    seen: SeenFingerprint,
+    algorithms: WebPkiSupportedAlgorithms,
+}
+
+impl ServerCertVerifier for RecordingCertVerifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, TlsError> {
+        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        *seen = Some(certificate_fingerprint(end_entity.as_ref()));
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, TlsError> {
+        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.algorithms)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, TlsError> {
+        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.algorithms)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.algorithms.supported_schemes()
+    }
+}
+
+/// Converts to lowercase and removes separators, so fingerprints compare by value.
 fn normalise_fingerprint(s: &str) -> String {
     s.chars()
         .filter(|c| c.is_ascii_hexdigit())
@@ -98,11 +171,11 @@ fn normalise_fingerprint(s: &str) -> String {
         .collect()
 }
 
-/// A [`ServerCertVerifier`] that accepts one specific certificate by fingerprint.
+/// A [`ServerCertVerifier`] which accepts only one certificate, by fingerprint.
 ///
-/// Signature verification is still delegated to the crypto provider — pinning
-/// replaces *identity* checking only. A pinned certificate that cannot sign the
-/// handshake is still rejected.
+/// Signature verification is still done by the crypto provider. Pinning
+/// replaces only the *identity* check. A pinned certificate which cannot sign
+/// the handshake is still rejected.
 #[derive(Debug)]
 struct PinnedCertVerifier {
     expected: String,
@@ -158,7 +231,7 @@ impl ServerCertVerifier for PinnedCertVerifier {
 mod tests {
     use super::*;
 
-    /// Drives the verifier directly, which is the decision pinning actually makes.
+    /// Calls the verifier directly, since this is where pinning actually decides.
     fn verify_against(pinned: &str, cert_der: &[u8]) -> Result<ServerCertVerified, TlsError> {
         let provider = CryptoProvider::get_default()
             .cloned()
@@ -194,7 +267,7 @@ mod tests {
         let impostor = CertificateManager::generate().unwrap();
         assert_ne!(receiver.fingerprint(), impostor.fingerprint());
 
-        // Sender pinned the real receiver; an impostor answers instead.
+        // Sender pinned the real receiver, but an impostor replies.
         let err = verify_against(receiver.fingerprint(), impostor.cert_der()).unwrap_err();
         assert!(
             err.to_string().contains("fingerprint mismatch"),
@@ -217,7 +290,7 @@ mod tests {
     fn client_config_rejects_a_malformed_fingerprint() {
         assert!(client_config_pinned("not-a-fingerprint").is_err());
         assert!(client_config_pinned("").is_err());
-        // 63 digits: one short of SHA-256.
+        // 63 digits, one less than SHA-256.
         assert!(client_config_pinned(&"a".repeat(63)).is_err());
     }
 

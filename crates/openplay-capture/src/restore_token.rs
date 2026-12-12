@@ -1,17 +1,16 @@
-//! Where the portal's screencast *restore token* lives between runs.
+//! Stores the portal's screencast *restore token* between runs.
 //!
 //! When `select_sources` asks the XDG Desktop Portal to remember the user's
-//! choice, the `Start` response carries an opaque token. Handing that token
-//! back on the next session lets the portal skip its screen-selection dialog
-//! and reuse the same screen. Without it, every cast begins with the picker.
+//! choice, the `Start` response gives back an opaque token. If we pass that
+//! token in the next session, the portal skips its screen-selection dialog and
+//! uses the same screen. Without it, every cast starts with the picker.
 //!
-//! The token is tied to this application by the portal's permission store and
-//! means nothing to anyone else, but it is still the thing that lets a capture
-//! begin without a dialog, so it is written owner-only like the rest of the
-//! data directory. If the portal ever rejects it (revoked, expired, a different
-//! compositor), the portal shows the picker again and returns a fresh token,
-//! which overwrites this one — a stale token costs one dialog, never a failure.
-#![cfg(target_os = "linux")]
+//! The portal's permission store ties the token to this application, so it is
+//! of no use to anyone else. Still, it allows capture to start without a
+//! dialog, so we write it owner-only like the rest of the data directory. If
+//! the portal rejects it (revoked, expired, a different compositor), it shows
+//! the picker again and returns a fresh token, which overwrites this one. So a
+//! stale token only costs one dialog. It never causes a failure.
 
 use std::fs;
 use std::io::{self, ErrorKind, Write};
@@ -26,17 +25,17 @@ pub fn path() -> PathBuf {
     openplay_common::data_dir().join(FILE_NAME)
 }
 
-/// The remembered token, if there is one.
+/// The saved token, if we have one.
 pub fn load() -> Option<String> {
     load_from(&path())
 }
 
-/// Remembers `token` for the next session.
+/// Saves `token` for the next session.
 pub fn save(token: &str) -> io::Result<()> {
     save_to(&path(), token)
 }
 
-/// Forgets the remembered token. `Ok(true)` if there was one to forget.
+/// Deletes the saved token. `Ok(true)` if there was one to delete.
 pub fn clear() -> io::Result<bool> {
     clear_at(&path())
 }

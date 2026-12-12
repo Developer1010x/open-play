@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-/// All signaling messages exchanged over the WebSocket connection.
+/// All the signaling messages sent over the WebSocket connection.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SignalingMessage {
@@ -10,6 +10,9 @@ pub enum SignalingMessage {
         display_name: String,
         protocol_version: u32,
         capabilities: Capabilities,
+        /// The sender already has a saved secret for this receiver.
+        #[serde(default)]
+        paired: bool,
     },
     SessionAccept {
         receiver_id: String,
@@ -19,7 +22,8 @@ pub enum SignalingMessage {
         reason: RejectReason,
     },
 
-    // ── Pairing (first connection) ──
+    // ── Pairing: the approval code ──
+    // SPAKE2 messages go in the `*_pub_ecdh` fields.
     PairingChallenge {
         receiver_pub_ecdh: String,
     },
@@ -32,7 +36,7 @@ pub enum SignalingMessage {
         receiver_cert_fingerprint: String,
     },
 
-    // ── Authentication (subsequent connections) ──
+    // ── Authentication (later connections) ──
     AuthChallenge {
         nonce: String,
     },
@@ -75,41 +79,41 @@ pub enum SignalingMessage {
     },
 }
 
-/// Longest accepted identifier or display name, in characters.
+/// Maximum length of an identifier or display name, in characters.
 ///
-/// `display_name` is rendered on the receiver's screen every frame, so an
-/// unbounded one is both a spoofing surface and a way to stall the UI thread
-/// from the network.
+/// The receiver draws `display_name` on screen in every frame. Without a limit
+/// it can be used for spoofing, and also to stall the UI thread from the
+/// network.
 pub const MAX_NAME_CHARS: usize = 64;
 
-/// Longest accepted SDP blob, in bytes.
+/// Maximum size of an SDP blob, in bytes.
 pub const MAX_SDP_BYTES: usize = 16 * 1024;
 
-/// Longest accepted ICE candidate line, in bytes.
+/// Maximum size of an ICE candidate line, in bytes.
 pub const MAX_CANDIDATE_BYTES: usize = 1024;
 
-/// Longest accepted pairing or authentication blob, in bytes.
+/// Maximum size of a pairing or authentication blob, in bytes.
 pub const MAX_PROOF_BYTES: usize = 1024;
 
-/// Most codec names accepted in one capability list.
+/// Maximum number of codec names in one capability list.
 pub const MAX_CODECS: usize = 16;
 
-/// Longest accepted codec name, in characters.
+/// Maximum length of a codec name, in characters.
 pub const MAX_CODEC_CHARS: usize = 32;
 
-/// Why a message was rejected before it reached any state machine.
+/// Reason for rejecting a message before any state machine sees it.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
 pub struct ValidationError(String);
 
 impl SignalingMessage {
-    /// Checks that every field is within its documented bound.
+    /// Checks that all fields are within their limits.
     ///
-    /// Call this immediately after deserializing a message from the network and
-    /// before acting on it. Serde enforces the *shape* of a message but not its
-    /// size, and every `String` and `Vec` here is attacker-controlled: without
-    /// this the ceiling is the WebSocket frame limit, which is far larger than
-    /// anything the protocol legitimately carries.
+    /// Call this just after deserializing a message from the network, before
+    /// acting on it. Serde checks only the *shape* of a message, not the size,
+    /// and every `String` and `Vec` here is controlled by the attacker. Without
+    /// this check the only limit is the WebSocket frame size, which is much
+    /// bigger than anything the protocol really needs.
     pub fn validate(&self) -> Result<(), ValidationError> {
         match self {
             SignalingMessage::SessionRequest {
@@ -183,10 +187,10 @@ impl SignalingMessage {
     }
 }
 
-/// Rejects a name that is empty, over-long, or carries control characters.
+/// Rejects a name which is empty, too long, or has control characters.
 ///
-/// Control characters matter beyond rendering: a newline in a name forges log
-/// lines in the receiver's structured log.
+/// Control characters are not only a display problem: a newline in a name can
+/// create fake lines in the receiver's structured log.
 fn check_name(field: &str, value: &str) -> Result<(), ValidationError> {
     if value.is_empty() {
         return Err(ValidationError(format!("{field} must not be empty")));
@@ -232,7 +236,7 @@ fn check_codecs(field: &str, codecs: &[String]) -> Result<(), ValidationError> {
     Ok(())
 }
 
-/// Capabilities advertised by the sender during session request.
+/// What the sender says it supports, sent with the session request.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Capabilities {
     pub video_codecs: Vec<String>,
@@ -254,14 +258,14 @@ impl Default for Capabilities {
     }
 }
 
-/// Screen resolution.
+/// Resolution of a screen.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Resolution {
     pub width: u32,
     pub height: u32,
 }
 
-/// Parameters negotiated between sender and receiver.
+/// Parameters agreed between sender and receiver.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct NegotiatedParams {
     pub video_codec: String,
@@ -270,7 +274,7 @@ pub struct NegotiatedParams {
     pub framerate: u32,
 }
 
-/// Reason for rejecting a session.
+/// Why a session was rejected.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum RejectReason {
@@ -279,9 +283,11 @@ pub enum RejectReason {
     NoCompatibleCodecs,
     NotPaired,
     Denied,
+    /// Approval code did not match.
+    WrongCode,
 }
 
-/// Reason for a bitrate hint.
+/// Why a bitrate hint was sent.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum BitrateHintReason {
@@ -290,7 +296,7 @@ pub enum BitrateHintReason {
     Recovery,
 }
 
-/// Reason for ending a session.
+/// Why a session was ended.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionEndReason {
@@ -311,6 +317,7 @@ mod tests {
             display_name: "My Laptop".to_string(),
             protocol_version: 1,
             capabilities: Capabilities::default(),
+            paired: false,
         };
         let json = serde_json::to_string(&msg).unwrap();
         assert!(json.contains("\"type\":\"session_request\""));

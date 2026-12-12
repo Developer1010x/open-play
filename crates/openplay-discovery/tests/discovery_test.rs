@@ -34,7 +34,7 @@ fn txt_record_roundtrip_all_fields() {
 
 #[test]
 fn txt_record_missing_version_returns_none() {
-    // from_properties requires "v" key for version
+    // from_properties needs the "v" key for version
     let props: Vec<(String, String)> = vec![("dn".to_string(), "TV".to_string())];
     assert!(TxtRecord::from_properties(&props).is_none());
 }
@@ -52,7 +52,7 @@ fn txt_record_optional_fields_default_when_absent() {
         ("dn".to_string(), "Device".to_string()),
     ];
     let record = TxtRecord::from_properties(&props).unwrap();
-    // Optional fields should have defaults
+    // Optional fields must get default values
     assert_eq!(record.video_codecs, "h264");
     assert_eq!(record.audio_codecs, "opus");
     assert_eq!(record.resolution, "1920x1080");

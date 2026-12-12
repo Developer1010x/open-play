@@ -26,28 +26,34 @@ defect affects it. Paths are relative to `crates/`.
 | F2 | Find Miracast sinks over mDNS | Partial: a sink found this way is not removed from the list when it disappears (the list key and the "lost" name differ) | `openplay-discovery/src/miracast_browser.rs`, `openplay-sender/src/receiver_list.rs` |
 | F3 | Find Miracast sinks over Wi-Fi Direct (Linux) | Implemented, never tried against a real sink | `openplay-miracast/src/wifi_direct.rs` |
 | F4 | Find OpenPlay receivers over mDNS | Implemented | `openplay-discovery/src/advertiser.rs`, `browser.rs` |
-| F5 | Add a receiver by address | Partial: AirPlay and Miracast only | `openplay-sender/src/app.rs` |
-| F6 | Capture the screen on Linux and remember the chosen monitor | Implemented | `openplay-capture/src/portal.rs`, `restore_token.rs` |
+| F5 | Add a receiver by address | Implemented for all three | `openplay-sender/src/app.rs` |
+| F6 | Capture a screen or one window on Linux and remember the choice | Implemented; a portal which cannot share windows offers screens only | `openplay-capture/src/portal.rs`, `restore_token.rs` |
 | F7 | Capture the screen on macOS and Windows | Partial: GStreamer source elements are selected, never run | `openplay-capture/src/desktop.rs`, `openplay-pipeline/src/encoder.rs` |
 | F8 | Encode H.264 in hardware, with a software fallback | Implemented | `openplay-pipeline/src/encoder.rs` |
-| F9 | Cast to an OpenPlay receiver | Partial: the idle timeout is expected to end a cast after about two minutes | `openplay-sender/src/casting.rs`, `openplay-receiver/src/net.rs`, `openplay-signaling/src/server.rs` |
-| F10 | Cast to a Miracast sink | Partial: negotiated resolution not applied; pipeline has no format or rate conversion | `openplay-miracast/src/`, `openplay-pipeline/src/miracast_sender_pipeline.rs` |
-| F11 | Cast to an AirPlay receiver that needs no authentication | Partial: pipeline has no format or rate conversion; unconfirmed on hardware | `openplay-airplay/src/session.rs`, `openplay-pipeline/src/airplay_sender_pipeline.rs` |
+| F9 | Cast to an OpenPlay receiver | Implemented; no cast between two machines on record | `openplay-sender/src/casting.rs`, `openplay-receiver/src/net.rs` |
+| F10 | Cast to a Miracast sink | Partial: negotiated resolution not applied; never tried on a real sink | `openplay-miracast/src/`, `openplay-pipeline/src/miracast_sender_pipeline.rs` |
+| F11 | Cast to an AirPlay receiver that needs no authentication | Implemented, not confirmed on hardware | `openplay-airplay/src/session.rs`, `openplay-pipeline/src/airplay_sender_pipeline.rs` |
 | F12 | Cast to an AirPlay receiver that needs authentication | Not implemented: transient pairing exists, video over the encrypted channel does not | `openplay-airplay/src/session.rs`, `control_channel.rs`, `mirror_stream.rs` |
-| F13 | Ask the receiving user to allow or deny each cast | Implemented | `openplay-receiver/src/net.rs`, `window.rs` |
-| F14 | Pair and authenticate OpenPlay devices | Not implemented: messages are defined only | `openplay-protocol/src/message.rs` |
-| F15 | Stop a cast from the sender | Implemented | `openplay-sender/src/casting.rs` (`CastStopHandle`) |
-| F16 | Audio | Not implemented | None |
-| F17 | Receive AirPlay or Miracast | Not implemented | None |
-| F18 | Configure name, port, bitrate, frame rate, software encoding and protocols | Implemented; the OpenPlay receiver's bitrate is reported to the sender but not applied | `openplay-common/src/config.rs` |
+| F13 | Ask the receiving user to allow or deny each OpenPlay cast | Implemented | `openplay-receiver/src/net.rs`, `window.rs` |
+| F14 | Check a new OpenPlay sender with a 6-digit code, and remember devices | Implemented | `openplay-crypto/src/pairing.rs`, `receiver/src/net.rs`, `sender/src/casting.rs` |
+| F15 | Stop a cast from the sender | Implemented | `openplay-sender/src/control.rs` (`CastControl`) |
+| F16 | Optional time limit; no limit by default (all protocols) | Implemented | `openplay-sender/src/control.rs`, `app.rs` |
+| F17 | Share computer sound | OpenPlay from Linux only, off by default. AirPlay and Miracast: not implemented | `openplay-pipeline/src/sender_pipeline.rs`, `receiver_pipeline.rs` |
+| F18 | Crop the picture and choose a quality preset | Crop and 720p scaling are OpenPlay only; preset bitrate and frame rate apply to all | `openplay-sender/src/app.rs`, `openplay-pipeline/src/capture_config.rs` |
+| F19 | Reconnect after a lost OpenPlay session | Implemented; Allow is asked again | `openplay-sender/src/casting.rs` |
+| F20 | Receiver fullscreen and stats; sender live numbers | Implemented | `openplay-receiver/src/window.rs`, `openplay-sender/src/app.rs` |
+| F21 | Receive AirPlay or Miracast | Not implemented | None |
+| F22 | Configure name, port, bitrate, frame rate, software encoding and protocols | Implemented; the OpenPlay receiver's bitrate is reported to the sender but not applied | `openplay-common/src/config.rs` |
+| F23 | "Sound Only" casting | Planned, not built | None |
+| F24 | "Second Screen": extend the desktop to the receiver | Planned, not built | None |
 
 ## Non-functional requirements
 
 | ID | Requirement | How it is checked |
 |---|---|---|
-| N1 | Nothing is displayed on a receiver without the user's consent | Unit tests in `openplay-receiver/src/net.rs` cover a second sender while a prompt is open and a sender that disconnects; the Allow path is checked by reading the code |
+| N1 | Nothing is displayed on an OpenPlay receiver without Allow and a proof (code or remembered secret) | Unit tests in `openplay-receiver/src/net.rs` and `openplay-sender/src/casting.rs` |
 | N2 | OpenPlay signalling is encrypted and pinned to the advertised certificate | `openplay-crypto/tests/tls_handshake_test.rs`, `openplay-signaling/tests/loopback.rs` |
-| N3 | The private key and restore token are readable by their owner only (Unix) | Unit tests in `openplay-crypto/src/certs.rs` and `openplay-capture/src/restore_token.rs` |
+| N3 | The private key, restore token and paired-device files are readable by their owner only (Unix) | Code in `openplay-crypto/src/certs.rs`, `pairing.rs` and `openplay-capture/src/restore_token.rs`; key and token have unit tests |
 | N4 | Messages from the network are bounded in size and validated | `SignalingMessage::validate`, `openplay-protocol/tests/protocol_test.rs`, `openplay-signaling/tests/loopback.rs` |
 | N5 | Casts stay on the local network (no STUN or TURN server configured) | Code review of `openplay-pipeline/src/webrtc.rs`; no automated check |
 | N6 | Invalid configuration is reported at start-up | `openplay-common/tests/config_test.rs` |
@@ -63,7 +69,8 @@ defect affects it. Paths are relative to `crates/`.
   the `nice` plugin from libnice.
 - Linux: PipeWire, the GStreamer PipeWire plugin and XDG Desktop Portal with a
   backend. Wi-Fi Direct also needs `wpa_supplicant` with D-Bus and membership of
-  the `netdev` group.
+  the `netdev` group. Sharing sound needs PulseAudio or `pipewire-pulse`, and the
+  Opus and PulseAudio GStreamer elements.
 - A local network on which mDNS (UDP 5353) works. OpenPlay signalling uses TCP
   7290 by default.
 
@@ -74,5 +81,4 @@ See [install.md](install.md) for packages.
 - FairPlay, and therefore receivers that require it. See
   [crypto.md](crypto.md#decision-fairplay-will-not-be-implemented-here).
 - Casting across the internet (no STUN, TURN or cloud service).
-- Capturing individual windows.
 - CarPlay.

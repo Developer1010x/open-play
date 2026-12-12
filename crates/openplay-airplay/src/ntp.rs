@@ -5,25 +5,25 @@ use tracing::{debug, error, info};
 
 use crate::AirPlayError;
 
-/// NTP epoch offset: seconds between 1900-01-01 and 1970-01-01.
+/// NTP epoch offset, i.e. seconds between 1900-01-01 and 1970-01-01.
 const NTP_EPOCH_OFFSET: u64 = 2_208_988_800;
 
-/// NTP packet size.
+/// Size of an NTP packet.
 const NTP_PACKET_SIZE: usize = 48;
 
-/// Minimal NTP server for AirPlay timestamp synchronization.
+/// A small NTP server for AirPlay timestamp synchronization.
 ///
-/// AirPlay receivers query this NTP server to synchronize their clocks
-/// with the sender. This is a stratum 1 server with reference ID "AIRP".
+/// AirPlay receivers query this server to sync their clocks with the
+/// sender. It is a stratum 1 server with reference ID "AIRP".
 pub struct NtpServer {
     shutdown_tx: Option<tokio::sync::oneshot::Sender<()>>,
     local_addr: SocketAddr,
 }
 
 impl NtpServer {
-    /// Starts the NTP server on the specified port.
+    /// Starts the NTP server on the given port.
     ///
-    /// Binds to `0.0.0.0:port` and responds to NTP queries.
+    /// It binds to `0.0.0.0:port` and replies to NTP queries.
     pub async fn start(port: u16) -> Result<Self, AirPlayError> {
         let socket = UdpSocket::bind(("0.0.0.0", port)).await.map_err(|e| {
             AirPlayError::Ntp(format!("Failed to bind NTP socket on port {port}: {e}"))
@@ -75,7 +75,7 @@ impl NtpServer {
         })
     }
 
-    /// Returns the local address the server is bound to.
+    /// Gives the local address on which the server is bound.
     pub fn local_addr(&self) -> SocketAddr {
         self.local_addr
     }
@@ -94,7 +94,7 @@ impl Drop for NtpServer {
     }
 }
 
-/// Returns the current time as an NTP timestamp (seconds since 1900-01-01).
+/// Current time as an NTP timestamp (seconds since 1900-01-01).
 pub fn ntp_timestamp_now() -> u64 {
     let since_epoch = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -104,7 +104,7 @@ pub fn ntp_timestamp_now() -> u64 {
     (secs << 32) | frac
 }
 
-/// Builds an NTP response packet from a client request.
+/// Builds the NTP response packet for a client request.
 fn build_ntp_response(request: &[u8; NTP_PACKET_SIZE]) -> Option<[u8; NTP_PACKET_SIZE]> {
     let mut response = [0u8; NTP_PACKET_SIZE];
 
@@ -115,7 +115,7 @@ fn build_ntp_response(request: &[u8; NTP_PACKET_SIZE]) -> Option<[u8; NTP_PACKET
     // Stratum 1 (primary reference)
     response[1] = 1;
 
-    // Poll interval (copy from client)
+    // Poll interval (copied from the client)
     response[2] = request[2];
 
     // Precision: ~1ms = -10 (2^-10 ≈ 0.001s)
@@ -123,7 +123,7 @@ fn build_ntp_response(request: &[u8; NTP_PACKET_SIZE]) -> Option<[u8; NTP_PACKET
 
     // Root delay: 0
     // Root dispersion: 0
-    // (bytes 4-11 already zero)
+    // (bytes 4-11 are already zero)
 
     // Reference ID: "AIRP" (4 ASCII bytes)
     response[12] = b'A';
@@ -134,16 +134,16 @@ fn build_ntp_response(request: &[u8; NTP_PACKET_SIZE]) -> Option<[u8; NTP_PACKET
     let now = ntp_timestamp_now();
     let now_bytes = now.to_be_bytes();
 
-    // Reference timestamp (bytes 16-23): last sync time = now
+    // Reference timestamp (bytes 16-23): last sync time, which is now
     response[16..24].copy_from_slice(&now_bytes);
 
-    // Originate timestamp (bytes 24-31): copy client's transmit timestamp
+    // Originate timestamp (bytes 24-31): copy of the client's transmit timestamp
     response[24..32].copy_from_slice(&request[40..48]);
 
-    // Receive timestamp (bytes 32-39): when we received the request = now
+    // Receive timestamp (bytes 32-39): when we got the request, which is now
     response[32..40].copy_from_slice(&now_bytes);
 
-    // Transmit timestamp (bytes 40-47): when we send the response = now
+    // Transmit timestamp (bytes 40-47): when we send the response, which is now
     response[40..48].copy_from_slice(&now_bytes);
 
     Some(response)
@@ -164,7 +164,7 @@ mod tests {
         let mut request = [0u8; NTP_PACKET_SIZE];
         // Client: VN=4, Mode=3 (client)
         request[0] = (4 << 3) | 3;
-        // Set a transmit timestamp
+        // Set one transmit timestamp
         request[40..48].copy_from_slice(&[0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08]);
 
         let response = build_ntp_response(&request).unwrap();
@@ -176,7 +176,7 @@ mod tests {
         assert_eq!(response[1], 1);
         // Reference ID = "AIRP"
         assert_eq!(&response[12..16], b"AIRP");
-        // Originate = client's transmit
+        // Originate should be the client's transmit
         assert_eq!(
             &response[24..32],
             &[0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08]

@@ -4,6 +4,8 @@ Miracast / Wi-Fi Display (WFD) protocol implementation for the sender side. Supp
 
 ## Status: unverified against hardware
 
+Video only. No sound is sent.
+
 **No part of this crate has ever been run against a real Miracast sink.** The M1–M7 code path is complete and the negotiation and session lifecycle are exercised by tests against a scripted fake sink, but a fake sink agrees with whatever the source does. Treat "Miracast sending works" as unproven until someone casts to an actual display and reports back.
 
 What that gap has already hidden — each of these was found by reading the code, not by a failing cast, and each one alone was enough to make every cast fail:

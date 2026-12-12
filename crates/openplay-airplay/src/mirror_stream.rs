@@ -8,21 +8,21 @@ use crate::AirPlayError;
 
 /// Writes AirPlay mirror packets (header + payload) to a TCP stream.
 ///
-/// After HTTP negotiation, the TCP connection becomes a raw binary stream.
-/// Each packet is: 128-byte header + variable-length payload.
+/// Once HTTP negotiation is done, the TCP connection becomes a raw binary stream.
+/// Every packet is a 128-byte header followed by a variable-length payload.
 pub struct MirrorStream {
     stream: TcpStream,
 }
 
 impl MirrorStream {
-    /// Wraps an already-negotiated TCP stream.
+    /// Wraps a TCP stream on which negotiation is already done.
     pub fn new(stream: TcpStream) -> Self {
         Self { stream }
     }
 
-    /// Sends codec configuration data (SPS/PPS NALUs).
+    /// Sends the codec configuration data (SPS/PPS NALUs).
     ///
-    /// This must be sent before any video frames.
+    /// This has to be sent before any video frame.
     pub async fn send_codec_data(&mut self, sps_pps: &[u8]) -> Result<(), AirPlayError> {
         let header = MirrorHeader::new(
             PacketType::CodecData,
@@ -35,7 +35,7 @@ impl MirrorStream {
         Ok(())
     }
 
-    /// Sends an H.264 video frame.
+    /// Sends one H.264 video frame.
     pub async fn send_video_frame(&mut self, nalu_data: &[u8]) -> Result<(), AirPlayError> {
         let header = MirrorHeader::new(
             PacketType::Video,
@@ -48,7 +48,7 @@ impl MirrorStream {
         Ok(())
     }
 
-    /// Sends a heartbeat packet (no payload).
+    /// Sends a heartbeat packet. It has no payload.
     pub async fn send_heartbeat(&mut self) -> Result<(), AirPlayError> {
         let header = MirrorHeader::new(PacketType::Heartbeat, 0, ntp_timestamp_now());
 
@@ -57,7 +57,7 @@ impl MirrorStream {
         Ok(())
     }
 
-    /// Writes a header + payload to the stream.
+    /// Writes the header and payload to the stream.
     async fn write_packet(
         &mut self,
         header: &MirrorHeader,
@@ -85,12 +85,12 @@ impl MirrorStream {
         Ok(())
     }
 
-    /// Returns a reference to the inner stream.
+    /// Gives a reference to the inner stream.
     pub fn inner(&self) -> &TcpStream {
         &self.stream
     }
 
-    /// Consumes the writer and returns the inner stream.
+    /// Consumes the writer and gives back the inner stream.
     pub fn into_inner(self) -> TcpStream {
         self.stream
     }

@@ -14,64 +14,63 @@ use tracing::{debug, error, info, warn};
 
 use crate::SignalingError;
 
-/// Largest signaling frame accepted from a peer.
+/// Maximum signaling frame size accepted from a peer.
 ///
-/// The biggest legitimate message is an SDP offer, a few kilobytes at most.
-/// Tungstenite's default ceiling is 64 MiB, which an unauthenticated peer can
-/// use to make the receiver allocate — twice, since serde parses the text into
-/// owned `String` fields on top of the raw buffer.
+/// The biggest genuine message is an SDP offer, a few KB at most. Tungstenite's
+/// default limit is 64 MiB, which an unauthenticated peer can use to make the
+/// receiver allocate that much, twice over, since serde parses the text into
+/// owned `String` fields in addition to the raw buffer.
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 
-/// How long a peer may take to complete TLS and the WebSocket upgrade.
+/// Time allowed for a peer to finish TLS and the WebSocket upgrade.
 ///
-/// Without this a peer that opens a socket and sends one byte holds a task, a
-/// file descriptor and a TLS buffer indefinitely.
+/// Without this, a peer which opens a socket and sends one byte holds a task, a
+/// file descriptor and a TLS buffer forever.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// How long an established connection may stay silent before it is closed.
+/// How long an established connection can be silent before we close it.
 ///
-/// "Silent" means not even answering [`KEEPALIVE_INTERVAL`] pings, so this
-/// reaps peers that have vanished rather than peers with nothing to say.
+/// "Silent" means it does not even reply to [`KEEPALIVE_INTERVAL`] pings. So this
+/// removes peers which have vanished, not peers which have nothing to say.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// How often to ping a connected sender.
+/// How often we ping a connected sender.
 ///
-/// Signaling goes quiet once media is flowing, and stays quiet while a consent
-/// prompt waits for somebody. Without a ping, [`IDLE_TIMEOUT`] mistook both for
-/// a dead peer and ended every healthy cast after two minutes. A WebSocket ping
-/// is used because every client answers one automatically, including senders
-/// built before this existed.
+/// Signaling is quiet once media is flowing, and also while a consent prompt is
+/// waiting for someone. Without a ping, [`IDLE_TIMEOUT`] treated both as a dead
+/// peer and ended every good cast after two minutes. We use a WebSocket ping
+/// because all clients reply to it automatically, including senders built before
+/// this was added.
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
 
-/// Concurrent connections accepted before new ones are refused.
+/// Maximum concurrent connections, new ones are refused after this.
 ///
-/// A receiver serves one screen, so this only needs to be large enough for a
-/// handful of senders browsing at once.
+/// A receiver has only one screen, so this just needs to cover a few senders
+/// browsing at the same time.
 const MAX_CONNECTIONS: usize = 16;
 
-/// How long to wait after an `accept` error before trying again.
+/// Wait time after an `accept` error before trying again.
 ///
-/// On `EMFILE` the error repeats immediately, so retrying without a pause spins
-/// a core and floods the log for as long as the condition lasts.
+/// With `EMFILE` the error comes again immediately. Retrying without a pause uses
+/// a full core and floods the log as long as the condition continues.
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 
-/// Identifies one sender connection for the life of that connection.
+/// Identifies one sender connection as long as that connection lives.
 ///
-/// Session state — pairing, an accepted cast, a peer connection — belongs to a
-/// connection, not to the receiver as a whole. Without an identity the
-/// receiver cannot tell two senders apart, which lets any peer on the network
-/// end another peer's session or relabel it.
+/// Session state (pairing, an accepted cast, a peer connection) belongs to a
+/// connection and not to the receiver as a whole. Without an id the receiver
+/// cannot tell two senders apart, and then any peer on the network could end
+/// another peer's session or relabel it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ConnectionId(u64);
 
 impl ConnectionId {
-    /// Builds an id with a chosen value.
+    /// Creates an id with a given value.
     ///
-    /// Ids are otherwise handed out by the accept loop, which means a test in a
-    /// dependent crate cannot tell two connections apart without opening two
-    /// real sockets. Session-ownership rules are exactly what such a test needs
-    /// to cover, so the constructor is exposed rather than leaving them
-    /// untestable. Not part of the supported API.
+    /// Normally only the accept loop gives out ids. So a test in a dependent crate
+    /// could not tell two connections apart without opening two real sockets. Such
+    /// tests are needed for the session ownership rules, so we expose this
+    /// constructor. Not part of the supported API.
     #[doc(hidden)]
     pub fn for_test(value: u64) -> Self {
         Self(value)
@@ -86,10 +85,10 @@ impl std::fmt::Display for ConnectionId {
 
 /// Sends messages back to one connected sender.
 ///
-/// [`Self::send`] is deliberately non-blocking. The receiver drives every
-/// connection from a single loop, so awaiting a full reply queue there lets one
-/// peer that stops reading its socket freeze signaling for every other peer —
-/// permanently, and at a cost of a few kilobytes.
+/// [`Self::send`] is non-blocking on purpose. The receiver drives all connections
+/// from one loop. If it waited on a full reply queue there, one peer which stops
+/// reading its socket would freeze signaling for all other peers, permanently,
+/// and it costs that peer only a few KB.
 #[derive(Debug, Clone)]
 pub struct ConnectionHandle {
     id: ConnectionId,
@@ -104,8 +103,8 @@ impl ConnectionHandle {
 
     /// Queues a message. Returns `false` if the peer is gone or too far behind.
     ///
-    /// A sender that cannot keep up with a queue of control messages is broken
-    /// or hostile; dropping its message is the correct outcome either way.
+    /// A sender which cannot keep up with a queue of control messages is either
+    /// broken or hostile. Dropping its message is correct in both cases.
     pub fn send(&self, message: SignalingMessage) -> bool {
         match self.tx.try_send(message) {
             Ok(()) => true,
@@ -125,12 +124,12 @@ impl ConnectionHandle {
         !self.tx.is_closed()
     }
 
-    /// Builds a handle backed by a plain channel instead of a socket, together
-    /// with the receiving end so a test can assert what was replied.
+    /// Creates a handle over a plain channel instead of a socket, and returns the
+    /// receiving end also, so that a test can check what was replied.
     ///
-    /// Dropping the returned receiver makes the handle report itself
-    /// disconnected, which is how a test simulates a sender going away. Not
-    /// part of the supported API.
+    /// If the returned receiver is dropped, the handle reports itself as
+    /// disconnected. Tests use this to simulate a sender going away. Not part of the
+    /// supported API.
     #[doc(hidden)]
     pub fn for_test(id: ConnectionId, capacity: usize) -> (Self, mpsc::Receiver<SignalingMessage>) {
         let (tx, rx) = mpsc::channel(capacity);
@@ -138,20 +137,20 @@ impl ConnectionHandle {
     }
 }
 
-/// One message from one sender, with everything needed to answer it.
+/// One message from one sender, along with all that is needed to reply.
 #[derive(Debug)]
 pub struct IncomingMessage {
     pub message: SignalingMessage,
-    /// Reply channel for the connection that sent it. Clone and keep this to
-    /// push an SDP answer or trickle ICE later.
+    /// Reply channel of the connection which sent it. Clone and keep it, to send the
+    /// SDP answer or trickle ICE later.
     pub reply: ConnectionHandle,
     pub connection: ConnectionId,
     pub peer: SocketAddr,
 }
 
-/// Embedded WebSocket signaling server for the receiver.
+/// WebSocket signaling server embedded in the receiver.
 ///
-/// Listens for incoming TLS WebSocket connections from senders.
+/// Accepts incoming TLS WebSocket connections from senders.
 pub struct SignalingServer {
     listener: TcpListener,
     tls_config: Arc<ServerConfig>,
@@ -160,11 +159,9 @@ pub struct SignalingServer {
 }
 
 impl SignalingServer {
-    /// Binds the listening socket.
-    ///
-    /// Binding here rather than inside [`Self::run`] means a caller learns
-    /// about a port clash before it tells the user the receiver has started —
-    /// and can read back the real port when it asked for port 0.
+    /// We bind here and not inside [`Self::run`], so that the caller knows about a
+    /// port clash before telling the user that the receiver has started. It can also
+    /// read the real port when it asked for port 0.
     pub async fn bind(addr: SocketAddr, tls_config: Arc<ServerConfig>) -> Result<Self> {
         let listener = TcpListener::bind(addr)
             .await
@@ -178,8 +175,8 @@ impl SignalingServer {
         })
     }
 
-    /// Shortens the keepalive and idle timers so a test need not take minutes.
-    /// Not part of the supported API.
+    /// Makes the keepalive and idle timers shorter, so that a test does not take
+    /// minutes. Not part of the supported API.
     #[doc(hidden)]
     pub fn with_timers_for_test(mut self, keepalive: Duration, idle: Duration) -> Self {
         self.keepalive_interval = keepalive;
@@ -187,16 +184,16 @@ impl SignalingServer {
         self
     }
 
-    /// The address actually bound, which differs from the requested one when
-    /// port 0 was asked for.
+    /// The address actually bound. It differs from the requested one if port 0 was
+    /// asked.
     pub fn local_addr(&self) -> Option<SocketAddr> {
         self.listener.local_addr().ok()
     }
 
-    /// Starts the server and feeds incoming messages to `incoming_tx`.
+    /// Starts the server and sends incoming messages to `incoming_tx`.
     ///
-    /// Returns once `incoming_tx` is closed, so dropping the receiving half is
-    /// how a caller shuts the server down.
+    /// Returns when `incoming_tx` is closed, so the caller shuts down the server by
+    /// dropping the receiving half.
     pub async fn run(self, incoming_tx: mpsc::Sender<IncomingMessage>) -> Result<()> {
         let listener = self.listener;
         let (keepalive_interval, idle_timeout) = (self.keepalive_interval, self.idle_timeout);
@@ -211,9 +208,8 @@ impl SignalingServer {
 
         loop {
             let accepted = tokio::select! {
-                // Closing the receiving half is the shutdown signal, so stop
-                // accepting rather than completing TLS handshakes for peers
-                // whose messages can no longer go anywhere.
+                // A closed receiving half means shut down. Stop accepting, instead of doing TLS
+                // handshakes for peers whose messages have nowhere to go.
                 _ = incoming_tx.closed() => {
                     info!("Incoming channel closed — signaling server stopping");
                     return Ok(());
@@ -230,8 +226,8 @@ impl SignalingServer {
                 }
             };
 
-            // Refuse rather than queue: an unbounded backlog of half-open
-            // connections is the cheapest denial of service against a receiver.
+            // Refuse, do not queue. An unlimited backlog of half-open connections is the
+            // cheapest denial of service against a receiver.
             let Ok(permit) = Arc::clone(&connections).try_acquire_owned() else {
                 warn!(peer = %peer_addr, "Connection limit reached — refusing");
                 drop(tcp_stream);
@@ -245,7 +241,7 @@ impl SignalingServer {
             let incoming_tx = incoming_tx.clone();
 
             tokio::spawn(async move {
-                // The permit is released when this task ends, however it ends.
+                // The permit is released when this task ends, in whatever way it ends.
                 let _permit = permit;
                 serve_connection(
                     tls_acceptor,
@@ -262,7 +258,7 @@ impl SignalingServer {
     }
 }
 
-/// Runs one accepted connection to completion.
+/// Handles one accepted connection till it ends.
 async fn serve_connection(
     tls_acceptor: tokio_rustls::TlsAcceptor,
     tcp_stream: tokio::net::TcpStream,
@@ -337,7 +333,7 @@ async fn serve_connection(
                 }
                 _ = keepalive.tick() => Message::Ping(Vec::new()),
             };
-            // A peer that has stopped reading must not park this task forever.
+            // A peer which has stopped reading must not block this task forever.
             match tokio::time::timeout(HANDSHAKE_TIMEOUT, ws_sink.send(frame)).await {
                 Ok(Ok(())) => {}
                 Ok(Err(e)) => {
@@ -365,8 +361,8 @@ async fn serve_connection(
         match next {
             Ok(Message::Text(text)) => match serde_json::from_str::<SignalingMessage>(&text) {
                 Ok(message) => {
-                    // Reject oversized or malformed content before it reaches
-                    // any state machine or the UI.
+                    // Reject too large or malformed content before it reaches any state machine or
+                    // the UI.
                     if let Err(e) = message.validate() {
                         warn!(peer = %peer_addr, "Rejecting message: {e}");
                         continue;

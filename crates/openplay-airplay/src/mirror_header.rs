@@ -1,6 +1,6 @@
 use bytes::{BufMut, BytesMut};
 
-/// AirPlay mirror packet types.
+/// Types of AirPlay mirror packets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u16)]
 pub enum PacketType {
@@ -8,7 +8,7 @@ pub enum PacketType {
     Video = 0,
     /// Codec configuration data (SPS/PPS).
     CodecData = 1,
-    /// Heartbeat / keep-alive.
+    /// Heartbeat, to keep the connection alive.
     Heartbeat = 2,
 }
 
@@ -23,10 +23,10 @@ impl PacketType {
     }
 }
 
-/// 128-byte AirPlay mirror packet header.
+/// The 128-byte AirPlay mirror packet header.
 ///
-/// This header prefixes every packet on the AirPlay mirror TCP stream.
-/// The layout is based on reverse-engineered AirPlay protocol:
+/// Every packet on the AirPlay mirror TCP stream starts with this header.
+/// The layout is taken from the reverse-engineered AirPlay protocol:
 ///
 /// ```text
 /// Offset  Size  Field
@@ -43,11 +43,11 @@ pub struct MirrorHeader {
     pub ntp_timestamp: u64,
 }
 
-/// Total header size in bytes.
+/// Total size of the header in bytes.
 pub const HEADER_SIZE: usize = 128;
 
 impl MirrorHeader {
-    /// Creates a new mirror header.
+    /// Makes a new mirror header.
     pub fn new(packet_type: PacketType, payload_size: u32, ntp_timestamp: u64) -> Self {
         Self {
             payload_size,
@@ -56,7 +56,7 @@ impl MirrorHeader {
         }
     }
 
-    /// Serializes the header into 128 bytes.
+    /// Writes the header out as 128 bytes.
     pub fn encode(&self) -> BytesMut {
         let mut buf = BytesMut::with_capacity(HEADER_SIZE);
 
@@ -74,7 +74,7 @@ impl MirrorHeader {
         buf
     }
 
-    /// Deserializes a header from a 128-byte buffer.
+    /// Reads a header back from a 128-byte buffer.
     pub fn decode(data: &[u8]) -> Option<Self> {
         if data.len() < HEADER_SIZE {
             return None;

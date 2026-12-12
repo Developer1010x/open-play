@@ -22,7 +22,7 @@ device discovery through stream setup to per-frame video delivery.
 
 3. **Mirror stream** (`mirror_stream.rs`), unauthenticated receivers only — TCP stream of 128-byte `MirrorHeader`s, each followed by its payload. The casting loop sends SPS/PPS codec data first, then video frames; the session adds a heartbeat every 2 seconds.
 
-There is no FairPlay step.
+There is no FairPlay step. Video only; no sound is sent.
 
 ## Key types
 

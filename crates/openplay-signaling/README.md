@@ -6,8 +6,9 @@ TLS-secured client (sender side) and server (receiver side) that exchange
 
 > **Status: in use.** The sender uses `SignalingClient` and the receiver
 > `SignalingServer`; `tests/loopback.rs` covers both over loopback TLS. The server
-> accepts at most 16 connections and closes one that has been silent for 120
-> seconds. The client sends no keepalive.
+> accepts at most 16 connections. Both ends send a ping every 30 seconds, so a
+> connection is closed after 120 seconds only if the other end has stopped
+> answering.
 
 ## What it contains
 

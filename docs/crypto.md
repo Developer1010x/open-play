@@ -16,8 +16,8 @@ Original report: issue #8 (closed). Hardware confirmation is tracked in issue #2
 | Encrypted control channel | `airplay/control_channel.rs` | Used for `POST /stream` after transient pairing; video over it is **not implemented** |
 | FairPlay | `airplay/fairplay.rs` | **Will not be implemented** (decision below), and not wired in — `fp_setup` has no callers |
 | TLS certificates | `openplay-crypto/certs.rs` | In use — the receiver generates one on first launch |
-| Signalling TLS config | `openplay-crypto/tls.rs` | In use at both ends — fingerprint pinning, which is **not** peer authentication |
-| OpenPlay pairing / auth | `openplay-protocol/message.rs` | **Not implemented.** Messages defined, nothing sends or handles them |
+| Signalling TLS config | `openplay-crypto/tls.rs` | In use at both ends — pinned for discovered receivers, unpinned for IP-added ones |
+| OpenPlay approval code and remembered devices | `openplay-crypto/pairing.rs` | In use. Tested in one process; not reviewed by an outside expert |
 
 ## HAP pair-setup — fixed
 
@@ -223,8 +223,10 @@ the data directory before anything else, so a certificate **is** generated on th
 receiver's first launch; it advertises the SHA-256 fingerprint in the mDNS `fp`
 TXT key and serves `server_config()`. `sender/src/casting.rs` calls
 `client_config_pinned(fingerprint)` with the value it read from that TXT record,
-and the `Protocol::OpenPlay` arm in `sender/src/app.rs` refuses to connect at all
-if the receiver advertised no fingerprint — there is no unpinned fall-back.
+and the `Protocol::OpenPlay` arm in `sender/src/app.rs` refuses to connect if a
+discovered receiver advertised no fingerprint. There is no fallback. Only a
+receiver which the user added by IP uses `client_config_unpinned`, which records
+the fingerprint for the approval code to check.
 
 Ordering matters and is deliberate: the receiver registers the mDNS service
 *before* binding the socket, because the fingerprint in the TXT record has to
@@ -235,26 +237,50 @@ describe the certificate the server is about to present.
 This is the part to get right, because it is easy to describe as more than it is.
 
 The receiver's certificate is self-signed and its address is a bare LAN IP, so
-neither end can use webpki's usual path — there is no CA to chain to and no
-hostname to match. The pin replaces both, which gives:
+there is no CA to chain to and no host name to match. The pin gives:
 
 - **Confidentiality against a passive eavesdropper.** Yes.
-- **Detection of a substituted certificate on a later connection.** **No.** The
-  sender takes the fingerprint from the mDNS record each time and stores none.
-- **Authentication of the receiver.** **No.** The TXT record is unauthenticated.
-  An attacker on the same LAN can advertise a receiver carrying their own
-  fingerprint, and the sender will pin the attacker's certificate without
-  complaint.
+- **Authentication of the receiver.** **No**, not by itself. The mDNS TXT record
+  is unauthenticated, and anyone on the LAN can advertise their own fingerprint.
+- **Noticing a changed certificate later.** The sender takes the pin from mDNS
+  each time. But a remembered secret is stored against the fingerprint, so a new
+  certificate means a code is asked again.
 
-Authentication needs the user to confirm a code shown on both screens, which is
-what `PairingChallenge` / `PairingResponse` / `PairingConfirm` in
-`openplay-protocol` are for. **They are not wired up.** Nothing sends them and
-nothing handles them, and the session goes straight from negotiation to SDP.
+Authentication comes from the approval code below.
 
-In their absence the receiver's **consent prompt** is the entire access-control
-story: no sender is accepted until a human presses Allow. That is a real gate —
-it is not a substitute for pairing, and it should not be described as one. See
-[architecture.md](architecture.md#consent-is-the-security-model).
+## The approval code
+
+`openplay-crypto/src/pairing.rs`.
+
+1. The user presses **Allow** on the receiver.
+2. The receiver shows a random 6-digit code.
+3. The user types it on the sender.
+4. Both ends run SPAKE2 with the code as the password. The code is never sent.
+5. Each end proves the resulting key with an HMAC which includes its side
+   (sender or receiver) and the receiver's certificate fingerprint.
+
+What this gives:
+
+- One guess per exchange, and so one guess per Allow. A wrong code ends the
+  request.
+- A recording cannot be searched offline for the code.
+- A relay with its own certificate gets a different fingerprint and fails.
+- One end's proof cannot be sent back as the other's.
+- The sender does not accept `SessionAccept` without the receiver's proof.
+
+**Remembered devices.** After a good code, both ends derive a long-term secret.
+The receiver stores it under the sender's ID (only if "Remember this device" is
+ticked) in `paired-senders.json`. The sender stores it under the receiver's
+fingerprint in `paired-receivers.json`. Both are in the data directory, mode
+`0600` on Unix. Later, each end proves the secret with fresh nonces from both
+sides. The Allow button is still needed. **Forget remembered devices** on the
+receiver deletes its file.
+
+The secrets are stored as plain text, protected only by file permissions. Anyone
+who can read them can skip the code, but not the Allow button.
+
+This is not a replacement for the Allow button, and it has not been reviewed by
+an outside security expert or tried between two machines.
 
 ### Tests
 
@@ -267,3 +293,7 @@ pinning necessary here rather than merely convenient.
 
 `crates/openplay-signaling/tests/loopback.rs` carries the same property up a
 layer: a client pinning the wrong certificate is refused at the transport.
+
+The approval code is tested in `pairing.rs` (wrong code, wrong certificate,
+reflected proof, replayed nonce) and through the session loops in
+`receiver/src/net.rs` and `sender/src/casting.rs`.

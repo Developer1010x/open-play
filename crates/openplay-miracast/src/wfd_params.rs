@@ -1,8 +1,6 @@
 use std::fmt;
 
-/// WFD video codec profiles (CEA resolutions).
-///
-/// These are bitmasks used in `wfd_video_formats` parameter.
+/// These bitmasks are used in the `wfd_video_formats` parameter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CeaResolutions(pub u32);
 
@@ -51,7 +49,7 @@ impl fmt::Display for WfdAudioCodecs {
     }
 }
 
-/// Negotiated WFD video parameters.
+/// WFD video parameters after negotiation.
 #[derive(Debug, Clone)]
 pub struct WfdVideoFormats {
     /// Native resolution index.
@@ -99,7 +97,7 @@ impl Default for WfdVideoFormats {
 }
 
 impl WfdVideoFormats {
-    /// Encodes as WFD parameter string for SET_PARAMETER.
+    /// Encodes into the WFD parameter string used in SET_PARAMETER.
     pub fn encode(&self) -> String {
         format!(
             "{:02X} {:02X} {:02X} {:02X} {:08X} {:08X} {:08X} {:02X} {:04X} {:04X} {:02X}",
@@ -117,7 +115,7 @@ impl WfdVideoFormats {
         )
     }
 
-    /// Parses WFD video formats from a hex parameter string.
+    /// Parses WFD video formats from the hex parameter string.
     pub fn parse(s: &str) -> Option<Self> {
         let parts: Vec<&str> = s.split_whitespace().collect();
         if parts.len() < 11 {
@@ -175,7 +173,7 @@ impl fmt::Display for WfdClientRtpPorts {
 }
 
 impl WfdClientRtpPorts {
-    /// Parse from WFD parameter string.
+    /// Parses from the WFD parameter string.
     pub fn parse(s: &str) -> Option<Self> {
         let parts: Vec<&str> = s.split_whitespace().collect();
         if parts.len() < 4 {
@@ -190,11 +188,11 @@ impl WfdClientRtpPorts {
     }
 }
 
-/// Negotiates the best resolution between source and sink capabilities.
+/// Picks the best resolution that both source and sink support.
 pub fn negotiate_resolution(source: &WfdVideoFormats, sink: &WfdVideoFormats) -> (u32, u32, u32) {
     let common_cea = source.cea_resolutions.0 & sink.cea_resolutions.0;
 
-    // Prefer highest resolution
+    // Highest resolution first
     if common_cea & CeaResolutions::RES_1920X1080_P60 != 0 {
         return (1920, 1080, 60);
     }
@@ -211,7 +209,7 @@ pub fn negotiate_resolution(source: &WfdVideoFormats, sink: &WfdVideoFormats) ->
         return (720, 480, 60);
     }
 
-    // Fallback
+    // Nothing matched, use the fallback
     (1280, 720, 30)
 }
 

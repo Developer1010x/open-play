@@ -5,7 +5,7 @@ sdk: org.gnome.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
 
-command: openplay-sender
+command: openplay
 
 finish-args:
   - --socket=wayland
@@ -13,10 +13,8 @@ finish-args:
   - --share=network
   - --share=ipc
   - --device=dri
-  # No --socket=pulseaudio: OpenPlay has no audio code at all. Verified with
-  #   grep -rniE 'audiosrc|audiosink|opusenc|pulse' crates/ --include='*.rs'
-  # which matches nothing. Screen casting here is video-only, so requesting the
-  # audio socket would only widen the sandbox for a capability never used.
+  # For "Share computer sound" on the sender, and playing it on the receiver.
+  - --socket=pulseaudio
   #
   # No --talk-name=org.freedesktop.portal.* either: every portal name is already
   # reachable from inside a sandbox by default, so those lines granted nothing.
@@ -31,6 +29,7 @@ modules:
     build-commands:
       - cargo --offline fetch --manifest-path Cargo.toml --verbose
       - cargo --offline build --release --verbose
+      - install -Dm755 target/release/openplay /app/bin/openplay
       - install -Dm755 target/release/openplay-sender /app/bin/openplay-sender
       - install -Dm755 target/release/openplay-receiver /app/bin/openplay-receiver
       - install -Dm644 data/org.openplay.OpenPlay.desktop /app/share/applications/org.openplay.OpenPlay.desktop

@@ -1,11 +1,11 @@
-//! TLV8 encoding/decoding for HomeKit Accessory Protocol (HAP) pairing messages.
+//! TLV8 encoding and decoding for HomeKit Accessory Protocol (HAP) pairing messages.
 //!
 //! TLV8 format: type(1B) + length(1B) + value(0-255B)
-//! For values > 255 bytes, fragment into consecutive TLV items with the same type.
+//! Values longer than 255 bytes are split into consecutive TLV items of the same type.
 
 use std::collections::BTreeMap;
 
-/// A single TLV8 item.
+/// One TLV8 item.
 #[derive(Debug, Clone)]
 pub struct Tlv8Item {
     pub tag: u8,
@@ -14,9 +14,9 @@ pub struct Tlv8Item {
 
 /// HAP TLV type constants.
 ///
-/// Matches pyatv `pyatv/auth/hap_tlv8.py`'s `TlvValue` enum, which names
-/// [`STATE`] `SeqNo` and [`RETRY_DELAY`] `BackOff`; the names here follow the
-/// HAP specification's `kTLVType_*`, the values are the same.
+/// These match the `TlvValue` enum in pyatv `pyatv/auth/hap_tlv8.py`. pyatv
+/// calls [`STATE`] `SeqNo` and [`RETRY_DELAY`] `BackOff`. The names here follow
+/// `kTLVType_*` from the HAP specification, and the values are the same.
 pub mod tags {
     pub const METHOD: u8 = 0x00;
     pub const IDENTIFIER: u8 = 0x01;
@@ -27,7 +27,7 @@ pub mod tags {
     pub const STATE: u8 = 0x06;
     pub const ERROR: u8 = 0x07;
     /// `kTLVType_RetryDelay`, in seconds. HAP integer TLVs are little-endian
-    /// and variable width — see `hap_pairing::retry_delay_secs`.
+    /// with variable width. See `hap_pairing::retry_delay_secs`.
     pub const RETRY_DELAY: u8 = 0x08;
     pub const CERTIFICATE: u8 = 0x09;
     pub const SIGNATURE: u8 = 0x0A;
@@ -40,12 +40,12 @@ pub mod tags {
 
 /// HAP pairing method constants (`kTLVType_Method` values).
 ///
-/// Pinned by `method_constants_match_the_hap_specification` against pyatv
-/// `pyatv/auth/hap_tlv8.py`'s `Method` enum. `PAIR_VERIFY` was `0x01` here until
-/// that check was written; `0x01` is a *different real method*
-/// (`PairSetupWithAuth`), so the wrong value named a method that exists and
-/// would have been accepted and then answered for the wrong flow. It is kept
-/// below, unused, so the collision stays visible.
+/// `method_constants_match_the_hap_specification` pins them against the
+/// `Method` enum in pyatv `pyatv/auth/hap_tlv8.py`. Until that check was
+/// written, `PAIR_VERIFY` was `0x01` here. But `0x01` is a *different real
+/// method* (`PairSetupWithAuth`), so the wrong value was naming a method which
+/// exists, and it would have been accepted and then answered for the wrong
+/// flow. That one is kept below, unused, so the clash stays visible.
 pub mod methods {
     pub const PAIR_SETUP: u8 = 0x00;
     pub const PAIR_SETUP_WITH_AUTH: u8 = 0x01;
@@ -57,9 +57,9 @@ pub mod methods {
 
 /// HAP error codes (`kTLVType_Error` values).
 pub mod errors {
-    /// `kTLVError_None`. Not in pyatv's `ErrorCode` enum, which starts at
-    /// `Unknown = 0x01`; the HAP specification defines 0x00 as "no error", and
-    /// an accessory that sends the TLV with this value is reporting success.
+    /// `kTLVError_None`. pyatv's `ErrorCode` enum does not have it, as that starts
+    /// at `Unknown = 0x01`. The HAP specification defines 0x00 as "no error", and
+    /// an accessory which sends the TLV with this value is reporting success.
     pub const NONE: u8 = 0x00;
     pub const UNKNOWN: u8 = 0x01;
     pub const AUTHENTICATION: u8 = 0x02;
@@ -70,8 +70,8 @@ pub mod errors {
     pub const BUSY: u8 = 0x07;
 }
 
-/// Encode a list of TLV8 items into a byte buffer.
-/// Values > 255 bytes are automatically fragmented.
+/// Encodes a list of TLV8 items into a byte buffer.
+/// Values longer than 255 bytes are split automatically.
 pub fn encode(items: &[Tlv8Item]) -> Vec<u8> {
     let mut buf = Vec::new();
     for item in items {
@@ -94,8 +94,8 @@ fn encode_item(buf: &mut Vec<u8>, tag: u8, value: &[u8]) {
     }
 }
 
-/// Decode a byte buffer into TLV8 items.
-/// Consecutive items with the same tag are merged (defragmented).
+/// Decodes a byte buffer into TLV8 items.
+/// Consecutive items with the same tag are joined back (defragmented).
 pub fn decode(data: &[u8]) -> Result<Vec<Tlv8Item>, DecodeError> {
     let mut items: Vec<Tlv8Item> = Vec::new();
     let mut pos = 0;
@@ -120,7 +120,7 @@ pub fn decode(data: &[u8]) -> Result<Vec<Tlv8Item>, DecodeError> {
         let value = data[pos..pos + length].to_vec();
         pos += length;
 
-        // Merge with previous item if same tag (defragmentation)
+        // If the tag is same as the previous item, join them (defragmentation)
         if let Some(last) = items.last_mut() {
             if last.tag == tag {
                 last.value.extend_from_slice(&value);
@@ -134,7 +134,7 @@ pub fn decode(data: &[u8]) -> Result<Vec<Tlv8Item>, DecodeError> {
     Ok(items)
 }
 
-/// Look up a tag in decoded TLV items, returning its value.
+/// Finds a tag in the decoded TLV items and returns its value.
 pub fn lookup(items: &[Tlv8Item], tag: u8) -> Option<&[u8]> {
     items
         .iter()
@@ -142,7 +142,7 @@ pub fn lookup(items: &[Tlv8Item], tag: u8) -> Option<&[u8]> {
         .map(|item| item.value.as_slice())
 }
 
-/// Convert decoded TLV items into a map for easy access.
+/// Converts decoded TLV items into a map, for easy access.
 pub fn to_map(items: &[Tlv8Item]) -> BTreeMap<u8, Vec<u8>> {
     items
         .iter()
@@ -150,7 +150,7 @@ pub fn to_map(items: &[Tlv8Item]) -> BTreeMap<u8, Vec<u8>> {
         .collect()
 }
 
-/// Helper to build a TLV item.
+/// Helper for building a TLV item.
 pub fn item(tag: u8, value: impl Into<Vec<u8>>) -> Tlv8Item {
     Tlv8Item {
         tag,
@@ -211,7 +211,7 @@ mod tests {
 
         let encoded = encode(&items);
 
-        // Should be fragmented: 255-byte chunk + 45-byte chunk
+        // Should be split into a 255-byte chunk and a 45-byte chunk
         assert_eq!(encoded[0], tags::PUBLIC_KEY);
         assert_eq!(encoded[1], 255);
         assert_eq!(encoded[2 + 255], tags::PUBLIC_KEY);
@@ -253,10 +253,10 @@ mod tests {
         assert!(decode(&[0x06, 0x05, 0x01]).is_err());
     }
 
-    /// Pins every wire constant against an implementation known to interoperate
-    /// with Apple hardware, rather than against our own reading of the spec.
+    /// Pins every wire constant against an implementation which is known to work
+    /// with Apple hardware, instead of our own reading of the spec.
     ///
-    /// Reference: pyatv 0.18.0, `pyatv/auth/hap_tlv8.py` — `class Method`:
+    /// Reference: pyatv 0.18.0, `pyatv/auth/hap_tlv8.py`, `class Method`:
     ///
     /// ```text
     /// PairSetup = 0x00
@@ -267,8 +267,8 @@ mod tests {
     /// ListPairing = 0x05
     /// ```
     ///
-    /// `PAIR_VERIFY` was `0x01` before this test existed. Nothing caught it,
-    /// because no test asserted a value and pair-verify is unreachable until
+    /// Before this test, `PAIR_VERIFY` was `0x01`. Nothing caught it, because no
+    /// test was checking a value, and pair-verify cannot be reached until
     /// pair-setup is confirmed against hardware.
     #[test]
     fn method_constants_match_the_hap_specification() {
@@ -286,7 +286,7 @@ mod tests {
         );
     }
 
-    /// Reference: pyatv 0.18.0, `pyatv/auth/hap_tlv8.py` — `class TlvValue`
+    /// Reference: pyatv 0.18.0, `pyatv/auth/hap_tlv8.py`: `class TlvValue`
     /// (`SeqNo = 0x06`, `Error = 0x07`, `BackOff = 0x08`, `Flags = 0x13`) and
     /// `class ErrorCode` (`Unknown = 0x01` .. `Busy = 0x07`).
     #[test]

@@ -5,15 +5,15 @@ use tracing::{debug, info};
 
 use crate::{DiscoveryError, DiscoveryEvent};
 
-/// Primary mDNS service type for Miracast over Infrastructure (MICE).
-/// Wi-Fi Alliance spec defines this for MICE-capable displays.
+/// Main mDNS service type for Miracast over Infrastructure (MICE).
+/// The Wi-Fi Alliance spec defines it for MICE-capable displays.
 const MICE_SERVICE_TYPE: &str = "_display._tcp.local.";
 
-/// Alternative Miracast service type used by many commercial displays
+/// Another Miracast service type, used by many commercial displays
 /// (LG CreateBoard, NOVO Pro, ViewSonic, Epson, etc.).
 const MIRACAST_SERVICE_TYPE: &str = "_miracast._tcp.local.";
 
-/// WFD (Wi-Fi Display) service type used by some older Miracast implementations.
+/// WFD (Wi-Fi Display) service type, used by some older Miracast devices.
 const WFD_SERVICE_TYPE: &str = "_wfd._tcp.local.";
 
 /// Information about a discovered Miracast receiver.
@@ -50,7 +50,7 @@ impl MiracastBrowser {
 
         let (tx, rx) = mpsc::channel(64);
 
-        // Browse all three Miracast service types — different vendors use different types
+        // Browse all three types, as different vendors use different ones
         for service_type in &[MICE_SERVICE_TYPE, MIRACAST_SERVICE_TYPE, WFD_SERVICE_TYPE] {
             match daemon.browse(service_type) {
                 Ok(receiver) => {
@@ -104,7 +104,7 @@ fn run_browser_thread(
                     .unwrap_or(info.get_fullname())
                     .to_string();
 
-                // Extract device info from TXT records if available
+                // Take device info from the TXT records, if present
                 let device_info = info
                     .get_properties()
                     .iter()
@@ -115,7 +115,7 @@ fn run_browser_thread(
                     .map(|p| p.val_str().to_string())
                     .unwrap_or_default();
 
-                // Use advertised port, fall back to standard WFD RTSP port 7236
+                // Use the advertised port, else the standard WFD RTSP port 7236
                 let port = info.get_port();
                 let port = if port == 0 { 7236 } else { port };
 

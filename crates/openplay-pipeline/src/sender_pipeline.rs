@@ -1,17 +1,21 @@
+use std::sync::Arc;
+
 use anyhow::{Context, Result};
 use gstreamer as gst;
 use gstreamer::prelude::*;
 use tracing::{debug, error, info};
 
-use crate::capture_config::CaptureConfig;
+use crate::capture_config::{scaled_size, CaptureConfig};
 use crate::encoder::{build_capture_element, configure_encoder, EncoderType};
+use crate::stats::StreamCounters;
 use crate::PipelineError;
 
-/// GStreamer pipeline for the OpenPlay sender (screen capture → encode → WebRTC).
+/// OpenPlay sender pipeline: screen capture, encode, then WebRTC.
 pub struct SenderPipeline {
     pipeline: gst::Pipeline,
     webrtcbin: gst::Element,
     encoder_type: EncoderType,
+    counters: Arc<StreamCounters>,
 }
 
 impl SenderPipeline {
@@ -23,7 +27,7 @@ impl SenderPipeline {
     ) -> Result<Self> {
         let pipeline = gst::Pipeline::with_name("openplay-sender");
 
-        // Platform-specific screen capture source
+        // Screen capture source for this platform
         let src = build_capture_element(
             #[cfg(target_os = "linux")]
             capture.pw_fd,
@@ -31,21 +35,19 @@ impl SenderPipeline {
             capture.node_id,
         )?;
 
-        // `pipewiresrc` hands over whatever the portal negotiated — the pixel
-        // format is the compositor's choice, and a portal stream commonly
-        // advertises a *maximum* framerate rather than a fixed one. Feeding
-        // that straight into a hardware encoder, which accepts only a few
-        // formats, leaves nothing in the intersection and the source gives up:
+        // The compositor decides the pixel format of `pipewiresrc`, and a portal
+        // stream often gives only a *maximum* framerate, not a fixed one. If we
+        // pass that directly to a hardware encoder, which takes only a few
+        // formats, nothing matches and the source fails:
         //
         // ```text
         // pipewiresrc0: stream error: no more input formats
         // streaming stopped, reason not-negotiated (-4)
         // ```
         //
-        // `videoconvert` widens the acceptable format set to everything raw,
-        // and `videorate` is what actually turns a variable-rate stream into
-        // the fixed framerate the capsfilter below asks for — without it that
-        // filter is a demand the source cannot meet.
+        // `videoconvert` allows any raw format, and `videorate` converts the
+        // variable rate into the fixed framerate asked by the capsfilter below.
+        // Without it the source cannot satisfy that filter.
         let videoconvert = gst::ElementFactory::make("videoconvert")
             .build()
             .map_err(|e| PipelineError::MissingElement(format!("videoconvert: {e}")))?;
@@ -58,8 +60,8 @@ impl SenderPipeline {
             .property(
                 "caps",
                 gst::Caps::builder("video/x-raw")
-                    // 4:2:0, or `videoconvert` may pick 4:4:4 for an RGB
-                    // desktop, which the baseline H.264 profile rejects.
+                    // Force 4:2:0, else `videoconvert` may choose 4:4:4 for an RGB
+                    // desktop, and baseline H.264 profile rejects that.
                     .field("format", "NV12")
                     .field("framerate", gst::Fraction::new(capture.framerate as i32, 1))
                     .build(),
@@ -81,13 +83,12 @@ impl SenderPipeline {
             })?;
         configure_encoder(&encoder, encoder_type, bitrate_kbps);
 
-        // Constrain alignment only. `vtenc_h264` offers just
-        // `stream-format=avc` and advertises no `profile` field, so requiring
-        // byte-stream or high profile straight out of the encoder makes this
-        // link fail on macOS — the same defect fixed in the AirPlay pipeline.
-        // Unlike that one this chain has no h264parse to convert with, but it
-        // does not need one: `rtph264pay` accepts avc and byte-stream alike, so
-        // letting the two negotiate is both correct and simpler.
+        // Restrict only the alignment. `vtenc_h264` gives only
+        // `stream-format=avc` and has no `profile` field, so asking byte-stream
+        // or high profile directly from the encoder breaks this link on macOS.
+        // The AirPlay pipeline had the same bug. This chain has no h264parse to
+        // convert, but it is not needed: `rtph264pay` accepts both avc and
+        // byte-stream, so let them negotiate. It is correct and also simpler.
         let h264_caps = gst::ElementFactory::make("capsfilter")
             .property(
                 "caps",
@@ -98,9 +99,9 @@ impl SenderPipeline {
             .build()
             .map_err(|e| PipelineError::MissingElement(format!("h264 capsfilter: {e}")))?;
 
-        // `aggregate-mode` is a GEnum. Setting it with `.property(_, 1i32)`
-        // panics inside `.build()` — "can't be set from the given type" — so it
-        // has to go through `property_from_str`.
+        // `aggregate-mode` is a GEnum. `.property(_, 1i32)` panics inside
+        // `.build()` with "can't be set from the given type", so we must use
+        // `property_from_str`.
         let rtppay = gst::ElementFactory::make("rtph264pay")
             .property("config-interval", -1i32)
             .property_from_str("aggregate-mode", "zero-latency")
@@ -109,13 +110,12 @@ impl SenderPipeline {
             .build()
             .map_err(|e| PipelineError::MissingElement(format!("rtph264pay: {e}")))?;
 
-        // Without fixed RTP caps the payloader offers `payload` as a *range*,
-        // and webrtcbin cannot build an m-line from unfixed caps: `create-offer`
-        // then succeeds and returns an SDP with no media section at all. That
-        // is the quietest way to get a session that negotiates and carries no
-        // video, so these four fields are mandatory — and their types are load
-        // bearing (`payload` and `clock-rate` are gint, `encoding-name` is
-        // upper-case).
+        // These four caps fields are compulsory. Without fixed RTP caps the
+        // payloader gives `payload` as a *range*, webrtcbin cannot make an
+        // m-line from that, and `create-offer` still succeeds but the SDP has
+        // no media section at all. So the session negotiates and no video
+        // comes, with no error. The types also matter: `payload` and
+        // `clock-rate` are gint, and `encoding-name` is upper-case.
         let rtp_caps = gst::ElementFactory::make("capsfilter")
             .property(
                 "caps",
@@ -129,9 +129,9 @@ impl SenderPipeline {
             .build()
             .map_err(|e| PipelineError::MissingElement(format!("rtp capsfilter: {e}")))?;
 
-        // Never leaky: these are RTP packets, not frames. Losing any of them
-        // corrupts the picture until the next keyframe, and a keyframe is a
-        // burst of packets that overflows a small queue.
+        // This queue must never be leaky. It holds RTP packets, not frames. If
+        // any one is lost, the picture stays broken till the next keyframe, and
+        // a keyframe is a burst of packets which overflows a small queue.
         let rtp_queue = gst::ElementFactory::make("queue")
             .name("rtp_queue")
             .build()
@@ -144,12 +144,11 @@ impl SenderPipeline {
             .build()
             .map_err(|e| PipelineError::MissingElement(format!("webrtcbin: {e}")))?;
 
-        // Diagnostic tap: with OPENPLAY_DUMP_CAPTURE set, report what the
-        // capture source is actually producing, before anything else touches
-        // it. A uniformly green picture at the far end is either a blank
-        // capture or a mangled conversion, and nothing downstream can tell
-        // those apart — the encode/decode chain is provably fine on a
-        // videotestsrc.
+        // For debugging: if OPENPLAY_DUMP_CAPTURE is set, log what the capture
+        // source is really producing, before anything else touches it. A fully
+        // green picture at the other end means either blank capture or wrong
+        // conversion, and we cannot tell which from downstream. The
+        // encode/decode chain is proven fine with videotestsrc.
         if std::env::var("OPENPLAY_DUMP_CAPTURE").is_ok() {
             if let Some(pad) = src.static_pad("src") {
                 let seen = std::sync::atomic::AtomicUsize::new(0);
@@ -220,6 +219,60 @@ impl SenderPipeline {
             .link(&webrtc_sink)
             .map_err(|e| PipelineError::Gstreamer(format!("Failed to link to webrtcbin: {e}")))?;
 
+        // Crop and scale come before the queue, so nothing outside the selected
+        // area reaches the encoder, and the encoder has less work.
+        let mut extra = Vec::new();
+        let crop = capture.crop.fitted(capture.width, capture.height);
+        if !crop.is_none() {
+            let videocrop = gst::ElementFactory::make("videocrop")
+                .property("left", crop.left as i32)
+                .property("top", crop.top as i32)
+                .property("right", crop.right as i32)
+                .property("bottom", crop.bottom as i32)
+                .build()
+                .map_err(|e| PipelineError::MissingElement(format!("videocrop: {e}")))?;
+            extra.push(videocrop);
+        }
+        let (width, height) = (
+            capture.width.saturating_sub(crop.left + crop.right),
+            capture.height.saturating_sub(crop.top + crop.bottom),
+        );
+        if let Some((width, height)) = capture
+            .max_height
+            .and_then(|max| scaled_size(width, height, max))
+        {
+            let videoscale = gst::ElementFactory::make("videoscale")
+                .build()
+                .map_err(|e| PipelineError::MissingElement(format!("videoscale: {e}")))?;
+            let size = gst::ElementFactory::make("capsfilter")
+                .property(
+                    "caps",
+                    gst::Caps::builder("video/x-raw")
+                        .field("width", width as i32)
+                        .field("height", height as i32)
+                        .build(),
+                )
+                .build()
+                .map_err(|e| PipelineError::MissingElement(format!("size capsfilter: {e}")))?;
+            extra.extend([videoscale, size]);
+        }
+        if !extra.is_empty() {
+            pipeline
+                .add_many(&extra)
+                .map_err(|e| PipelineError::Gstreamer(format!("Failed to add crop/scale: {e}")))?;
+            capsfilter.unlink(&video_queue);
+            let chain: Vec<&gst::Element> = std::iter::once(&capsfilter)
+                .chain(&extra)
+                .chain(std::iter::once(&video_queue))
+                .collect();
+            gst::Element::link_many(chain)
+                .map_err(|e| PipelineError::Gstreamer(format!("Failed to link crop/scale: {e}")))?;
+        }
+
+        let counters = Arc::new(StreamCounters::default());
+        let encoded = encoder.static_pad("src").context("No src pad on encoder")?;
+        counters.watch_video(&encoded);
+
         info!(
             encoder = encoder_type.factory_name(),
             bitrate_kbps,
@@ -231,7 +284,19 @@ impl SenderPipeline {
             pipeline,
             webrtcbin,
             encoder_type,
+            counters,
         })
+    }
+
+    /// Adds an audio track from `source`. Call this before [`Self::start`],
+    /// because the offer has only what exists at the time of making it.
+    pub fn add_audio(&self, source: gst::Element) -> Result<()> {
+        attach_audio(&self.pipeline, &self.webrtcbin, source, &self.counters)
+    }
+
+    /// Totals of encoded media going out of this pipeline.
+    pub fn counters(&self) -> Arc<StreamCounters> {
+        Arc::clone(&self.counters)
     }
 
     pub fn pipeline(&self) -> &gst::Pipeline {
@@ -271,6 +336,81 @@ impl SenderPipeline {
         debug!("Bus watch set up");
         Ok(())
     }
+}
+
+/// Element which captures the sound playing on the computer.
+pub fn system_audio_source() -> Result<gst::Element> {
+    #[cfg(target_os = "linux")]
+    {
+        // Monitor of the default output. Both PulseAudio and PipeWire's
+        // PulseAudio server give this. It is not the microphone.
+        gst::ElementFactory::make("pulsesrc")
+            .property("device", "@DEFAULT_MONITOR@")
+            .build()
+            .map_err(|e| PipelineError::MissingElement(format!("pulsesrc: {e}")).into())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Err(PipelineError::MissingElement("sharing system audio needs Linux".to_string()).into())
+    }
+}
+
+/// Encodes `source` to Opus and links it to a new pad of `webrtcbin`.
+pub fn attach_audio(
+    pipeline: &gst::Pipeline,
+    webrtcbin: &gst::Element,
+    source: gst::Element,
+    counters: &Arc<StreamCounters>,
+) -> Result<()> {
+    let make = |factory: &str| {
+        gst::ElementFactory::make(factory)
+            .build()
+            .map_err(|e| PipelineError::MissingElement(format!("{factory}: {e}")))
+    };
+
+    let queue = make("queue")?;
+    let convert = make("audioconvert")?;
+    let resample = make("audioresample")?;
+    let encoder = make("opusenc")?;
+    let pay = gst::ElementFactory::make("rtpopuspay")
+        .property("pt", 97u32)
+        .build()
+        .map_err(|e| PipelineError::MissingElement(format!("rtpopuspay: {e}")))?;
+    // Fixed caps, same reason as in the video payloader.
+    let rtp_caps = gst::ElementFactory::make("capsfilter")
+        .property(
+            "caps",
+            gst::Caps::builder("application/x-rtp")
+                .field("media", "audio")
+                .field("encoding-name", "OPUS")
+                .field("payload", 97i32)
+                .field("clock-rate", 48000i32)
+                .build(),
+        )
+        .build()
+        .map_err(|e| PipelineError::MissingElement(format!("audio rtp capsfilter: {e}")))?;
+
+    let chain = [
+        &source, &queue, &convert, &resample, &encoder, &pay, &rtp_caps,
+    ];
+    pipeline
+        .add_many(chain)
+        .map_err(|e| PipelineError::Gstreamer(format!("Failed to add audio chain: {e}")))?;
+    gst::Element::link_many(chain)
+        .map_err(|e| PipelineError::Gstreamer(format!("Failed to link audio chain: {e}")))?;
+
+    counters.watch_audio(&encoder.static_pad("src").context("No src pad on opusenc")?);
+
+    let sink = webrtcbin
+        .request_pad_simple("sink_%u")
+        .context("webrtcbin refused an audio sink pad")?;
+    rtp_caps
+        .static_pad("src")
+        .context("No src pad on audio capsfilter")?
+        .link(&sink)
+        .map_err(|e| PipelineError::Gstreamer(format!("Failed to link audio: {e}")))?;
+
+    Ok(())
 }
 
 impl Drop for SenderPipeline {

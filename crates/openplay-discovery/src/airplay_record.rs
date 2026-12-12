@@ -24,7 +24,7 @@ impl AirPlayTxtRecord {
             props.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
         };
 
-        // AirPlay TXT records must at least have deviceid + features
+        // An AirPlay TXT record must have at least deviceid
         let device_id = get("deviceid")?;
         let features = get("features").unwrap_or_default();
 

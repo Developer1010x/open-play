@@ -3,7 +3,7 @@ use tracing::{error, info};
 
 use crate::{record::TxtRecord, DiscoveryError, SERVICE_TYPE};
 
-/// Advertises this receiver on the local network via mDNS.
+/// Advertises this receiver on the local network over mDNS.
 pub struct ReceiverAdvertiser {
     daemon: ServiceDaemon,
     instance_name: String,
@@ -33,18 +33,17 @@ impl ReceiverAdvertiser {
             SERVICE_TYPE,
             &txt_record.display_name,
             &host_name,
-            // No address is supplied here; `enable_addr_auto` below fills in
-            // every interface address at registration time instead.
+            // We give no address here. `enable_addr_auto` below fills in all interface
+            // addresses at registration time.
             "",
             txt_record.port,
             &props[..],
         )
         .map_err(|e| DiscoveryError::Registration(format!("Failed to create service info: {e}")))?
-        // Without this the address set stays empty, and mdns-sd then refuses to
-        // announce the service or answer a browsing sender's query — silently,
-        // and after `register` has already returned Ok. A receiver that looks
-        // registered in its own log but is invisible to every sender is the
-        // result, so this call is load-bearing rather than an optimisation.
+        // Without this the address set remains empty, and mdns-sd then does not
+        // announce the service or reply to a sender's query. It fails silently, even
+        // after `register` has returned Ok. The receiver's own log says registered but
+        // no sender can see it. So this call is a must, not an optimisation.
         .enable_addr_auto();
 
         daemon.register(service).map_err(|e| {

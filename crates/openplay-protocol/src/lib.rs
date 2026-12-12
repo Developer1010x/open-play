@@ -1,17 +1,16 @@
-//! The OpenPlay signaling wire format and connection state machines.
+//! Wire format of OpenPlay signaling and the connection state machines.
 //!
-//! [`SignalingMessage`] is the JSON message set
-//! exchanged over the WebSocket connection between a sender and a receiver:
-//! session negotiation, pairing or authentication, SDP and ICE, then session
-//! control. [`SenderStateMachine`] and
-//! [`ReceiverStateMachine`] reject illegal
-//! transitions so a session cannot drift into an undefined state.
+//! [`SignalingMessage`] is the set of JSON messages sent over the WebSocket
+//! between sender and receiver: session negotiation, pairing or authentication,
+//! SDP and ICE, and then session control. [`SenderStateMachine`] and
+//! [`ReceiverStateMachine`] reject illegal transitions, so that a session cannot
+//! go into an undefined state.
 //!
-//! This crate is pure data and logic — no I/O. The transport lives in
+//! This crate has only data and logic, no I/O. The transport is in
 //! `openplay-signaling`.
 //!
-//! Note that the OpenPlay/WebRTC path is not yet wired to either binary; see the
-//! README Status section and `docs/protocols.md`.
+//! The binaries use the messages but not the state machines. See
+//! `docs/protocols.md`.
 
 mod message;
 mod state;

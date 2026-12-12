@@ -1,25 +1,26 @@
 //! Miracast / Wi-Fi Display sender protocol.
 //!
-//! Two transports:
+//! There are two transports:
 //!
-//! - **MICE** (Miracast over Infrastructure) — both devices already share a
-//!   network. Available on every platform.
-//! - **Wi-Fi Direct P2P** — Linux only, driving wpa_supplicant over D-Bus. See
-//!   [`wifi_direct`]; the code paths in [`session`] are gated to match.
+//! - **MICE** (Miracast over Infrastructure): both devices are already on the same
+//!   network. Works on all platforms.
+//! - **Wi-Fi Direct P2P**: Linux only, we talk to wpa_supplicant over D-Bus. See
+//!   [`wifi_direct`]. The related code in [`session`] is also gated for Linux.
 //!
-//! Either way, WFD negotiation is RTSP M1 through M7 ([`rtsp_server`]) with
-//! video parameters from [`wfd_params`], after which H.264 is streamed as
-//! MPEG2-TS over RTP/UDP.
+//! In both cases WFD negotiation is RTSP M1 to M7 ([`rtsp_server`]), video
+//! parameters come from [`wfd_params`], and then H.264 is sent as MPEG2-TS over
+//! RTP/UDP.
 //!
-//! Note the role inversion: once connected, the **source is the RTSP server**,
-//! listening for the sink to connect to it.
+//! Please note the roles. In WFD the **source is the RTSP server**. Over Wi-Fi
+//! Direct we listen for the sink to connect to us (and connect to it ourselves if
+//! it does not). Over MICE we open the TCP connection to the sink.
 
 pub mod rtsp_server;
 pub mod session;
 pub mod wfd_params;
 
-/// Wi-Fi Direct P2P discovery via wpa_supplicant D-Bus.
-/// Only available on Linux where wpa_supplicant is present.
+/// Wi-Fi Direct P2P discovery through wpa_supplicant D-Bus.
+/// Available only on Linux, where wpa_supplicant is there.
 #[cfg(target_os = "linux")]
 pub mod wifi_direct;
 
@@ -30,9 +31,9 @@ pub enum MiracastError {
     #[error("RTSP error: {0}")]
     Rtsp(String),
 
-    /// The sink went quiet. Distinct from [`MiracastError::Rtsp`] because a
-    /// stalled sink is the one failure with no message to quote — the read
-    /// simply never returns, and the cast has to be ended on our own clock.
+    /// The sink stopped responding. This is kept separate from
+    /// [`MiracastError::Rtsp`] because a stalled sink gives no error message at all.
+    /// The read just never returns, so we have to end the cast using our own timer.
     #[error("RTSP timed out after {0:?} waiting for the sink")]
     RtspTimeout(std::time::Duration),
 

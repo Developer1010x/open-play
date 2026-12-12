@@ -1,6 +1,6 @@
 use std::net::SocketAddr;
-// Only the Wi-Fi Direct path listens for an inbound sink, warns, or has a P2P
-// group to hand to a Drop guard.
+// These are needed only by the Wi-Fi Direct path. It listens for the sink,
+// logs warnings, and gives the P2P group to a Drop guard.
 #[cfg(target_os = "linux")]
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,13 +19,13 @@ use crate::wfd_params::WfdVideoFormats;
 use crate::wifi_direct::{self, WifiDirectEvent, WifiDirectManager};
 use crate::MiracastError;
 
-/// How long to wait for the sink to accept the RTSP connection.
+/// Time we wait for the sink to accept the RTSP connection.
 const SINK_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Events emitted by a Miracast session.
+/// Events sent by a Miracast session.
 #[derive(Debug)]
 pub enum SessionEvent {
-    /// Negotiation complete, ready to stream.
+    /// Negotiation is done, we can start streaming.
     Ready {
         width: u32,
         height: u32,
@@ -37,21 +37,22 @@ pub enum SessionEvent {
     Ended(Option<MiracastError>),
 }
 
-/// Orchestrates a Miracast (WFD) casting session.
+/// Runs one Miracast (WFD) casting session.
 ///
-/// For MICE (Miracast over Infrastructure), the user provides the sink IP.
-/// We connect via TCP for RTSP negotiation (M1-M7), then start
-/// streaming MPEG2-TS over RTP/UDP.
+/// In MICE (Miracast over Infrastructure) the user gives the sink IP. We connect
+/// over TCP, do the RTSP negotiation (M1-M7) and then stream MPEG2-TS over
+/// RTP/UDP.
 pub struct MiracastSession {
     event_rx: mpsc::Receiver<SessionEvent>,
     shutdown_tx: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
 impl MiracastSession {
-    /// Starts a Miracast session by connecting to the sink via MICE (infrastructure).
+    /// Starts a Miracast session by connecting to the sink over MICE
+    /// (infrastructure network).
     ///
     /// # Arguments
-    /// * `sink_addr` - Sink's RTSP address (IP:7236)
+    /// * `sink_addr` - RTSP address of the sink (IP:7236)
     pub async fn start(sink_addr: SocketAddr) -> Result<Self, MiracastError> {
         let (evt_tx, evt_rx) = mpsc::channel(16);
         let (shutdown_tx, mut shutdown_rx) = tokio::sync::oneshot::channel();
@@ -77,35 +78,35 @@ impl MiracastSession {
         })
     }
 
-    /// Returns the event receiver for session lifecycle events.
+    /// Gives the receiver for session lifecycle events.
     pub fn events(&mut self) -> &mut mpsc::Receiver<SessionEvent> {
         &mut self.event_rx
     }
 
-    /// Stops the session, ending the cast.
+    /// Stops the session and ends the cast.
     ///
-    /// The session task holds the RTSP control connection open for as long as
-    /// the cast lasts, so it never ends on its own: this — or dropping the
-    /// session, which calls it — is how the sender ends one. Both make the task
-    /// emit [`SessionEvent::Ended`] and let go of the socket, which is the sink's
-    /// signal that the session is over.
+    /// The session task keeps the RTSP control connection open as long as the cast is
+    /// running, so it will not end by itself. The sender ends it by calling this, or
+    /// by dropping the session (which calls this). In both cases the task sends
+    /// [`SessionEvent::Ended`] and releases the socket. That is how the sink knows
+    /// the session is over.
     pub fn stop(&mut self) {
         if let Some(tx) = self.shutdown_tx.take() {
             let _ = tx.send(());
         }
     }
 
-    /// Starts a Miracast session via Wi-Fi Direct P2P connection.
+    /// Starts a Miracast session over a Wi-Fi Direct P2P connection.
     ///
-    /// This discovers the peer, forms a P2P group, resolves the peer IP,
-    /// then proceeds with RTSP negotiation.
+    /// It discovers the peer, forms a P2P group, finds the peer IP and then does the
+    /// RTSP negotiation.
     ///
     /// # Arguments
     /// * `peer_address` - Wi-Fi Direct device address (MAC) of the sink
     /// * `rtsp_port` - RTSP port (default 7236)
     ///
-    /// Only available on Linux, where peer discovery and P2P group formation go
-    /// through wpa_supplicant over D-Bus. See [`crate::wifi_direct`].
+    /// Linux only, because peer discovery and P2P group formation are done through
+    /// wpa_supplicant over D-Bus. See [`crate::wifi_direct`].
     #[cfg(target_os = "linux")]
     pub async fn start_wifi_direct(
         peer_address: &str,
@@ -150,9 +151,9 @@ async fn run_session(
 ) -> Result<(), MiracastError> {
     info!(%sink_addr, "Connecting to Miracast sink");
 
-    // A wrong address on a network that drops rather than refuses leaves the
-    // kernel retrying for minutes, and the UI says "Connecting" for all of them.
-    // Ten seconds is a long time to reach a device on the same LAN.
+    // If the address is wrong and the network drops packets instead of refusing,
+    // the kernel keeps retrying for minutes and the UI shows "Connecting" all that
+    // time. Ten seconds is already plenty to reach a device on the same LAN.
     let stream = tokio::time::timeout(SINK_CONNECT_TIMEOUT, TcpStream::connect(sink_addr))
         .await
         .map_err(|_| {
@@ -185,18 +186,18 @@ async fn run_session(
         })
         .await;
 
-    // The caller starts its GStreamer pipeline (mpegtsmux → rtpmp2tpay →
-    // udpsink) on that Ready and streams over UDP, which tells the sink nothing
-    // about whether we are still here. The session lives on this RTSP
-    // connection, so the cast lasts exactly as long as the call below: it pings
-    // the sink, answers what the sink asks, and returns only when the sink ends
-    // the session or the connection breaks.
+    // On this Ready the caller starts its GStreamer pipeline (mpegtsmux →
+    // rtpmp2tpay → udpsink) and streams over UDP. UDP does not tell the sink whether
+    // we are still alive. The session lives on this RTSP connection, so the cast
+    // lasts only as long as the call below. It pings the sink, replies to whatever
+    // the sink asks, and returns only when the sink ends the session or the
+    // connection breaks.
     //
-    // Anything else here ends the cast within milliseconds. Sending Ended is the
-    // obvious way, but so is simply returning: that drops `conn` (the sink sees
-    // a FIN on a session it was promised timeout=30 on) and drops `evt_tx`, and
-    // a closed channel reads as `None` in run_miracast_pipeline's select, which
-    // breaks the loop exactly like an Ended would.
+    // If we do anything else here, the cast ends within milliseconds. Sending Ended
+    // will do that, and so will just returning. Returning drops `conn` (the sink
+    // gets a FIN on a session for which we promised timeout=30) and drops `evt_tx`.
+    // A closed channel reads as `None` in the select of run_miracast_pipeline, which
+    // breaks the loop the same way as Ended.
     rtsp_server::serve_control_channel(&mut conn).await?;
 
     info!("Miracast session ended by the sink");
@@ -205,11 +206,12 @@ async fn run_session(
     Ok(())
 }
 
-/// Run a Miracast session over Wi-Fi Direct P2P.
+/// Runs a Miracast session over Wi-Fi Direct P2P.
 ///
-/// Uses wpa_supplicant D-Bus directly (not NetworkManager) with GO intent=0
-/// (prefer client role, like miraclecast). After P2P group forms, we listen
-/// on port 7236 for the sink to connect (WFD spec: source is the RTSP server).
+/// We use wpa_supplicant D-Bus directly (not NetworkManager) with GO intent=0,
+/// that is, we prefer the client role, like miraclecast. After the P2P group is
+/// formed we listen on the RTSP port (7236 by default) for the sink to connect,
+/// because as per WFD spec the source is the RTSP server.
 #[cfg(target_os = "linux")]
 async fn run_wifi_direct_session(
     peer_address: &str,
@@ -218,15 +220,15 @@ async fn run_wifi_direct_session(
 ) -> Result<(), MiracastError> {
     info!(peer = %peer_address, "Starting Wi-Fi Direct Miracast session");
 
-    // Step 1: Start WifiDirectManager with P2P Find active (needed for Connect)
+    // Step 1: Start WifiDirectManager with P2P Find running (Connect needs it)
     let (manager, mut wfd_events) = WifiDirectManager::start_for_connect()
         .await
         .map_err(|e| MiracastError::Connection(format!("Failed to start P2P manager: {e}")))?;
-    // Shared so P2PGroupGuard can still reach it from a Drop that outlives this
-    // function's stack.
+    // Shared, so that P2PGroupGuard can use it from its Drop even after this
+    // function's stack is gone.
     let manager = Arc::new(manager);
 
-    // Step 2: Wait a few seconds for the peer to be discovered
+    // Step 2: Wait some time for the peer to be discovered
     info!("Waiting for peer discovery...");
     let discovery_timeout = Duration::from_secs(15);
     let discovery_start = tokio::time::Instant::now();
@@ -257,14 +259,14 @@ async fn run_wifi_direct_session(
         info!("Peer not seen in discovery, attempting connect anyway (may already be cached)");
     }
 
-    // Step 3: Initiate P2P Connect with GO intent=0 (prefer client role)
+    // Step 3: Start P2P Connect with GO intent=0 (prefer client role)
     info!(peer = %peer_address, "Initiating P2P Connect (go_intent=0, pbc)");
     manager
         .connect(peer_address)
         .await
         .map_err(|e| MiracastError::Connection(format!("P2P Connect failed: {e}")))?;
 
-    // Step 4: Wait for P2P group formation
+    // Step 4: Wait for the P2P group to form
     info!("Waiting for P2P group formation...");
     let group_timeout = Duration::from_secs(60);
     let group_start = tokio::time::Instant::now();
@@ -306,7 +308,7 @@ async fn run_wifi_direct_session(
                 ));
             }
             Err(_) => {
-                // Timeout on this recv, keep waiting
+                // Only this recv timed out, keep waiting
                 info!(
                     elapsed_s = group_start.elapsed().as_secs(),
                     "Still waiting for P2P group..."
@@ -319,16 +321,16 @@ async fn run_wifi_direct_session(
         MiracastError::Connection("Timeout (60s) waiting for P2P group formation".to_string())
     })?;
 
-    // From here on there is a group to clean up, whichever way this ends.
+    // A group exists now, so it has to be cleaned up however we exit.
     let _group_guard = P2PGroupGuard {
         manager: manager.clone(),
     };
 
-    // Step 5: Resolve peer IP address
-    // If the GroupStarted signal didn't include the IP, resolve via ARP/DHCP
+    // Step 5: Find the peer IP address
+    // If the GroupStarted signal did not give the IP, get it from ARP/DHCP
     let peer_ip = if group.peer_ip.is_unspecified() {
         info!(iface = %group.interface_name, "Resolving peer IP via ARP...");
-        // Wait for DHCP to assign addresses first
+        // First give DHCP time to assign addresses
         tokio::time::sleep(Duration::from_secs(3)).await;
 
         wifi_direct::resolve_peer_ip(&group.interface_name, Duration::from_secs(30))
@@ -340,8 +342,9 @@ async fn run_wifi_direct_session(
 
     info!(peer_ip = %peer_ip, "Peer IP resolved");
 
-    // Step 6: Start RTSP server and wait for sink connection
-    // WFD spec: the SOURCE is the RTSP server, the SINK connects to us on port 7236
+    // Step 6: Start the RTSP server and wait for the sink
+    // As per WFD spec the SOURCE is the RTSP server, and the SINK connects to us
+    // (port 7236 by default)
     let bind_addr = format!("0.0.0.0:{rtsp_port}");
     info!(bind = %bind_addr, "Starting RTSP server, waiting for sink...");
 
@@ -349,7 +352,7 @@ async fn run_wifi_direct_session(
         MiracastError::Connection(format!("RTSP listen on {bind_addr} failed: {e}"))
     })?;
 
-    // Wait for sink to connect, with fallback to connect to sink
+    // Wait for the sink to connect. If it does not, we connect to the sink.
     let (stream, sink_tcp_addr) = tokio::select! {
         result = async {
             tokio::time::timeout(Duration::from_secs(30), listener.accept()).await
@@ -361,7 +364,7 @@ async fn run_wifi_direct_session(
                 }
                 Ok(Err(e)) => Err(MiracastError::Connection(format!("Accept failed: {e}"))),
                 Err(_) => {
-                    // Timeout — try connecting to the sink as fallback
+                    // Timed out, try connecting to the sink as a fallback
                     info!(peer_ip = %peer_ip, "No incoming connection after 30s, connecting to sink");
                     let sink_addr = SocketAddr::new(peer_ip, rtsp_port);
                     let stream = TcpStream::connect(sink_addr).await
@@ -401,25 +404,26 @@ async fn run_wifi_direct_session(
         })
         .await;
 
-    // Step 8: hold the control connection open for the life of the cast. See
-    // run_session — returning from here, by any route, ends the cast.
+    // Step 8: keep the control connection open as long as the cast runs. See
+    // run_session. Returning from here, by any path, ends the cast.
     rtsp_server::serve_control_channel(&mut conn).await?;
 
     info!("Miracast (Wi-Fi Direct) session ended by the sink");
     let _ = evt_tx.send(SessionEvent::Ended(None)).await;
 
-    // The P2P group comes down in P2PGroupGuard::drop, which runs on every exit
-    // from here — including the cancellation that stop() causes.
+    // P2PGroupGuard::drop removes the P2P group. It runs on every exit from this
+    // point, including the cancellation caused by stop().
     Ok(())
 }
 
-/// Tears the P2P group down when the Wi-Fi Direct session ends, however it ends.
+/// Removes the P2P group when the Wi-Fi Direct session ends, in whatever way.
 ///
-/// The common ending is cancellation: `stop()` fires the shutdown branch of the
-/// select in [`MiracastSession::start_wifi_direct`], which drops the session
-/// future wherever it is parked — normally in the control channel, ahead of any
-/// cleanup line written after it. A group left standing keeps the sink attached
-/// to a source that has stopped sending, and the next cast has to fight it.
+/// Usually it ends by cancellation. `stop()` triggers the shutdown branch of the
+/// select in [`MiracastSession::start_wifi_direct`], and that drops the session
+/// future wherever it is waiting. Normally that is in the control channel, before
+/// any cleanup line written after it. If the group is left up, the sink stays
+/// attached to a source which is no longer sending, and the next cast has to
+/// fight with it.
 #[cfg(target_os = "linux")]
 struct P2PGroupGuard {
     manager: Arc<WifiDirectManager>,
@@ -428,10 +432,9 @@ struct P2PGroupGuard {
 #[cfg(target_os = "linux")]
 impl Drop for P2PGroupGuard {
     fn drop(&mut self) {
-        // Drop cannot await and the teardown is a D-Bus round trip, so it goes
-        // to the runtime instead. If there is no runtime left the group stays up
-        // until wpa_supplicant is told otherwise, which is worth a line in the
-        // log rather than a panic out of a destructor.
+        // Drop cannot await, and teardown is a D-Bus round trip, so we hand it to the
+        // runtime. If no runtime is left, the group stays up until somebody tells
+        // wpa_supplicant to remove it. Log that, do not panic inside a destructor.
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
             warn!("No async runtime left to tear the P2P group down on");
             return;
@@ -452,11 +455,11 @@ mod tests {
     use std::time::Duration as StdDuration;
     use tokio::net::TcpListener;
 
-    /// Binds a loopback listener and plays the sink's half of M1–M7 on the first
-    /// connection it gets.
+    /// Binds a loopback listener and acts as the sink for M1–M7 on the first
+    /// connection.
     ///
-    /// The handle yields the sink connection *still open* once PLAY is answered,
-    /// because that is the state the whole cast happens in.
+    /// The handle returns the sink connection *still open* after PLAY is answered,
+    /// because the whole cast runs in that state.
     async fn fake_sink() -> (SocketAddr, tokio::task::JoinHandle<FakePeer<TcpStream>>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -490,10 +493,10 @@ mod tests {
         assert_eq!(expect_ready(&mut session).await, 19000);
         let _peer = sink.await.unwrap();
 
-        // The regression this guards is the whole cast: an Ended queued straight
-        // behind Ready, or the session task returning and dropping evt_tx, both
-        // stop run_miracast_pipeline on its first loop iteration, milliseconds
-        // after the pipeline starts.
+        // This guards against a regression which breaks the whole cast. If Ended is
+        // queued right after Ready, or the session task returns and drops evt_tx,
+        // run_miracast_pipeline stops in its first loop iteration, milliseconds after
+        // the pipeline starts.
         let next =
             tokio::time::timeout(StdDuration::from_millis(300), session.events().recv()).await;
         assert!(

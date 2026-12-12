@@ -1,15 +1,15 @@
-//! GStreamer pipeline construction and encoder selection.
+//! Builds GStreamer pipelines and selects the encoder.
 //!
-//! One pipeline type per casting path — `AirPlaySenderPipeline`,
-//! `MiracastSenderPipeline`, `SenderPipeline` (WebRTC) and `ReceiverPipeline` —
-//! all fed by a [`CaptureConfig`] carrying the
+//! There is one pipeline type for each casting path (`AirPlaySenderPipeline`,
+//! `MiracastSenderPipeline`, `SenderPipeline` for WebRTC, and
+//! `ReceiverPipeline`). All of them take a [`CaptureConfig`] which has the
 //! PipeWire node ID, file descriptor, resolution and framerate.
 //!
-//! [`probe_best_encoder`] queries the GStreamer
-//! registry at runtime and additionally tries to instantiate each candidate,
-//! because a factory can be registered while the hardware is unavailable.
-//! Candidate order is VA-API then NVENC on Linux, VideoToolbox on macOS, Media
-//! Foundation then NVENC on Windows, with x264 as the universal fallback.
+//! [`probe_best_encoder`] looks up the GStreamer registry at runtime and also
+//! tries to create each candidate, because a factory can be registered even when
+//! the hardware is not available. Order of preference is VA-API then NVENC on
+//! Linux, VideoToolbox on macOS, Media Foundation then NVENC on Windows, and
+//! x264 as the fallback everywhere.
 //!
 //! **Never hardcode an encoder type.**
 
@@ -19,14 +19,16 @@ mod encoder;
 mod miracast_sender_pipeline;
 mod receiver_pipeline;
 mod sender_pipeline;
+mod stats;
 mod webrtc;
 
 pub use airplay_sender_pipeline::AirPlaySenderPipeline;
-pub use capture_config::CaptureConfig;
+pub use capture_config::{CaptureConfig, Crop};
 pub use encoder::{probe_best_encoder, EncoderType};
 pub use miracast_sender_pipeline::MiracastSenderPipeline;
 pub use receiver_pipeline::{FrameHandler, ReceiverPipeline, VideoFrame};
-pub use sender_pipeline::SenderPipeline;
+pub use sender_pipeline::{attach_audio, system_audio_source, SenderPipeline};
+pub use stats::StreamCounters;
 pub use webrtc::{log_bus_message, Role, SdpKind, WebRtcEvent, WebRtcPeer};
 
 use thiserror::Error;
@@ -49,7 +51,7 @@ pub enum PipelineError {
     Sdp(String),
 }
 
-/// Initializes GStreamer. Must be called before any pipeline operations.
+/// Initializes GStreamer. Call this before doing anything with pipelines.
 pub fn init() -> Result<(), PipelineError> {
     gstreamer::init().map_err(|e| PipelineError::Gstreamer(e.to_string()))
 }

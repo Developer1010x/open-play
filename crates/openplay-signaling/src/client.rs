@@ -12,24 +12,25 @@ use url::Url;
 
 use crate::SignalingError;
 
-/// How often to ping the receiver. Well inside its 120 s idle timeout.
+/// How often we ping the receiver. Much less than its 120 s idle timeout.
 const KEEPALIVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// Largest signaling frame accepted from a peer.
+/// Maximum signaling frame size accepted from a peer.
 ///
-/// The same limit the server applies, for the same reason and against the same
-/// class of peer. Dialling a receiver does not make it trusted: a hostile one
-/// on the LAN is the better attack position of the two, because the sender is
-/// the machine with a screen worth capturing. Tungstenite's default ceiling is
-/// 64 MiB, which the peer can use to make this end allocate — twice, since
-/// serde parses the text into owned `String` fields on top of the raw buffer.
+/// Same limit as the server, for the same reason and against the same kind of
+/// peer. A receiver is not trusted just because we dialled it. In fact a hostile
+/// receiver on the LAN is in the better position to attack, because the sender is
+/// the machine whose screen is worth capturing. Tungstenite's default limit is
+/// 64 MiB, which the peer can use to make us allocate that much, twice over,
+/// since serde parses the text into owned `String` fields in addition to the raw
+/// buffer.
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 
-/// How long the receiver may take to complete TLS and the WebSocket upgrade.
+/// Time allowed for the receiver to finish TLS and the WebSocket upgrade.
 ///
-/// Without this, a receiver that accepts the socket and then stalls parks the
-/// cast forever with no error for the UI to report — which any peer on the LAN
-/// can arrange, since the sender dials whatever mDNS advertised.
+/// Without this, a receiver which accepts the socket and then stalls will hang
+/// the cast forever, with no error for the UI to show. Any peer on the LAN can do
+/// this, as the sender dials whatever mDNS advertised.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// WebSocket signaling client for the sender.
@@ -97,10 +98,10 @@ impl SignalingClient {
         let (outgoing_tx, mut outgoing_rx) = mpsc::channel::<SignalingMessage>(32);
         let (incoming_tx, incoming_rx) = mpsc::channel::<SignalingMessage>(32);
 
-        // Task: forward outgoing messages to WebSocket
+        // Task: send outgoing messages on the WebSocket
         tokio::spawn(async move {
-            // Nothing is sent once ICE gathering ends, and the receiver closes
-            // a connection that stays silent, so ping to keep the cast alive.
+            // After ICE gathering we send nothing, and the receiver closes a connection
+            // which stays silent. So we ping to keep the cast alive.
             let mut keepalive = tokio::time::interval(KEEPALIVE_INTERVAL);
             loop {
                 let message = tokio::select! {
@@ -121,25 +122,23 @@ impl SignalingClient {
                     break;
                 }
             }
-            // The caller is finished. Say so, or the connection outlives the
-            // cast: the read task below still holds the socket and goes on
-            // answering the receiver's keepalive pings, so a cancelled
-            // request's consent prompt would stay on screen indefinitely.
+            // The caller is done, so close properly. Otherwise the connection stays even
+            // after the cast: the read task below still holds the socket and keeps replying
+            // to the receiver's keepalive pings, so the consent prompt of a cancelled
+            // request would remain on screen forever.
             let _ = ws_sink.close().await;
         });
 
-        // Task: read incoming messages from WebSocket
+        // Task: read incoming messages from the WebSocket
         tokio::spawn(async move {
             while let Some(result) = ws_read.next().await {
                 match result {
                     Ok(Message::Text(text)) => {
                         match serde_json::from_str::<SignalingMessage>(&text) {
                             Ok(msg) => {
-                                // The same gate the server applies to the
-                                // sender. Deserialising only proves the JSON
-                                // fits the shape; `validate` is what enforces
-                                // the documented bounds before the message
-                                // reaches a state machine or the UI.
+                                // Same check as the server does on the sender. Deserialising only shows that
+                                // the JSON matches the shape. `validate` enforces the documented limits before
+                                // the message reaches a state machine or the UI.
                                 if let Err(e) = msg.validate() {
                                     warn!("Rejecting message from receiver: {e}");
                                     continue;

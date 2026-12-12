@@ -1,13 +1,13 @@
-/// AirPlay feature flags parsed from the 64-bit bitmask in mDNS TXT records.
+/// AirPlay feature flags, parsed from the 64-bit bitmask in the mDNS TXT records.
 ///
-/// The `features` field in AirPlay TXT records is a 64-bit hex value
-/// (sometimes split as two 32-bit hex values separated by a comma).
+/// The `features` field in AirPlay TXT records is a 64-bit hex value. Sometimes
+/// it comes as two 32-bit hex values separated by a comma.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AirPlayFeatures {
     raw: u64,
 }
 
-// Known AirPlay feature bits
+// AirPlay feature bits which we know
 const FEATURE_VIDEO: u64 = 1 << 0;
 const FEATURE_PHOTO: u64 = 1 << 1;
 const FEATURE_SCREEN: u64 = 1 << 7; // Screen mirroring
@@ -16,20 +16,20 @@ const FEATURE_SUPPORTS_HK_PAIRING: u64 = 1 << 46;
 const FEATURE_SUPPORTS_TRANSIENT_PAIRING: u64 = 1 << 48;
 
 impl AirPlayFeatures {
-    /// Parse features from a hex string.
+    /// Parses the features from a hex string.
     ///
-    /// Handles both formats:
+    /// Both formats are handled:
     /// - Single hex: `"0x5A7FFFF7"`
     /// - Split hex: `"0x5A7FFFF7,0x1E"` (lo32,hi32)
     ///
     /// Returns `None` if the input is not valid hex. A malformed `features`
-    /// field is not the same thing as a receiver advertising no features, so
-    /// the two cases are kept distinguishable by the caller.
+    /// field and a receiver advertising no features are two different things,
+    /// so we keep them separate for the caller.
     pub fn parse(s: &str) -> Option<Self> {
         let raw = if let Some((lo_str, hi_str)) = s.split_once(',') {
-            // Both halves are 32-bit in this format; a wider `hi` would
-            // overflow the shift (a debug-build panic) rather than mean
-            // anything, so reject it.
+            // In this format both halves are 32-bit. A wider `hi` has no
+            // meaning and would overflow the shift (panic in debug build),
+            // so reject it.
             let lo = u64::from(u32::try_from(parse_hex(lo_str.trim())?).ok()?);
             let hi = u64::from(u32::try_from(parse_hex(hi_str.trim())?).ok()?);
             (hi << 32) | lo
@@ -39,37 +39,37 @@ impl AirPlayFeatures {
         Some(Self { raw })
     }
 
-    /// Raw 64-bit feature value.
+    /// The raw 64-bit feature value.
     pub fn raw(&self) -> u64 {
         self.raw
     }
 
-    /// Whether the receiver supports screen mirroring (bit 7).
+    /// True if the receiver supports screen mirroring (bit 7).
     pub fn supports_mirroring(&self) -> bool {
         self.raw & FEATURE_SCREEN != 0
     }
 
-    /// Whether the receiver supports video playback (bit 0).
+    /// True if the receiver supports video playback (bit 0).
     pub fn supports_video(&self) -> bool {
         self.raw & FEATURE_VIDEO != 0
     }
 
-    /// Whether the receiver supports photo display (bit 1).
+    /// True if the receiver supports photo display (bit 1).
     pub fn supports_photo(&self) -> bool {
         self.raw & FEATURE_PHOTO != 0
     }
 
-    /// Whether the receiver supports audio streaming (bit 9).
+    /// True if the receiver supports audio streaming (bit 9).
     pub fn supports_audio(&self) -> bool {
         self.raw & FEATURE_AUDIO != 0
     }
 
-    /// Whether the receiver requires HomeKit pairing (bit 46).
+    /// True if the receiver requires HomeKit pairing (bit 46).
     pub fn requires_hk_pairing(&self) -> bool {
         self.raw & FEATURE_SUPPORTS_HK_PAIRING != 0
     }
 
-    /// Whether the receiver supports transient pairing (bit 48).
+    /// True if the receiver supports transient pairing (bit 48).
     pub fn supports_transient_pairing(&self) -> bool {
         self.raw & FEATURE_SUPPORTS_TRANSIENT_PAIRING != 0
     }
@@ -96,7 +96,7 @@ mod tests {
 
     #[test]
     fn test_parse_split_hex() {
-        // lo=0x5A7FFFF7, hi=0x1E → combined = 0x1E_5A7FFFF7
+        // lo=0x5A7FFFF7, hi=0x1E, so combined = 0x1E_5A7FFFF7
         let f = AirPlayFeatures::parse("0x5A7FFFF7,0x1E").unwrap();
         assert!(f.supports_mirroring());
         assert_eq!(f.raw() & 0xFFFFFFFF, 0x5A7FFFF7);
@@ -104,7 +104,7 @@ mod tests {
 
     #[test]
     fn test_no_mirroring() {
-        // bit 7 = 0x80, so 0x77 has bits 0-6 set but NOT bit 7
+        // bit 7 is 0x80, so 0x77 has bits 0-6 set but NOT bit 7
         let f = AirPlayFeatures::parse("0x77").unwrap();
         assert!(!f.supports_mirroring());
         assert!(f.supports_video());

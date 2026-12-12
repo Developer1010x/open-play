@@ -38,7 +38,7 @@ trap 'rm -rf "$root"' EXIT
 # own "./" entry — so without this the .deb ships a 0700 root directory.
 chmod 0755 "$root"
 
-for bin in openplay-sender openplay-receiver; do
+for bin in openplay openplay-sender openplay-receiver; do
   if [ ! -x "target/release/$bin" ]; then
     echo "error: target/release/$bin is missing — run 'cargo build --release' first" >&2
     exit 1
@@ -53,6 +53,7 @@ install -d "$root/DEBIAN" \
            "$root/usr/share/dbus-1/system.d" \
            "$root/usr/share/doc/openplay"
 
+install -m 0755 target/release/openplay          "$root/usr/bin/"
 install -m 0755 target/release/openplay-sender   "$root/usr/bin/"
 install -m 0755 target/release/openplay-receiver "$root/usr/bin/"
 
@@ -89,7 +90,7 @@ EOF
 shlib_deps="$(
   cd "$root"
   dpkg-shlibdeps -O --ignore-missing-info \
-    usr/bin/openplay-sender usr/bin/openplay-receiver 2>/dev/null \
+    usr/bin/openplay usr/bin/openplay-sender usr/bin/openplay-receiver 2>/dev/null \
     | sed 's/^shlibs:Depends=//'
 )"
 rm -rf "$root/debian"
@@ -145,9 +146,9 @@ Recommends: wpasupplicant, xdg-desktop-portal-gnome | xdg-desktop-portal-kde | x
 Maintainer: OpenPlay contributors <noreply@github.com>
 Homepage: https://github.com/Developer1010x/openplay
 Description: Cast your screen to AirPlay, Miracast, or OpenPlay receivers
- OpenPlay mirrors your desktop to nearby receivers. Miracast sending works,
- including Wi-Fi Direct on Linux; the OpenPlay WebRTC path is wired to both
- binaries, and AirPlay sending is partly working.
+ OpenPlay mirrors your desktop to nearby receivers. Casting between two
+ OpenPlay machines, Miracast and AirPlay are wired but not yet confirmed on
+ real hardware.
 EOF
 
 dpkg-deb --build --root-owner-group "$root" "$out_dir/$pkg.deb"

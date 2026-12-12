@@ -1,18 +1,18 @@
 //! Probes a real AirPlay receiver: feature negotiation, then HAP pair-setup.
 //!
-//! This is the hardware check that no unit test in this repository can perform.
-//! It exists to answer the open question in issue #27 — whether the corrected
-//! RFC 5054 SRP group actually lets `pair_setup` succeed against real Apple
-//! hardware, rather than merely removing a known blocker.
+//! This is the hardware check which no unit test in this repository can do. It is
+//! here to answer the open question in issue #27: with the corrected RFC 5054 SRP
+//! group, does `pair_setup` actually succeed on real Apple hardware, or have we
+//! only removed one known blocker?
 //!
 //! ```console
 //! cargo run -p openplay-airplay --example pair_probe -- 192.168.1.11:7000
 //! cargo run -p openplay-airplay --example pair_probe -- 192.168.1.11:7000 1234
 //! ```
 //!
-//! With no PIN argument it attempts transient pairing (the "Everyone on the
-//! Same Network" mode). With a PIN it runs the full PIN flow, which raises a
-//! dialog on the receiver.
+//! Without a PIN argument it tries transient pairing (the "Everyone on the Same
+//! Network" mode). With a PIN it runs the full PIN flow, which shows a dialog on
+//! the receiver.
 
 use std::net::SocketAddr;
 use tokio::net::TcpStream;
@@ -35,7 +35,7 @@ async fn main() -> anyhow::Result<()> {
 
     println!("── Probing AirPlay receiver at {addr}\n");
 
-    // Step 1: what does it advertise?
+    // Step 1: what is it advertising?
     println!("── GET /info");
     let session_id = uuid::Uuid::new_v4().to_string().to_uppercase();
     match TcpStream::connect(addr).await {
@@ -87,11 +87,11 @@ async fn main() -> anyhow::Result<()> {
         Err(e) => println!("   connect FAILED: {e}"),
     }
 
-    // Step 2: the actual question — does SRP-6a agree with real hardware?
+    // Step 2: the real question. Does SRP-6a agree with real hardware?
     println!("\n── HAP pair-setup");
-    // The two modes end in different places, so they cannot share a result type.
-    // PIN pairing runs M1-M6 and yields long-term identities; transient stops at
-    // M4 with only a session key, because there is no identity exchange.
+    // The two modes end at different places, so they cannot share one result type.
+    // PIN pairing runs M1-M6 and gives long-term identities. Transient stops at M4
+    // with only a session key, because there is no identity exchange.
     let result = match &pin {
         Some(p) => {
             println!("   mode: PIN ({p}) — expect a dialog on the receiver\n");

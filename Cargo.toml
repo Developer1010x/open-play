@@ -9,8 +9,10 @@ members = [
     "crates/openplay-signaling",
     "crates/openplay-airplay",
     "crates/openplay-miracast",
+    "crates/openplay-ui",
     "crates/openplay-sender",
     "crates/openplay-receiver",
+    "crates/openplay-app",
 ]
 resolver = "2"
 
@@ -37,6 +39,9 @@ openplay-pipeline = { path = "crates/openplay-pipeline" }
 openplay-signaling = { path = "crates/openplay-signaling" }
 openplay-airplay = { path = "crates/openplay-airplay" }
 openplay-miracast = { path = "crates/openplay-miracast" }
+openplay-sender = { path = "crates/openplay-sender" }
+openplay-receiver = { path = "crates/openplay-receiver" }
+openplay-ui = { path = "crates/openplay-ui" }
 
 # Serialization
 serde = { version = "1", features = ["derive"] }
@@ -57,6 +62,8 @@ x25519-dalek = { version = "2", features = ["static_secrets"] }
 ed25519-dalek = { version = "2", features = ["rand_core"] }
 sha2 = "0.10"
 hkdf = "0.12"
+hmac = "0.12"
+spake2 = "0.4"
 chacha20poly1305 = "0.10"
 aes = "0.8"
 ctr = "0.9"
@@ -77,7 +84,7 @@ gstreamer-app = "0.23"
 # Reserved for the OpenPlay/WebRTC path, which is implemented as libraries but
 # not yet called by either binary. No crate references these today.
 gstreamer-video = "0.23"
-gstreamer-webrtc = "0.23"
+gstreamer-webrtc = { version = "0.23", features = ["v1_20"] }
 gstreamer-sdp = "0.23"
 gstreamer-pbutils = "0.23"
 

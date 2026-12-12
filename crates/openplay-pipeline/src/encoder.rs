@@ -4,36 +4,36 @@ use tracing::{debug, info, warn};
 
 use crate::PipelineError;
 
-/// Supported encoder types, in priority order.
+/// Encoders we support, in order of priority.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EncoderType {
-    /// VA-API hardware encoder (Intel + AMD via Mesa — Linux).
+    /// VA-API hardware encoder on Linux (Intel and AMD via Mesa).
     VaH264,
     /// VA-API low-power hardware encoder (Linux).
     ///
-    /// Several Intel generations — Tiger Lake among them — expose only the
-    /// low-power H.264 entrypoint, so the `va` plugin registers `vah264lpenc`
-    /// and never `vah264enc`. Probing for the latter alone drops those machines
-    /// to software encoding while a working hardware encoder sits unused.
+    /// Many Intel generations, Tiger Lake also, have only the low-power H.264
+    /// entrypoint, so the `va` plugin registers `vah264lpenc` and not
+    /// `vah264enc`. If we probe only `vah264enc`, these machines fall back to
+    /// software encoding even though a working hardware encoder is there.
     VaH264Lp,
-    /// Legacy `gstreamer-vaapi` hardware encoder (Linux).
+    /// Old `gstreamer-vaapi` hardware encoder (Linux).
     ///
-    /// Superseded by the `va` plugin, but still the only VA-API encoder present
-    /// on distributions that ship `gstreamer1.0-vaapi` without a new enough
-    /// `gst-plugins-bad`.
+    /// The `va` plugin has replaced it, but on distributions having
+    /// `gstreamer1.0-vaapi` without a new enough `gst-plugins-bad`, this is the
+    /// only VA-API encoder available.
     VaapiH264,
-    /// NVIDIA NVENC hardware encoder (Linux/Windows).
+    /// NVENC hardware encoder of NVIDIA (Linux/Windows).
     NvH264,
-    /// Apple VideoToolbox hardware encoder (macOS).
+    /// VideoToolbox hardware encoder of Apple (macOS).
     VtH264,
-    /// Windows Media Foundation hardware encoder (Windows).
+    /// Media Foundation hardware encoder (Windows).
     MfH264,
-    /// Software x264 encoder (all platforms — fallback).
+    /// x264 software encoder. Fallback on all platforms.
     X264,
 }
 
 impl EncoderType {
-    /// Returns the GStreamer element factory name.
+    /// GStreamer element factory name.
     pub fn factory_name(&self) -> &'static str {
         match self {
             EncoderType::VaH264 => "vah264enc",
@@ -46,7 +46,7 @@ impl EncoderType {
         }
     }
 
-    /// Returns human-readable label.
+    /// Readable name of the encoder.
     pub fn label(&self) -> &'static str {
         match self {
             EncoderType::VaH264 => "VA-API H.264 (Hardware)",
@@ -59,16 +59,16 @@ impl EncoderType {
         }
     }
 
-    /// Whether this is a hardware encoder.
+    /// True if it is a hardware encoder.
     pub fn is_hardware(&self) -> bool {
         !matches!(self, EncoderType::X264)
     }
 }
 
-/// Probes the GStreamer registry to find the best available H.264 encoder
-/// for the current platform.
+/// Looks up the GStreamer registry and picks the best H.264 encoder available on
+/// this platform.
 ///
-/// Platform priority order:
+/// Priority on each platform:
 /// - **Linux**: vah264enc (VA-API) → nvh264enc (NVENC) → x264enc
 /// - **macOS**: vtenc_h264 (VideoToolbox) → x264enc
 /// - **Windows**: mfh264enc (Media Foundation) → nvh264enc (NVENC) → x264enc
@@ -103,7 +103,7 @@ pub fn probe_best_encoder() -> Result<EncoderType, PipelineError> {
     Err(PipelineError::NoEncoder)
 }
 
-/// Returns the ordered list of encoder candidates for the current platform.
+/// Encoder candidates for this platform, in order.
 fn platform_encoder_candidates() -> &'static [EncoderType] {
     #[cfg(target_os = "linux")]
     {
@@ -129,25 +129,25 @@ fn platform_encoder_candidates() -> &'static [EncoderType] {
     }
 }
 
-/// Sets an enum-valued property to the first nick the element actually accepts.
+/// Sets an enum property to the first nick which the element accepts.
 ///
-/// `set_property_from_str` panics on an unknown property *and* on a nick the
-/// property's enum does not define, which is not safe for the VA encoders: the
-/// `va` plugin builds `rate-control` as a driver-specific enum — the type is
-/// literally named `GstVaEncoderRateControl_H264_LP_renderD128` — and populates
-/// it from what the hardware reports. A Tiger Lake iGPU offers only `cqp` on
-/// `vah264lpenc`, so the hardcoded `"cbr"` took down the whole cast:
+/// `set_property_from_str` panics for an unknown property *and* for a nick which
+/// the enum does not have. This is risky with VA encoders: the `va` plugin makes
+/// `rate-control` a driver-specific enum (the type name is literally
+/// `GstVaEncoderRateControl_H264_LP_renderD128`) with only the values the
+/// hardware reports. A Tiger Lake iGPU gives only `cqp` on `vah264lpenc`, so the
+/// hardcoded `"cbr"` broke the whole cast:
+///
 ///
 /// ```text
 /// property 'rate-control' of type 'GstVaH264LPEnc' can't be set from string 'cbr'
 /// ```
 ///
-/// `probe_best_encoder` could not have caught it. It instantiates each
-/// candidate, and instantiation succeeds — it is configuring the element that
-/// fails, one step later.
+/// `probe_best_encoder` could not catch this. It only creates each candidate,
+/// and creation succeeds. The failure comes one step later, while configuring.
 ///
-/// Returns the nick that was set, or `None` if the property is absent or none
-/// of `preferred` is available, in which case the element keeps its default.
+/// Returns the nick which was set. Returns `None` if the property is not there
+/// or none of `preferred` is available, and then the element keeps its default.
 fn set_enum_property(element: &gst::Element, property: &str, preferred: &[&str]) -> Option<String> {
     let Some(pspec) = element.find_property(property) else {
         debug!(property, "Encoder has no such property — leaving it unset");
@@ -155,8 +155,8 @@ fn set_enum_property(element: &gst::Element, property: &str, preferred: &[&str])
     };
 
     let Some(enum_class) = gst::glib::EnumClass::with_type(pspec.value_type()) else {
-        // Not an enum: fall back to the string setter, which is safe now that
-        // the property is known to exist.
+        // Not an enum, so use the string setter. It is safe now because we know
+        // the property exists.
         if let Some(first) = preferred.first() {
             element.set_property_from_str(property, first);
             return Some((*first).to_string());
@@ -186,14 +186,14 @@ fn set_enum_property(element: &gst::Element, property: &str, preferred: &[&str])
     None
 }
 
-/// Configures encoder properties for low-latency streaming.
+/// Sets up encoder properties for low-latency streaming.
 pub fn configure_encoder(encoder: &gst::Element, encoder_type: EncoderType, bitrate_kbps: u32) {
     match encoder_type {
-        // Both `va` plugin encoders take the same property set.
+        // The two `va` plugin encoders take the same properties.
         EncoderType::VaH264 | EncoderType::VaH264Lp => {
-            // Constant bitrate is what a live cast wants; a driver that only
-            // offers cqp gets vbr if it has it, and otherwise keeps its default
-            // rather than bringing the cast down.
+            // A live cast needs constant bitrate. If the driver has only cqp, we
+            // take vbr if present, else keep its default. The cast must not
+            // fail for this.
             set_enum_property(encoder, "rate-control", &["cbr", "vbr", "cqp"]);
             encoder.set_property("bitrate", bitrate_kbps);
             encoder.set_property("key-int-max", 60u32);
@@ -202,7 +202,7 @@ pub fn configure_encoder(encoder: &gst::Element, encoder_type: EncoderType, bitr
             encoder.set_property_from_str("target-usage", "6");
         }
         EncoderType::VaapiH264 => {
-            // The legacy plugin spells these differently to the `va` one and has
+            // The old plugin names these differently from the `va` one, and has
             // no target-usage or ref-frames property.
             set_enum_property(encoder, "rate-control", &["cbr", "vbr"]);
             encoder.set_property("bitrate", bitrate_kbps);
@@ -217,14 +217,14 @@ pub fn configure_encoder(encoder: &gst::Element, encoder_type: EncoderType, bitr
             encoder.set_property("zerolatency", true);
         }
         EncoderType::VtH264 => {
-            // VideoToolbox (macOS)
+            // macOS: VideoToolbox
             encoder.set_property("bitrate", bitrate_kbps * 1000); // VT uses bits/s
             encoder.set_property("max-keyframe-interval", 60i32);
             encoder.set_property("realtime", true);
             encoder.set_property("allow-frame-reordering", false);
         }
         EncoderType::MfH264 => {
-            // Windows Media Foundation
+            // Windows: Media Foundation
             encoder.set_property("bitrate", bitrate_kbps * 1000); // MF uses bits/s
             set_enum_property(encoder, "rc-mode", &["cbr", "vbr"]);
             encoder.set_property("low-latency", true);
@@ -239,9 +239,9 @@ pub fn configure_encoder(encoder: &gst::Element, encoder_type: EncoderType, bitr
     }
 }
 
-/// Builds the platform-appropriate screen capture source element.
+/// Makes the screen capture source element for this platform.
 ///
-/// - **Linux**: `pipewiresrc` using the PipeWire fd + node_id from the XDG portal.
+/// - **Linux**: `pipewiresrc` with the PipeWire fd and node_id from XDG portal.
 /// - **Windows**: `d3d11screencapturesrc` (GStreamer Windows plugin).
 /// - **macOS**: `screencapturesrc` (GStreamer 1.22+) or `avfvideosrc` (older).
 pub fn build_capture_element(
@@ -254,12 +254,15 @@ pub fn build_capture_element(
             .property("fd", pw_fd)
             .property("path", node_id.to_string())
             .property("do-timestamp", true)
-            // Copy every frame into system memory. Without this the portal can
-            // hand out DMABuf/shared buffers that the CPU-side `videoconvert`
-            // downstream reads as zeros, and all-zero YUV encodes as a solid
-            // green picture at the receiver. One memcpy per frame is cheap
-            // next to the encode.
+            // Copy each frame to system memory. Otherwise the portal may give
+            // DMABuf/shared buffers which the CPU-side `videoconvert` reads as
+            // zeros, and all-zero YUV shows as a full green picture at the
+            // receiver. One memcpy per frame is cheap compared to encoding.
             .property("always-copy", true)
+            // The portal sends a frame only when the screen changes, and
+            // `videorate` holds it till the next one comes. So we resend the
+            // last frame, then a single change does not wait for another one.
+            .property("keepalive-time", 33i32)
             .build()
             .map_err(|e| PipelineError::MissingElement(format!("pipewiresrc: {e}")))
     }
@@ -274,7 +277,7 @@ pub fn build_capture_element(
 
     #[cfg(target_os = "macos")]
     {
-        // Try screencapturesrc (GStreamer 1.22+) first, fall back to avfvideosrc
+        // First try screencapturesrc (GStreamer 1.22+), else use avfvideosrc
         if let Ok(elem) = gst::ElementFactory::make("screencapturesrc")
             .property("show-cursor", true)
             .build()
@@ -296,11 +299,11 @@ pub fn build_capture_element(
     }
 }
 
-/// Builds the platform-appropriate H.264 decoder element.
+/// Makes the H.264 decoder element for this platform.
 ///
-/// Priority: hardware decoders first, software fallback.
+/// Hardware decoders are tried first, then software.
 pub fn build_decoder_element() -> Result<gst::Element, PipelineError> {
-    // Platform-specific hardware decoders first
+    // First the hardware decoders of this platform
     #[cfg(target_os = "linux")]
     let hw_candidates = &["vah264dec", "nvh264dec"];
     #[cfg(target_os = "macos")]
@@ -317,7 +320,7 @@ pub fn build_decoder_element() -> Result<gst::Element, PipelineError> {
         }
     }
 
-    // Software fallback (all platforms)
+    // Software decoder, for all platforms
     gst::ElementFactory::make("avdec_h264")
         .build()
         .map_err(|e| PipelineError::MissingElement(format!("avdec_h264 (software): {e}")))

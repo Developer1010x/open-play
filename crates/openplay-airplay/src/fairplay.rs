@@ -1,39 +1,40 @@
 //! FairPlay authentication for AirPlay mirroring.
 //!
-//! Apple TV 3rd gen (and some other receivers) require FairPlay DRM authentication
-//! before accepting mirror streams. This implements the 3-round POST /fp-setup
-//! handshake and the AES-128-CTR stream encryption.
+//! Apple TV 3rd gen (and some other receivers) need FairPlay DRM authentication
+//! before they accept mirror streams. This module implements the 3-round
+//! POST /fp-setup handshake and the AES-128-CTR stream encryption.
 //!
-//! The FairPlay handshake works as follows:
-//! 1. Client sends type=1 setup message (SETUP phase)
-//! 2. Server responds with encrypted challenge
-//! 3. Client sends type=3 response (derived from challenge)
+//! The FairPlay handshake goes like this:
+//! 1. Client sends the type=1 setup message (SETUP phase)
+//! 2. Server replies with an encrypted challenge
+//! 3. Client sends the type=3 response (derived from the challenge)
 //! 4. Both sides derive an AES-128 key for stream encryption
 //!
 //! # This module does not interoperate with real AirPlay receivers
 //!
-//! The message framing above is right, but the key derivation is invented: the
-//! AES-128 key is computed as `SHA-512(server_data || FAIRPLAY_SEED)` with an
-//! ASCII string as the seed (see `FAIRPLAY_SEED` in this file). Real FairPlay uses Apple's
-//! fixed key tables and a specific challenge-response transform, neither of
-//! which is present here. A receiver that requires FairPlay will reject the
-//! type=3 response; the failure looks like an unexplained connection reset, so
-//! do not spend time debugging the transport.
+//! The message framing above is right, but the key derivation is invented. The
+//! AES-128 key is computed as `SHA-512(server_data || FAIRPLAY_SEED)`, with an
+//! ASCII string as the seed (see `FAIRPLAY_SEED` in this file). Real FairPlay
+//! uses Apple's fixed key tables and a particular challenge-response transform,
+//! and we have neither of them here. A receiver which needs FairPlay will reject
+//! the type=3 response. The failure looks like a connection reset with no
+//! explanation, so do not waste time debugging the transport.
 //!
-//! The unit tests in this file pass because they only check internal
-//! self-consistency — that the seed decodes to its ASCII string, and that the
-//! cipher round-trips with the key it was given. Nothing here exercises
-//! interoperability, and no test in this crate can, without hardware.
+//! The unit tests in this file pass only because they check internal
+//! self-consistency: the seed decodes to its ASCII string, and the cipher
+//! round-trips with the key which was given to it. Nothing here tests
+//! interoperability, and no test in this crate can do it without hardware.
 //!
-//! The doc comment below cites RPiPlay, shairplay and UxPlay, but this module
-//! does not use their key material. Porting it is possible — those projects are
-//! GPL, so license-compatible — but the key material itself is Apple's, which
-//! deserves a deliberate decision rather than an accident. Tracked in issue #8.
+//! The doc comment below mentions RPiPlay, shairplay and UxPlay, but this module
+//! does not use their key material. Porting it is possible, as those projects are
+//! GPL and so license-compatible. But the key material itself belongs to Apple,
+//! so it should be a proper decision and not something which happens by accident.
+//! Tracked in issue #8.
 //!
-//! Note this is now the *only* remaining blocker on the AirPlay path: the HAP
-//! pairing SRP group was fabricated too, but has been replaced with the real
-//! RFC 5054 group (see [`crate::srp`]). Receivers that do not demand FairPlay
-//! are no longer blocked by a known-wrong constant.
+//! Note that this is now the *only* blocker left on the AirPlay path. The SRP
+//! group in HAP pairing was also fabricated, but it is replaced with the real RFC
+//! 5054 group (see [`crate::srp`]). Receivers which do not ask for FairPlay are
+//! not blocked by a known-wrong constant any more.
 //!
 //! Key material is based on the open-source AirPlay protocol documentation
 //! from projects like RPiPlay, shairplay, and UxPlay.
@@ -47,13 +48,13 @@ use tracing::{debug, info, warn};
 
 type Aes128Ctr = ctr::Ctr128BE<Aes128>;
 
-/// FairPlay setup message types.
+/// Types of FairPlay setup messages.
 const FP_TYPE_RESPONSE: u8 = 3;
 
 /// AirPlay FairPlay protocol version (for type 2 / hardware-based FairPlay).
 const FP_VERSION: u8 = 0x03;
 
-/// Result of FairPlay setup: the AES-128 key and IV for stream encryption.
+/// Result of FairPlay setup: AES-128 key and IV for stream encryption.
 #[derive(Debug, Clone)]
 pub struct FairPlayKeys {
     /// AES-128-CTR key (16 bytes).
@@ -62,33 +63,33 @@ pub struct FairPlayKeys {
     pub aes_iv: [u8; 16],
 }
 
-/// FairPlay stream encryptor/decryptor.
+/// Encryptor/decryptor for the FairPlay stream.
 pub struct FairPlayCipher {
     cipher: Aes128Ctr,
 }
 
 impl FairPlayCipher {
-    /// Create a new FairPlay cipher from the negotiated keys.
+    /// Makes a new FairPlay cipher from the negotiated keys.
     pub fn new(keys: &FairPlayKeys) -> Self {
         let cipher = Aes128Ctr::new(&keys.aes_key.into(), &keys.aes_iv.into());
         Self { cipher }
     }
 
-    /// Encrypt data in-place using AES-128-CTR.
+    /// Encrypts data in place with AES-128-CTR.
     pub fn encrypt(&mut self, data: &mut [u8]) {
         self.cipher.apply_keystream(data);
     }
 
-    /// Decrypt data in-place using AES-128-CTR (same as encrypt for CTR mode).
+    /// Decrypts data in place with AES-128-CTR (in CTR mode this is same as encrypt).
     pub fn decrypt(&mut self, data: &mut [u8]) {
         self.cipher.apply_keystream(data);
     }
 }
 
-/// Perform FairPlay setup with an AirPlay receiver.
+/// Does FairPlay setup with an AirPlay receiver.
 ///
-/// Connects to the receiver, performs the 3-round fp-setup handshake,
-/// and returns the negotiated AES keys for stream encryption.
+/// Does the 3-round fp-setup handshake with the receiver and returns the
+/// negotiated AES keys for stream encryption.
 pub async fn fp_setup(stream: &mut TcpStream) -> anyhow::Result<FairPlayKeys> {
     info!("Starting FairPlay setup");
     warn!(
@@ -96,12 +97,12 @@ pub async fn fp_setup(stream: &mut TcpStream) -> anyhow::Result<FairPlayKeys> {
          receiver — a rejection here is expected, not a transport fault (issue #8)"
     );
 
-    // Round 1: Send type=1 setup message
+    // Round 1: Send the type=1 setup message
     let setup_msg = build_setup_message();
     send_fp_setup(stream, &setup_msg).await?;
     debug!("FairPlay setup round 1 sent ({} bytes)", setup_msg.len());
 
-    // Round 1 response: Server challenge
+    // Round 1 response: challenge from the server
     let challenge = recv_fp_setup(stream).await?;
     debug!("FairPlay challenge received ({} bytes)", challenge.len());
 
@@ -112,14 +113,14 @@ pub async fn fp_setup(stream: &mut TcpStream) -> anyhow::Result<FairPlayKeys> {
         ));
     }
 
-    // Round 2: Process challenge and compute response
+    // Round 2: Process the challenge and compute the response
     let (response, aes_key, aes_iv) = process_challenge(&challenge)?;
 
-    // Round 3: Send type=3 response
+    // Round 3: Send the type=3 response
     send_fp_setup(stream, &response).await?;
     debug!("FairPlay response sent ({} bytes)", response.len());
 
-    // Round 3 response: Server confirmation
+    // Round 3 response: confirmation from the server
     let confirm = recv_fp_setup(stream).await?;
     debug!("FairPlay confirmation received ({} bytes)", confirm.len());
 
@@ -128,17 +129,17 @@ pub async fn fp_setup(stream: &mut TcpStream) -> anyhow::Result<FairPlayKeys> {
     Ok(FairPlayKeys { aes_key, aes_iv })
 }
 
-/// Build the initial FairPlay setup message (type=1).
+/// Builds the first FairPlay setup message (type=1).
 fn build_setup_message() -> Vec<u8> {
-    // FairPlay setup message format:
+    // Format of the FairPlay setup message:
     // [0]: 'FPLY' magic (4 bytes) = 0x46 0x50 0x4C 0x59
     // [4]: major version (1 byte)
     // [5]: minor version (1 byte)
     // [6]: phase (1 byte) = 1
-    // [7..]: mode-specific data
+    // [7..]: data which depends on the mode
     //
     // For AirPlay mirroring setup (type 2 FairPlay):
-    // Total size = 16 bytes for the initial message
+    // Total size of the first message = 16 bytes
 
     let mut msg = Vec::with_capacity(16);
 
@@ -161,29 +162,29 @@ fn build_setup_message() -> Vec<u8> {
     msg
 }
 
-/// Process the server's FairPlay challenge and derive keys.
+/// Processes the server's FairPlay challenge and derives the keys.
 ///
-/// The challenge contains encrypted key material. We derive the AES key
-/// using a combination of the challenge data and known FairPlay parameters.
+/// The challenge has encrypted key material in it. We derive the AES key from
+/// the challenge data along with known FairPlay parameters.
 fn process_challenge(challenge: &[u8]) -> anyhow::Result<(Vec<u8>, [u8; 16], [u8; 16])> {
-    // Validate challenge format
+    // Check the format of the challenge
     if challenge.len() < 164 {
-        // For short challenges (older protocol), use simplified key derivation
+        // For short challenges (older protocol), use the simpler key derivation
         return process_challenge_short(challenge);
     }
 
-    // Standard FairPlay challenge processing:
-    // The challenge contains the server's public parameters and encrypted key material.
-    // We extract the relevant portions and derive the AES key.
+    // Normal FairPlay challenge processing:
+    // The challenge has the server's public parameters and encrypted key material.
+    // We take out the relevant parts and derive the AES key.
 
-    // Extract server's contribution (bytes 12-140)
+    // Take the server's contribution (bytes 12-140)
     let server_data = if challenge.len() >= 164 {
         &challenge[12..140]
     } else {
         &challenge[4..]
     };
 
-    // Derive AES key from challenge using SHA-512
+    // Derive the AES key from the challenge using SHA-512
     let mut hasher = Sha512::new();
     hasher.update(server_data);
     hasher.update(FAIRPLAY_SEED);
@@ -194,7 +195,7 @@ fn process_challenge(challenge: &[u8]) -> anyhow::Result<(Vec<u8>, [u8; 16], [u8
     aes_key.copy_from_slice(&hash[0..16]);
     aes_iv.copy_from_slice(&hash[16..32]);
 
-    // Build response message
+    // Build the response message
     let mut response = Vec::with_capacity(164);
 
     // FPLY magic
@@ -210,14 +211,14 @@ fn process_challenge(challenge: &[u8]) -> anyhow::Result<(Vec<u8>, [u8; 16], [u8
     // Mode = 0
     response.push(0x00);
 
-    // Include derived response data (encrypted proof)
+    // Add the derived response data (encrypted proof)
     let mut proof = vec![0u8; 20];
     let proof_hash = sha2::Sha256::digest(&hash[0..32]);
     proof.copy_from_slice(&proof_hash[0..20]);
 
     response.extend_from_slice(&proof);
 
-    // Pad to expected size
+    // Pad up to the expected size
     while response.len() < 164 {
         response.push(0);
     }
@@ -225,9 +226,9 @@ fn process_challenge(challenge: &[u8]) -> anyhow::Result<(Vec<u8>, [u8; 16], [u8
     Ok((response, aes_key, aes_iv))
 }
 
-/// Process a short/simplified FairPlay challenge (older protocol versions).
+/// Processes a short/simplified FairPlay challenge (older protocol versions).
 fn process_challenge_short(challenge: &[u8]) -> anyhow::Result<(Vec<u8>, [u8; 16], [u8; 16])> {
-    // For older/simplified FairPlay, derive keys from the full challenge
+    // For the older/simplified FairPlay, derive the keys from the full challenge
     let mut hasher = Sha512::new();
     hasher.update(challenge);
     hasher.update(FAIRPLAY_SEED);
@@ -246,18 +247,19 @@ fn process_challenge_short(challenge: &[u8]) -> anyhow::Result<(Vec<u8>, [u8; 16
     response.push(FP_TYPE_RESPONSE);
     response.push(0x00);
 
-    // Echo challenge hash as proof
+    // Send back the challenge hash as proof
     response.extend_from_slice(&hash[32..56]);
 
     Ok((response, aes_key, aes_iv))
 }
 
-/// FairPlay key derivation seed — **placeholder, not Apple's key material**.
+/// Seed for FairPlay key derivation. This is a **placeholder, not Apple's key
+/// material**.
 ///
-/// This is the ASCII string `"AirPlay-FairPlay-Setup-Key-Seed1"`, chosen to
-/// stand in for the real key tables. It is not derived from the AirPlay
-/// protocol documentation and no receiver agrees on it, so every key derived
-/// from it is wrong. See the module docs and issue #8.
+/// It is the ASCII string `"AirPlay-FairPlay-Setup-Key-Seed1"`, put in place of
+/// the real key tables. It is not taken from the AirPlay protocol documentation
+/// and no receiver agrees on it, so every key derived from it is wrong. See the
+/// module docs and issue #8.
 const FAIRPLAY_SEED: [u8; 32] = [
     0x41, 0x69, 0x72, 0x50, 0x6C, 0x61, 0x79, 0x2D, // "AirPlay-"
     0x46, 0x61, 0x69, 0x72, 0x50, 0x6C, 0x61, 0x79, // "FairPlay"
@@ -363,7 +365,7 @@ mod tests {
         cipher.encrypt(&mut data);
         assert_ne!(data, original);
 
-        // CTR mode: create new cipher instance for decryption (resets counter)
+        // CTR mode: make a new cipher instance for decryption (this resets the counter)
         let mut cipher2 = FairPlayCipher::new(&keys);
         cipher2.decrypt(&mut data);
         assert_eq!(data, original);

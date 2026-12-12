@@ -1,24 +1,20 @@
-mod app;
-mod casting;
-mod receiver_list;
-
 use clap::Parser;
 use tracing::{info, warn};
 
-/// OpenPlay — Cast your screen to any AirPlay, Miracast, or OpenPlay receiver.
+/// OpenPlay — Cast your screen to any AirPlay, Miracast or OpenPlay receiver.
 #[derive(Parser, Debug)]
 #[command(version, about)]
 struct Args {
-    /// Override config file path.
+    /// Use this config file instead of the default one.
     #[arg(long)]
     config: Option<std::path::PathBuf>,
 
-    /// Override the display name shown in the window and sent to AirPlay receivers.
+    /// Change the display name shown in the window and sent to AirPlay and OpenPlay receivers.
     #[arg(long)]
     name: Option<String>,
 
-    /// Forget the remembered screen, so the next cast shows the screen-selection
-    /// dialog again (Linux; no effect elsewhere).
+    /// Forget the remembered screen, so the next cast asks you to select the screen
+    /// again (Linux only, no effect elsewhere).
     #[arg(long)]
     pick_screen: bool,
 }
@@ -41,8 +37,8 @@ fn main() -> anyhow::Result<()> {
         config.display_name = name.clone();
     }
 
-    // Re-validate after the CLI overrides: `--name ""` is just as invalid as an
-    // empty display_name in the file, and only this check sees it.
+    // Validate again after CLI overrides. `--name ""` is as invalid as an empty
+    // display_name in the file, and only this check catches it.
     config.validate()?;
 
     openplay_common::ensure_dirs()?;
@@ -58,15 +54,15 @@ fn main() -> anyhow::Result<()> {
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("OpenPlay")
-            .with_inner_size([440.0, 580.0])
-            .with_min_inner_size([360.0, 480.0]),
+            .with_inner_size([480.0, 760.0])
+            .with_min_inner_size([420.0, 560.0]),
         ..Default::default()
     };
 
     eframe::run_native(
         "OpenPlay",
         native_options,
-        Box::new(|cc| Ok(Box::new(app::SenderApp::new(cc, config)))),
+        Box::new(|cc| Ok(Box::new(openplay_sender::SenderApp::new(cc, config)))),
     )
     .map_err(|e| anyhow::anyhow!("GUI error: {e}"))
 }

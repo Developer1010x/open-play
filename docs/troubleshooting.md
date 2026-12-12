@@ -14,17 +14,19 @@ first.
 | Symptom | Cause |
 |---|---|
 | An OpenPlay cast fails immediately, with nothing useful in the log | Almost always the missing `nice` GStreamer plugin — see [below](#openplay-webrtc) |
-| Sender stays on "Connecting to OpenPlay receiver..." | It is waiting for a human at the receiver to press **Allow** |
-| An OpenPlay cast, or an unanswered prompt, ends after about two minutes | Known defect: the receiver closes a signalling connection that has been silent for 120 seconds |
+| Sender stays on "Waiting for Allow to be pressed on the receiver..." | Somebody has to press **Allow** at the receiver |
+| "Wrong code. Cast again to get a new one" | The code did not match. Each Allow gives one try |
+| "The old pairing did not match..." | The remembered secret is stale. Cast again and type the new code |
+| "Receiver runs a different OpenPlay version" | Old and new builds do not work together. Update both |
 | AirPlay pairing succeeds and the cast then fails | Not implemented: video cannot yet be sent over the encrypted connection |
-| Sender is told "The person at the receiver declined the cast" | Somebody pressed **Deny** |
-| "Casting failed: Receiver certificate is not usable" | The receiver's mDNS TXT record had no usable `fp` key. The sender refuses to connect unpinned, by design |
-| Video casts but there is no sound | There is no audio support at all, on any protocol |
-| A Miracast cast ends within moments of the handshake succeeding | Was a defect in the session lifecycle, fixed; if you still see it, that is a bug worth reporting — see [Miracast](#miracast) |
-| No `config.toml` appeared before commit c06e1f7 | Fixed — `AppConfig::load_or_create_at` writes the defaults on first launch |
+| "The person at the receiver declined the cast" | Somebody pressed **Deny** |
+| "Casting failed: Receiver certificate is not usable" | The receiver's mDNS `fp` value is bad |
+| "Receiver did not publish a certificate fingerprint" | A discovered receiver had no `fp`. The sender will not connect unpinned |
+| No sound on AirPlay or Miracast | Not implemented. Sound is OpenPlay only |
+| "Casting ended: time limit reached" | "Stop after" was ticked in the sender |
+| A Miracast cast ends within moments of the handshake succeeding | Was a fault, now fixed; if you still see it, report it — see [Miracast](#miracast) |
 | AirPlay says a receiver "does not advertise transient pairing support" | Expected on Apple TV 2nd and 3rd generation, which need FairPlay; see [crypto.md](crypto.md) |
-| No screen capture on macOS | Capture there relies on GStreamer's `screencapturesrc`/`avfvideosrc` and has never been verified |
-| Windows build used to fail outright | `openplay-capture` used the `windows` crate without declaring it; fixed, but still untested |
+| No screen capture on macOS | Capture there has never been verified |
 
 ## Screen capture
 
@@ -55,7 +57,8 @@ the dialog. To choose again:
 openplay-sender --pick-screen
 ```
 
-That forgets the token before the window opens, so the next cast asks. Deleting
+That forgets the token before the window opens, so the next cast asks. The
+**Choose another screen or window** button in the sender does the same. Deleting
 the file by hand does the same. A token the portal no longer accepts — after a
 compositor change, or if you revoked it in the desktop's settings — costs one
 dialog, not a failure: the portal shows the picker and returns a fresh token.
@@ -164,9 +167,13 @@ Then confirm what it is publishing:
 avahi-browse -r _openplay._tcp
 ```
 
-The TXT record must carry an `fp` key. Without it the sender fails the cast with
-"Receiver certificate is not usable" — that is deliberate, because connecting
-without a pin would mean trusting whichever host answered.
+The TXT record must carry an `fp` key. Without it the sender refuses to cast to
+a discovered receiver. This is on purpose.
+
+If discovery does not work on your network (VPN, access point isolation, another
+subnet with a route), add the receiver by IP with **+ Add by address**. The
+receiver's waiting page shows the address and port. The approval code checks that
+it is the right machine.
 
 ## OpenPlay (WebRTC)
 
@@ -189,28 +196,39 @@ nothing links and no error names the cause. See
 The same applies to `cargo test --all`: the WebRTC loopback test asserts the
 plugin is present and fails with that message rather than hanging.
 
-### The sender stays on "Connecting to OpenPlay receiver..."
+### The sender stays on "Waiting for Allow to be pressed on the receiver..."
 
-It is waiting for consent, and the sender has no timeout of its own, because
-somebody may have to walk across a room. Look at the receiver's screen: it should
-be showing an **Allow / Deny** prompt naming the sender. Press Stop on the sender
-if you want out; the stop flag is polled every 250 ms even while the connection
-is silent.
+The receiver's screen should show an **Allow / Deny** prompt. There is no
+timeout, because somebody may have to walk across the room. Press Stop on the
+sender to give up. If there is no prompt, the request did not arrive — check
+discovery and the firewall.
 
-If the receiver is *not* showing a prompt, the session request never arrived —
-work back through TLS and discovery above.
+### The code is not accepted
 
-### The cast or prompt ends after about two minutes
+Each press of Allow gives one try. Cast again and type the new code. To clear
+remembered devices, use **Forget remembered devices** on the receiver. Then both
+ends will go through the code again.
 
-A known defect, not your network: `SignalingServer` closes a connection that has
-sent nothing for 120 seconds, and the sender sends nothing while waiting for
-consent or once ICE gathering has finished.
+### The cast drops and says "Connection lost — reconnecting..."
+
+The sender keeps trying till you press Stop. Somebody has to press **Allow**
+again at the receiver. A drop after exactly two minutes was an old fault, now
+fixed with keepalive pings; if you see it, check that both ends are new builds.
+
+### Picture but no sound
+
+- "Share computer sound" must be ticked before you start. It is off by default.
+- Linux sender only. PulseAudio or `pipewire-pulse` must be running. The sound
+  comes from the monitor of the default output, not the microphone.
+- Check `gst-inspect-1.0 pulsesrc` and `opusenc` on the sender, and `opusdec` and
+  `rtpopusdepay` on the receiver.
+- On the receiver, check the default output device and its volume.
 
 ### "Receiver is already showing another device"
 
-One session at a time, because there is one screen. Stop the other cast, or wait
-for the receiver's 2-second liveness tick to notice a sender that disappeared
-without saying goodbye.
+The screen already has as many senders as `max_screens` allows (4 by default, 5
+at most), or another prompt or code is waiting for an answer. Disconnect one, or wait
+for the receiver's 2-second liveness check to notice a sender which vanished.
 
 ### Connected, but the picture never appears
 

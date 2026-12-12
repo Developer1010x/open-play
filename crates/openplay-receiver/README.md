@@ -1,12 +1,10 @@
 # openplay-receiver
 
-The receiver binary.
+The receiver program.
 
-> **Status:** advertises over mDNS, listens for TLS signalling connections, asks
-> the user to **Allow** or **Deny** each cast, and displays the video. Nothing
-> records it working with a sender on a second machine. A signalling connection
-> that is silent for 120 seconds is closed, which is expected to end casts after
-> about two minutes. AirPlay and Miracast receiving are not implemented.
+> **Status:** advertises over mDNS, asks **Allow / Deny**, shows a 6-digit code,
+> then shows the video and plays sound. Nothing records it working with a sender
+> on a second machine. AirPlay and Miracast receiving are not built.
 
 ## Running
 
@@ -18,18 +16,32 @@ cargo run -p openplay-receiver
 # Options:
 openplay-receiver --name "Living Room TV"   # shown in the window and advertised over mDNS
 openplay-receiver --port 9000               # override signalling port
+openplay-receiver --fullscreen              # start in fullscreen
 openplay-receiver --config /path/to/config.toml
 ```
 
-## Architecture
+## Using it
 
-**`main.rs`** — parses CLI arguments, loads and validates `AppConfig`, initialises GStreamer and calls `app::run(config)`.
+- Waiting page: shows the name, and the address and port for senders which cannot
+  discover it.
+- **Allow**, then read out or type the code on the sender. "Remember this device"
+  skips the code next time, never the Allow button.
+- **Forget remembered devices** appears when something is remembered.
+- F11, F or double-click on the video for fullscreen; Esc to leave.
+- S shows the stats overlay (picture size, fps, video Mbps, audio kbps).
 
-**`app.rs`** — starts the network side, then runs the egui window.
+## Code layout
 
-**`net.rs`** — loads or generates the certificate, registers `ReceiverAdvertiser`, binds `SignalingServer`, and runs the session loop: consent, then `ReceiverPipeline` and the SDP answer. One session or prompt at a time; others are refused as `Busy`.
+**`main.rs`** — arguments, config, GStreamer, then `app::run`.
 
-**`window.rs`** — waiting page, consent prompt, connecting page, video and errors.
+**`app.rs`** — starts the network side, then the window.
 
-For AirPlay receiving there is a design document only:
+**`net.rs`** — certificate, `ReceiverAdvertiser`, `SignalingServer` and the session loop: Allow, code or remembered secret, then `ReceiverPipeline` and the SDP answer. One prompt at a time and up to `max_screens` sessions; others get `Busy`.
+
+**`window.rs`** — waiting, prompt, code, connecting, video and error pages.
+
+Remembered senders are in `paired-senders.json` (owner only) in the data
+directory.
+
+For AirPlay receiving there is only a design document:
 [docs/airplay-receiver-design.md](../../docs/airplay-receiver-design.md).

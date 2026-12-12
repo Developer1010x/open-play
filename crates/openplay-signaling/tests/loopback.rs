@@ -1,10 +1,10 @@
-//! End-to-end proof that `SignalingServer` and `SignalingClient` talk to each
+//! End-to-end check that `SignalingServer` and `SignalingClient` can talk to each
 //! other, in one process, over a loopback TLS WebSocket.
 //!
-//! The point is to exercise the whole transport — certificate generation, the
-//! rustls handshake against a pinned fingerprint, the WebSocket upgrade, JSON
-//! framing, message validation and both channel pairs — without a second
-//! machine, so the OpenPlay signaling path is regression-tested in CI.
+//! It covers the full transport (certificate generation, rustls handshake with a
+//! pinned fingerprint, WebSocket upgrade, JSON framing, message validation and
+//! both channel pairs) without a second machine, so CI catches regressions in the
+//! OpenPlay signaling path.
 
 use openplay_crypto::{client_config_pinned, CertificateManager};
 use openplay_protocol::{
@@ -20,23 +20,23 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use url::Url;
 
-/// Every await in this file is bounded by this. Loopback needs milliseconds;
-/// five seconds only has to cover a slow CI runner, and a hang then fails the
-/// test naming the hop it was waiting for instead of blocking the suite.
+/// All awaits in this file are limited by this. Loopback needs only milliseconds.
+/// Five seconds is just to cover a slow CI runner. A hang then fails the test and
+/// names the hop it was waiting for, instead of blocking the suite.
 const STEP: Duration = Duration::from_secs(5);
 
-/// Matches `openplay_common::PROTOCOL_VERSION`. Hardcoded rather than imported
-/// so this test does not pull `openplay-common` into the signaling crate.
-const PROTOCOL_VERSION: u32 = 1;
+/// Same as `openplay_common::PROTOCOL_VERSION`. Hardcoded so that this test does
+/// not pull `openplay-common` into the signaling crate.
+const PROTOCOL_VERSION: u32 = 2;
 
 type ServerInbox = mpsc::Receiver<IncomingMessage>;
 type ServerTask = JoinHandle<anyhow::Result<()>>;
 
-/// Starts a server on an OS-assigned port and returns its real address.
+/// Starts a server on a port given by the OS and returns the real address.
 ///
-/// Binding before spawning is what makes this deterministic: the port is known
-/// and the socket is already listening when this returns, so there is no
-/// reserve-and-race dance and no readiness polling.
+/// We bind before spawning, which makes this deterministic: the port is known and
+/// the socket is already listening when this returns. No reserve-and-race and no
+/// polling for readiness.
 async fn start_server(certs: &CertificateManager) -> (SocketAddr, ServerInbox, ServerTask) {
     let tls_config = certs
         .server_config()
@@ -53,8 +53,8 @@ async fn start_server(certs: &CertificateManager) -> (SocketAddr, ServerInbox, S
     (addr, inbox, task)
 }
 
-/// Closes the inbox, which is the documented shutdown signal, and asserts that
-/// `run` actually returns because of it.
+/// Closes the inbox, which is the documented way to shut down, and checks that
+/// `run` really returns because of it.
 async fn shutdown(inbox: ServerInbox, task: ServerTask) {
     drop(inbox);
     timeout(STEP, task)
@@ -102,8 +102,9 @@ async fn recv_at_receiver(inbox: &mut ServerInbox, what: &str) -> IncomingMessag
     }
 }
 
-/// Checks the per-connection metadata every inbound message carries, and pins
-/// the connection identity so a later hop cannot silently come from elsewhere.
+/// Checks the connection details which come with every inbound message, and pins
+/// the connection id, so that a later hop cannot silently come from somewhere
+/// else.
 fn check_provenance(incoming: &IncomingMessage, expected: Option<ConnectionId>) -> ConnectionId {
     assert!(
         incoming.peer.ip().is_loopback(),
@@ -128,7 +129,7 @@ fn check_provenance(incoming: &IncomingMessage, expected: Option<ConnectionId>) 
     incoming.connection
 }
 
-/// Drives one whole session over the real transport and asserts every hop.
+/// Runs one full session over the real transport and checks every hop.
 #[tokio::test]
 async fn full_session_exchange_over_loopback_tls() {
     let cert_dir = tempfile::tempdir().expect("create a temporary data dir");
@@ -156,6 +157,7 @@ async fn full_session_exchange_over_loopback_tls() {
                 }),
                 ..Capabilities::default()
             },
+            paired: false,
         },
         "SessionRequest",
     )
@@ -170,7 +172,9 @@ async fn full_session_exchange_over_loopback_tls() {
             display_name,
             protocol_version,
             capabilities,
+            paired,
         } => {
+            assert!(!paired);
             assert_eq!(sender_id, "loopback-sender");
             assert_eq!(display_name, "Loopback Sender");
             assert_eq!(protocol_version, PROTOCOL_VERSION);
@@ -190,9 +194,8 @@ async fn full_session_exchange_over_loopback_tls() {
         other => panic!("receiver expected SessionRequest, got {other:?}"),
     }
 
-    // ── Hop 2: receiver → sender, SessionAccept ──
-    // `ConnectionHandle::send` is synchronous and returns false rather than
-    // blocking, so a dropped reply is a test failure, not a hang.
+    // `ConnectionHandle::send` is synchronous and returns false instead of blocking,
+    // so a dropped reply fails the test and does not hang it.
     assert!(
         reply.send(SignalingMessage::SessionAccept {
             receiver_id: "loopback-receiver".to_string(),
@@ -220,9 +223,8 @@ async fn full_session_exchange_over_loopback_tls() {
         other => panic!("sender expected SessionAccept, got {other:?}"),
     }
 
-    // ── Hop 3: sender → receiver, SdpOffer ──
-    // A real offer, not a placeholder: CRLFs and an `=` on every line are
-    // exactly the shape a naive framing or escaping bug would mangle.
+    // A real offer, not a dummy one. CRLFs and an `=` on every line are exactly what
+    // a naive framing or escaping bug would spoil.
     let offer_sdp = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n\
                      m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 H264/90000\r\n";
     send_from_sender(
@@ -241,9 +243,8 @@ async fn full_session_exchange_over_loopback_tls() {
         other => panic!("receiver expected SdpOffer, got {other:?}"),
     }
 
-    // ── Hop 4: receiver → sender, SdpAnswer ──
-    // Sent through the handle kept from hop 1, which is how a real receiver
-    // answers an offer after the pipeline has produced one.
+    // Sent using the handle kept from hop 1. A real receiver also replies to an
+    // offer this way, after the pipeline has produced the answer.
     let answer_sdp = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n\
                       m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 H264/90000\r\n\
                       a=recvonly\r\n";
@@ -286,9 +287,8 @@ async fn full_session_exchange_over_loopback_tls() {
         other => panic!("receiver expected IceCandidate, got {other:?}"),
     }
 
-    // ── Hop 6: receiver → sender, IceCandidate ──
-    // The `None` fields matter: serde emits them as JSON null, and a peer that
-    // only ever saw `Some` would not catch a regression in that encoding.
+    // The `None` fields are important: serde sends them as JSON null, and a peer
+    // which only ever saw `Some` would not catch a regression in that encoding.
     assert!(
         reply.send(SignalingMessage::IceCandidate {
             candidate: "candidate:2 1 UDP 2122252542 127.0.0.1 50001 typ host".to_string(),
@@ -330,14 +330,14 @@ async fn full_session_exchange_over_loopback_tls() {
         other => panic!("receiver expected SessionEnd, got {other:?}"),
     }
 
-    // Closing the inbox is the documented shutdown signal; prove it works.
+    // Closing the inbox is the documented shutdown signal, check that it works.
     shutdown(inbox, server_task).await;
     drop(cert_dir);
 }
 
-/// The pinned fingerprint is really plumbed through `SignalingClient` rather
-/// than accepted and ignored: a client pinning someone else's certificate must
-/// fail to connect, and the same server must still accept a correct one.
+/// Checks that `SignalingClient` really uses the pinned fingerprint and does not
+/// just accept and ignore it. A client pinning another certificate must fail to
+/// connect, and the same server must still accept the correct one.
 #[tokio::test]
 async fn a_client_pinning_the_wrong_certificate_is_refused() {
     let cert_dir = tempfile::tempdir().expect("create a temporary data dir");
@@ -360,7 +360,7 @@ async fn a_client_pinning_the_wrong_certificate_is_refused() {
         _ => panic!("expected SignalingError::Connection, got: {err:?}"),
     }
 
-    // The refusal above was the pin, not a dead listener.
+    // The refusal above was due to the pin, not a dead listener.
     let (_tx, _rx) = connect_client(addr, receiver_certs.fingerprint())
         .await
         .expect("the correctly pinned client should still connect");
@@ -369,11 +369,11 @@ async fn a_client_pinning_the_wrong_certificate_is_refused() {
     drop(cert_dir);
 }
 
-/// `SignalingMessage::validate` is wired into the server's read loop, so a
-/// message that violates a documented bound never reaches the application.
+/// `SignalingMessage::validate` is called in the server's read loop, so a message
+/// which breaks a documented limit never reaches the application.
 ///
-/// Asserted positively rather than by waiting for nothing to happen: one TCP
-/// connection delivers in order, so if the following `Ping` arrives first, the
+/// We check this positively instead of waiting for nothing to happen. One TCP
+/// connection delivers in order, so if the next `Ping` arrives first, then the
 /// oversized `SessionRequest` was dropped.
 #[tokio::test]
 async fn the_server_drops_messages_that_fail_validation() {
@@ -393,6 +393,7 @@ async fn the_server_drops_messages_that_fail_validation() {
             display_name: "n".repeat(MAX_NAME_CHARS + 1),
             protocol_version: PROTOCOL_VERSION,
             capabilities: Capabilities::default(),
+            paired: false,
         },
         "an over-long SessionRequest",
     )
@@ -418,7 +419,7 @@ async fn the_server_drops_messages_that_fail_validation() {
     drop(cert_dir);
 }
 
-/// Starts a server whose keepalive and idle timers are short enough to test.
+/// Starts a server with keepalive and idle timers short enough for testing.
 async fn start_server_with_timers(
     certs: &CertificateManager,
     keepalive: Duration,
@@ -435,10 +436,10 @@ async fn start_server_with_timers(
     (addr, inbox, task)
 }
 
-/// A sender with nothing to say is not a dead sender.
+/// A sender with nothing to say is not dead.
 ///
-/// Signaling is silent for as long as media flows, so this is the state every
-/// healthy cast is in. The idle timeout used to end all of them.
+/// Signaling is silent as long as media is flowing, so every good cast is in this
+/// state. Earlier the idle timeout ended all of them.
 #[tokio::test]
 async fn a_silent_sender_outlives_the_idle_timeout() {
     let certs = CertificateManager::generate().expect("generate a certificate");
@@ -461,7 +462,7 @@ async fn a_silent_sender_outlives_the_idle_timeout() {
     shutdown(inbox, server_task).await;
 }
 
-/// The keepalive is what keeps it open: without one, the timeout still bites.
+/// It is the keepalive which keeps it open. Without it the timeout still applies.
 #[tokio::test]
 async fn a_connection_with_no_keepalive_is_closed_when_idle() {
     let certs = CertificateManager::generate().expect("generate a certificate");
@@ -476,7 +477,7 @@ async fn a_connection_with_no_keepalive_is_closed_when_idle() {
     shutdown(inbox, server_task).await;
 }
 
-/// A sender that is finished must disconnect, not linger answering pings.
+/// A sender which is done must disconnect, and not stay on replying to pings.
 #[tokio::test]
 async fn dropping_the_client_closes_the_connection() {
     let certs = CertificateManager::generate().expect("generate a certificate");

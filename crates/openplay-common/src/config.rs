@@ -9,17 +9,24 @@ use crate::DEFAULT_PORT;
 /// Lowest video bitrate (kbps) that produces a usable stream.
 pub const MIN_BITRATE_KBPS: u32 = 100;
 
-/// Upper sanity bound for the configured video bitrate (kbps).
+/// Upper limit for the configured video bitrate (kbps), as a sanity check.
 ///
-/// 100 Mbps is far above anything a screen-cast pipeline needs and almost
-/// always indicates a typo (e.g. bytes mistaken for kbps).
+/// 100 Mbps is much more than any screen cast needs, and almost always means a
+/// typo (e.g. bytes taken as kbps).
 pub const MAX_BITRATE_KBPS: u32 = 100_000;
 
-/// Lowest framerate that still produces motion most users would accept.
+/// Minimum framerate which still gives motion that most users would accept.
 pub const MIN_FRAMERATE: u32 = 1;
 
-/// Upper sanity bound for the configured framerate.
+/// Upper limit for the configured framerate, as a sanity check.
 pub const MAX_FRAMERATE: u32 = 240;
+
+/// Most senders a receiver can show together. More tiles than this are too small
+/// to read, and too much decoding for a smart board.
+pub const MAX_SCREENS: u32 = 5;
+
+/// Default for [`AppConfig::max_screens`].
+pub const DEFAULT_SCREENS: u32 = 4;
 
 /// Application configuration, loaded from `config.toml`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -45,6 +52,9 @@ pub struct AppConfig {
 
     /// Enable Miracast protocol support.
     pub miracast_enabled: bool,
+
+    /// How many senders may be on the receiver's screen together.
+    pub max_screens: u32,
 }
 
 impl Default for AppConfig {
@@ -57,6 +67,7 @@ impl Default for AppConfig {
             force_sw_encode: false,
             airplay_enabled: true,
             miracast_enabled: true,
+            max_screens: DEFAULT_SCREENS,
         }
     }
 }
@@ -81,10 +92,9 @@ impl AppConfig {
 
     /// Loads config from the default path and validates it.
     ///
-    /// Unlike [`AppConfig::load`], this rejects a config whose values fall
-    /// outside the supported ranges instead of silently passing them on to
-    /// the pipeline. Returns an [`OpenPlayError::Config`] describing the first
-    /// invalid field.
+    /// [`AppConfig::load`] passes out-of-range values to the pipeline silently, but
+    /// this one rejects them. It returns an [`OpenPlayError::Config`] describing the
+    /// first invalid field.
     pub fn load_validated() -> Result<Self, OpenPlayError> {
         let path = config_dir().join("config.toml");
         Self::load_validated_from(&path)
@@ -97,25 +107,24 @@ impl AppConfig {
         Ok(config)
     }
 
-    /// Loads config from the default path, writing the defaults out first if no
-    /// file exists yet.
+    /// Loads config from the default path. If there is no file yet, it first writes
+    /// the defaults.
     ///
-    /// This is what the binaries call at startup: it gives the user a real
-    /// `config.toml` to edit after the first run, rather than a path documented
-    /// in the README that never materialises.
+    /// The binaries call this at startup. After the first run the user has a real
+    /// `config.toml` to edit, and not just a path mentioned in the README which never
+    /// gets created.
     pub fn load_or_create() -> Result<Self, OpenPlayError> {
         let path = config_dir().join("config.toml");
         Self::load_or_create_at(&path)
     }
 
-    /// Loads config from a specific path, writing the defaults out first if the
-    /// file does not exist.
+    /// Loads config from the given path. If the file does not exist, it first writes
+    /// the defaults.
     ///
-    /// A failure to write is logged and ignored — a read-only or unwritable
-    /// config directory should not stop the application from starting with
-    /// working defaults. A failure to *parse* or *validate* an existing file is
-    /// still an error, since that means the user asked for something specific
-    /// and we cannot honour it.
+    /// If writing fails we only log it and continue, as a read-only or unwritable
+    /// config directory should not stop the app from starting with working defaults.
+    /// But if an existing file fails to *parse* or *validate*, that is still an error,
+    /// because the user asked for something specific and we cannot do it.
     pub fn load_or_create_at(path: &Path) -> Result<Self, OpenPlayError> {
         if !path.exists() {
             let config = Self::default();
@@ -127,8 +136,8 @@ impl AppConfig {
                     "Could not write default config, continuing with in-memory defaults"
                 ),
             }
-            // Defaults are valid by construction, but validate anyway so this
-            // path cannot drift away from load_validated_from.
+            // Defaults are always valid, still validate them so that this path stays in line
+            // with load_validated_from.
             config.validate()?;
             return Ok(config);
         }
@@ -136,13 +145,12 @@ impl AppConfig {
         Self::load_validated_from(path)
     }
 
-    /// Checks that every field holds a value the rest of the system can use.
+    /// Checks that every field has a value which the rest of the system can use.
     ///
-    /// This guards against typos in a hand-edited `config.toml` (an empty
-    /// display name, a bitrate of zero, an absurd framerate, …) that would
-    /// otherwise surface as a confusing failure deep inside the GStreamer
-    /// pipeline. Returns the first problem found as an
-    /// [`OpenPlayError::Config`].
+    /// This catches typos in a hand-edited `config.toml` (empty display name, zero
+    /// bitrate, very high framerate, …) which would otherwise show up as a confusing
+    /// failure deep inside the GStreamer pipeline. Returns the first problem found as
+    /// an [`OpenPlayError::Config`].
     pub fn validate(&self) -> Result<(), OpenPlayError> {
         if self.display_name.trim().is_empty() {
             return Err(OpenPlayError::Config(
@@ -150,8 +158,8 @@ impl AppConfig {
             ));
         }
 
-        // Port 0 means "any port" to the OS, which makes a receiver
-        // undiscoverable in practice — require an explicit port.
+        // For the OS port 0 means "any port", and then the receiver practically cannot
+        // be discovered. So an explicit port is required.
         if self.port == 0 {
             return Err(OpenPlayError::Config(
                 "port must be between 1 and 65535".to_string(),
@@ -172,6 +180,12 @@ impl AppConfig {
             )));
         }
 
+        if !(1..=MAX_SCREENS).contains(&self.max_screens) {
+            return Err(OpenPlayError::Config(format!(
+                "max_screens must be between 1 and {MAX_SCREENS}, got {}",
+                self.max_screens
+            )));
+        }
         Ok(())
     }
 

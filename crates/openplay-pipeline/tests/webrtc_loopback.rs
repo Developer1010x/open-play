@@ -1,20 +1,19 @@
-//! Proves the WebRTC session layer actually negotiates and carries video.
+//! Checks that the WebRTC session layer really negotiates and carries video.
 //!
-//! Two `webrtcbin`s in one process, wired to each other through the same
-//! [`WebRtcPeer`] API the sender and receiver use, with the signaling channel
-//! replaced by a pair of in-process queues. What this pins that a unit test
-//! cannot:
+//! Two `webrtcbin`s in the same process talk through the same [`WebRtcPeer`] API
+//! which sender and receiver use. In-process queues replace the signaling
+//! channel. This test confirms things which a unit test cannot:
 //!
-//! - `create-offer` produces an SDP that actually contains a media line. An
-//!   offer with no `m=` section is what unfixed payloader caps produce, and it
-//!   fails silently — the session connects and no video ever arrives.
-//! - the offer/answer exchange completes through `WebRtcPeer` in both roles;
-//! - trickled ICE reaches the peer and the connection reaches `Connected`;
-//! - decoded RGBA frames come out of the far end.
+//! - `create-offer` gives an SDP which really has a media line. Unfixed
+//!   payloader caps give an offer with no `m=` section, and it fails silently:
+//!   the session connects but no video ever comes.
+//! - offer/answer completes through `WebRtcPeer` in both roles;
+//! - trickled ICE reaches the peer and the connection becomes `Connected`;
+//! - decoded RGBA frames come out at the other end.
 //!
-//! The test needs the `nice` GStreamer plugin (Debian/Ubuntu:
-//! `gstreamer1.0-nice`). `webrtcbin` builds happily without it and then refuses
-//! every pad request, so its absence is reported rather than silently skipped.
+//! The `nice` GStreamer plugin is required (Debian/Ubuntu: `gstreamer1.0-nice`).
+//! Without it `webrtcbin` gets created fine and then refuses every pad request,
+//! so we report its absence and do not skip silently.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -22,25 +21,26 @@ use std::time::{Duration, Instant};
 
 use gstreamer as gst;
 use gstreamer::prelude::*;
-use openplay_pipeline::{ReceiverPipeline, Role, SdpKind, WebRtcEvent, WebRtcPeer};
+use openplay_pipeline::{
+    attach_audio, ReceiverPipeline, Role, SdpKind, StreamCounters, WebRtcEvent, WebRtcPeer,
+};
 use tokio::sync::mpsc;
 
-/// Long enough for a loopback handshake on a loaded CI runner, short enough
-/// that a hang fails the run instead of stalling it.
+/// Enough time for a loopback handshake on a busy CI runner, but small enough
+/// that a hang fails the run and does not stall it.
 const DEADLINE: Duration = Duration::from_secs(20);
 
-/// Whether this machine can run a WebRTC session at all.
+/// Whether WebRTC session can run on this machine at all.
 fn nice_plugin_present() -> bool {
     gst::ElementFactory::find("nicesrc").is_some()
         && gst::ElementFactory::find("nicesink").is_some()
 }
 
-/// A sender-shaped pipeline fed by `videotestsrc`.
+/// Pipeline like the sender's, but fed by `videotestsrc`.
 ///
-/// Deliberately mirrors `SenderPipeline`'s graph — encoder, parser, payloader
-/// and the fixed RTP capsfilter — rather than reusing it, because the real one
-/// is hardwired to a PipeWire screen-capture source that needs a desktop portal
-/// and a user click.
+/// It copies `SenderPipeline`'s graph (encoder, parser, payloader and fixed RTP
+/// capsfilter) instead of reusing it, on purpose. The real one is tied to a
+/// PipeWire screen capture source which needs a desktop portal and a user click.
 fn build_test_sender() -> gst::Pipeline {
     let pipeline = gst::Pipeline::with_name("test-sender");
 
@@ -91,7 +91,7 @@ fn build_test_sender() -> gst::Pipeline {
         .property("pt", 96u32)
         .build()
         .expect("rtph264pay");
-    // The field this test exists to defend.
+    // This test is there mainly to protect this field.
     let rtp_caps = gst::ElementFactory::make("capsfilter")
         .property(
             "caps",
@@ -131,6 +131,17 @@ fn build_test_sender() -> gst::Pipeline {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_peers_negotiate_and_carry_video() {
+    run_loopback(false).await;
+}
+
+/// Audio goes on the same connection as video, and the receiver must be able to
+/// separate the two pads.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn audio_and_video_arrive_together() {
+    run_loopback(true).await;
+}
+
+async fn run_loopback(with_audio: bool) {
     gst::init().expect("GStreamer init");
 
     assert!(
@@ -147,7 +158,7 @@ async fn two_peers_negotiate_and_carry_video() {
     let counter = Arc::clone(&frames);
     let size_slot = Arc::clone(&first_frame_size);
     let receiver = ReceiverPipeline::with_frame_handler(Arc::new(move |frame| {
-        // The packing contract: tightly packed RGBA, no row padding.
+        // Packing rule: tightly packed RGBA, no row padding.
         assert_eq!(
             frame.rgba.len(),
             frame.width as usize * frame.height as usize * 4,
@@ -164,11 +175,27 @@ async fn two_peers_negotiate_and_carry_video() {
     // ── Sender ──
     let sender = build_test_sender();
     let sender_webrtc = sender.by_name("send").expect("sender webrtcbin");
+    if with_audio {
+        let tone = gst::ElementFactory::make("audiotestsrc")
+            .property("is-live", true)
+            // Silent, so that tests make no noise.
+            .property("volume", 0.0f64)
+            .build()
+            .expect("audiotestsrc");
+        attach_audio(
+            &sender,
+            &sender_webrtc,
+            tone,
+            &Arc::new(StreamCounters::default()),
+        )
+        .expect("attach the audio chain");
+    }
+    let received = receiver.counters();
     let (tx_events_tx, mut tx_events) = mpsc::unbounded_channel::<WebRtcEvent>();
     let sender_peer = WebRtcPeer::new(&sender_webrtc, Role::Offerer, tx_events_tx);
 
-    // Both must be playing before negotiation: webrtcbin gathers no candidates
-    // and produces no offer while it is not running.
+    // Both must be playing before negotiation. A webrtcbin which is not running
+    // gathers no candidates and makes no offer.
     receiver.start().expect("start the receiver pipeline");
     sender
         .set_state(gst::State::Playing)
@@ -179,7 +206,8 @@ async fn two_peers_negotiate_and_carry_video() {
 
     let deadline = Instant::now() + DEADLINE;
     while Instant::now() < deadline {
-        if connected.load(Ordering::Relaxed) && frames.load(Ordering::Relaxed) > 5 {
+        let heard = !with_audio || received.audio_bytes() > 0;
+        if connected.load(Ordering::Relaxed) && frames.load(Ordering::Relaxed) > 5 && heard {
             break;
         }
 
@@ -187,12 +215,17 @@ async fn two_peers_negotiate_and_carry_video() {
             Some(event) = tx_events.recv() => match event {
                 WebRtcEvent::LocalDescription { kind, sdp } => {
                     assert_eq!(kind, SdpKind::Offer, "the offerer must produce an offer");
-                    // The whole point of the RTP capsfilter. An offer with no
+                    // This is why the RTP capsfilter is there. An offer without
                     // m-line negotiates cleanly and carries nothing.
                     assert!(
                         sdp.lines().any(|l| l.starts_with("m=video")),
                         "offer has no video media line — the payloader's caps are \
                          not fixed:\n{sdp}"
+                    );
+                    assert_eq!(
+                        sdp.lines().any(|l| l.starts_with("m=audio")),
+                        with_audio,
+                        "audio must be offered only when asked for:\n{sdp}"
                     );
                     saw_offer_with_media.store(true, Ordering::Relaxed);
                     receiver_peer
@@ -251,5 +284,10 @@ async fn two_peers_negotiate_and_carry_video() {
         size,
         (320, 240),
         "decoded frame size should match the source"
+    );
+    assert_eq!(
+        received.audio_bytes() > 0,
+        with_audio,
+        "audio received only when it was sent"
     );
 }

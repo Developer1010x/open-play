@@ -1,17 +1,17 @@
 //! Screen capture abstraction.
 //!
-//! On Linux, [`CaptureSession`] requests a PipeWire
-//! screencast through the XDG Desktop Portal using `ashpd`, and exposes a file
-//! descriptor and node ID for GStreamer's `pipewiresrc` to consume. The portal
-//! raises the desktop's own permission dialog, so the first capture always
-//! requires user consent; the choice is then remembered across runs (see
-//! [`forget_screen_choice`] for how to get the dialog back).
+//! On Linux, [`CaptureSession`] asks the XDG Desktop Portal for a PipeWire
+//! screencast using `ashpd`. It gives a file descriptor and node ID which
+//! GStreamer's `pipewiresrc` reads from. The portal shows the desktop's own
+//! permission dialog, so the first capture always needs the user's consent.
+//! After that the choice is remembered across runs (see
+//! [`forget_screen_choice`] to get the dialog back).
 //!
-//! **On macOS and Windows this crate compiles as a stub.** There is no capture
-//! backend on those platforms, so the applications build and start but cannot
-//! capture a screen.
+//! **On macOS and Windows this crate does not capture anything itself.**
+//! [`CaptureSession`] only reports the display size, and the capture is done by
+//! GStreamer's own elements. This path is not tested.
 
-/// Platform-specific capture implementations.
+/// Capture code for each platform.
 #[cfg(target_os = "linux")]
 mod portal;
 
@@ -21,7 +21,7 @@ mod restore_token;
 #[cfg(not(target_os = "linux"))]
 mod desktop;
 
-// Re-export the platform-appropriate CaptureSession and helpers.
+// Re-export CaptureSession and helpers for the current platform.
 #[cfg(target_os = "linux")]
 pub use portal::{CaptureSession, CaptureSource, SessionType};
 
@@ -48,12 +48,12 @@ pub enum CaptureError {
     Platform(String),
 }
 
-/// Forgets the screen the portal was told to remember, so the next capture
-/// shows the desktop's screen-selection dialog again.
+/// Forgets the screen saved with the portal, so that the next capture shows the
+/// desktop's screen-selection dialog again.
 ///
-/// Returns `Ok(true)` when a remembered choice existed and was removed, and
-/// `Ok(false)` when there was nothing to forget — which is always the case on
-/// platforms that never remember one.
+/// Returns `Ok(true)` if a saved choice was there and got removed, and
+/// `Ok(false)` if there was nothing to remove. Platforms which never save a
+/// choice always return `Ok(false)`.
 pub fn forget_screen_choice() -> std::io::Result<bool> {
     #[cfg(target_os = "linux")]
     {
@@ -65,7 +65,7 @@ pub fn forget_screen_choice() -> std::io::Result<bool> {
     }
 }
 
-/// Detects the current display session type (Linux only; returns Unknown on other platforms).
+/// Finds the current display session type. Detection works on Linux only; other platforms always return Native.
 pub fn detect_session_type() -> SessionType {
     #[cfg(target_os = "linux")]
     {

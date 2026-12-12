@@ -1,7 +1,7 @@
 use crate::message::SignalingMessage;
 use thiserror::Error;
 
-/// Connection states for the sender.
+/// Sender's connection states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SenderState {
     Idle,
@@ -14,7 +14,7 @@ pub enum SenderState {
     Disconnecting,
 }
 
-/// Connection states for the receiver.
+/// Receiver's connection states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReceiverState {
     Idle,
@@ -37,7 +37,7 @@ pub enum StateError {
     },
 }
 
-/// State machine for the sender side of the connection.
+/// Sender side state machine of the connection.
 #[derive(Debug)]
 pub struct SenderStateMachine {
     state: SenderState,
@@ -54,7 +54,7 @@ impl SenderStateMachine {
         self.state
     }
 
-    /// Attempt to transition to the next state based on an event.
+    /// Tries to move to the next state for the given event.
     pub fn transition(&mut self, event: &SenderEvent) -> Result<SenderState, StateError> {
         let next = match (self.state, event) {
             (SenderState::Idle, SenderEvent::StartDiscovery) => SenderState::Discovering,
@@ -94,7 +94,7 @@ impl Default for SenderStateMachine {
     }
 }
 
-/// Events that drive sender state transitions.
+/// Events which change the sender state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SenderEvent {
     StartDiscovery,
@@ -114,7 +114,7 @@ pub enum SenderEvent {
     Disconnected,
 }
 
-/// State machine for the receiver side of the connection.
+/// Receiver side state machine of the connection.
 #[derive(Debug)]
 pub struct ReceiverStateMachine {
     state: ReceiverState,
@@ -188,7 +188,7 @@ impl Default for ReceiverStateMachine {
     }
 }
 
-/// Events that drive receiver state transitions.
+/// Events which change the receiver state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReceiverEvent {
     StartAdvertising,
@@ -208,7 +208,7 @@ pub enum ReceiverEvent {
     Disconnected,
 }
 
-/// Maps a received signaling message to the appropriate sender event.
+/// Gives the sender event for a received signaling message.
 pub fn sender_event_from_message(msg: &SignalingMessage) -> Option<SenderEvent> {
     match msg {
         SignalingMessage::SessionAccept { .. } => Some(SenderEvent::Authenticated),
@@ -222,7 +222,7 @@ pub fn sender_event_from_message(msg: &SignalingMessage) -> Option<SenderEvent> 
     }
 }
 
-/// Maps a received signaling message to the appropriate receiver event.
+/// Gives the receiver event for a received signaling message.
 pub fn receiver_event_from_message(msg: &SignalingMessage) -> Option<ReceiverEvent> {
     match msg {
         SignalingMessage::SessionRequest { .. } => Some(ReceiverEvent::IncomingConnection),

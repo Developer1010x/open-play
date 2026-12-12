@@ -1,5 +1,5 @@
-//! End-to-end proof that `server_config()` and `client_config_pinned()`
-//! interoperate: a real TLS handshake over a loopback socket.
+//! End-to-end check that `server_config()` and `client_config_pinned()` work
+//! together: a real TLS handshake over a loopback socket.
 
 use openplay_crypto::{client_config_pinned, CertificateManager};
 use std::sync::Arc;
@@ -7,7 +7,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
-/// Serves exactly one TLS connection, echoing a byte. Returns the bound port.
+/// Serves only one TLS connection and echoes one byte. Returns the bound port.
 async fn spawn_server(mgr: &CertificateManager) -> u16 {
     let acceptor = TlsAcceptor::from(mgr.server_config().unwrap());
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -53,7 +53,7 @@ async fn handshake_fails_when_a_different_certificate_is_presented() {
     let impostor = CertificateManager::generate().unwrap();
     let port = spawn_server(&impostor).await;
 
-    // Sender pinned the real receiver's fingerprint from mDNS; an impostor answers.
+    // Sender has pinned the real receiver's fingerprint from mDNS, but an impostor replies.
     let err = try_connect(port, receiver.fingerprint())
         .await
         .expect_err("handshake must fail when the presented cert is not the pinned one");
@@ -65,9 +65,9 @@ async fn handshake_fails_when_a_different_certificate_is_presented() {
     );
 }
 
-/// A self-signed cert has no CA and the address is a bare IP, so a stock
-/// verifier would reject it. This is what makes pinning necessary rather than
-/// merely convenient.
+/// A self-signed cert has no CA and the address is a bare IP, so a normal
+/// verifier will reject it. That is why pinning is necessary, not just
+/// convenient.
 #[tokio::test]
 async fn the_default_verifier_would_reject_the_same_certificate() {
     let mgr = CertificateManager::generate().unwrap();

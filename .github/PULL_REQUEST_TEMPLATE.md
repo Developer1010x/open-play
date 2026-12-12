@@ -22,9 +22,12 @@ is not.
 ## Anything reviewers should know
 
 <!--
-Platform-gated code? Only openplay-pipeline, -sender and -receiver escape the
-cross-platform CI job, so say if a break there would go unnoticed.
+Platform-gated code? openplay-pipeline, -sender and -receiver are not built on
+Windows by CI (macOS does check them), so say if a Windows break there would go
+unnoticed.
 
 Touching crypto? Confirm any constant is verifiable against a specification —
 see docs/crypto.md.
+
+Changing a message on the wire? Say whether PROTOCOL_VERSION must go up.
 -->

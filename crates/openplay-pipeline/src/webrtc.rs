@@ -1,37 +1,35 @@
-//! The WebRTC session layer: SDP negotiation and trickle ICE.
+//! WebRTC session layer: SDP negotiation and trickle ICE.
 //!
 //! [`SenderPipeline`](crate::SenderPipeline) and
-//! [`ReceiverPipeline`](crate::ReceiverPipeline) build the element graphs;
-//! neither of them talks to a peer. This module is the part in between — it
-//! drives `webrtcbin`'s offer/answer dance and turns its GObject signals into
-//! [`WebRtcEvent`]s on a channel the signaling code can await.
+//! [`ReceiverPipeline`](crate::ReceiverPipeline) build the element graphs, but
+//! they do not talk to any peer. This module does the middle part. It runs the
+//! offer/answer of `webrtcbin` and converts its GObject signals into
+//! [`WebRtcEvent`]s on a channel which the signaling code can await.
 //!
 //! # Why a channel
 //!
-//! `webrtcbin` delivers everything on GStreamer streaming threads: promise
-//! replies, ICE candidates, state changes. Signaling lives in tokio and the UI
-//! lives in egui, so nothing may block and nothing may assume a runtime is
-//! entered. An **unbounded** channel is the one primitive that satisfies both:
-//! `UnboundedSender::send` is synchronous, never blocks, and never panics for
-//! want of a reactor — unlike `Sender::blocking_send`, which panics outright
-//! when called from inside a runtime thread. The traffic is a handful of
-//! messages per session, so unboundedness costs nothing.
+//! `webrtcbin` gives everything on GStreamer streaming threads: promise replies,
+//! ICE candidates, state changes. Signaling runs in tokio and UI runs in egui.
+//! So nothing should block, and nothing should assume that a runtime is entered.
+//! An **unbounded** channel satisfies both: `UnboundedSender::send` is
+//! synchronous, never blocks, and never panics for lack of a reactor. In
+//! comparison, `Sender::blocking_send` panics if called from a runtime thread.
+//! There are only a few messages per session, so unbounded costs nothing.
 //!
 //! # Roles
 //!
-//! Exactly one peer must offer. [`Role::Offerer`] answers `webrtcbin`'s
-//! `on-negotiation-needed` by building an offer; [`Role::Answerer`] ignores
-//! that signal and only produces an answer once
-//! [`WebRtcPeer::set_remote_description`] has fed it an offer. Both peers
-//! offering, or neither, is the classic way to get a session that negotiates
-//! forever and carries no video.
+//! Only one peer must offer. [`Role::Offerer`] creates an offer when `webrtcbin`
+//! raises `on-negotiation-needed`. [`Role::Answerer`] ignores that signal and
+//! makes an answer only after [`WebRtcPeer::set_remote_description`] has given
+//! it an offer. If both offer, or neither does, the session keeps negotiating
+//! forever and no video comes. This is the usual mistake.
 //!
 //! # Connectivity
 //!
-//! No STUN or TURN server is configured, so only host candidates are gathered.
-//! That is deliberate: OpenPlay casts over the LAN and contacting a third-party
-//! STUN server would leak the fact that a cast is happening. Call
-//! [`WebRtcPeer::set_stun_server`] before negotiating if a deployment needs it.
+//! We do not configure any STUN or TURN server, so only host candidates are
+//! gathered. This is on purpose: OpenPlay casts over the LAN, and contacting a
+//! third-party STUN server would leak that a cast is going on. If a deployment
+//! needs it, call [`WebRtcPeer::set_stun_server`] before negotiation.
 
 use gstreamer as gst;
 use gstreamer::prelude::*;
@@ -44,16 +42,16 @@ use crate::PipelineError;
 
 type Result<T> = std::result::Result<T, PipelineError>;
 
-/// Which half of the offer/answer exchange this peer performs.
+/// Which side of offer/answer this peer plays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
-    /// Creates the offer as soon as `webrtcbin` asks for negotiation.
+    /// Makes the offer as soon as `webrtcbin` asks for negotiation.
     Offerer,
-    /// Waits for a remote offer, then answers it.
+    /// Waits for the other side's offer and answers it.
     Answerer,
 }
 
-/// Whether a session description is an offer or an answer.
+/// Tells if a session description is an offer or an answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SdpKind {
     Offer,
@@ -69,34 +67,34 @@ impl SdpKind {
     }
 }
 
-/// Everything the session layer reports upward.
+/// All that the session layer reports to the layer above.
 ///
-/// The three that must be forwarded over signaling are [`Self::LocalDescription`],
-/// [`Self::IceCandidate`] and [`Self::IceGatheringComplete`]; the rest are for
-/// status reporting and teardown.
+/// Three of these must be sent over signaling: [`Self::LocalDescription`],
+/// [`Self::IceCandidate`] and [`Self::IceGatheringComplete`]. The others are for
+/// showing status and for teardown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WebRtcEvent {
-    /// A local offer or answer is ready. Send its `sdp` to the peer.
+    /// Local offer or answer is ready. Send its `sdp` to the peer.
     LocalDescription { kind: SdpKind, sdp: String },
-    /// A local ICE candidate was gathered. Trickle it to the peer.
+    /// A local ICE candidate is gathered. Trickle it to the peer.
     IceCandidate {
         sdp_mline_index: u32,
         candidate: String,
     },
-    /// ICE gathering finished; no further candidates will be produced.
+    /// ICE gathering is over, no more candidates will come.
     IceGatheringComplete,
-    /// The peer connection reached `connected`. Media should now flow.
+    /// Peer connection is `connected`. Media should flow now.
     Connected,
-    /// The peer connection failed, was closed, or a negotiation step errored.
+    /// Peer connection failed or got closed, or a negotiation step gave an error.
     Failed(String),
-    /// The peer connection went from connected to disconnected.
+    /// Peer connection was connected and is now disconnected.
     Disconnected,
 }
 
-/// Drives SDP negotiation and ICE for one `webrtcbin`.
+/// Handles SDP negotiation and ICE for one `webrtcbin`.
 ///
-/// Holds a clone of the element, so it is cheap to construct and independent of
-/// the pipeline wrapper's lifetime.
+/// It keeps a clone of the element, so it is cheap to create and does not depend
+/// on the lifetime of the pipeline wrapper.
 pub struct WebRtcPeer {
     webrtcbin: gst::Element,
     role: Role,
@@ -105,9 +103,9 @@ pub struct WebRtcPeer {
 impl WebRtcPeer {
     /// Attaches to a `webrtcbin` and starts reporting on `events`.
     ///
-    /// Connects `on-negotiation-needed`, `on-ice-candidate`, and the two state
-    /// notifications. For [`Role::Offerer`] this is enough to produce an offer
-    /// unprompted once the pipeline is playing.
+    /// Connects `on-negotiation-needed`, `on-ice-candidate` and the two state
+    /// notifications. For [`Role::Offerer`] this is enough: the offer is made on
+    /// its own once the pipeline is playing.
     pub fn new(
         webrtcbin: &gst::Element,
         role: Role,
@@ -125,19 +123,19 @@ impl WebRtcPeer {
         peer
     }
 
-    /// Points ICE at a STUN server. Must be called before negotiation starts.
+    /// Sets the STUN server for ICE. Call this before negotiation starts.
     ///
-    /// Not used by default — see the module docs on why LAN casting gathers
-    /// host candidates only.
+    /// Not used by default. See the module docs for why LAN casting gathers only
+    /// host candidates.
     pub fn set_stun_server(&self, uri: &str) {
         self.webrtcbin.set_property("stun-server", uri);
         info!(uri, "STUN server configured");
     }
 
-    /// Applies a remote description.
+    /// Applies the remote description.
     ///
-    /// When `kind` is [`SdpKind::Offer`] and this peer is an
-    /// [`Role::Answerer`], an answer is created automatically and arrives as
+    /// If `kind` is [`SdpKind::Offer`] and this peer is [`Role::Answerer`], the
+    /// answer is created automatically and comes as
     /// [`WebRtcEvent::LocalDescription`].
     pub fn set_remote_description(&self, kind: SdpKind, sdp: &str) -> Result<()> {
         let parsed = gst_sdp::SDPMessage::parse_buffer(sdp.as_bytes())
@@ -150,8 +148,8 @@ impl WebRtcPeer {
 
         debug!(?kind, "Remote description set");
 
-        // Only the answerer owes a reply, and only to an offer. Answering our
-        // own answer would restart negotiation.
+        // Only the answerer has to reply, and only for an offer. If we answer our
+        // own answer, negotiation starts again.
         if kind == SdpKind::Offer && self.role == Role::Answerer {
             self.create_answer();
         }
@@ -159,31 +157,31 @@ impl WebRtcPeer {
         Ok(())
     }
 
-    /// Feeds a remote ICE candidate to `webrtcbin`.
+    /// Gives a remote ICE candidate to `webrtcbin`.
     ///
-    /// An empty candidate string is the end-of-candidates marker some peers
-    /// send; `webrtcbin` treats it as such, so it is passed through unchanged.
+    /// Some peers send an empty candidate string to mark end of candidates.
+    /// `webrtcbin` understands it that way, so we pass it as it is.
     pub fn add_ice_candidate(&self, sdp_mline_index: u32, candidate: &str) {
         self.webrtcbin
             .emit_by_name::<()>("add-ice-candidate", &[&sdp_mline_index, &candidate]);
         debug!(sdp_mline_index, candidate, "Remote ICE candidate added");
     }
 
-    /// Asks `webrtcbin` for an offer. Normally driven by `on-negotiation-needed`.
+    /// Asks `webrtcbin` for an offer. Usually `on-negotiation-needed` drives this.
     pub fn create_offer(&self) {
         Self::request_description(&self.webrtcbin, SdpKind::Offer, self.events_from_signal());
     }
 
-    /// Asks `webrtcbin` for an answer to the offer already set.
+    /// Asks `webrtcbin` to answer the offer which is already set.
     pub fn create_answer(&self) {
         Self::request_description(&self.webrtcbin, SdpKind::Answer, self.events_from_signal());
     }
 
-    /// The event sender stashed on the element by [`Self::new`].
+    /// Event sender which [`Self::new`] kept on the element.
     ///
-    /// Keeping it on the element rather than in `self` lets the signal closures
-    /// and the inherent methods share one sender without `Arc`-wrapping the
-    /// whole peer.
+    /// We keep it on the element and not in `self`, so that signal closures and
+    /// the methods here can share one sender without wrapping the whole peer in
+    /// `Arc`.
     fn events_from_signal(&self) -> Option<mpsc::UnboundedSender<WebRtcEvent>> {
         unsafe {
             self.webrtcbin
@@ -193,8 +191,8 @@ impl WebRtcPeer {
     }
 
     fn connect_negotiation_needed(&self, events: mpsc::UnboundedSender<WebRtcEvent>) {
-        // Stash the sender on the element so create_offer/create_answer can
-        // reach it later without threading it through every call site.
+        // Keep the sender on the element, so create_offer/create_answer can get
+        // it later without passing it at every call site.
         unsafe {
             self.webrtcbin.set_data(EVENTS_KEY, events.clone());
         }
@@ -219,7 +217,7 @@ impl WebRtcPeer {
     fn connect_ice_candidate(&self, events: mpsc::UnboundedSender<WebRtcEvent>) {
         self.webrtcbin
             .connect("on-ice-candidate", false, move |values| {
-                // values[0] is the element; 1 is the mline index, 2 the candidate.
+                // values[0] is the element, 1 is the mline index, 2 is the candidate.
                 let sdp_mline_index = match values[1].get::<u32>() {
                     Ok(i) => i,
                     Err(e) => {
@@ -282,11 +280,11 @@ impl WebRtcPeer {
             });
     }
 
-    /// The shared body of create-offer and create-answer.
+    /// Common code for create-offer and create-answer.
     ///
-    /// Both signals reply through a [`gst::Promise`] on a GStreamer thread. The
-    /// reply is set as the local description before being reported, because the
-    /// peer must not receive an SDP we have not committed to ourselves.
+    /// Both signals reply through a [`gst::Promise`] on a GStreamer thread. We
+    /// set the reply as local description before reporting it, because the peer
+    /// must not get an SDP which we have not committed ourselves.
     fn request_description(
         webrtcbin: &gst::Element,
         kind: SdpKind,
@@ -332,7 +330,7 @@ impl WebRtcPeer {
                 }
             };
 
-            // Commit locally first, then publish.
+            // First commit locally, then publish.
             bin.emit_by_name::<()>("set-local-description", &[&desc, &None::<gst::Promise>]);
 
             let sdp = match desc.sdp().as_text() {
@@ -356,13 +354,13 @@ impl WebRtcPeer {
     }
 }
 
-/// Key for the event sender stashed on the `webrtcbin` element.
+/// Key under which the event sender is kept on the `webrtcbin` element.
 const EVENTS_KEY: &str = "openplay-webrtc-events";
 
-/// Logs anything unexpected that reaches the pipeline bus.
+/// Logs anything unexpected coming on the pipeline bus.
 ///
-/// A silent WebRTC session is almost always a GStreamer error nobody watched
-/// for, so both binaries should install this.
+/// Mostly, a silent WebRTC session means a GStreamer error which nobody was
+/// watching. So both binaries should install this.
 pub fn log_bus_message(_bus: &gst::Bus, message: &gst::Message) -> gst::BusSyncReply {
     use gst::MessageView;
     match message.view() {

@@ -36,7 +36,7 @@ cargo test --all
 
 Two documents will save you the most time:
 
-- **[docs/architecture.md](docs/architecture.md)** — how the eleven crates fit
+- **[docs/architecture.md](docs/architecture.md)** — how the twelve crates fit
   together, and the conventions that are easy to break by accident.
 - **[docs/contributing.md](docs/contributing.md)** — the full guide: CI job
   layout, platform gating, and how to test cryptography without fooling
@@ -50,8 +50,8 @@ are known-broken and why, which will stop you debugging the wrong layer.
 
 Honest status lives in the [README](README.md#status). The short version is that
 all three casting paths (AirPlay, Miracast and OpenPlay/WebRTC) are connected to
-the binaries, none is finished, and none has been confirmed against the hardware
-or second machine it is aimed at.
+the programs, none is finished, and none has been confirmed on the real hardware
+or on a second machine.
 
 Areas where help goes furthest:
 
@@ -59,9 +59,10 @@ Areas where help goes furthest:
 |---|---|---|
 | Testing against real hardware | No test in this repo can substitute for an Apple TV or a Miracast dongle. Even a failure report is valuable | Easy |
 | Documentation fixes | The docs are extensively cross-checked against source; keeping them true as code changes is ongoing | Easy |
-| Keeping the OpenPlay signalling connection alive | The receiver drops it after 120 seconds of silence | Easy |
+| Trying OpenPlay between two machines | Approval code, sound and window capture have never been reported from a real setup | Easy |
 | Sending AirPlay video over the encrypted channel | Without it, receivers that require authentication cannot be cast to | Medium |
-| Audio support | There is none anywhere in the workspace, though the protocol layer advertises it | Medium |
+| Sound on AirPlay and Miracast | Only OpenPlay carries sound today | Medium |
+| "Sound Only" casting and "Second Screen" (extend the desktop) | Planned, not built. See the [roadmap](docs/roadmap.md) | Hard |
 | macOS/Windows capture | Written, never verified | Medium |
 | [AirPlay receiver](docs/airplay-receiver-design.md) | Let iPhones cast *to* Linux. Design only; FairPlay has been ruled out, so Apple senders would refuse it | Hard |
 

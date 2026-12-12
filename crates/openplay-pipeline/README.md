@@ -5,20 +5,26 @@ GStreamer pipeline construction for all screen casting paths. Wraps GStreamer el
 ## Pipelines
 
 **`SenderPipeline`** (WebRTC sender)
-`[capture] → videoconvert → videorate → capsfilter(fps) → queue → encoder → h264 capsfilter → rtph264pay → rtp capsfilter → queue → webrtcbin`
+`[capture] → videoconvert → videorate → capsfilter(NV12, fps) → [videocrop] → [videoscale → capsfilter] → queue → encoder → h264 capsfilter → rtph264pay → rtp capsfilter → queue → webrtcbin`
+
+The bracketed parts are added only for cropping or the Light preset.
+`add_audio()` (before `start()`) adds
+`pulsesrc → queue → audioconvert → audioresample → opusenc → rtpopuspay → rtp capsfilter → webrtcbin`.
+`system_audio_source()` gives the Linux source; other platforms return an error.
 
 **`ReceiverPipeline`** (WebRTC receiver)
-`webrtcbin → [pad-added] → queue → rtph264depay → h264parse → decoder → videoconvert → rgba capsfilter → appsink`
+Video: `webrtcbin → queue → rtph264depay → h264parse → decoder → videoconvert → rgba capsfilter → appsink`
+Sound: `webrtcbin → queue → rtpopusdepay → opusdec → audioconvert → audioresample → autoaudiosink`
 
 **`AirPlaySenderPipeline`**
-`[capture] → capsfilter(fps) → queue → encoder → h264parse → h264 capsfilter → appsink`
-The appsink emits NAL units; the casting code reads them and sends them over the AirPlay mirror stream.
+`[capture] → videoconvert → videorate → capsfilter(NV12, fps) → queue → encoder → h264parse → h264 capsfilter → appsink`
 
 **`MiracastSenderPipeline`**
-`[capture] → capsfilter(fps) → queue → encoder → h264parse → mpegtsmux(align=7) → rtpmp2tpay → udpsink`
-Streams RTP/MPEG-TS over UDP to the Miracast receiver's IP and port.
+`[capture] → videoconvert → videorate → capsfilter(NV12, fps) → queue → encoder → h264parse → mpegtsmux(align=7) → rtpmp2tpay → udpsink`
 
-The AirPlay and Miracast pipelines have no `videoconvert`, `videorate` or scaler. The comments in `sender_pipeline.rs` explain why the first two were needed for portal capture on the WebRTC path, so expect the same negotiation failure on the other two (not tested).
+AirPlay and Miracast have no sound, crop or scaling.
+
+`StreamCounters` gives the frame and byte totals for the live numbers.
 
 ## Encoder selection
 
@@ -35,7 +41,8 @@ All encoder configurations are applied through `configure_encoder()`, which sets
 Carries the platform-specific capture parameters into pipeline constructors.
 
 - Linux: `pw_fd` (PipeWire file descriptor), `node_id`, width, height, framerate
-- Windows/macOS: width, height, framerate only (GStreamer elements handle capture internally)
+- `crop` and `max_height` (used by the OpenPlay pipeline only)
+- Windows/macOS: no `pw_fd` or `node_id` (GStreamer elements handle capture internally)
 
 ## Initialisation
 

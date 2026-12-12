@@ -1,0 +1,25 @@
+[package]
+name = "openplay-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "OpenPlay for computers — share your screen and receive others in one app"
+
+[[bin]]
+name = "openplay"
+path = "src/main.rs"
+
+[dependencies]
+openplay-common = { workspace = true }
+openplay-ui = { workspace = true }
+openplay-capture = { workspace = true }
+openplay-pipeline = { workspace = true }
+openplay-sender = { workspace = true }
+openplay-receiver = { workspace = true }
+egui = { workspace = true }
+eframe = { workspace = true }
+clap = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }

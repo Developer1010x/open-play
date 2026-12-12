@@ -1,7 +1,7 @@
 [Desktop Entry]
 Name=OpenPlay
 Comment=Cast your screen to AirPlay, Miracast, or OpenPlay receivers
-Exec=openplay-sender
+Exec=openplay
 Icon=org.openplay.OpenPlay
 Terminal=false
 Type=Application

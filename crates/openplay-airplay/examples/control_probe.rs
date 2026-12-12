@@ -1,9 +1,9 @@
 //! Probes what a receiver exposes *after* a transient pair-setup.
 //!
-//! `pair_probe` stops once SRP completes. This goes one step further: it opens
-//! the encrypted control channel with the negotiated session key and asks the
-//! receiver which endpoints it actually serves. Both halves are things no unit
-//! test can answer, because both depend on the receiver's behaviour.
+//! `pair_probe` stops once SRP is complete. This one goes one step further: it
+//! opens the encrypted control channel with the negotiated session key and asks
+//! the receiver which endpoints it actually serves. No unit test can answer
+//! either of these, because both depend on how the receiver behaves.
 //!
 //! ```console
 //! cargo run -p openplay-airplay --example control_probe -- 192.168.1.11:7000

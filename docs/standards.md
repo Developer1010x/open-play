@@ -1,0 +1,49 @@
+# Standards
+
+What every change has to meet.
+
+## Machines and software we support
+
+| Item | Baseline |
+|---|---|
+| RAM | 4 GB and above |
+| CPU / GPU | Hardware H.264 where present, x264 and `avdec_h264` otherwise |
+| Old or weak machine, slow Wi-Fi | Use the **Light** preset (720p, 20 fps, 2 Mbps) |
+| GStreamer | 1.22 or newer |
+| Rust | 1.88 or newer |
+| Linux desktop | XDG Desktop Portal and PipeWire. Old portals can share only full screens |
+| macOS, Windows | Written but not tested |
+
+The 4 GB figure is a target. It is not yet measured on such a machine.
+
+Measured on a development machine, release build, window idle and not casting:
+sender about 82 MB RAM and 23 MB on disk, receiver about 80 MB RAM and 18 MB.
+GStreamer and its plugins are extra. Memory during a cast is not measured.
+
+## Resources
+
+- Do not queue video without a limit.
+- Do not redraw the UI continuously when a timer is enough.
+- Heavy or optional work (sound, crop, scaling) stays off until asked for.
+- A new dependency needs a reason.
+
+## Security and safety
+
+- Nothing is shown before **Allow**, and no timeout may accept.
+- The approval code gets one guess per Allow. Remembered devices skip the code, never the prompt.
+- The sender sends no media until the receiver has proved itself.
+- Discovered receivers are always certificate pinned.
+- Never log codes or secrets. Secret files are owner-only.
+- Bound and validate everything which comes from the network.
+- Sharing of sound is off by default.
+
+## Before merging
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --all
+cargo build --release
+```
+
+Say "verified" only for what was seen working on real machines.
