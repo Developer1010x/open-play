@@ -1,0 +1,146 @@
+# Plan: structure and tests for the next features
+
+A plan, **not done**. Written so that the features in `docs/roadmap.md` (Second
+Screen, Shared Keyboard and Mouse, Shared Clipboard, Quick Send, Camera Link,
+Pick Up, Sound Only, Notice Sync, Remote View) can be added without every one
+of them touching the same few files.
+
+## Where we are (measured)
+
+Baseline: `cargo test --all` gives **367 passed, 0 failed**.
+
+| Crate | Lines | Tests | Note |
+|---|---|---|---|
+| openplay-airplay | 4949 | 98 | |
+| openplay-sender | 3306 | 27 | `casting.rs` 1659 lines, `app.rs` 1203 lines |
+| openplay-miracast | 3178 | 59 | |
+| openplay-pipeline | 2627 | 16 | thin for its size |
+| openplay-receiver | 2276 | 14 | `net.rs` 1442 lines (the Allow gate lives here) |
+| openplay-crypto | 1374 | 35 | |
+| openplay-protocol | 1266 | 54 | |
+| openplay-signaling | 1122 | 6 | thin for a network server |
+| openplay-discovery | 1111 | 25 | |
+| openplay-capture | 704 | 14 | |
+| openplay-common | 576 | 20 | |
+| openplay-app | 202 | 0 | |
+| openplay-ui | 114 | 0 | |
+
+Problems for what comes next:
+
+1. **Three huge files do too much.** `casting.rs` holds OpenPlay, AirPlay and
+   Miracast sending plus capture and statistics. `net.rs` holds discovery,
+   the server, the Allow gate and the session loop. A new feature would edit all of them.
+2. **No place for an ability that is not a cast.** There is one wire message
+   type (`SignalingMessage`) for the cast session only. Typing, clipboard and files
+   need their own permission and their own messages.
+3. **Platform code is scattered** as `#[cfg(target_os = ...)]` in many files.
+   Input injection, clipboard and notifications differ on every system.
+4. **Thirteen crates in one flat folder** with no hint of which layer each is.
+5. **Gaps in tests**, listed below.
+
+## Target folder layout
+
+A single repo and single workspace stay. Crates move into folders by layer.
+`CLAUDE.md` says paths are defined once in the root `Cargo.toml`, so a move
+changes that file, the CI and packaging paths, and the docs, not every crate.
+
+```
+crates/
+  core/        openplay-common  openplay-protocol  openplay-crypto
+  net/         openplay-signaling  openplay-discovery
+  media/       openplay-capture  openplay-pipeline
+  protocols/   openplay-airplay  openplay-miracast
+  link/        openplay-link        NEW: pairing and per-ability permission
+  platform/    openplay-platform    NEW: one trait per OS service (see below)
+  abilities/   openplay-second-screen  openplay-shared-input  openplay-clipboard
+               openplay-quick-send  openplay-camera-link  openplay-pick-up
+               openplay-sound-only  openplay-notice-sync  openplay-remote-view
+               (each created only when it is built, never as an empty shell)
+  apps/        openplay-app  openplay-sender  openplay-receiver
+  ui/          openplay-ui
+android/       later: the Android app and its Java/Kotlin capture source
+```
+
+### The new pieces
+
+- **`openplay-link`**: one place that owns "which devices are paired" and "which
+  abilities each device may use". An `Ability` is an enum (`Cast`, `Audio`,
+  `SecondScreen`, `Input`, `Clipboard`, `Files`, ...). Allowing `Cast` never
+  grants another. Each ability has its own Allow and code step, and one switch to
+  stop it. The existing pairing code (`openplay-crypto/pairing.rs`) is reused, not
+  rewritten.
+- **A message envelope**: the wire format gets a top level of `Session` (what
+  exists today) and `Ability { kind, payload }`. This is an incompatible change,
+  so `PROTOCOL_VERSION` goes from 2 to 3.
+- **`openplay-platform`**: traits such as `InputInjector`, `InputCapturer`,
+  `Clipboard`, `Notifier`, `VirtualDisplay`, with a `linux/`, `macos/` and
+  `windows/` module each and a fake for tests. Abilities talk to the trait, so the
+  `cfg` lines live in one crate. Linux: portals `RemoteDesktop`, `InputCapture`
+  and `ScreenCast` (all three exist on GNOME 50, checked on this machine).
+- **Each ability is its own crate**, built on `openplay-link` and
+  `openplay-platform`, and the apps only choose which to turn on.
+
+### Splitting the big files (no behaviour change)
+
+- `sender/src/casting.rs` becomes `casting/{mod, openplay, airplay, miracast, capture, stats}.rs`.
+- `receiver/src/net.rs` becomes `net/{mod, server, gate, sessions, advertise}.rs`.
+  The Allow gate gets its own file so every change to it is easy to see in review.
+- `sender/src/app.rs` becomes `app/{mod, list, options, footer}.rs`.
+
+## Tests
+
+Four tiers, each said out loud so nobody thinks a green run means more than it does.
+
+1. **Unit** (today's 367): pure logic, no network, no GStreamer devices.
+2. **In-process loopback**: two real peers in one process (signaling loopback,
+   WebRTC loopback). Used for every new ability with a fake `platform` underneath.
+3. **Real desktop, on one machine** (`#[ignore]`, run by hand): the portals, a
+   real browser, real capture. Each one is listed in `docs/testing.md` with the
+   exact command and what it proves.
+4. **Two real machines, by hand**: a checklist, since nothing automatic covers
+   it. This tier has **never been done** for any protocol, and the plan keeps
+   saying so.
+
+Gaps to fill first, because a new ability multiplies them:
+
+| Area | Missing |
+|---|---|
+| Allow gate (`net.rs`) | A same-connection second request must not change the name on a prompt (the review found it can) |
+| Signaling server | Silent connection limit, message-queue overflow, a peer that only answers pings |
+| Pairing store | A corrupt file must not erase remembered devices; two writers |
+| Sender | A failed `pipeline.stop()` must not hide a lost session; reconnect with Second Screen |
+| `openplay-app`, `openplay-ui` | No tests at all; at least the page switching and the "someone wants to cast" banner |
+| Pipeline | Thin for 2600 lines; each pipeline builds and ends cleanly with test sources |
+
+Also add: a `scripts/check` that runs exactly what CI runs (fmt, clippy with
+`-D warnings`, test, release build), so "it passes here" and "it passes in CI"
+are the same sentence. CI already uses the newest stable Rust, which has broken
+us once on a lint.
+
+## Order of work
+
+Never mixed with PR #60 or #61, because moving files while those are open
+makes every review conflict.
+
+1. Merge #60 and #61.
+2. **Move folders only.** No code change. `git mv` keeps history. Done when
+   `cargo test --all` still gives 367 passed, and CI, the `.deb` and the Flatpak
+   paths all still work.
+3. **Split the three big files.** No behaviour change. Same 367 tests.
+4. **Fill the test gaps above**, with the gate and signaling fixes first.
+5. **`openplay-link` and the message envelope**, and bump `PROTOCOL_VERSION`.
+6. **`openplay-platform`** with the Linux module and the fakes.
+7. **Abilities one at a time**, in the order in `docs/roadmap.md`. Each ships
+   with its own permission, its fake-based loopback test, and a line in
+   `docs/testing.md` for what has and has not been tried.
+
+## Risks
+
+- A folder move touches CI, `build-deb.sh`, the Flatpak manifest and many
+  doc paths. Check each one by building the `.deb` again.
+- The new envelope breaks old versions on the wire. That is fine while there are
+  no other users, and `PROTOCOL_VERSION` makes it fail loudly, not silently.
+- Platform traits designed from Linux alone may not fit macOS and Windows. Keep
+  them small, and say in the docs that only Linux has been tried.
+- Typing on another computer is the most dangerous ability in the list. It
+  gets its own review for the permission rules before anything is built.
