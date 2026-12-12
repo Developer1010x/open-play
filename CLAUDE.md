@@ -130,7 +130,7 @@ AirPlay and Miracast have no part in this approval flow.
 (signaling, discovery), `media/` (capture, pipeline), `protocols/` (airplay,
 miracast), `ui/` (openplay-ui) and `apps/` (openplay-app, openplay-sender,
 openplay-receiver). Crate names did not change, only folders; paths are set once
-in the root `Cargo.toml`. The plan for what comes next is `docs/restructure-plan.md`.
+in the root `Cargo.toml`. `crates/abilities/` has a placeholder folder for each planned ability, and `crates/link/`, `crates/platform/` and `android/` are placeholders too; none is a workspace crate yet. The plan for what comes next is `docs/restructure-plan.md`.
 
 ### Crate responsibilities at a glance
 

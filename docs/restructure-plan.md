@@ -55,7 +55,8 @@ crates/
   abilities/   openplay-second-screen  openplay-shared-input  openplay-clipboard
                openplay-quick-send  openplay-camera-link  openplay-pick-up
                openplay-sound-only  openplay-notice-sync  openplay-remote-view
-               (each created only when it is built, never as an empty shell)
+               (a README placeholder each for now; a crate is made here only when
+               the ability is built, so the workspace has no empty crates)
   apps/        openplay-app  openplay-sender  openplay-receiver
   ui/          openplay-ui
 android/       later: the Android app and its Java/Kotlin capture source
@@ -116,6 +117,15 @@ Also add: a `scripts/check` that runs exactly what CI runs (fmt, clippy with
 `-D warnings`, test, release build), so "it passes here" and "it passes in CI"
 are the same sentence. CI already uses the newest stable Rust, which has broken
 us once on a lint.
+
+## Progress on branch `refactor/folder-layout`
+
+- Done: crates moved into `core/ net/ media/ protocols/ ui/ apps/` (367 tests pass).
+- Done: `sender/src/casting.rs` split into `casting/{mod, airplay, miracast, openplay, capture}.rs`.
+- Done: placeholder folders with a README for every planned ability, plus
+  `crates/link/`, `crates/platform/` and `android/`.
+- Not yet: split `receiver/src/net.rs` and `sender/src/app.rs`; the test gaps;
+  `openplay-link`; `openplay-platform`; the message envelope.
 
 ## Order of work
 
