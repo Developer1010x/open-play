@@ -350,7 +350,13 @@ struct Active {
     media: Option<Media>,
     frame: SharedFrame,
     connected: bool,
+    /// When the media link dropped, if it has and has not come back. A short blip
+    /// is waited out; see `LINK_GRACE`.
+    disconnected_since: Option<std::time::Instant>,
 }
+
+/// How long a dropped media link may take to come back before the tile is ended.
+const LINK_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// GStreamer part of an accepted session.
 struct Media {

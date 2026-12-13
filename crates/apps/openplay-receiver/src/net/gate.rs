@@ -227,7 +227,16 @@ impl SessionLoop {
             receiver_cert_fingerprint: self.security.fingerprint.clone(),
         });
         if pending.remember {
-            if let Err(e) = self
+            // The sender picks its own id, so a sender must never replace a saved
+            // entry: one that claimed another device's id could otherwise make
+            // that device pair again. A sender that really lost its secret is
+            // asked for the code each time until "Forget remembered devices".
+            if self.security.paired.secret(&pending.sender_id).is_some() {
+                warn!(
+                    sender = %pending.display_name,
+                    "A device with this id is already remembered; keeping the saved one"
+                );
+            } else if let Err(e) = self
                 .security
                 .paired
                 .remember(&pending.sender_id, &key.remembered_secret())
@@ -353,6 +362,7 @@ impl SessionLoop {
             media: None,
             frame: SharedFrame::default(),
             connected: false,
+            disconnected_since: None,
         });
         self.reset_status();
         self.publish();

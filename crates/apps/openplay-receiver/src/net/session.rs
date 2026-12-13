@@ -257,11 +257,18 @@ impl SessionLoop {
             WebRtcEvent::Connected => {
                 info!(sender = %active.display_name, "Media session connected");
                 active.connected = true;
+                active.disconnected_since = None;
                 self.publish();
             }
             WebRtcEvent::Disconnected => {
-                info!("Media session disconnected");
-                self.tear_down(connection, SessionEndReason::NetworkLost);
+                // Often a short Wi-Fi blip. Wait for it to come back; the liveness
+                // tick ends the tile if it does not (see `LINK_GRACE`).
+                info!("Media session disconnected — waiting to see if it recovers");
+                active.connected = false;
+                active
+                    .disconnected_since
+                    .get_or_insert_with(std::time::Instant::now);
+                self.publish();
             }
             WebRtcEvent::Failed(reason) => {
                 error!(%reason, "Media session failed");
@@ -295,6 +302,21 @@ impl SessionLoop {
             .collect();
         for connection in gone {
             info!(%connection, "Sender disconnected — ending the session");
+            self.tear_down(connection, SessionEndReason::NetworkLost);
+        }
+
+        // A media link which dropped and did not come back within the grace time.
+        let stale: Vec<ConnectionId> = self
+            .active
+            .iter()
+            .filter(|a| {
+                a.disconnected_since
+                    .is_some_and(|at| at.elapsed() >= LINK_GRACE)
+            })
+            .map(|a| a.connection)
+            .collect();
+        for connection in stale {
+            info!(%connection, "Media link did not recover — ending the session");
             self.tear_down(connection, SessionEndReason::NetworkLost);
         }
     }

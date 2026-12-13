@@ -120,6 +120,20 @@ impl SessionKey {
     }
 }
 
+/// The id a sender shows to ONE receiver: a keyed hash of its private install id
+/// and that receiver's certificate fingerprint. Two receivers get two unrelated
+/// ids, so they cannot tell they were visited by the same sender.
+pub fn sender_id_for(install_id: &str, receiver_fingerprint: &str) -> String {
+    let fingerprint = normalise(receiver_fingerprint);
+    let digest = mac(
+        install_id.as_bytes(),
+        &[b"sender-id", fingerprint.as_bytes()],
+    )
+    .finalize()
+    .into_bytes();
+    format!("openplay-{}", &to_hex(&digest)[..32])
+}
+
 /// Proof that `side` has a remembered `secret`. It is tied to the two nonces of
 /// this connection, so it cannot be replayed.
 pub fn auth_proof(
@@ -314,6 +328,17 @@ fn write_private(path: &Path, contents: &[u8]) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_sender_shows_each_receiver_a_different_id() {
+        let a = super::sender_id_for("install-1", &"aa".repeat(32));
+        let b = super::sender_id_for("install-1", &"bb".repeat(32));
+        assert_ne!(a, b, "two receivers must not see the same id");
+        assert_eq!(a, super::sender_id_for("install-1", &"AA".repeat(32)));
+        assert_ne!(a, super::sender_id_for("install-2", &"aa".repeat(32)));
+        assert!(a.starts_with("openplay-") && a.len() == "openplay-".len() + 32);
+        assert!(!a.contains("install-1"));
+    }
+
     use super::*;
 
     const FP: &str = "AA:BB:CC";

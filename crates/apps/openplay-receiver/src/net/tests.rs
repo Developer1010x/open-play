@@ -254,6 +254,28 @@ fn a_sender_is_not_remembered_when_the_box_is_unticked() {
     assert_eq!(session.security.paired.count(), 0);
 }
 
+/// The sender chooses its own id, so a sender which claims a saved device's id
+/// (and passes Allow and the code) must not replace that device's secret.
+#[test]
+fn a_saved_device_is_never_overwritten_by_a_new_pairing() {
+    let mut session = loop_under_test();
+    session
+        .security
+        .paired
+        .remember("sender-1", "the-real-secret")
+        .unwrap();
+
+    let (_rx, new_secret) = pair(&mut session, None, true);
+
+    assert_ne!(new_secret, "the-real-secret");
+    assert_eq!(
+        session.security.paired.secret("sender-1").as_deref(),
+        Some("the-real-secret"),
+        "the saved secret must survive"
+    );
+    assert_eq!(session.security.paired.count(), 1);
+}
+
 #[test]
 fn a_sender_which_leaves_during_the_check_does_not_wedge_the_screen() {
     let mut session = loop_under_test();
@@ -380,6 +402,33 @@ fn one_sender_leaving_keeps_the_others_and_the_prompt() {
             sender_name: "Asking".to_string(),
             connection: id,
         }
+    );
+}
+
+/// A WebRTC "disconnected" is often a short Wi-Fi blip, so the tile waits a
+/// while for it to come back, and ends only if it does not.
+#[test]
+fn a_dropped_media_link_gets_a_grace_period_then_ends() {
+    let mut session = loop_under_test();
+    let _kept = join(&mut session, 1);
+    let id = ConnectionId::for_test(1);
+
+    session.handle_webrtc_event(id, WebRtcEvent::Disconnected);
+    session.drop_dead_connections();
+    assert_eq!(session.active.len(), 1, "a fresh drop is waited out");
+
+    // The link comes back: the drop is forgotten.
+    session.handle_webrtc_event(id, WebRtcEvent::Connected);
+    assert!(session.active[0].disconnected_since.is_none());
+
+    // It drops again and does not recover within the grace time.
+    session.handle_webrtc_event(id, WebRtcEvent::Disconnected);
+    session.active[0].disconnected_since =
+        Some(std::time::Instant::now() - LINK_GRACE - std::time::Duration::from_secs(1));
+    session.drop_dead_connections();
+    assert!(
+        session.active.is_empty(),
+        "a link which stays down ends the tile"
     );
 }
 

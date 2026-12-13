@@ -34,7 +34,12 @@ pub(super) async fn run_openplay_pipeline(
     let request_sent = connection
         .outgoing
         .send(SignalingMessage::SessionRequest {
-            sender_id: sender_id(data_dir.join(SENDER_ID_FILE)),
+            // A different id for each receiver, so two receivers cannot link
+            // this sender (see `pairing::sender_id_for`).
+            sender_id: pairing::sender_id_for(
+                &sender_id(data_dir.join(SENDER_ID_FILE)),
+                &connection.fingerprint,
+            ),
             display_name: sanitise_display_name(&settings.display_name),
             protocol_version: openplay_common::PROTOCOL_VERSION,
             capabilities: Capabilities {
@@ -125,6 +130,9 @@ pub(super) async fn run_openplay_pipeline(
     outcome
 }
 
+/// How long a dropped media link may take to come back before the cast is given up.
+const LINK_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Passes SDP and ICE both ways till the cast ends.
 async fn drive_session(
     pipeline: &SenderPipeline,
@@ -139,6 +147,9 @@ async fn drive_session(
         outgoing, incoming, ..
     } = connection;
     let lost = |reason: &str| Ok(SessionOutcome::Lost(reason.to_string()));
+    // A WebRTC "disconnected" is often a short Wi-Fi blip that recovers by itself,
+    // so wait a little before giving up on the session. "Failed" ends it at once.
+    let mut dropped_at: Option<std::time::Instant> = None;
     let mut every_second = tokio::time::interval(std::time::Duration::from_secs(1));
     every_second.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
@@ -180,12 +191,16 @@ async fn drive_session(
                     }
                     WebRtcEvent::Connected => {
                         info!("Media session connected — streaming");
+                        dropped_at = None;
                         // Do not make the receiver wait for the next regular keyframe.
                         pipeline.request_keyframe();
                         control.mark_streaming();
                         let _ = status.send(STATUS_STREAMING);
                     }
-                    WebRtcEvent::Disconnected => return lost("Media session disconnected"),
+                    WebRtcEvent::Disconnected => {
+                        info!("Media session disconnected — waiting to see if it recovers");
+                        dropped_at.get_or_insert_with(std::time::Instant::now);
+                    }
                     WebRtcEvent::Failed(reason) => {
                         return lost(&reason);
                     }
@@ -224,6 +239,9 @@ async fn drive_session(
             },
 
             _ = every_second.tick() => {
+                if dropped_at.is_some_and(|at| at.elapsed() >= LINK_GRACE) {
+                    return lost("Media session disconnected");
+                }
                 control.set_stats(Some(meter.sample()));
                 // No problem if a ping is lost, the next one goes after one second.
                 let _ = outgoing.try_send(SignalingMessage::Ping {
