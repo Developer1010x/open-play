@@ -179,6 +179,15 @@ not exist in this repository yet.
 Open the same link on the other device. The smallest ability, built first
 because it exercises the whole Foundation.
 
+- **Built (tier 1/2, in process):** the `link` module in `openplay-abilities`:
+  `validate_link` (http/https only, a host, no user name, no hidden or
+  direction-changing characters, 2048 characters at most; the normalised host
+  is shown in full, `xn--` names are flagged) and `LinkPrompt` (one link at a
+  time, `Busy` for a second, a grant never skips the prompt, no timeout,
+  nothing opens until a person answers). **Not built:** the transport (data
+  channel and v3 envelope), the prompt UI in each app, and `openplay-platform`.
+  The Linux portal opener (`PortalUrlOpener`) has never been tried on a real
+  desktop, and nothing has run between two devices.
 - **Touches today:** `crates/media/openplay-pipeline/src/webrtc.rs` (data
   channel); `crates/core/openplay-protocol`; a prompt in each app crate.
 - **Will live in:** a link module in `openplay-abilities`; `UrlOpener`

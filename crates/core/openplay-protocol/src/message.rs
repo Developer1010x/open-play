@@ -213,7 +213,7 @@ impl SignalingMessage {
 ///
 /// A name is shown on the Allow prompt, so a name which hides or reorders text
 /// can make the person approve the wrong sender.
-fn is_hidden_or_misleading(c: char) -> bool {
+pub fn is_hidden_or_misleading(c: char) -> bool {
     c.is_control()
         || matches!(c,
             '\u{00AD}' | '\u{061C}' | '\u{180E}'
