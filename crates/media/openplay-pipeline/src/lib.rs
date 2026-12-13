@@ -13,6 +13,7 @@
 //!
 //! **Never hardcode an encoder type.**
 
+mod airplay_audio_pipeline;
 mod airplay_sender_pipeline;
 mod bitrate;
 mod capture_config;
@@ -23,6 +24,9 @@ mod sender_pipeline;
 mod stats;
 mod webrtc;
 
+pub use airplay_audio_pipeline::{
+    AirPlayAudioPipeline, AIRPLAY_AUDIO_CHANNELS, AIRPLAY_AUDIO_RATE,
+};
 pub use airplay_sender_pipeline::AirPlaySenderPipeline;
 pub use bitrate::{AdaptReason, BitrateController, BitrateTarget, NetworkSample};
 pub use capture_config::{CaptureConfig, Crop};

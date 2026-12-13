@@ -32,6 +32,10 @@ aes = { workspace = true }
 ctr = { workspace = true }
 cipher = { workspace = true }
 
+# AirPlay audio (RAOP): RSA-OAEP(SHA-1) key wrap and base64 in the SDP
+sha1 = { workspace = true }
+base64 = { workspace = true }
+
 # Storage for paired keys
 rusqlite = { workspace = true }
 

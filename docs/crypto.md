@@ -15,6 +15,7 @@ Original report: issue #8 (closed). Transient pairing was confirmed against hard
 | HAP pair-verify | `airplay/hap_pairing.rs` | Implemented, **no callers** |
 | Encrypted control channel | `airplay/control_channel.rs` | Used for `POST /stream` after transient pairing. Video over it is **not implemented**: every receiver tested needs FairPlay for the mirror stream (see "Mirroring after pairing") |
 | FairPlay | `airplay/fairplay.rs` | **Will not be implemented** (decision below), and not wired in — `fp_setup` has no callers |
+| AirPlay audio key wrap (RAOP `et=1`) | `airplay/raop/crypto.rs` | Implemented with Apple's published **public** key only; not tested against hardware (see below) |
 | TLS certificates | `openplay-crypto/certs.rs` | In use — the receiver generates one on first launch |
 | Signalling TLS config | `openplay-crypto/tls.rs` | In use at both ends — pinned for discovered receivers, unpinned for IP-added ones |
 | OpenPlay approval code and remembered devices | `openplay-crypto/pairing.rs` | In use. Tested in one process; not reviewed by an outside expert |
@@ -291,6 +292,45 @@ The original bug was invented constants that looked plausible and passed their
 own tests. Replacing them with different invented constants would reproduce the
 defect exactly. If you cannot verify the values against a working
 implementation, leave them and leave the warning in place.
+
+## AirPlay audio (RAOP) — public key only
+
+Classic AirPlay audio can be sent unencrypted (`et=0`), which OpenPlay prefers,
+or with the AirPort Express "RSA" scheme (`et=1`): a random AES-128 key and IV,
+the key wrapped with RSAES-OAEP (SHA-1, MGF1-SHA-1, empty label) under Apple's
+RSA public key, each audio payload AES-128-CBC encrypted from the same IV over
+its whole 16-byte blocks. FairPlay (`et=3`, `et=5`) and MFi-SAP (`et=4`) are
+refused; `fairplay.rs` stays uncalled.
+
+**The key.** Only the public half is in the repository, and only the public half
+is needed: a sender wraps, it never unwraps. No private key is included or
+derived. The 2048-bit modulus (exponent 65537) is in
+`APPLE_RAOP_RSA_MODULUS`. It was taken from OwnTone `src/outputs/raop.c`
+(`raop_rsa_pubkey`, raw bytes) and checked against a second, independent copy
+in libraop `src/raop_client.c` (`rsa_encrypt`, base64 `59dE8qLieItsH1Wg…hEew==`):
+both decode to the same 256 bytes, whose SHA-256 is
+
+```
+bcab8f192eb454017f0cad661cb3da4b58ead76d09737eb8ad9dcd9a565791d0
+```
+
+`apple_modulus_fingerprint_is_pinned` fails if a single byte changes.
+
+**Why the tests are shaped this way.** As with SRP, a round trip alone would
+pass with a padding mistake made the same way on both sides. So OAEP is pinned
+to an outside known answer: RFC 8017 / RSA Labs `oaep-vect.txt` Example 1.1
+(fixed seed in, exact ciphertext out), copied from the Go standard library's
+`crypto/rsa/rsa_test.go`. The CBC step is pinned to NIST SP 800-38A F.2.1, and
+the same bytes were reproduced with `openssl enc -aes-128-cbc -nopad`. The
+fake-receiver test unwraps the key with that RFC *test* key pair, never Apple's.
+
+**Caveats.** Not tested against real AirPlay hardware. The modular
+exponentiation is `num-bigint`'s, which is not constant time; for a public-key
+operation on a fresh random session key this is the same exposure OwnTone has
+with libgcrypt's public-key path, but it has not been reviewed by an outside
+expert. The `Apple-Response` to our `Apple-Challenge` is not verified, so the
+receiver is not authenticated: this scheme only keeps the sound from passive
+listeners on the LAN.
 
 ## TLS certificates and the signalling channel
 

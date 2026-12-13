@@ -62,6 +62,8 @@ pub struct SenderApp {
     // Cast options
     quality: Quality,
     share_audio: bool,
+    /// Send only the sound, to an AirPlay receiver. Linux only.
+    sound_only: bool,
     second_screen: bool,
     limit_enabled: bool,
     limit_minutes: u32,
@@ -204,6 +206,7 @@ impl SenderApp {
             quality: Quality::Configured,
             // Off by default, since sound can carry private things.
             share_audio: false,
+            sound_only: false,
             second_screen: false,
             limit_enabled: false,
             limit_minutes: 60,
