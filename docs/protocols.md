@@ -11,7 +11,7 @@ AirPlay and Miracast send **video only**. OpenPlay can also send computer sound
 |---|---|---|---|---|
 | OpenPlay | mDNS `_openplay._tcp`, or by IP | TLS WebSocket signalling + Allow + code | WebRTC | Wired at both ends; no run between two machines on record |
 | Miracast | mDNS + Wi-Fi Direct | RTSP M1–M7, then a control channel held open | RTP/MPEG2-TS over UDP | Wired end to end; never verified against a real sink |
-| AirPlay | mDNS `_airplay._tcp` | HTTP/plist, then HAP if asked | Mirror stream (TCP) | Video only without authentication; pairing confirmed on a Mac, video after pairing not built (#66); no FairPlay |
+| AirPlay | mDNS `_airplay._tcp` | HTTP/plist, then HAP if asked | Mirror stream (TCP) | Video only without authentication; pairing confirmed on a Mac, video after pairing not built: tested receivers (Mac, UxPlay) need FairPlay for it (#66); no FairPlay |
 
 ---
 
@@ -115,7 +115,11 @@ the session flow at all** — see [crypto.md](crypto.md).
      There is no pair-verify step
    - **the fallback currently always ends in an error**, even when everything
      above succeeds, because `MirrorStream` cannot write into the encrypted
-     channel. No video is sent on this path
+     channel. No video is sent on this path. Issue #66 found no receiver that
+     needs no FairPlay at this point. UxPlay 1.73.7 has no `/stream` and no
+     transient pairing, and it derives its mirror key from a FairPlay-encrypted
+     `ekey`. A Mac answers `/stream` 404 and `SETUP` 455. Details and log lines
+     are in [crypto.md](crypto.md#mirroring-after-pairing-what-receivers-require-issue-66)
 4. `AirPlaySenderPipeline` captures and encodes, emitting H.264 NAL units to an
    appsink
 5. The casting loop copies the SPS/PPS out of the first frame and sends them once

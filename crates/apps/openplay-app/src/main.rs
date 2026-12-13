@@ -1,4 +1,7 @@
-//! The PC app: sharing and receiving in one window.
+//! The PC app: sharing and receiving in one window. With a subcommand it is a
+//! command line instead (`cli.rs`), and no window opens.
+
+mod cli;
 
 use clap::Parser;
 use openplay_common::AppConfig;
@@ -8,19 +11,24 @@ use openplay_ui as theme;
 use tracing::{error, info, warn};
 
 /// OpenPlay — Share your screen, or show other screens on this computer.
+///
+/// With no command, the window opens.
 #[derive(Parser, Debug)]
 #[command(version, about)]
 struct Args {
+    #[command(subcommand)]
+    command: Option<cli::Command>,
+
     /// Use this config file instead of the default one.
-    #[arg(long)]
+    #[arg(long, global = true)]
     config: Option<std::path::PathBuf>,
 
     /// Change the name by which other devices see this computer.
-    #[arg(long)]
+    #[arg(long, global = true)]
     name: Option<String>,
 
     /// Forget the remembered screen, so the next cast asks again (Linux only).
-    #[arg(long)]
+    #[arg(long, global = true)]
     pick_screen: bool,
 }
 
@@ -154,8 +162,12 @@ impl eframe::App for App {
 }
 
 fn main() -> anyhow::Result<()> {
-    openplay_common::init_logging();
     let args = Args::parse();
+    if args.command.is_some() {
+        cli::init_logging();
+    } else {
+        openplay_common::init_logging();
+    }
 
     info!("OpenPlay starting");
     openplay_pipeline::init()?;
@@ -167,6 +179,7 @@ fn main() -> anyhow::Result<()> {
     if let Some(name) = &args.name {
         config.display_name = name.clone();
     }
+    // Validate again after the overrides: `--name ""` passes the file's check.
     config.validate()?;
     openplay_common::ensure_dirs()?;
 
@@ -174,6 +187,10 @@ fn main() -> anyhow::Result<()> {
         if let Err(e) = openplay_capture::forget_screen_choice() {
             warn!(%e, "Could not forget the remembered screen");
         }
+    }
+
+    if let Some(command) = args.command {
+        return cli::run(command, config);
     }
 
     let native_options = eframe::NativeOptions {
