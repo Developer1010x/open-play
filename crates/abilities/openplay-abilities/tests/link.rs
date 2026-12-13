@@ -44,7 +44,8 @@ fn accepts_http_and_https() {
     assert_eq!(l.display_host(), "example.org");
     assert!(!l.is_idn());
     let l = validate_link("http://127.0.0.1:8080/").unwrap();
-    assert_eq!(l.display_host(), "127.0.0.1");
+    // The port is part of what the person approves, so it is shown.
+    assert_eq!(l.display_host(), "127.0.0.1:8080");
 }
 
 #[test]
@@ -113,7 +114,7 @@ fn refuses_long_and_hidden_text() {
 #[test]
 fn the_host_is_shown_in_full_and_idn_shows_its_xn_form() {
     let l = validate_link("https://login.accounts.example.org:8443/x").unwrap();
-    assert_eq!(l.display_host(), "login.accounts.example.org");
+    assert_eq!(l.display_host(), "login.accounts.example.org:8443");
     // Cyrillic small a (U+0430), not Latin.
     let l = validate_link("https://\u{0430}pple.com").unwrap();
     assert!(l.display_host().starts_with("xn--"), "{}", l.display_host());
@@ -329,4 +330,50 @@ async fn the_opener_enforces_the_same_rules() {
         ));
     }
     assert!(opener.opened().is_empty());
+}
+
+#[test]
+fn a_link_that_grows_when_normalised_is_refused_before_the_prompt() {
+    // 1500 Cyrillic letters are 1500 characters as typed and 9000 once each
+    // becomes %XX%XX. The opener checks the longer form, so the offer must too.
+    let raw = format!("{GOOD}{}", "\u{0430}".repeat(1500));
+    assert!(raw.chars().count() <= MAX_LINK_CHARS);
+    assert_eq!(validate_link(&raw).unwrap_err(), LinkError::TooLong);
+}
+
+#[test]
+fn the_shown_host_has_the_port_and_local_addresses_are_flagged() {
+    let with_port = validate_link("http://example.org:8080/x").unwrap();
+    assert_eq!(with_port.display_host(), "example.org:8080");
+    assert!(!with_port.is_local_address());
+    let default_port = validate_link("https://example.org:443/x").unwrap();
+    assert_eq!(default_port.display_host(), "example.org");
+    for local in [
+        "http://127.0.0.1:8080/",
+        "http://192.168.0.1/admin",
+        "http://10.0.0.5/",
+        "http://169.254.1.1/",
+        "http://localhost:3000/",
+        "http://printer.local/",
+        "http://[::1]/",
+        "http://[fd00::1]/",
+        "http://[fe80::1]/",
+        "http://2130706433/",
+    ] {
+        assert!(validate_link(local).unwrap().is_local_address(), "{local}");
+    }
+    for public in [
+        "https://example.org/",
+        "http://8.8.8.8/",
+        "http://[2001:db8::1]/",
+    ] {
+        assert!(
+            !validate_link(public).unwrap().is_local_address(),
+            "{public}"
+        );
+    }
+    assert_eq!(
+        validate_link("http://[::1]:99/").unwrap().display_host(),
+        "[::1]:99"
+    );
 }

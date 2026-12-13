@@ -69,6 +69,7 @@ pub struct PickUpLink {
     url: Url,
     host: String,
     idn: bool,
+    local: bool,
 }
 
 impl PickUpLink {
@@ -77,7 +78,8 @@ impl PickUpLink {
         &self.url
     }
 
-    /// The full host as shown on the prompt (punycode for non-ASCII names).
+    /// The full host as shown on the prompt (punycode for non-ASCII names),
+    /// with the port when the link names one.
     pub fn display_host(&self) -> &str {
         &self.host
     }
@@ -86,6 +88,13 @@ impl PickUpLink {
     /// may imitate another one. Show the `xn--` form with a warning.
     pub fn is_idn(&self) -> bool {
         self.idn
+    }
+
+    /// True when the host is this computer or a private network address
+    /// (loopback, private, link-local, `localhost`, `.local`): opening it
+    /// reaches a device or service on the person's own network.
+    pub fn is_local_address(&self) -> bool {
+        self.local
     }
 }
 
@@ -107,20 +116,50 @@ pub fn validate_link(raw: &str) -> Result<PickUpLink, LinkError> {
         return Err(LinkError::HiddenCharacter);
     }
     let url = Url::parse(raw).map_err(|_| LinkError::Malformed)?;
+    // Normalising can make the text longer (a non-ASCII path becomes %XX), and
+    // the opener checks this longer form again. Check it here too, so a link
+    // which gets a prompt is one that can open.
+    if url.as_str().chars().count() > MAX_LINK_CHARS {
+        return Err(LinkError::TooLong);
+    }
     if !matches!(url.scheme(), "http" | "https") {
         return Err(LinkError::Scheme);
     }
     if !url.username().is_empty() || url.password().is_some() {
         return Err(LinkError::Userinfo);
     }
-    let host = match url.host() {
+    let (mut host, local) = match url.host() {
         None => return Err(LinkError::NoHost),
         Some(Host::Domain("")) => return Err(LinkError::NoHost),
-        Some(Host::Domain(d)) => d.to_string(),
-        Some(other) => other.to_string(),
+        Some(Host::Domain(d)) => (d.to_string(), is_local_name(d)),
+        Some(Host::Ipv4(ip)) => (
+            ip.to_string(),
+            ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified(),
+        ),
+        Some(Host::Ipv6(ip)) => (
+            Host::<&str>::Ipv6(ip).to_string(),
+            ip.is_loopback()
+                || ip.is_unspecified()
+                || (ip.segments()[0] & 0xfe00) == 0xfc00
+                || (ip.segments()[0] & 0xffc0) == 0xfe80,
+        ),
     };
     let idn = host.split('.').any(|l| l.starts_with("xn--"));
-    Ok(PickUpLink { url, host, idn })
+    if let Some(port) = url.port() {
+        host = format!("{host}:{port}");
+    }
+    Ok(PickUpLink {
+        url,
+        host,
+        idn,
+        local,
+    })
+}
+
+/// Names which reach this computer or the local network.
+fn is_local_name(domain: &str) -> bool {
+    let d = domain.trim_end_matches('.');
+    d == "localhost" || d.ends_with(".localhost") || d.ends_with(".local")
 }
 
 /// Names one pending link. A decision for any other id changes nothing.
@@ -138,6 +177,8 @@ pub struct LinkOffer {
     pub url: String,
     /// The host has an `xn--` label: show a look-alike warning.
     pub look_alike_warning: bool,
+    /// The host is on this computer or the local network: say so.
+    pub local_network_warning: bool,
 }
 
 impl std::fmt::Debug for LinkOffer {
@@ -233,6 +274,7 @@ impl LinkPrompt {
             ),
             url: link.url().to_string(),
             look_alike_warning: link.is_idn(),
+            local_network_warning: link.is_local_address(),
         };
         self.pending = Some(Pending {
             id,
