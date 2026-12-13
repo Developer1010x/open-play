@@ -79,6 +79,7 @@ elsewhere, or the store pages.
 | Present from a browser | (none) | `openplay-signaling` (page on the same port), receiver, a wasm build of `pairing.rs`; design and spike in [browser-sender.md](browser-sender.md) | tier 3 per browser, then 4 |
 | Room mode | (none) | `crates/apps/openplay-receiver/src/window/room.rs`; `openplay-common` config | tier 1 for the logic, then tier 3 on a board |
 | Command line | (none) | `crates/apps/openplay-app/src/cli.rs` | tier 1, then 4 |
+| Play a file on a TV | (none) | `crates/protocols/openplay-dlna` + `crates/apps/openplay-sender/src/app/media.rs` | tier 2, then a real TV |
 
 ### Second Screen
 
@@ -254,6 +255,34 @@ The same OpenPlay session carried across the internet.
   the relay in one process); tier 4b on two different networks, including one
   strict-NAT pair for the TURN path.
 
+### Play a file on a TV
+
+Send a video, music or picture file to a UPnP/DLNA MediaRenderer (most smart
+TVs), which fetches and plays it itself. Not a cast: nothing is captured or
+encoded, and the OpenPlay wire format is not involved.
+
+- **Lives in:** `crates/protocols/openplay-dlna` (SSDP search, device
+  description, AVTransport SOAP, a one-file HTTP server) and
+  `crates/apps/openplay-sender/src/app/media.rs` (TV rows under the receiver
+  list, a path box, Play/Pause/Stop). The hooks are one call each in
+  `app/mod.rs` and `app/list.rs`. TVs are kept out of `DiscoveredReceiver` on
+  purpose: they cannot be cast to, so every cast path would need a "not this
+  one" arm.
+- **Built today:** discovery every 30 s; `Stop`, `SetAVTransportURI` (with
+  minimal DIDL-Lite), `Play`, then `GetTransportInfo` every 2 s until the TV
+  reports it has stopped. The file server binds the interface facing the TV,
+  answers only that TV's address, serves one 128-bit random path (`GET`/`HEAD`,
+  single `Range`), and stops with the session. No file dialog exists in the
+  workspace, so the file is chosen by typing its path or dropping it on the
+  window.
+- **Must not touch:** the cast consent flow and the OpenPlay protocol. Device
+  XML and SSDP replies are untrusted: sizes and times are capped, every URL a
+  device gives must be on the host that answered, and names are sanitised.
+- **Proven by:** tier 1 for parsing, escaping and Range; tier 2 for a whole
+  session against a scripted renderer on loopback
+  (`crates/protocols/openplay-dlna/tests/fake_renderer.rs`). **Not yet played on
+  a real TV.**
+
 ### Menu bar / tray
 
 A status icon with a small menu and a quick panel, on Linux, macOS and Windows.
@@ -333,6 +362,27 @@ a real cast from the command line has not.
 - **Proven by:** tier 1 for argument parsing, name and address matching,
   pinning and the code's shape (`cargo test -p openplay-app`); tier 4 for a
   cast.
+### Adaptive bitrate (OpenPlay casts)
+
+The receiver watches what the network does to the video and asks the sender to
+encode at a different bitrate, with the existing `BitrateHint` message. No
+wire-format change and no `PROTOCOL_VERSION` bump.
+
+- **Lives in:** `crates/media/openplay-pipeline/src/bitrate.rs`
+  (`BitrateController`, pure and unit-tested; its rules are in the module
+  docs), `ReceiverPipeline::network_sample` (reads `webrtcbin`'s video
+  `inbound-rtp` stats), `set_encoder_bitrate` in `src/encoder.rs` and
+  `SenderPipeline::set_bitrate`. The receiver's 2-second tick in
+  `crates/apps/openplay-receiver/src/net/session.rs` samples and sends hints;
+  `drive_session` in `crates/apps/openplay-sender/src/casting/openplay/session.rs`
+  applies them.
+- **Must not touch:** the consent and code gates. Hints are only sent for an
+  admitted, connected session and only handled after admission.
+- **Proven by:** tier 1 for the controller; tier 2 for the stats being read
+  (`webrtc_loopback.rs`) and for a running `x264enc` / `vtenc_h264` lowering
+  its output when told (`tests/bitrate_live.rs`). The VA, NVENC and Media
+  Foundation encoders are checked against their docs only. Tier 4 on a lossy
+  Wi-Fi link has not been done.
 
 ## How to add an ability
 
@@ -372,12 +422,15 @@ target-specific ones):
 | `openplay-pipeline` | none | `-sender`, `-receiver`, `-app` |
 | `openplay-ui` | none | `-sender`, `-receiver`, `-app` |
 | `openplay-miracast` | none | `-sender`, `-app` |
+| `openplay-dlna` | none | `-sender`, `-app` |
 | `openplay-capture` | `-common` (Linux only) | `-sender`, `-app` |
 | `openplay-airplay` | `-common` | `-sender`, `-app` |
 | `openplay-signaling` | `-protocol` (`-crypto` dev only) | `-sender`, `-receiver`, `-app` |
 | `openplay-receiver` | `-common`, `-crypto`, `-discovery`, `-pipeline`, `-protocol`, `-signaling`, `-ui` | `-app` |
 | `openplay-sender` | `-airplay`, `-capture`, `-common`, `-crypto`, `-discovery`, `-miracast`, `-pipeline`, `-protocol`, `-signaling`, `-ui` | `-app` |
 | `openplay-app` | `-capture`, `-common`, `-crypto`, `-discovery`, `-pipeline`, `-receiver`, `-sender`, `-ui` | none |
+| `openplay-sender` | `-airplay`, `-capture`, `-common`, `-crypto`, `-discovery`, `-dlna`, `-miracast`, `-pipeline`, `-protocol`, `-signaling`, `-ui` | `-app` |
+| `openplay-app` | `-capture`, `-common`, `-pipeline`, `-receiver`, `-sender`, `-ui` | none |
 
 Re-derive it with
 `cargo tree -i <crate> --workspace -e normal,build,dev --prefix none` (add

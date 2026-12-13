@@ -110,7 +110,7 @@ impl SenderApp {
             });
         });
 
-        if self.receiver_keys.is_empty() {
+        if self.receiver_keys.is_empty() && !self.media.has_renderers() {
             theme::card(ui, |ui| {
                 ui.vertical_centered(|ui| {
                     ui.spinner();
@@ -142,6 +142,7 @@ impl SenderApp {
         if clicked.is_some() {
             self.selected_key = clicked;
         }
+        self.media_rows(ui);
     }
 }
 

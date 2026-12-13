@@ -8,6 +8,7 @@ use gstreamer_video as gst_video;
 use gstreamer_video::prelude::VideoFrameExt;
 use tracing::{debug, error, info, trace, warn};
 
+use crate::bitrate::NetworkSample;
 use crate::encoder::build_decoder_element;
 use crate::stats::StreamCounters;
 use crate::PipelineError;
@@ -364,6 +365,35 @@ impl ReceiverPipeline {
         &self.webrtcbin
     }
 
+    /// Asks `webrtcbin` for its stats and picks out the incoming video stream.
+    ///
+    /// The request goes out now and the reply comes on a GStreamer thread, so
+    /// this returns a future which does not borrow `self`. It gives `None` if
+    /// there is no video stream yet, or if no reply comes within a second.
+    ///
+    /// The fields are those of the `inbound-rtp` entry (`packets-received`,
+    /// `packets-lost`, `jitter` in seconds), as GStreamer 1.28 reports them.
+    pub fn network_sample(
+        &self,
+    ) -> impl std::future::Future<Output = Option<NetworkSample>> + Send + 'static {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let promise = gst::Promise::with_change_func(move |reply| {
+            let sample = match reply {
+                Ok(Some(stats)) => video_inbound_sample(stats),
+                _ => None,
+            };
+            let _ = tx.send(sample);
+        });
+        self.webrtcbin
+            .emit_by_name::<()>("get-stats", &[&None::<gst::Pad>, &promise]);
+        async move {
+            tokio::time::timeout(std::time::Duration::from_secs(1), rx)
+                .await
+                .ok()?
+                .ok()?
+        }
+    }
+
     /// Sets a handler for errors and warnings on the GStreamer bus.
     ///
     /// All sender pipelines had this but the receiver did not. So a decode
@@ -400,6 +430,21 @@ impl ReceiverPipeline {
         info!("Receiver pipeline stopped");
         Ok(())
     }
+}
+
+/// The `inbound-rtp` entry of kind `video` in a `get-stats` reply.
+fn video_inbound_sample(stats: &gst::StructureRef) -> Option<NetworkSample> {
+    stats.iter().find_map(|(_, value)| {
+        let entry = value.get::<gst::Structure>().ok()?;
+        if entry.name().as_str() != "inbound-rtp" || entry.get::<&str>("kind").ok()? != "video" {
+            return None;
+        }
+        Some(NetworkSample {
+            packets_received: entry.get::<u64>("packets-received").ok()?,
+            packets_lost: entry.get::<i64>("packets-lost").ok()?,
+            jitter_ms: entry.get::<f64>("jitter").ok()? * 1000.0,
+        })
+    })
 }
 
 impl Drop for ReceiverPipeline {

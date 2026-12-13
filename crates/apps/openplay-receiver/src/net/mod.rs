@@ -362,6 +362,8 @@ const LINK_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 struct Media {
     pipeline: ReceiverPipeline,
     peer: WebRtcPeer,
+    /// Decides the `BitrateHint`s sent to this sender.
+    bitrate: openplay_pipeline::BitrateController,
 }
 
 /// A WebRTC event, tagged with the session it belongs to.

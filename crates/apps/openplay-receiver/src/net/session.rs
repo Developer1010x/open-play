@@ -3,6 +3,9 @@
 
 use super::*;
 
+use openplay_pipeline::{AdaptReason, BitrateController};
+use openplay_protocol::BitrateHintReason;
+
 impl SessionLoop {
     pub(super) fn new(
         config: AppConfig,
@@ -53,6 +56,7 @@ impl SessionLoop {
                 }
                 _ = liveness.tick() => {
                     self.drop_dead_connections();
+                    self.adapt_bitrate().await;
                 }
                 else => break,
             }
@@ -219,7 +223,13 @@ impl SessionLoop {
         }
 
         info!(%connection, "SDP offer accepted — answering");
-        self.active[index].media = Some(Media { pipeline, peer });
+        // We offered `max_bitrate_kbps` in SessionAccept, so it is the ceiling.
+        let bitrate = BitrateController::new(self.config.max_bitrate_kbps);
+        self.active[index].media = Some(Media {
+            pipeline,
+            peer,
+            bitrate,
+        });
         self.publish();
     }
 
@@ -274,6 +284,38 @@ impl SessionLoop {
                 error!(%reason, "Media session failed");
                 self.fail_with(connection, &reason, SessionEndReason::NetworkLost);
             }
+        }
+    }
+
+    /// Reads each connected session's network stats and, when the controller
+    /// says so, tells that sender a new bitrate. Runs on the 2-second tick.
+    pub(super) async fn adapt_bitrate(&mut self) {
+        for active in self.active.iter_mut().filter(|a| a.connected) {
+            let Some(media) = active.media.as_mut() else {
+                continue;
+            };
+            let Some(sample) = media.pipeline.network_sample().await else {
+                continue;
+            };
+            let Some(target) = media.bitrate.update(sample) else {
+                continue;
+            };
+            let reason = match target.reason {
+                AdaptReason::PacketLoss => BitrateHintReason::PacketLoss,
+                // Jitter is the delay signal a receiver can measure on its own.
+                AdaptReason::HighJitter => BitrateHintReason::HighRtt,
+                AdaptReason::Recovery => BitrateHintReason::Recovery,
+            };
+            info!(
+                sender = %active.display_name,
+                kbps = target.kbps,
+                ?reason,
+                "Asking for a new bitrate"
+            );
+            active.reply.send(SignalingMessage::BitrateHint {
+                target_kbps: target.kbps,
+                reason,
+            });
         }
     }
 

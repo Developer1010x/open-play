@@ -9,6 +9,7 @@ members = [
     "crates/net/openplay-signaling",
     "crates/protocols/openplay-airplay",
     "crates/protocols/openplay-miracast",
+    "crates/protocols/openplay-dlna",
     "crates/ui/openplay-ui",
     "crates/apps/openplay-sender",
     "crates/apps/openplay-receiver",
@@ -39,6 +40,7 @@ openplay-pipeline = { path = "crates/media/openplay-pipeline" }
 openplay-signaling = { path = "crates/net/openplay-signaling" }
 openplay-airplay = { path = "crates/protocols/openplay-airplay" }
 openplay-miracast = { path = "crates/protocols/openplay-miracast" }
+openplay-dlna = { path = "crates/protocols/openplay-dlna" }
 openplay-sender = { path = "crates/apps/openplay-sender" }
 openplay-receiver = { path = "crates/apps/openplay-receiver" }
 openplay-ui = { path = "crates/ui/openplay-ui" }
@@ -48,6 +50,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
 plist = "1"
+# Already in the lock through plist; reused for UPnP device and SOAP XML.
+quick-xml = "0.42"
 
 # Async runtime
 tokio = { version = "1", features = ["full"] }

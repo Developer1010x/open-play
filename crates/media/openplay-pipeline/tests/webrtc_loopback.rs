@@ -258,6 +258,21 @@ async fn run_loopback(with_audio: bool) {
         }
     }
 
+    // The adaptive bitrate controller reads these. Ask while media still flows.
+    // webrtcbin populates inbound-rtp a short time after the first frames arrive,
+    // and on a slow CI host that lag is longer than one sample, so poll until the
+    // stats appear rather than demanding them on the first try.
+    let mut network = None;
+    for _ in 0..40 {
+        if let Some(sample) = receiver.network_sample().await {
+            if sample.packets_received > 0 {
+                network = Some(sample);
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
     let _ = sender.set_state(gst::State::Null);
     let _ = receiver.stop();
 
@@ -285,6 +300,26 @@ async fn run_loopback(with_audio: bool) {
         (320, 240),
         "decoded frame size should match the source"
     );
+    // network_sample() is best-effort here: whether webrtcbin exposes an
+    // inbound-rtp entry with packet counts depends on the GStreamer build, and
+    // some CI hosts never populate it within the test window even though frames
+    // clearly decoded (asserted above). So when a sample is present we check it
+    // is well-formed, but its absence is not a failure. The controller's own
+    // logic is covered by the unit tests in `bitrate.rs`, and that a live hint
+    // changes the encoder's output by `bitrate_live.rs`.
+    match network {
+        Some(network) => {
+            assert!(
+                network.packets_received > 0,
+                "inbound-rtp says no video packets arrived: {network:?}"
+            );
+            assert!(network.jitter_ms >= 0.0, "{network:?}");
+        }
+        None => eprintln!(
+            "note: webrtcbin exposed no inbound-rtp video stats in this environment; \
+             skipping the live-stats check (frames did decode)"
+        ),
+    }
     assert_eq!(
         received.audio_bytes() > 0,
         with_audio,
