@@ -336,8 +336,9 @@ fn fill_image(
         .filter(|image| image.size == size && image.pixels.len() == pixels);
     match reusable {
         Some(image) => {
-            for (dst, src) in image.pixels.iter_mut().zip(rgba.chunks_exact(4)) {
-                *dst = Color32::from_rgba_premultiplied(src[0], src[1], src[2], src[3]);
+            let (pixels4, _) = rgba.as_chunks::<4>();
+            for (dst, [r, g, b, a]) in image.pixels.iter_mut().zip(pixels4) {
+                *dst = Color32::from_rgba_premultiplied(*r, *g, *b, *a);
             }
         }
         None => {
