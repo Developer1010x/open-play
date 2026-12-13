@@ -1,0 +1,18 @@
+{
+  "type": "session_request",
+  "sender_id": "3f6c2b1e-8a4d-4c57-9e0b-5d2a7c1f9b34",
+  "display_name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "protocol_version": 2,
+  "capabilities": {
+    "video_codecs": [
+      "h264"
+    ],
+    "audio_codecs": [
+      "opus"
+    ],
+    "max_resolution": null,
+    "max_framerate": 60,
+    "supports_cursor": true
+  },
+  "paired": false
+}

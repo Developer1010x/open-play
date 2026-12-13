@@ -1,0 +1,5 @@
+{
+  "type": "bitrate_hint",
+  "target_kbps": 3000,
+  "reason": "packet_loss"
+}

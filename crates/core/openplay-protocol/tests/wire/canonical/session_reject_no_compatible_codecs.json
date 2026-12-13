@@ -1,0 +1,4 @@
+{
+  "type": "session_reject",
+  "reason": "no_compatible_codecs"
+}

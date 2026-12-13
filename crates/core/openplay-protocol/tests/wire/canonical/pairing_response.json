@@ -1,0 +1,5 @@
+{
+  "type": "pairing_response",
+  "sender_pub_ecdh": "50b0ae985af9b7a2eb69549e9d1fa0a8715d86650c6ca4f90a12db2a8a1dbaa319",
+  "pin_proof": "983b8e360f9971c7dd92ea7cb761fb5cff8dbec95afb37ac674942aae61f2682"
+}

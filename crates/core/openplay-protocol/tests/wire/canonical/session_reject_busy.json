@@ -1,0 +1,4 @@
+{
+  "type": "session_reject",
+  "reason": "busy"
+}

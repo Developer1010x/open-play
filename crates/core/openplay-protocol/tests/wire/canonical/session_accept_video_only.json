@@ -1,0 +1,10 @@
+{
+  "type": "session_accept",
+  "receiver_id": "Meeting room board",
+  "negotiated": {
+    "video_codec": "h264",
+    "audio_codec": null,
+    "max_bitrate_kbps": 6000,
+    "framerate": 30
+  }
+}

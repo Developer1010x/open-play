@@ -3254,6 +3254,7 @@ dependencies = [
 name = "openplay-protocol"
 version = "0.1.0"
 dependencies = [
+ "openplay-common",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

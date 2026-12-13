@@ -15,3 +15,5 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }
+# For PROTOCOL_VERSION, so the wire examples cannot fall behind it.
+openplay-common = { workspace = true }

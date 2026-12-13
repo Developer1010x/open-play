@@ -1,0 +1,5 @@
+{
+  "type": "bitrate_hint",
+  "target_kbps": 4000,
+  "reason": "high_rtt"
+}

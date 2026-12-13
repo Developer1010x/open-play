@@ -1,0 +1,21 @@
+{
+  "type": "session_request",
+  "sender_id": "3f6c2b1e-8a4d-4c57-9e0b-5d2a7c1f9b34",
+  "display_name": "Office laptop",
+  "protocol_version": 2,
+  "capabilities": {
+    "video_codecs": [
+      "h264"
+    ],
+    "audio_codecs": [
+      "opus"
+    ],
+    "max_resolution": {
+      "width": 1920,
+      "height": 1080
+    },
+    "max_framerate": 30,
+    "supports_cursor": true
+  },
+  "paired": true
+}
