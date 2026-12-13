@@ -55,6 +55,10 @@ pub struct AppConfig {
 
     /// How many senders may be on the receiver's screen together.
     pub max_screens: u32,
+
+    /// Sender only: silence this computer's desktop notifications while a cast
+    /// runs, so pop-ups do not show on the shared screen.
+    pub do_not_disturb_while_casting: bool,
 }
 
 impl Default for AppConfig {
@@ -68,6 +72,7 @@ impl Default for AppConfig {
             airplay_enabled: true,
             miracast_enabled: true,
             max_screens: DEFAULT_SCREENS,
+            do_not_disturb_while_casting: true,
         }
     }
 }

@@ -356,6 +356,10 @@ machines on a real network. A failure report is as valuable as a success.
 Open an issue before a large change. Small fixes can go straight to a pull
 request. No CLA.
 
+## Credits
+
+Receiving from iPhones, iPads and Macs (being added; not yet wired into the receiver) builds on **[UxPlay](https://github.com/FDH2/UxPlay)** by F. Duncanh and contributors, and on the work it inherits from RPiPlay, ShairPlay, PlayFair and dsafa22's AirplayServer. It is included unmodified under its own GPL-3.0 licence in `third_party/uxplay/`; see [third_party/README.md](third_party/README.md) for every author and licence.
+
 ## Licence
 
 OpenPlay is licensed under the GNU General Public License v3.0 or later. See [LICENSE](LICENSE).

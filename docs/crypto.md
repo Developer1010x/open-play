@@ -261,8 +261,29 @@ we could not verify would be indistinguishable from the bug we just removed.
   deleted, because the `POST /fp-setup` framing is correct and useful as
   protocol documentation. It has no callers and must not acquire any.
 
-Anyone who disagrees is free to fork — that is what the GPL is for. It will not
-land in this repository.
+Anyone who disagrees is free to fork — that is what the GPL is for.
+
+### Revised 13 December 2026: receiving from Apple devices via UxPlay
+
+The maintainer decided to **vendor UxPlay** (`third_party/uxplay/`, v1.73.7,
+unmodified, with credit in `third_party/README.md`) so that iPhones, iPads and
+Macs can mirror to an OpenPlay machine. UxPlay includes `lib/playfair`, an
+implementation of the FairPlay handshake those devices require. This was chosen
+over the alternatives that were put to him first: running a UxPlay the user
+installs from their distribution (no FairPlay code in this repository), or
+bundling only a UxPlay binary. The circumvention concern in the decision above
+was raised before he decided, and it applies to the vendored copy.
+
+What changes and what does not:
+
+- **Receiving** (Apple device → OpenPlay machine): through UxPlay, a separate
+  GPL-3.0 program built by `scripts/build-uxplay`. Its FairPlay code is
+  UxPlay's, kept unmodified and attributed, not rewritten here.
+- **Sending** (OpenPlay → Apple TV or Mac): **unchanged.** `fairplay.rs` keeps
+  its placeholder keys and has no callers. Do not wire it up, and do not copy
+  key material from `third_party/` into `crates/`.
+- The rule below still holds: nothing here is guessed. The vendored code is
+  used as its authors ship it.
 
 ### Do not "fix" this by guessing
 

@@ -1,0 +1,2 @@
+# Vendored code: excluded from GitHub's language statistics and diffs by default.
+third_party/** linguist-vendored

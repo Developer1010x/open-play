@@ -47,6 +47,7 @@ defect affects it. Paths are relative to `crates/`.
 | F22 | Configure name, port, bitrate, frame rate, software encoding and protocols | Implemented; the OpenPlay receiver's bitrate is reported to the sender but not applied | `openplay-common/src/config.rs` |
 | F23 | "Sound Only" casting | Planned, not built | None |
 | F24 | "Second Screen": extend the desktop to the receiver | Planned, not built | None |
+| F25 | Pause the sender's notifications while casting, restore them after; on by default | Implemented for KDE Plasma and GNOME, never tried on a real desktop; other desktops, macOS and Windows do nothing | `openplay-sender/src/dnd.rs`, `app/casts.rs`, `app/options.rs` |
 
 ## Non-functional requirements
 
