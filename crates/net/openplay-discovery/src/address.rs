@@ -47,6 +47,21 @@ fn rank(ip: &IpAddr) -> u8 {
     }
 }
 
+/// Names of the network interfaces which container tools and virtual machines
+/// create on a host. Their addresses (`172.17.0.1` for Docker) only mean
+/// something on that host, so a receiver should not announce them: a sender on
+/// the real network would dial each one and wait for it to time out.
+///
+/// A plain `br0` is left alone, since it can be a real bridge to the LAN; only
+/// the prefixes which these tools use are matched.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn is_virtual_interface(name: &str) -> bool {
+    const PREFIXES: [&str; 9] = [
+        "docker", "br-", "veth", "virbr", "lxcbr", "lxdbr", "cni", "podman", "flannel",
+    ];
+    PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+}
+
 /// Keeps only addresses we could really dial: drops unspecified, loopback and
 /// multicast ones, and IPv6 link-local (mDNS gives no zone index, so it
 /// cannot be dialled and could only point at the wrong interface). Then sorts.
@@ -96,6 +111,39 @@ mod tests {
             .collect();
         assert_eq!(got.len(), 2);
         assert!(want.iter().all(|w| got.contains(w)));
+    }
+
+    #[test]
+    fn container_and_vm_interfaces_are_recognised() {
+        for name in [
+            "docker0",
+            "br-3f9a1c2d4e5b",
+            "veth1a2b3c",
+            "virbr0",
+            "lxcbr0",
+            "lxdbr0",
+            "cni0",
+            "podman1",
+            "flannel.1",
+        ] {
+            assert!(is_virtual_interface(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn real_interfaces_are_kept() {
+        for name in [
+            "wlp3s0",
+            "eth0",
+            "enp4s0",
+            "wlan0",
+            "br0",
+            "bond0",
+            "tailscale0",
+            "lo",
+        ] {
+            assert!(!is_virtual_interface(name), "{name}");
+        }
     }
 
     fn ips(raw: &[&str]) -> Vec<IpAddr> {

@@ -1,6 +1,8 @@
 use mdns_sd::{ServiceDaemon, ServiceInfo};
 use tracing::{error, info};
 
+#[cfg(target_os = "linux")]
+use crate::address::is_virtual_interface;
 use crate::{record::TxtRecord, DiscoveryError, SERVICE_TYPE};
 
 /// Advertises this receiver on the local network over mDNS.
@@ -14,6 +16,16 @@ impl ReceiverAdvertiser {
     pub fn new(txt_record: &TxtRecord) -> Result<Self, DiscoveryError> {
         let daemon = ServiceDaemon::new()
             .map_err(|e| DiscoveryError::Mdns(format!("Failed to create mDNS daemon: {e}")))?;
+
+        // Not on Docker bridges and the like: their addresses mean nothing to a
+        // sender on the real network, which would wait for each to time out.
+        #[cfg(target_os = "linux")]
+        for name in virtual_interfaces() {
+            if let Err(e) = daemon.disable_interface(mdns_sd::IfKind::Name(name.clone())) {
+                // Only costs the sender a few seconds, so go on.
+                tracing::warn!(%e, interface = %name, "Could not leave an interface out of mDNS");
+            }
+        }
 
         let instance_name = format!("{}.{}", txt_record.display_name, SERVICE_TYPE);
         let host_name = format!(
@@ -76,4 +88,17 @@ impl Drop for ReceiverAdvertiser {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+/// Container and virtual-machine interfaces on this host, read from sysfs.
+#[cfg(target_os = "linux")]
+fn virtual_interfaces() -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir("/sys/class/net") else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| is_virtual_interface(name))
+        .collect()
 }
