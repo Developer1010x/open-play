@@ -45,6 +45,12 @@ max_screens      = 4             # senders a receiver shows together
 | `airplay_enabled` | boolean | true | — |
 | `miracast_enabled` | boolean | true | — |
 | `max_screens` | integer | 4 | 1–5 |
+| `room_mode` | boolean | false | — (receiver only; see the receiver README) |
+| `room_admin_pin` | string | "" (not set) | empty, or 4–12 digits |
+
+On Linux the receiver also reads `/etc/openplay/receiver.toml`, if it exists:
+the same keys, validated the same way, and every key it sets wins over the
+user's file and the command line.
 
 `airplay_enabled` and `miracast_enabled` control whether the sender browses for
 that kind of receiver. You can still add one by address.

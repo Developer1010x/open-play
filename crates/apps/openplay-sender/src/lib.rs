@@ -8,3 +8,9 @@ mod dnd;
 mod receiver_list;
 
 pub use app::SenderApp;
+// For the `openplay` command line, which casts without the window.
+pub use casting::{
+    start_airplay_cast, start_miracast_cast, start_openplay_cast, CastSettings, OpenPlayTarget,
+};
+pub use control::CastControl;
+pub use receiver_list::{DiscoveredReceiver, MiracastMode, MiracastReceiver, Protocol};

@@ -13,6 +13,8 @@ path = "src/main.rs"
 
 [dependencies]
 openplay-common = { workspace = true }
+openplay-crypto = { workspace = true }
+openplay-discovery = { workspace = true }
 openplay-ui = { workspace = true }
 openplay-capture = { workspace = true }
 openplay-pipeline = { workspace = true }
@@ -23,3 +25,5 @@ eframe = { workspace = true }
 clap = { workspace = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+tokio = { workspace = true }

@@ -3158,11 +3158,15 @@ dependencies = [
  "egui",
  "openplay-capture",
  "openplay-common",
+ "openplay-crypto",
+ "openplay-discovery",
  "openplay-pipeline",
  "openplay-receiver",
  "openplay-sender",
  "openplay-ui",
+ "tokio",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
