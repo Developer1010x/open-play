@@ -58,6 +58,26 @@ impl HeldKeys {
         self.press(Control::Key(code))
     }
 
+    /// Like `press_key`, but the cap does not apply. Only for the keys of the
+    /// take-back chord (seven at most), so the chord can always be seen.
+    pub(crate) fn press_key_priority(&mut self, code: u32) -> Press {
+        if self.set.insert(Control::Key(code)) {
+            Press::New
+        } else {
+            Press::Repeat
+        }
+    }
+
+    pub(crate) fn key_codes(&self) -> Vec<u32> {
+        self.set
+            .iter()
+            .filter_map(|c| match c {
+                Control::Key(k) => Some(*k),
+                Control::Button(_) => None,
+            })
+            .collect()
+    }
+
     pub fn press_button(&mut self, code: u32) -> Press {
         self.press(Control::Button(code))
     }

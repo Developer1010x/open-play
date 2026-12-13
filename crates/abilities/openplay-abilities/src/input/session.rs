@@ -2,9 +2,11 @@
 //! a clock, and answers with the events to play. It plays nothing itself.
 
 use crate::input::held::{HeldKeys, Press};
-use crate::input::keys::{check_button, check_key_press, is_take_back, Reject};
+use crate::input::keys::{
+    check_button, check_key_press, chord_blocked, is_chord_member, is_take_back, Reject,
+};
 use crate::input::limits::{
-    Class, InputConfig, Limiter, Millis, MAX_MOTION_PER_EVENT, MAX_MOTION_PER_TICK,
+    Charge, Class, InputConfig, Limiter, Millis, MAX_MOTION_PER_EVENT, MAX_MOTION_PER_TICK,
     MAX_SCROLL_PER_EVENT, MOTION_TICK_MS,
 };
 use crate::input::{Epoch, InboundInput, InputError, SessionToken};
@@ -25,6 +27,9 @@ pub enum EndReason {
     WatchdogExpired,
     /// The receiver could not show the indicator, so nothing was started.
     IndicatorUnavailable,
+    /// The consent question went away (withdrawn, or its device ended or was
+    /// forgotten) before anyone answered.
+    PromptWithdrawn,
 }
 
 /// Why a session is paused.
@@ -60,6 +65,8 @@ pub enum DropReason {
     UnmatchedRelease,
     /// Too many keys held already.
     HeldFull,
+    /// Motion or scroll over its budget for this window.
+    OverBudget,
 }
 
 /// What an operation did.
@@ -75,6 +82,9 @@ pub enum Outcome {
     Rejected(Reject),
     /// Everything held was released because the sender went quiet.
     Released,
+    /// A release was refused by the system; every other release was still
+    /// tried. Tell the person to check that no key is stuck.
+    ReleaseFailed,
     Started,
     Suspended,
     Resumed,
@@ -127,6 +137,8 @@ pub struct InputSession {
     backend_ok: bool,
     indicator_ok: bool,
     prompt_open: bool,
+    starting_since: Millis,
+    dropped_over_budget: u64,
 }
 
 impl std::fmt::Debug for InputSession {
@@ -161,7 +173,7 @@ impl InputSession {
             state: SessionState::Prompted,
             config,
             held: HeldKeys::new(),
-            limiter: Limiter::new(now),
+            limiter: Limiter::new(now, config.flood_windows),
             pending: (0.0, 0.0),
             last_flush: now,
             last_seen: now,
@@ -170,6 +182,8 @@ impl InputSession {
             backend_ok: false,
             indicator_ok: false,
             prompt_open: false,
+            starting_since: now,
+            dropped_over_budget: 0,
         })
     }
 
@@ -190,6 +204,10 @@ impl InputSession {
     }
     pub fn held(&self) -> &HeldKeys {
         &self.held
+    }
+    /// Motion and scroll events dropped for being over budget.
+    pub fn dropped_over_budget(&self) -> u64 {
+        self.dropped_over_budget
     }
 
     fn live(&self) -> bool {
@@ -222,6 +240,7 @@ impl InputSession {
             return Step::of(Outcome::Nothing);
         }
         self.granted = true;
+        self.starting_since = now;
         self.state = SessionState::Starting;
         self.reset_timers(now);
         Step::of(Outcome::Nothing)
@@ -295,7 +314,9 @@ impl InputSession {
         }
     }
 
-    /// The sender is alive. Not an input event: it does not reset idle.
+    /// The sender is alive. Not an input event: it resets neither idle nor
+    /// the held-key watchdog, because a live link does not mean a key is
+    /// meant to stay down.
     pub fn heartbeat(&mut self, now: Millis) {
         if self.live() {
             self.last_seen = now;
@@ -306,6 +327,17 @@ impl InputSession {
     /// silent sender, and ends a session that is silent or idle. Only
     /// restricts.
     pub fn tick(&mut self, now: Millis) -> Step {
+        if self.state == SessionState::Starting {
+            if now.since(self.starting_since) >= self.config.start_timeout_ms {
+                let why = if self.backend_ok {
+                    EndReason::IndicatorUnavailable
+                } else {
+                    EndReason::PortalRefused
+                };
+                return self.end(why);
+            }
+            return Step::of(Outcome::Nothing);
+        }
         if !matches!(
             self.state,
             SessionState::Active | SessionState::Suspended(_)
@@ -322,7 +354,8 @@ impl InputSession {
         if now.since(self.last_event) >= self.config.idle_end_ms {
             return self.end(EndReason::IdleExpired);
         }
-        if silent >= self.config.watchdog_release_ms && !self.held.is_empty() {
+        // Held keys need real input: heartbeats do not count.
+        if now.since(self.last_event) >= self.config.watchdog_release_ms && !self.held.is_empty() {
             self.pending = (0.0, 0.0);
             return Step {
                 inject: self.held.release_all(),
@@ -360,7 +393,26 @@ impl InputSession {
             _ => return Step::of(Outcome::Dropped(DropReason::NotActive)),
         }
         self.last_seen = now;
-        self.last_event = now;
+        let step = self.process_checked(event, now);
+        // Only an event that was accepted counts as activity.
+        if matches!(step.outcome, Outcome::Forwarded | Outcome::Coalesced) {
+            self.last_event = now;
+        }
+        step
+    }
+
+    fn over_budget(&mut self, charge: Charge) -> Option<Step> {
+        match charge {
+            Charge::Ok => None,
+            Charge::Drop => {
+                self.dropped_over_budget = self.dropped_over_budget.saturating_add(1);
+                Some(Step::of(Outcome::Dropped(DropReason::OverBudget)))
+            }
+            Charge::End => Some(self.end(EndReason::RateLimited)),
+        }
+    }
+
+    fn process_checked(&mut self, event: InboundInput, now: Millis) -> Step {
         match event.into_inner() {
             InputEvent::Key { code, pressed } => self.key(code, pressed, now),
             InputEvent::Button { code, pressed } => self.button(code, pressed, now),
@@ -368,8 +420,9 @@ impl InputSession {
                 if !dx.is_finite() || !dy.is_finite() {
                     return self.end(EndReason::ProtocolViolation);
                 }
-                if !self.limiter.charge(Class::Motion, now) {
-                    return self.end(EndReason::RateLimited);
+                let charge = self.limiter.charge(Class::Motion, now);
+                if let Some(step) = self.over_budget(charge) {
+                    return step;
                 }
                 self.pending.0 += clamp(dx, MAX_MOTION_PER_EVENT);
                 self.pending.1 += clamp(dy, MAX_MOTION_PER_EVENT);
@@ -382,8 +435,9 @@ impl InputSession {
                 if !dx.is_finite() || !dy.is_finite() {
                     return self.end(EndReason::ProtocolViolation);
                 }
-                if !self.limiter.charge(Class::Motion, now) {
-                    return self.end(EndReason::RateLimited);
+                let charge = self.limiter.charge(Class::Motion, now);
+                if let Some(step) = self.over_budget(charge) {
+                    return step;
                 }
                 let mut inject: Vec<_> = self.flush_motion(now, true).into_iter().collect();
                 inject.push(InputEvent::Scroll {
@@ -403,8 +457,9 @@ impl InputSession {
         if pressed && is_take_back(code, &self.held) {
             return self.take_back();
         }
-        if !self.limiter.charge(Class::Key, now) {
-            return self.end(EndReason::RateLimited);
+        let charge = self.limiter.charge(Class::Key, now);
+        if let Some(step) = self.over_budget(charge) {
+            return step;
         }
         if !pressed {
             let was_held = self.held.release_key(code);
@@ -413,13 +468,42 @@ impl InputSession {
         if let Err(r) = check_key_press(code, &self.held) {
             return Step::of(Outcome::Rejected(r));
         }
-        let press = self.held.press_key(code);
-        self.after_press(press, InputEvent::Key { code, pressed }, now)
+        // The cap never hides a key of the take-back chord.
+        let press = if is_chord_member(code) {
+            self.held.press_key_priority(code)
+        } else {
+            self.held.press_key(code)
+        };
+        if press != Press::New {
+            return self.after_press(press, InputEvent::Key { code, pressed }, now);
+        }
+        // A modifier that arrives after a key can complete a blocked chord:
+        // release that key first, and never play the chord.
+        let bad: Vec<u32> = self
+            .held
+            .key_codes()
+            .into_iter()
+            .filter(|&k| k != code && chord_blocked(k, &self.held))
+            .collect();
+        let mut inject: Vec<_> = self.flush_motion(now, true).into_iter().collect();
+        for k in bad {
+            self.held.release_key(k);
+            inject.push(InputEvent::Key {
+                code: k,
+                pressed: false,
+            });
+        }
+        inject.push(InputEvent::Key { code, pressed });
+        Step {
+            inject,
+            outcome: Outcome::Forwarded,
+        }
     }
 
     fn button(&mut self, code: u32, pressed: bool, now: Millis) -> Step {
-        if !self.limiter.charge(Class::Button, now) {
-            return self.end(EndReason::RateLimited);
+        let charge = self.limiter.charge(Class::Button, now);
+        if let Some(step) = self.over_budget(charge) {
+            return step;
         }
         if !pressed {
             let was_held = self.held.release_button(code);

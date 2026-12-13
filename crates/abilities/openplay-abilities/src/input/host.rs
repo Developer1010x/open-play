@@ -12,7 +12,7 @@ use crate::input::indicator::Indicator;
 use crate::input::limits::{Cooldowns, InputConfig, Millis};
 use crate::input::session::{DropReason, EndReason, InputSession, Outcome, SessionState, Step};
 use crate::input::{Epoch, InboundInput, SessionToken};
-use crate::platform::{InputInjector, ServiceError};
+use crate::platform::{InputEvent, InputInjector, ServiceError};
 use crate::{Abilities, Ability, Outcome as GrantOutcome, PromptId, RequestError, Scope};
 
 /// Why a request got no session. Carries no payload.
@@ -66,6 +66,10 @@ pub struct InputHost<J: InputInjector> {
     cooldowns: Cooldowns,
     cast_prompt_open: bool,
     last_end: Option<(Epoch, EndReason)>,
+    /// Releases not yet played. They live outside the slot, so a cancelled
+    /// call cannot lose them: the next call plays them first.
+    pending: Vec<InputEvent>,
+    release_failed: bool,
 }
 
 impl<J: InputInjector> std::fmt::Debug for InputHost<J> {
@@ -84,11 +88,20 @@ impl<J: InputInjector> InputHost<J> {
             cooldowns: Cooldowns::default(),
             cast_prompt_open: false,
             last_end: None,
+            pending: Vec::new(),
+            release_failed: false,
         }
     }
 
-    pub fn injector(&self) -> &J {
-        &self.injector
+    /// True if the system refused a release since the last request. The app
+    /// should tell the person to check that no key is stuck. Carries no key.
+    pub fn release_failed(&self) -> bool {
+        self.release_failed
+    }
+
+    /// Releases still waiting to be played (after a cancelled call).
+    pub fn has_pending_releases(&self) -> bool {
+        !self.pending.is_empty()
     }
 
     pub fn state(&self) -> SessionState {
@@ -161,6 +174,7 @@ impl<J: InputInjector> InputHost<J> {
         self.next_epoch += 1;
         self.session = Some(session);
         self.last_end = None;
+        self.release_failed = false;
         Ok(PromptTicket { prompt, epoch })
     }
 
@@ -175,9 +189,9 @@ impl<J: InputInjector> InputHost<J> {
     ) -> InputDecision {
         let ours = self.session.as_ref().is_some_and(|s| {
             s.state() == SessionState::Prompted
-                && abilities
-                    .prompt()
-                    .is_some_and(|p| p.id() == id && p.device_id() == s.device_id())
+                && abilities.prompt().is_some_and(|p| {
+                    p.id() == id && p.device_id() == s.device_id() && p.ability() == Ability::Input
+                })
         });
         if !ours {
             return InputDecision::Stale;
@@ -213,13 +227,19 @@ impl<J: InputInjector> InputHost<J> {
         }
     }
 
-    /// The backend (the portal, later) started or refused.
+    /// The backend (the portal, later) started or refused. An answer for
+    /// another token or epoch is ignored.
     pub async fn backend_result(
         &mut self,
         abilities: &mut Abilities,
+        token: SessionToken,
+        epoch: Epoch,
         result: Result<(), ServiceError>,
         now: Millis,
     ) -> Outcome {
+        if !self.matches(token, epoch) {
+            return Outcome::Dropped(DropReason::WrongSession);
+        }
         self.enter(abilities, now).await;
         let Some(s) = self.session.as_mut() else {
             return Outcome::Nothing;
@@ -232,9 +252,14 @@ impl<J: InputInjector> InputHost<J> {
     pub async fn indicator_result(
         &mut self,
         abilities: &mut Abilities,
+        token: SessionToken,
+        epoch: Epoch,
         shown: bool,
         now: Millis,
     ) -> Outcome {
+        if !self.matches(token, epoch) {
+            return Outcome::Dropped(DropReason::WrongSession);
+        }
         self.enter(abilities, now).await;
         let Some(s) = self.session.as_mut() else {
             return Outcome::Nothing;
@@ -351,11 +376,19 @@ impl<J: InputInjector> InputHost<J> {
     /// Before anything is played: the grant must still be there, and a
     /// consent prompt anywhere pauses the session.
     async fn enter(&mut self, abilities: &mut Abilities, now: Millis) -> Outcome {
+        self.flush_releases().await;
         let open = abilities.prompt().is_some() || self.cast_prompt_open;
         let Some(s) = self.session.as_mut() else {
             return Outcome::Nothing;
         };
-        let step = if s.state() != SessionState::Prompted
+        let own_prompt_open = abilities
+            .prompt()
+            .is_some_and(|p| p.device_id() == s.device_id() && p.ability() == Ability::Input);
+        let step = if s.state() == SessionState::Prompted && !own_prompt_open {
+            // Withdrawn, or its device ended or was forgotten, behind our
+            // back. There is no timeout on a person's answer; this is not one.
+            s.end(EndReason::PromptWithdrawn)
+        } else if s.state() != SessionState::Prompted
             && !abilities.is_granted(s.device_id(), Ability::Input)
         {
             s.end(EndReason::Revoked)
@@ -365,28 +398,65 @@ impl<J: InputInjector> InputHost<J> {
         self.run(abilities, step, now).await
     }
 
-    /// The one place anything is played. Events go out in order. If the
-    /// system refuses one, the session ends and every release is still
-    /// tried, so nothing stays held on this computer.
-    async fn run(&mut self, abilities: &mut Abilities, step: Step, now: Millis) -> Outcome {
-        let Step { inject, outcome } = step;
-        let mut outcome = outcome;
-        let ending = matches!(outcome, Outcome::Ended(_));
-        for event in inject {
-            if self.injector.inject(event).await.is_err() && !ending {
-                if let Some(s) = self.session.as_mut() {
-                    for release in s.end(EndReason::PortalRefused).inject {
-                        let _ = self.injector.inject(release).await;
-                    }
-                }
-                outcome = Outcome::Ended(EndReason::PortalRefused);
-                break;
+    /// Plays what is waiting, in order, trying every one even after a
+    /// failure. An event leaves the list only after it was tried, so a call
+    /// dropped mid-await leaves it for the next call. True if any failed.
+    async fn flush_releases(&mut self) -> bool {
+        let mut failed = false;
+        while let Some(event) = self.pending.first().copied() {
+            if self.injector.inject(event).await.is_err() {
+                failed = true;
+            }
+            if !self.pending.is_empty() {
+                self.pending.remove(0);
             }
         }
-        if let Outcome::Ended(reason) = outcome {
-            self.finish(abilities, reason, now);
+        if failed {
+            self.release_failed = true;
         }
-        outcome
+        failed
+    }
+
+    /// The one place anything is played. Events go out in order. Whatever
+    /// ends the session frees the slot and stops the grant first, before any
+    /// await, so a dropped future cannot leave a dead session behind. Every
+    /// release is tried even if one fails.
+    async fn run(&mut self, abilities: &mut Abilities, step: Step, now: Millis) -> Outcome {
+        let Step { inject, outcome } = step;
+        match outcome {
+            Outcome::Ended(reason) => {
+                self.pending.extend(inject);
+                self.finish(abilities, reason, now);
+                self.flush_releases().await;
+                outcome
+            }
+            Outcome::Released | Outcome::Suspended => {
+                self.pending.extend(inject);
+                if self.flush_releases().await {
+                    Outcome::ReleaseFailed
+                } else {
+                    outcome
+                }
+            }
+            _ => {
+                self.flush_releases().await;
+                for event in inject {
+                    if self.injector.inject(event).await.is_err() {
+                        let end = self
+                            .session
+                            .as_mut()
+                            .map(|s| s.end(EndReason::PortalRefused));
+                        if let Some(end) = end {
+                            self.pending.extend(end.inject);
+                        }
+                        self.finish(abilities, EndReason::PortalRefused, now);
+                        self.flush_releases().await;
+                        return Outcome::Ended(EndReason::PortalRefused);
+                    }
+                }
+                outcome
+            }
+        }
     }
 
     /// Frees the slot. The grant always goes with the session, so a new
@@ -404,7 +474,9 @@ impl<J: InputInjector> InputHost<J> {
         {
             abilities.withdraw(device);
         }
-        if reason == EndReason::TakenBack {
+        // Every end but a plain disconnect (or a withdrawn question) makes
+        // the device wait before asking again. This only refuses.
+        if !matches!(reason, EndReason::Disconnected | EndReason::PromptWithdrawn) {
             self.cooldowns.record(device, Ability::Input, now);
         }
         self.last_end = Some((s.epoch(), reason));

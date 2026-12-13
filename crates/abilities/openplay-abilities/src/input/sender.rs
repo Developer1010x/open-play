@@ -1,9 +1,11 @@
 //! The sending half: a small switch that decides whether this device's own
 //! keyboard and mouse are being sent. It plays nothing and owns no injector.
 
+use std::collections::BTreeSet;
+
 use thiserror::Error;
 
-use crate::input::OutboundInput;
+use crate::input::{OutboundInput, MAX_HELD};
 use crate::platform::InputEvent;
 use crate::Ability;
 
@@ -44,9 +46,16 @@ pub enum SenderError {
 
 /// Idle, Armed, Capturing, Released. Armed needs an [`AuthenticatedGranted`];
 /// Released is reached locally, with no message to the other device first.
-#[derive(Debug)]
 pub struct SenderInput {
     state: SenderState,
+    /// What was sent as pressed and not yet as released: (is_button, code).
+    down: BTreeSet<(bool, u32)>,
+}
+
+impl std::fmt::Debug for SenderInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SenderInput { .. }")
+    }
 }
 
 impl Default for SenderInput {
@@ -59,6 +68,7 @@ impl SenderInput {
     pub fn new() -> Self {
         Self {
             state: SenderState::Idle,
+            down: BTreeSet::new(),
         }
     }
 
@@ -87,20 +97,56 @@ impl SenderInput {
         }
     }
 
-    /// Returns the event to send, only while capturing.
-    pub fn capture(&self, event: InputEvent) -> Option<OutboundInput> {
-        (self.state == SenderState::Capturing).then(|| OutboundInput::new(event))
+    /// Returns the event to send, only while capturing. Remembers which keys
+    /// and buttons it has sent as down. Past `MAX_HELD` the press is not sent.
+    pub fn capture(&mut self, event: InputEvent) -> Option<OutboundInput> {
+        if self.state != SenderState::Capturing {
+            return None;
+        }
+        let tracked = match event {
+            InputEvent::Key { code, pressed } => Some((false, code, pressed)),
+            InputEvent::Button { code, pressed } => Some((true, code, pressed)),
+            _ => None,
+        };
+        if let Some((is_button, code, pressed)) = tracked {
+            if pressed {
+                if self.down.len() >= MAX_HELD && !self.down.contains(&(is_button, code)) {
+                    return None;
+                }
+                self.down.insert((is_button, code));
+            } else {
+                self.down.remove(&(is_button, code));
+            }
+        }
+        Some(OutboundInput::new(event))
     }
 
     /// Give the keyboard and mouse back to this device now. Needs no network
-    /// round trip. True if it changed anything.
-    pub fn release(&mut self) -> bool {
+    /// round trip. Returns the releases for everything still sent as down,
+    /// to send if the link is up; the receiver also releases by itself.
+    /// Empty if there was nothing to do.
+    pub fn release(&mut self) -> Vec<OutboundInput> {
         match self.state {
             SenderState::Armed | SenderState::Capturing => {
                 self.state = SenderState::Released;
-                true
+                std::mem::take(&mut self.down)
+                    .into_iter()
+                    .map(|(is_button, code)| {
+                        OutboundInput::new(if is_button {
+                            InputEvent::Button {
+                                code,
+                                pressed: false,
+                            }
+                        } else {
+                            InputEvent::Key {
+                                code,
+                                pressed: false,
+                            }
+                        })
+                    })
+                    .collect()
             }
-            _ => false,
+            _ => Vec::new(),
         }
     }
 }

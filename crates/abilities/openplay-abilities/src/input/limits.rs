@@ -31,6 +31,12 @@ pub struct InputConfig {
     pub watchdog_end_ms: u64,
     /// No input event for this long: end the session and the grant.
     pub idle_end_ms: u64,
+    /// Allowed but still starting (backend or indicator missing) for this
+    /// long: end it. There is no such limit on a person's answer.
+    pub start_timeout_ms: u64,
+    /// Motion over its budget is dropped; this many windows in a row over
+    /// budget end the session. Key and button floods end it at once.
+    pub flood_windows: u32,
 }
 
 impl Default for InputConfig {
@@ -39,6 +45,8 @@ impl Default for InputConfig {
             watchdog_release_ms: 2_000,
             watchdog_end_ms: 10_000,
             idle_end_ms: 10 * 60 * 1000,
+            start_timeout_ms: 60_000,
+            flood_windows: 3,
         }
     }
 }
@@ -67,23 +75,48 @@ pub(crate) enum Class {
     Button,
 }
 
+/// What counting one event decided.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Charge {
+    Ok,
+    /// Over budget: drop this event, keep the session.
+    Drop,
+    /// A flood: end the session.
+    End,
+}
+
 /// Fixed-window counters, one per class.
 pub(crate) struct Limiter {
     window_start: Millis,
     counts: [u32; 3],
+    motion_over: bool,
+    streak: u32,
+    flood_windows: u32,
 }
 
 impl Limiter {
-    pub(crate) fn new(now: Millis) -> Self {
+    pub(crate) fn new(now: Millis, flood_windows: u32) -> Self {
         Self {
             window_start: now,
             counts: [0; 3],
+            motion_over: false,
+            streak: 0,
+            flood_windows,
         }
     }
 
-    /// Counts one event. False means the budget is spent.
-    pub(crate) fn charge(&mut self, class: Class, now: Millis) -> bool {
-        if now.since(self.window_start) >= WINDOW_MS {
+    /// Counts one event. Motion over budget is dropped, and ends the session
+    /// only after `flood_windows` windows in a row; keys and buttons over
+    /// budget end it at once.
+    pub(crate) fn charge(&mut self, class: Class, now: Millis) -> Charge {
+        let gone = now.since(self.window_start);
+        if gone >= WINDOW_MS {
+            self.streak = if self.motion_over && gone < 2 * WINDOW_MS {
+                self.streak + 1
+            } else {
+                0
+            };
+            self.motion_over = false;
             self.window_start = now;
             self.counts = [0; 3];
         }
@@ -93,7 +126,20 @@ impl Limiter {
             Class::Button => (2, BUTTON_BUDGET),
         };
         self.counts[slot] = self.counts[slot].saturating_add(1);
-        self.counts[slot] <= budget
+        if self.counts[slot] <= budget {
+            return Charge::Ok;
+        }
+        match class {
+            Class::Motion => {
+                self.motion_over = true;
+                if self.streak + 1 >= self.flood_windows {
+                    Charge::End
+                } else {
+                    Charge::Drop
+                }
+            }
+            _ => Charge::End,
+        }
     }
 }
 

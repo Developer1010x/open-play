@@ -6,7 +6,7 @@ use crate::input::session::{InputSession, SessionState};
 
 /// What to tell the person about taking control back.
 pub const TAKE_BACK_HINT: &str =
-    "To take control back, press Ctrl+Alt+Shift+Esc here, or click Stop.";
+    "To take control back, press Stop. The other device's own keyboard can also press Ctrl+Alt+Shift+Esc.";
 
 /// The indicator for one session.
 #[derive(Clone, PartialEq, Eq)]

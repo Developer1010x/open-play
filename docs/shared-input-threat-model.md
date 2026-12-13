@@ -18,12 +18,12 @@ which does not exist. Nothing here has run on a real desktop.
 | 6 | Stuck or foreign keys | Tracker records only what this session pressed; repeat ignored; unmatched release dropped; held set capped at 32 | This |
 | 7 | Keys stay down after an exit | Release-all on disconnect, take-back, revoke, forget, violation, rate limit, watchdog, idle, suspend, injector failure; bypasses grant and limits; an injector error still tries every release | This (does the compositor release keys when the portal session closes: unknown) |
 | 8 | A late event follows release-all | One ordered path (`&mut self`, one lock); after an end the slot is empty and later events are dropped | This |
-| 9 | Sender vanishes with a key held | Injected-clock watchdog: release after 2 s, end after 10 s; heartbeats feed it; it only restricts | This (heartbeat on the wire: later) |
-| 10 | The person cannot get control back | Take-back from any state, idempotent, never blocked; chord Ctrl+Alt+Shift+Esc is not forwarded; old epoch dropped; a re-ask needs a fresh prompt | This for the logic; the receiver-side global shortcut and tray button: later |
+| 9 | Sender vanishes, or a key is left down | Injected-clock watchdog: held keys with no accepted input event for 2 s are released even while heartbeats flow (a live link does not mean a key should stay down; the cost is that a deliberate hold longer than 2 s with no other input is released); no heartbeat or event for 10 s ends the session. The sender also sends releases when it stops capturing (`SenderInput::release`). A session stuck Starting for 60 s ends. A waiting prompt has no timeout; it ends only if it vanishes from `Abilities`. All of it only restricts | This (heartbeat on the wire: later) |
+| 10 | The person cannot get control back | Take-back from any state, idempotent, never blocked; the chord Ctrl+Alt+Shift+Esc is detected in any order on the inbound stream, is not forwarded, and the held cap cannot hide it; old epoch dropped; a re-ask needs a fresh prompt | This for the logic. **NOT BUILT: the receiver-local chord and tray path.** The chord seen here is the other device's keyboard; the person at this computer has only the Stop button until the app wires `take_back()` to a button, the tray or a portal shortcut |
 | 11 | The indicator lies or is spoofed | A pure function of session state; the only text is the checked sender name, marked "(name chosen by the sender)" | This (drawing it: later) |
-| 12 | Dangerous keys, chords, bad numbers | Key allowlist (deny by default); chord blocklist (Ctrl+Alt+Delete, Ctrl+Alt+F1..F12, Super+L; power, sleep, wake, suspend, rfkill, SysRq never); codes must fit `i32` before any cast; buttons in the mouse range; NaN or infinite motion or scroll ends the session; finite values clamped per event and per tick; relative motion only | This |
-| 13 | Flooding | Fixed-window budgets for motion, keys and buttons; motion coalesces; exceeding ends the session with release-all; take-back and release-all bypass | This |
-| 14 | Re-ask spam after Deny or take-back | Per device and ability cool-down, doubling from 5 s to 1 h; it only refuses | This |
+| 12 | Dangerous keys, chords, bad numbers | Key allowlist (deny by default); chord blocklist in either press order (Ctrl+Alt+Delete, Ctrl+Alt+Backspace, Ctrl+Alt+keypad dot, Ctrl+Alt+F1..F12, Super+L; a key already held is released if a later modifier completes the chord; power, sleep, wake, suspend, rfkill, SysRq never); codes must fit `i32` before any cast; buttons in the mouse range; NaN or infinite motion or scroll ends the session; finite values clamped per event and per tick; relative motion only | This |
+| 13 | Flooding | Fixed-window budgets for motion, keys and buttons; motion coalesces; excess motion and scroll is dropped and counted, and ends the session only after 3 windows in a row over budget; a key or button flood ends it at once; release-all with every end; take-back and release-all bypass | This |
+| 14 | Re-ask spam after Deny or any abnormal end | Per device and ability cool-down, doubling from 5 s to 1 h, after a Deny and after every end except a plain disconnect or a withdrawn question; it only refuses | This |
 | 15 | A forgotten open session | Idle limit (default 10 min without an input event) ends the session and grant | This |
 | 16 | Keys leak through `Debug` or errors | Manual fixed-text `Debug` on every type holding events, keys, deltas or state; error types carry no payload; no `Display` for events; golden tests | This |
 | 17 | Keys leak through logs | The module has no logging; `tests/shared_input_hygiene.rs` scans its source; a marker-digit test checks `Debug` | This |
@@ -56,3 +56,15 @@ be weaker than the roadmap sentence, and no timer may ever accept.
   sender is flooding.
 - Not in this slice: sender-side local chord detection, persistence of
   cool-downs across restarts, wiring into either app.
+
+## Policy notes
+
+- The Super key and Alt+F2 stay allowed on purpose. A person who allows
+  control can do anything they can do here; only chords that leave the session
+  or the machine (VT switch, Ctrl+Alt+Delete, lock, power keys) are blocked.
+- A cancelled call cannot leave a dead session: the slot is freed and the
+  grant stopped before any release is played, and unplayed releases are kept
+  and played by the next call.
+- A refused release is reported (`Outcome::ReleaseFailed`,
+  `InputHost::release_failed`) so the app can tell the person to check for a
+  stuck key. It carries no key.

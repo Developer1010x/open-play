@@ -4,7 +4,11 @@
 
 use std::path::Path;
 
-const FORBIDDEN: [&str; 8] = [
+const FORBIDDEN: [&str; 12] = [
+    ":?}",
+    "#?}",
+    "format_args",
+    "pub fn injector",
     "tracing",
     "log::",
     "println!",
@@ -52,4 +56,56 @@ fn the_module_adds_no_dependency_on_a_logger() {
     let deps = manifest.split("[dev-dependencies]").next().unwrap();
     assert!(!deps.contains("tracing"));
     assert!(!deps.contains("\nlog"));
+}
+
+#[test]
+fn types_with_a_derived_debug_hold_no_key_or_delta() {
+    use openplay_abilities::input::{
+        AuthenticatedGranted, DropReason, EndReason, Epoch, InboundInput, InputConfig,
+        InputDecision, InputError, Millis, Outcome, PromptTicket, Reject, SenderError, SenderInput,
+        SenderState, SessionState, SuspendReason,
+    };
+    use openplay_abilities::platform::InputEvent;
+    // Marker values: a key code, a delta, a scroll.
+    let key = InputEvent::Key {
+        code: 0xBEEF,
+        pressed: true,
+    };
+    let motion = InputEvent::PointerMotion {
+        dx: 7357.25,
+        dy: 7357.25,
+    };
+    let mut sender = SenderInput::new();
+    sender
+        .arm(AuthenticatedGranted::new(openplay_abilities::Ability::Input, true).unwrap())
+        .unwrap();
+    sender.begin_capture().unwrap();
+    sender.capture(key).unwrap();
+    sender.capture(motion).unwrap();
+    let shown = [
+        format!("{:?}", sender),
+        format!("{:#?}", sender),
+        format!("{:?}", InboundInput::untrusted(key)),
+        format!("{:?}", InboundInput::untrusted(motion)),
+        format!("{:?}", sender.capture(key).unwrap()),
+        // Derived Debug on these is safe because they hold no key or delta:
+        // fieldless enums, counters and timestamps.
+        format!("{:?}", Outcome::Rejected(Reject::OutOfRange)),
+        format!("{:?}", Outcome::Dropped(DropReason::Repeat)),
+        format!("{:?}", Outcome::Ended(EndReason::RateLimited)),
+        format!("{:?}", SessionState::Suspended(SuspendReason::PromptOpen)),
+        format!("{:?}", InputDecision::Allowed),
+        format!("{:?}", InputError::Busy),
+        format!("{:?}", SenderError::NotArmed),
+        format!("{:?}", SenderState::Capturing),
+        format!("{:?}", InputConfig::default()),
+        format!("{:?}", Epoch::new(1)),
+        format!("{:?}", Millis(5)),
+    ];
+    let _ = std::mem::size_of::<PromptTicket>();
+    for text in shown {
+        for marker in ["48879", "BEEF", "beef", "7357"] {
+            assert!(!text.contains(marker), "{text}");
+        }
+    }
 }

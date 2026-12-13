@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use openplay_abilities::input::{
@@ -40,6 +40,8 @@ fn key(code: u32, pressed: bool) -> InputEvent {
 struct Log {
     attempts: Arc<Mutex<Vec<InputEvent>>>,
     fail: Arc<AtomicBool>,
+    /// Fail this many of the next attempts, then work again.
+    fail_n: Arc<AtomicUsize>,
     yielding: bool,
 }
 
@@ -81,7 +83,11 @@ impl InputInjector for Log {
                 tokio::task::yield_now().await;
             }
             me.attempts.lock().unwrap().push(event);
-            if me.fail.load(Ordering::SeqCst) {
+            let skip = me
+                .fail_n
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .is_ok();
+            if skip || me.fail.load(Ordering::SeqCst) {
                 Err(ServiceError::Refused)
             } else {
                 Ok(())
@@ -141,9 +147,14 @@ impl Rig {
             .await;
         assert_eq!(d, InputDecision::Allowed);
         assert_eq!(self.host.state(), SessionState::Starting);
-        self.host.backend_result(&mut self.a, Ok(()), t(now)).await;
+        self.host
+            .backend_result(&mut self.a, token, ticket.epoch, Ok(()), t(now))
+            .await;
         assert_eq!(self.host.state(), SessionState::Starting);
-        let o = self.host.indicator_result(&mut self.a, true, t(now)).await;
+        let o = self
+            .host
+            .indicator_result(&mut self.a, token, ticket.epoch, true, t(now))
+            .await;
         assert_eq!(o, Outcome::Started);
         assert_eq!(self.host.state(), SessionState::Active);
         self.tok = token;
@@ -427,10 +438,14 @@ async fn a_session_is_active_only_after_grant_backend_and_indicator() {
         Outcome::Dropped(DropReason::NotActive)
     );
     // Indicator first, then backend: still needs both.
-    r.host.indicator_result(&mut r.a, true, t(0)).await;
+    r.host
+        .indicator_result(&mut r.a, r.tok, r.epoch, true, t(0))
+        .await;
     assert_eq!(r.host.state(), SessionState::Starting);
     assert_eq!(
-        r.host.backend_result(&mut r.a, Ok(()), t(0)).await,
+        r.host
+            .backend_result(&mut r.a, r.tok, r.epoch, Ok(()), t(0))
+            .await,
         Outcome::Started
     );
     assert_eq!(r.ev(key(A, true), 0).await, Outcome::Forwarded);
@@ -452,8 +467,13 @@ async fn no_indicator_means_no_session() {
         )
         .unwrap();
     r.host.decide(&mut r.a, tk.prompt, true, t(0)).await;
-    r.host.backend_result(&mut r.a, Ok(()), t(0)).await;
-    let o = r.host.indicator_result(&mut r.a, false, t(0)).await;
+    r.host
+        .backend_result(&mut r.a, SessionToken::new(1), tk.epoch, Ok(()), t(0))
+        .await;
+    let o = r
+        .host
+        .indicator_result(&mut r.a, SessionToken::new(1), tk.epoch, false, t(0))
+        .await;
     assert_eq!(o, Outcome::Ended(End::IndicatorUnavailable));
     assert_eq!(r.host.state(), SessionState::Idle);
     assert!(!r.a.is_granted(LAPTOP, Ability::Input));
@@ -477,7 +497,13 @@ async fn a_refusing_portal_ends_the_session_and_the_grant() {
     r.host.decide(&mut r.a, tk.prompt, true, t(0)).await;
     let o = r
         .host
-        .backend_result(&mut r.a, Err(ServiceError::Refused), t(0))
+        .backend_result(
+            &mut r.a,
+            SessionToken::new(1),
+            tk.epoch,
+            Err(ServiceError::Refused),
+            t(0),
+        )
         .await;
     assert_eq!(o, Outcome::Ended(End::PortalRefused));
     assert!(!r.a.is_granted(LAPTOP, Ability::Input));
@@ -561,8 +587,12 @@ async fn a_second_request_gets_busy_and_never_replaces_the_first() {
     assert_eq!(e, InputError::Busy);
     assert_eq!(r.a.prompt().unwrap().device_id(), LAPTOP);
     r.host.decide(&mut r.a, tk.prompt, true, t(0)).await;
-    r.host.backend_result(&mut r.a, Ok(()), t(0)).await;
-    r.host.indicator_result(&mut r.a, true, t(0)).await;
+    r.host
+        .backend_result(&mut r.a, SessionToken::new(1), tk.epoch, Ok(()), t(0))
+        .await;
+    r.host
+        .indicator_result(&mut r.a, SessionToken::new(1), tk.epoch, true, t(0))
+        .await;
     let e = r
         .host
         .request(
@@ -726,7 +756,7 @@ async fn the_session_plays_repeats_and_unmatched_releases_never() {
         assert_eq!(r.ev(key(c + 2, true), 0).await, Outcome::Forwarded);
     }
     assert_eq!(
-        r.ev(key(100, true), 0).await,
+        r.ev(key(110, true), 0).await,
         Outcome::Dropped(DropReason::HeldFull)
     );
 }
@@ -1222,23 +1252,60 @@ async fn motion_coalesces_and_keeps_its_order_before_a_key() {
 // 13. Rate limits ------------------------------------------------------
 
 #[tokio::test]
-async fn a_flood_ends_the_session_and_releases_everything() {
+async fn a_burst_of_motion_is_dropped_not_fatal() {
     let mut r = Rig::active().await;
     r.hold_some().await;
-    let mut ended = false;
-    for _ in 0..1100 {
-        if let Outcome::Ended(why) = r
+    let mut dropped = 0;
+    for _ in 0..2000 {
+        match r
             .ev(InputEvent::PointerMotion { dx: 1.0, dy: 1.0 }, 1)
             .await
         {
-            assert_eq!(why, End::RateLimited);
+            Outcome::Dropped(DropReason::OverBudget) => dropped += 1,
+            Outcome::Ended(_) => panic!("a one-window burst must not end the session"),
+            _ => {}
+        }
+    }
+    assert!(dropped >= 1000);
+    assert_eq!(r.host.state(), SessionState::Active);
+    assert_eq!(r.log.held().len(), 4);
+}
+
+#[tokio::test]
+async fn a_sustained_flood_ends_the_session_and_releases_everything() {
+    let mut r = Rig::active().await;
+    r.hold_some().await;
+    let mut ended = None;
+    'outer: for window in 0..5u64 {
+        for _ in 0..1500 {
+            let now = window * 1_000 + 1;
+            if let Outcome::Ended(why) = r
+                .ev(InputEvent::PointerMotion { dx: 1.0, dy: 1.0 }, now)
+                .await
+            {
+                ended = Some((window, why));
+                break 'outer;
+            }
+        }
+    }
+    assert_eq!(ended, Some((2, End::RateLimited)));
+    assert!(r.log.held().is_empty());
+    assert_eq!(r.host.state(), SessionState::Idle);
+}
+
+#[tokio::test]
+async fn a_key_flood_still_ends_at_once() {
+    let mut r = Rig::active().await;
+    r.hold_some().await;
+    let mut ended = false;
+    for i in 0..400 {
+        if let Outcome::Ended(End::RateLimited) = r.ev(key(A + 1, i % 2 == 0), 1).await {
             ended = true;
             break;
         }
     }
     assert!(ended);
     assert!(r.log.held().is_empty());
-    assert_eq!(r.host.state(), SessionState::Idle);
 }
 
 #[tokio::test]
@@ -1306,24 +1373,29 @@ async fn silence_with_keys_held_releases_then_ends() {
 }
 
 #[tokio::test]
-async fn heartbeats_keep_the_watchdog_quiet_but_not_idle() {
+async fn heartbeats_do_not_keep_keys_held_and_do_not_reset_idle() {
     let config = InputConfig {
         idle_end_ms: 30_000,
         ..InputConfig::default()
     };
     let mut r = Rig::active_with(config, Log::default()).await;
     r.hold_some().await;
-    for s in 1..=25u64 {
+    // The link is alive, but nothing is being typed: the keys are released.
+    r.host.heartbeat(r.tok, r.epoch, t(1_000));
+    assert_eq!(r.tick(1_000).await, Outcome::Nothing);
+    r.host.heartbeat(r.tok, r.epoch, t(2_000));
+    assert_eq!(r.tick(2_000).await, Outcome::Released);
+    assert!(r.log.held().is_empty());
+    assert_eq!(r.host.state(), SessionState::Active);
+    for s in 3..=29u64 {
         r.host.heartbeat(r.tok, r.epoch, t(s * 1_000));
         let o = r.tick(s * 1_000).await;
-        assert!(!matches!(o, Outcome::Ended(_) | Outcome::Released), "{s}");
+        assert!(!matches!(o, Outcome::Ended(_)), "{s}");
     }
-    assert_eq!(r.log.held().len(), 4);
-    // Heartbeats from another connection do nothing.
+    // Heartbeats from another connection do nothing; idle still arrives.
     r.host.heartbeat(SessionToken::new(9), r.epoch, t(30_000));
     r.host.heartbeat(r.tok, r.epoch, t(29_999));
     assert_eq!(r.tick(30_000).await, Outcome::Ended(End::IdleExpired));
-    assert!(r.log.held().is_empty());
 }
 
 #[tokio::test]
@@ -1469,7 +1541,7 @@ async fn the_indicator_follows_the_session() {
     assert_eq!(i.sender_name(), "Laptop");
     assert!(i.keyboard() && i.pointer() && i.stop_available() && !i.is_paused());
     assert_eq!(i.take_back_hint(), TAKE_BACK_HINT);
-    assert!(TAKE_BACK_HINT.contains("Ctrl+Alt+Shift+Esc"));
+    assert!(TAKE_BACK_HINT.contains("Stop") && TAKE_BACK_HINT.contains("Ctrl+Alt+Shift+Esc"));
     assert_eq!(
         i.text(),
         "Laptop (name chosen by the sender) is controlling this computer with its keyboard and mouse"
@@ -1614,10 +1686,10 @@ fn the_sender_arms_only_with_an_authenticated_grant() {
         Err(SenderError::AlreadyArmed)
     );
     // Local release needs no round trip, stops capture and is idempotent.
-    assert!(s.release());
+    assert!(!s.release().is_empty() || s.state() == SenderState::Released);
     assert_eq!(s.state(), SenderState::Released);
     assert!(s.capture(key(A, true)).is_none());
-    assert!(!s.release());
+    assert!(s.release().is_empty());
     assert_eq!(s.begin_capture(), Err(SenderError::NotArmed));
     // A new grant is needed to go again.
     s.arm(AuthenticatedGranted::new(Ability::Input, true).unwrap())
@@ -1769,4 +1841,441 @@ async fn no_marker_digit_shows_in_any_debug_output() {
             assert!(!s.contains(marker), "{s} contains {marker}");
         }
     }
+}
+
+// ---- Second review ---------------------------------------------------
+
+#[tokio::test]
+async fn a_dropped_call_cannot_leave_a_dead_session_behind() {
+    let log = Log {
+        yielding: true,
+        ..Log::default()
+    };
+    let mut r = Rig::active_with(InputConfig::default(), log).await;
+    r.hold_some().await;
+    {
+        let fut = r.host.take_back(&mut r.a, t(100));
+        tokio::pin!(fut);
+        tokio::select! {
+            biased;
+            _ = &mut fut => panic!("the injector yields, so this cannot finish"),
+            () = std::future::ready(()) => {}
+        }
+    }
+    // The call was dropped mid-inject: the slot is free and the grant gone.
+    assert_eq!(r.host.state(), SessionState::Idle);
+    assert!(!r.a.is_granted(LAPTOP, Ability::Input));
+    assert_eq!(r.host.last_end().map(|(_, e)| e), Some(End::TakenBack));
+    assert!(r.host.has_pending_releases());
+    let tk = r.host.request(
+        &mut r.a,
+        LAPTOP,
+        "Laptop",
+        SessionToken::new(2),
+        Scope::Session,
+        t(100 + COOLDOWN_BASE_MS),
+    );
+    assert!(tk.is_ok(), "{tk:?}");
+    // The lost releases are played by the next call.
+    r.host.sync(&mut r.a, t(100 + COOLDOWN_BASE_MS)).await;
+    assert!(!r.host.has_pending_releases());
+    assert!(r.log.held().is_empty());
+}
+
+#[tokio::test]
+async fn a_late_ack_from_an_old_session_cannot_start_a_new_one() {
+    let mut r = Rig::idle();
+    let a = SessionToken::new(1);
+    let b = SessionToken::new(2);
+    let ta = r
+        .host
+        .request(&mut r.a, LAPTOP, "Laptop", a, Scope::Session, t(0))
+        .unwrap();
+    r.host.decide(&mut r.a, ta.prompt, true, t(0)).await;
+    r.host.take_back(&mut r.a, t(1)).await;
+    let tb = r
+        .host
+        .request(&mut r.a, PHONE, "Phone", b, Scope::Session, t(2))
+        .unwrap();
+    r.host.decide(&mut r.a, tb.prompt, true, t(2)).await;
+    assert_eq!(r.host.state(), SessionState::Starting);
+    // A's acknowledgements arrive late.
+    let o = r
+        .host
+        .backend_result(&mut r.a, a, ta.epoch, Ok(()), t(3))
+        .await;
+    assert_eq!(o, Outcome::Dropped(DropReason::WrongSession));
+    let o = r
+        .host
+        .indicator_result(&mut r.a, a, ta.epoch, true, t(3))
+        .await;
+    assert_eq!(o, Outcome::Dropped(DropReason::WrongSession));
+    // Right token, wrong epoch: also ignored.
+    let o = r
+        .host
+        .indicator_result(&mut r.a, b, ta.epoch, true, t(3))
+        .await;
+    assert_eq!(o, Outcome::Dropped(DropReason::WrongSession));
+    assert_eq!(r.host.state(), SessionState::Starting);
+    r.host
+        .backend_result(&mut r.a, b, tb.epoch, Ok(()), t(4))
+        .await;
+    assert_eq!(
+        r.host
+            .indicator_result(&mut r.a, b, tb.epoch, true, t(4))
+            .await,
+        Outcome::Started
+    );
+}
+
+#[tokio::test]
+async fn one_failed_release_does_not_stop_the_rest_of_a_released_step() {
+    let mut r = Rig::active().await;
+    r.hold_some().await; // Ctrl 29, A 30, Shift 42, left button
+    r.log.fail_n.store(1, Ordering::SeqCst);
+    let o = r.tick(2_000).await;
+    assert_eq!(o, Outcome::ReleaseFailed);
+    assert!(r.host.release_failed());
+    let ev = r.log.events();
+    for want in [key(29, false), key(30, false), key(42, false)] {
+        assert!(ev.contains(&want));
+    }
+    assert!(ev.contains(&InputEvent::Button {
+        code: LEFT,
+        pressed: false
+    }));
+    assert_eq!(r.host.state(), SessionState::Active);
+}
+
+#[tokio::test]
+async fn one_failed_release_does_not_stop_the_rest_of_a_suspended_step() {
+    let mut r = Rig::active().await;
+    r.ev(key(CTRL, true), 0).await;
+    r.ev(key(SHIFT, true), 0).await;
+    r.ev(key(A, true), 0).await;
+    r.log.fail_n.store(1, Ordering::SeqCst);
+    r.host.set_cast_prompt_open(true);
+    let o = r.host.sync(&mut r.a, t(1)).await;
+    assert_eq!(o, Outcome::ReleaseFailed);
+    let ev = r.log.events();
+    assert!(ev.contains(&key(SHIFT, false)));
+    assert!(ev.contains(&key(A, false)));
+    assert!(matches!(r.host.state(), SessionState::Suspended(_)));
+    assert!(r.host.release_failed());
+    // A new request clears the flag.
+    r.host.take_back(&mut r.a, t(2)).await;
+    r.host
+        .request(
+            &mut r.a,
+            LAPTOP,
+            "Laptop",
+            SessionToken::new(2),
+            Scope::Session,
+            t(10_000),
+        )
+        .unwrap();
+    assert!(!r.host.release_failed());
+}
+
+#[tokio::test]
+async fn a_failed_release_at_the_end_still_tries_every_other_one() {
+    let mut r = Rig::active().await;
+    r.hold_some().await;
+    r.log.fail_n.store(1, Ordering::SeqCst);
+    r.host.take_back(&mut r.a, t(1)).await;
+    assert!(r.host.release_failed());
+    assert!(r.log.held().is_empty());
+}
+
+#[test]
+fn the_sender_releases_what_it_sent_down() {
+    let mut s = SenderInput::new();
+    s.arm(AuthenticatedGranted::new(Ability::Input, true).unwrap())
+        .unwrap();
+    s.begin_capture().unwrap();
+    s.capture(key(CTRL, true)).unwrap();
+    s.capture(key(A, true)).unwrap();
+    s.capture(key(A, false)).unwrap();
+    s.capture(InputEvent::Button {
+        code: LEFT,
+        pressed: true,
+    })
+    .unwrap();
+    s.capture(InputEvent::PointerMotion { dx: 1.0, dy: 1.0 })
+        .unwrap();
+    let ups: Vec<_> = s.release().into_iter().map(|o| o.event()).collect();
+    assert_eq!(
+        ups,
+        vec![
+            key(CTRL, false),
+            InputEvent::Button {
+                code: LEFT,
+                pressed: false
+            }
+        ]
+    );
+    assert_eq!(s.state(), SenderState::Released);
+    assert!(s.release().is_empty());
+}
+
+#[tokio::test]
+async fn a_session_stuck_starting_ends_and_frees_the_slot() {
+    for backend_first in [false, true] {
+        let mut r = Rig::idle();
+        let tok = SessionToken::new(1);
+        let tk = r
+            .host
+            .request(&mut r.a, LAPTOP, "Laptop", tok, Scope::Session, t(0))
+            .unwrap();
+        r.host.decide(&mut r.a, tk.prompt, true, t(0)).await;
+        if backend_first {
+            r.host
+                .backend_result(&mut r.a, tok, tk.epoch, Ok(()), t(0))
+                .await;
+        }
+        assert_eq!(r.tick(59_999).await, Outcome::Nothing);
+        let want = if backend_first {
+            End::IndicatorUnavailable
+        } else {
+            End::PortalRefused
+        };
+        assert_eq!(r.tick(60_000).await, Outcome::Ended(want));
+        assert!(!r.a.is_granted(LAPTOP, Ability::Input));
+        assert_eq!(r.host.state(), SessionState::Idle);
+        assert_eq!(
+            r.host
+                .request(&mut r.a, LAPTOP, "Laptop", tok, Scope::Session, t(60_001))
+                .unwrap_err(),
+            InputError::Cooldown
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_waiting_prompt_has_no_timeout_but_a_vanished_one_ends_the_session() {
+    let mut r = Rig::idle();
+    let tok = SessionToken::new(1);
+    r.host
+        .request(&mut r.a, LAPTOP, "Laptop", tok, Scope::Session, t(0))
+        .unwrap();
+    // A person who has not answered is never timed out, accepted or denied.
+    assert_eq!(r.tick(u64::MAX / 2).await, Outcome::Nothing);
+    assert_eq!(r.host.state(), SessionState::Prompted);
+    assert!(!r.a.is_granted(LAPTOP, Ability::Input));
+    // The prompt is withdrawn behind the host's back.
+    for how in 0..3 {
+        match how {
+            0 => {
+                r.a.withdraw(LAPTOP);
+            }
+            1 => r.a.end_session(LAPTOP),
+            _ => r.a.forget_device(LAPTOP),
+        }
+        assert_eq!(
+            r.tick(10).await,
+            Outcome::Ended(End::PromptWithdrawn),
+            "{how}"
+        );
+        assert_eq!(r.host.state(), SessionState::Idle);
+        // Not stuck on Busy: a new request works at once.
+        r.host
+            .request(&mut r.a, LAPTOP, "Laptop", tok, Scope::Session, t(10))
+            .unwrap();
+        assert_eq!(r.host.state(), SessionState::Prompted);
+    }
+}
+
+#[tokio::test]
+async fn another_abilitys_prompt_is_never_decided_by_the_input_path() {
+    let mut r = Rig::idle();
+    r.host
+        .request(
+            &mut r.a,
+            LAPTOP,
+            "Laptop",
+            SessionToken::new(1),
+            Scope::Session,
+            t(0),
+        )
+        .unwrap();
+    r.a.withdraw(LAPTOP);
+    let other =
+        r.a.request(LAPTOP, "Laptop", Ability::Clipboard, Scope::Session)
+            .unwrap()
+            .id();
+    let d = r.host.decide(&mut r.a, other, true, t(1)).await;
+    assert_eq!(d, InputDecision::Stale);
+    assert!(r.a.prompt().is_some(), "the clipboard prompt is untouched");
+    assert!(!r.a.is_granted(LAPTOP, Ability::Clipboard));
+    assert!(!r.a.is_granted(LAPTOP, Ability::Input));
+}
+
+#[tokio::test]
+async fn a_modifier_after_the_key_cannot_complete_a_blocked_chord() {
+    for late in [111u32, 14, 83, 59, 88] {
+        let mut r = Rig::active().await;
+        assert_eq!(r.ev(key(late, true), 0).await, Outcome::Forwarded);
+        assert_eq!(r.ev(key(CTRL, true), 0).await, Outcome::Forwarded);
+        assert_eq!(r.ev(key(ALT, true), 0).await, Outcome::Forwarded);
+        let ev = r.log.events();
+        assert_eq!(
+            ev,
+            vec![
+                key(late, true),
+                key(CTRL, true),
+                key(late, false),
+                key(ALT, true)
+            ],
+            "{late}"
+        );
+        assert!(!r.log.held().contains(&(false, late)));
+        assert_eq!(
+            r.ev(key(late, false), 0).await,
+            Outcome::Dropped(DropReason::UnmatchedRelease)
+        );
+    }
+    // Super then L, and L then Super.
+    let mut r = Rig::active().await;
+    r.ev(key(38, true), 0).await;
+    r.ev(key(125, true), 0).await;
+    assert!(r.log.events().contains(&key(38, false)));
+    // Ctrl+Alt+Backspace and keypad dot are blocked in the usual order too.
+    for code in [14u32, 83] {
+        let mut r = Rig::active().await;
+        r.ev(key(CTRL, true), 0).await;
+        r.ev(key(ALT, true), 0).await;
+        assert_eq!(
+            r.ev(key(code, true), 0).await,
+            Outcome::Rejected(Reject::BlockedChord)
+        );
+    }
+}
+
+#[tokio::test]
+async fn only_accepted_events_reset_idle() {
+    let config = InputConfig {
+        idle_end_ms: 4_000,
+        watchdog_end_ms: 100_000,
+        ..InputConfig::default()
+    };
+    let mut r = Rig::active_with(config, Log::default()).await;
+    // Rejected, unmatched and repeated events at 3 s do not count.
+    assert!(matches!(
+        r.ev(key(99, true), 3_000).await,
+        Outcome::Rejected(_)
+    ));
+    assert!(matches!(
+        r.ev(key(A, false), 3_000).await,
+        Outcome::Dropped(_)
+    ));
+    assert_eq!(r.tick(3_999).await, Outcome::Nothing);
+    assert_eq!(r.tick(4_000).await, Outcome::Ended(End::IdleExpired));
+}
+
+#[tokio::test]
+async fn every_end_but_a_disconnect_starts_a_cooldown() {
+    for exit in [
+        Exit::Violation,
+        Exit::RateLimit,
+        Exit::WatchdogEnd,
+        Exit::Revoke,
+        Exit::PortalFailure,
+    ] {
+        let mut r = Rig::active().await;
+        match exit {
+            Exit::Violation => {
+                r.ev(
+                    InputEvent::PointerMotion {
+                        dx: f64::NAN,
+                        dy: 0.0,
+                    },
+                    1,
+                )
+                .await;
+            }
+            Exit::RateLimit => {
+                for i in 0..400 {
+                    r.ev(key(A + 1, i % 2 == 0), 1).await;
+                }
+            }
+            Exit::WatchdogEnd => {
+                r.tick(20_000).await;
+            }
+            Exit::Revoke => r.host.revoke(&mut r.a, LAPTOP, t(1)).await,
+            _ => {
+                r.log.fail.store(true, Ordering::SeqCst);
+                r.ev(key(A + 1, true), 1).await;
+            }
+        }
+        assert_eq!(r.host.state(), SessionState::Idle, "{exit:?}");
+        assert!(
+            r.host.cooldown_remaining(LAPTOP, t(1)).is_some(),
+            "{exit:?}"
+        );
+        let e = r
+            .host
+            .request(
+                &mut r.a,
+                LAPTOP,
+                "Laptop",
+                SessionToken::new(3),
+                Scope::Session,
+                t(1),
+            )
+            .unwrap_err();
+        assert_eq!(e, InputError::Cooldown, "{exit:?}");
+    }
+    // A plain disconnect asks for no wait.
+    let mut r = Rig::active().await;
+    let tok = r.tok;
+    r.host.disconnected(&mut r.a, tok, t(1)).await;
+    assert!(r
+        .host
+        .request(
+            &mut r.a,
+            LAPTOP,
+            "Laptop",
+            SessionToken::new(3),
+            Scope::Session,
+            t(1)
+        )
+        .is_ok());
+}
+
+#[tokio::test]
+async fn the_chord_is_seen_in_any_order_and_the_cap_cannot_hide_it() {
+    // Escape first, modifiers after.
+    let mut r = Rig::active().await;
+    for k in [ESC, CTRL, ALT] {
+        assert_eq!(r.ev(key(k, true), 0).await, Outcome::Forwarded);
+    }
+    assert_eq!(
+        r.ev(key(SHIFT, true), 0).await,
+        Outcome::Ended(End::TakenBack)
+    );
+    assert!(r.log.held().is_empty());
+    assert!(!r.log.events().contains(&key(SHIFT, true)));
+    // 32 other keys held: the chord still works.
+    let mut r = Rig::active().await;
+    let mut n = 0;
+    let mut code = 2;
+    while n < MAX_HELD {
+        if ![ESC, CTRL, SHIFT, ALT, 54, 97, 100].contains(&code) && code < 84 {
+            assert_eq!(r.ev(key(code, true), 0).await, Outcome::Forwarded);
+            n += 1;
+        }
+        code += 1;
+    }
+    assert_eq!(
+        r.ev(key(110, true), 0).await,
+        Outcome::Dropped(DropReason::HeldFull)
+    );
+    for k in [CTRL, ALT, SHIFT] {
+        assert_eq!(r.ev(key(k, true), 0).await, Outcome::Forwarded);
+    }
+    assert_eq!(
+        r.ev(key(ESC, true), 0).await,
+        Outcome::Ended(End::TakenBack)
+    );
+    assert!(r.log.held().is_empty());
 }

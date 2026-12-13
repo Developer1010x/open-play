@@ -4,11 +4,13 @@
 use crate::input::held::HeldKeys;
 
 pub const KEY_ESC: u32 = 1;
+pub const KEY_BACKSPACE: u32 = 14;
 pub const KEY_L: u32 = 38;
 pub const KEY_LEFTCTRL: u32 = 29;
 pub const KEY_LEFTSHIFT: u32 = 42;
 pub const KEY_RIGHTSHIFT: u32 = 54;
 pub const KEY_LEFTALT: u32 = 56;
+pub const KEY_KPDOT: u32 = 83;
 pub const KEY_F1: u32 = 59;
 pub const KEY_F10: u32 = 68;
 pub const KEY_F11: u32 = 87;
@@ -79,16 +81,28 @@ pub fn check_key_press(code: u32, held: &HeldKeys) -> Result<(), Reject> {
     if !allowed_key(code) {
         return Err(Reject::NotAllowed);
     }
-    let ctrl_alt =
-        any_held(held, &TAKE_BACK_MODIFIERS[0]) && any_held(held, &TAKE_BACK_MODIFIERS[1]);
-    let function_key = (KEY_F1..=KEY_F10).contains(&code) || code == KEY_F11 || code == KEY_F12;
-    if ctrl_alt && (code == KEY_DELETE || function_key) {
-        return Err(Reject::BlockedChord);
-    }
-    if code == KEY_L && any_held(held, &[KEY_LEFTMETA, KEY_RIGHTMETA]) {
+    if chord_blocked(code, held) {
         return Err(Reject::BlockedChord);
     }
     Ok(())
+}
+
+/// True if `code`, with the modifiers in `held`, is a chord that is never
+/// played: Ctrl+Alt with Delete, Backspace, keypad dot or F1..F12; Super+L.
+/// Which key arrives last does not matter: the session also releases a key
+/// that a later modifier turns into such a chord.
+pub(crate) fn chord_blocked(code: u32, held: &HeldKeys) -> bool {
+    let ctrl_alt =
+        any_held(held, &TAKE_BACK_MODIFIERS[0]) && any_held(held, &TAKE_BACK_MODIFIERS[1]);
+    let function_key = (KEY_F1..=KEY_F10).contains(&code) || code == KEY_F11 || code == KEY_F12;
+    let ctrl_alt_key = code == KEY_DELETE || code == KEY_BACKSPACE || code == KEY_KPDOT;
+    (ctrl_alt && (ctrl_alt_key || function_key))
+        || (code == KEY_L && any_held(held, &[KEY_LEFTMETA, KEY_RIGHTMETA]))
+}
+
+/// True for Escape and the six modifiers of the take-back chord.
+pub(crate) fn is_chord_member(code: u32) -> bool {
+    code == TAKE_BACK_KEY || TAKE_BACK_MODIFIERS.iter().any(|g| g.contains(&code))
 }
 
 /// Checks a mouse button code.
@@ -103,7 +117,11 @@ pub fn check_button(code: u32) -> Result<(), Reject> {
     }
 }
 
-/// True if pressing `code` now completes the take-back chord.
+/// True if pressing `code` now completes the take-back chord, whichever of
+/// its keys comes last.
 pub fn is_take_back(code: u32, held: &HeldKeys) -> bool {
-    code == TAKE_BACK_KEY && TAKE_BACK_MODIFIERS.iter().all(|g| any_held(held, g))
+    let has = |g: &[u32]| any_held(held, g) || g.contains(&code);
+    is_chord_member(code)
+        && (held.key_held(TAKE_BACK_KEY) || code == TAKE_BACK_KEY)
+        && TAKE_BACK_MODIFIERS.iter().all(|g| has(g))
 }
