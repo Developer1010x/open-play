@@ -50,7 +50,9 @@ impl Ability {
             Ability::Cast => "show its screen here",
             Ability::Audio => "play sound here",
             Ability::SecondScreen => "use this screen as a second screen",
-            Ability::Input => "use your keyboard and mouse",
+            Ability::Input => {
+                "use its keyboard and mouse to control this computer. It will be able to do anything you can do here"
+            }
             Ability::Clipboard => "share your clipboard",
             Ability::Files => "send you files",
             Ability::Link => "open links here",

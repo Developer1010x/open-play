@@ -12,6 +12,7 @@
 
 mod ability;
 mod grants;
+pub mod input;
 mod link;
 pub mod platform;
 

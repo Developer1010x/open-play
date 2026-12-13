@@ -75,6 +75,28 @@ real implementation today: `PortalUrlOpener` (Linux, XDG OpenURI portal
 through `ashpd`). The others get theirs in the feature job that needs them;
 until then their shape may change. No macOS or Windows code.
 
+## Shared Keyboard and Mouse (`input`, card #90, first slice)
+
+EXPERIMENTAL, off by default. **Pure logic only: built and unit-tested with
+the fake injector and an injected clock. No portal, no transport, no UI; it has
+never run on a real desktop and does not work yet.** Rules, each tested in
+`tests/shared_input.rs`: input is session-only and never "always"; a session
+is bound to a receiver-minted token and epoch, never the sender's claimed id;
+Active only after grant, backend and a drawn indicator; one controlling
+session (`Busy` for a second); a consent prompt pauses it and releases keys;
+only keys this session pressed can be released, and everything is released on
+every exit; allowlisted keys, blocked chords (Ctrl+Alt+Del, Ctrl+Alt+Fn,
+Super+L, power and similar), finite and clamped motion; rate limits, a
+watchdog and an idle limit that only restrict; take-back (Ctrl+Alt+Shift+Esc
+or `take_back()`) in every state; a doubling re-ask cool-down; no `Debug`
+output of a key (`tests/shared_input_hygiene.rs` scans the source).
+
+**Open decision, not made here:** `docs/roadmap.md` says Input is asked with
+Allow and then the 6-digit code. This crate asks Allow only, as for every
+ability, and a remembered sender skips the code at pairing. The owner should
+decide; it must never end up weaker than the roadmap. See
+[`docs/shared-input-threat-model.md`](../../../docs/shared-input-threat-model.md).
+
 ## Not built
 
 - "Always" grants are kept in memory only; saving them across restarts is

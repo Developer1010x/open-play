@@ -65,7 +65,7 @@ elsewhere, or the store pages.
 | Feature | Comparison only: closest Apple feature | Lives in | Proven by |
 |---|---|---|---|
 | Second Screen | Sidecar | existing capture, sender and receiver crates; grant in `openplay-link` | tier 4 |
-| Shared Keyboard and Mouse | Universal Control | `openplay-abilities` (input module) + `openplay-platform` | tier 3, then 4 |
+| Shared Keyboard and Mouse | Universal Control | `openplay-abilities` (input module) + `openplay-platform` | tier 1 pure logic built (no portal, no transport, never run on a real desktop); tier 3, then 4 not done |
 | Shared Clipboard | Universal Clipboard | `openplay-abilities` (clipboard module) + `openplay-platform` | tier 3, then 4 |
 | Quick Send | AirDrop | `openplay-abilities` (files module) | tier 2, then 4 |
 | Camera Link | Continuity Camera | `openplay-camera-link` | tier 3, then 4 |
@@ -105,6 +105,14 @@ Use another device as an extra monitor, not a mirror. The capture side exists.
 
 One mouse and keyboard across two computers. The most dangerous ability in
 the list.
+
+- **Status (EXPERIMENTAL, off by default, GNOME, v0.3.0-beta):** pure logic
+  built and unit-tested in `crates/abilities/openplay-abilities/src/input/`
+  (state machine, exclusive slot, key and chord checks, release-all on every
+  exit, rate limits, watchdog, take-back, indicator text, sender-side switch),
+  with the fake injector only. **No portal, no transport, no UI, never run on a
+  real desktop.** It does not work yet. Threat table and what is deferred:
+  [shared-input-threat-model.md](shared-input-threat-model.md).
 
 - **Touches today:** `crates/media/openplay-pipeline/src/webrtc.rs` (data
   channels, once added for the Foundation); `crates/core/openplay-protocol`
