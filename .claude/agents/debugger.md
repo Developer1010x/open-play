@@ -1,7 +1,7 @@
 ---
 name: debugger
 description: Fix a bug cause-first: reproduce, attribute the layer, fix the cause, re-run the same reproduction. Adds a regression test.
-tools: all
+tools: Bash, Read, Grep, Glob, Edit, Write
 model: inherit
 ---
 

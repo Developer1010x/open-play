@@ -1,7 +1,7 @@
 ---
 name: test-writer
 description: Draft missing tests for existing behaviour. Edits test files and test modules only, not production logic.
-tools: all
+tools: Bash, Read, Grep, Glob, Edit, Write
 model: sonnet
 ---
 

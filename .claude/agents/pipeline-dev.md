@@ -1,7 +1,7 @@
 ---
 name: pipeline-dev
 description: Build or change a GStreamer pipeline or encoder path in openplay-pipeline or openplay-capture, with tests.
-tools: all
+tools: Bash, Read, Grep, Glob, Edit, Write
 model: inherit
 ---
 

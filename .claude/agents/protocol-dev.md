@@ -1,7 +1,7 @@
 ---
 name: protocol-dev
 description: Build or change wire messages and state machines in openplay-protocol, and the code that speaks them, with tests.
-tools: all
+tools: Bash, Read, Grep, Glob, Edit, Write
 model: inherit
 ---
 

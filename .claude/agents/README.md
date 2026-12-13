@@ -1,10 +1,10 @@
 # Agents
 
-A full specialist set for OpenPlay, modeled on the Silora handbook's roster and adapted to this project's real risk areas: crypto and pairing, the consent gate, wire-protocol compatibility, GStreamer threading, cross-platform portability, and GPL/DRM licensing. They run the workflow in [`AGENTS.md`](../../AGENTS.md) under the rules in [`CLAUDE.md`](../../CLAUDE.md).
+A specialist set for OpenPlay, modeled on the Silora handbook's roster and adapted to this project's real risk areas: crypto and pairing, the consent gate, wire-protocol compatibility, GStreamer threading, cross-platform portability, GPL/DRM licensing, and Android (Kotlin/JSON) parity. They run the workflow in [`AGENTS.md`](../../AGENTS.md) under the rules in [`CLAUDE.md`](../../CLAUDE.md).
 
-**Guardrails** (enforced by [`scripts/check-agents`](../../scripts/check-agents)): only the six build agents may write; every other agent is read-only; models are `sonnet`, `haiku` or `inherit`; `researcher` has web tools and nothing else; a skill that starts agents is person-only; findings carry a quote and go through `verifier`. Running several at once: one writer per file scope, each in its own git worktree with its own `CARGO_TARGET_DIR`; the orchestrator verifies every returned branch and lets CI decide.
+**Guardrails** ([`scripts/check-agents`](../../scripts/check-agents), run in CI): only the six build agents carry `Edit`/`Write`; reviewers are `Read, Grep, Glob` only; analysts add `Bash` to inspect the tree but cannot write; `researcher` is web-only; no agent may spawn sub-agents (`Agent` tool forbidden); models are `sonnet`, `haiku` or `inherit`. Running several at once: one writer per file scope, each in its own git worktree with its own `CARGO_TARGET_DIR`; the orchestrator verifies each returned branch and lets CI decide.
 
-Skills (slash commands) in [`../skills/`](../skills/) start these agents; see [`docs/formats/`](../../docs/formats/README.md) for the plan and report shapes.
+Skills in [`../skills/`](../skills/README.md) start these agents; shapes in [`docs/formats/`](../../docs/formats/README.md).
 
 
 ## Plan and facts
@@ -28,7 +28,7 @@ Skills (slash commands) in [`../skills/`](../skills/) start these agents; see [`
 | [protocol-dev](protocol-dev.md) | Build or change wire messages and state machines in openplay-protocol, and the code that speaks them, with tests | yes | inherit |
 | [debugger](debugger.md) | Fix a bug cause-first: reproduce, attribute the layer, fix the cause, re-run the same reproduction | yes | inherit |
 | [test-writer](test-writer.md) | Draft missing tests for existing behaviour | yes | sonnet |
-| [docs-editor](docs-editor.md) | Fix docs that a change made wrong | yes | sonnet |
+| [docs-editor](docs-editor.md) | Fix docs that a change made wrong | docs only | sonnet |
 
 
 ## Review a diff
@@ -54,6 +54,8 @@ Skills (slash commands) in [`../skills/`](../skills/) start these agents; see [`
 |---|---|---|---|
 | [appsec-auditor](appsec-auditor.md) | Defensive security audit of one crate or module, before a security-relevant release | no | inherit |
 | [privacy-reviewer](privacy-reviewer.md) | Review that screen/audio content, keystrokes, clipboard and keys never reach logs or disk, and nothing leaves the LAN unasked | no | inherit |
+| [android-parity](android-parity.md) | For a wire-protocol or message change, report what the Android (Kotlin/JSON) side must mirror to stay compatible | no | inherit |
+| [issue-triage](issue-triage.md) | Triage one GitHub issue: likely crate, severity, whether it is reproducible from the report, and a draft reply | no | sonnet |
 | [test-strategist](test-strategist.md) | Produce a test plan by risk for a change, mapped to the four tiers, with the exact commands | no | inherit |
 | [ci-reviewer](ci-reviewer.md) | Review CI, packaging and workflow diffs (.github, packaging, flatpak) for correctness and safety | no | inherit |
 | [release-notes](release-notes.md) | Write plain-English release notes from a commit list | no | haiku |

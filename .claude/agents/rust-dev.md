@@ -1,7 +1,7 @@
 ---
 name: rust-dev
 description: Build one task in a crate with tests, in an isolated worktree. The general writer for core/net/ui/apps work.
-tools: all
+tools: Bash, Read, Grep, Glob, Edit, Write
 model: inherit
 ---
 

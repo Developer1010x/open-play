@@ -35,6 +35,7 @@ for f in .claude/agents/*.md; do
   if [ "$writes" = yes ]; then
     case "$WRITERS" in *" $name "*) ;; *) say "$f: has write tools but is not an allowed writer" ;; esac
   fi
+  case "$tools" in *Agent*) say "$f: must not list the Agent tool (no sub-spawning)";; esac
   if [ "$name" = "researcher" ]; then
     [ "$tools" = "WebFetch, WebSearch" ] || say "$f: researcher must have exactly 'WebFetch, WebSearch'"
   fi
