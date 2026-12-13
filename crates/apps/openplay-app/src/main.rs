@@ -2,6 +2,9 @@
 //! command line instead (`cli.rs`), and no window opens.
 
 mod cli;
+#[cfg(target_os = "linux")]
+mod tray;
+mod tray_model;
 
 use clap::Parser;
 use openplay_common::AppConfig;
@@ -9,6 +12,7 @@ use openplay_receiver::ReceiverWindow;
 use openplay_sender::SenderApp;
 use openplay_ui as theme;
 use tracing::{error, info, warn};
+use tray_model::{CloseAction, TrayCommand, TrayLink, TrayState};
 
 /// OpenPlay — Share your screen, or show other screens on this computer.
 ///
@@ -46,6 +50,12 @@ struct App {
     receiver: Option<ReceiverWindow>,
     /// Why receiving could not be started.
     receive_error: Option<String>,
+    /// The status icon; Linux only, and `None` elsewhere.
+    tray: Option<TrayLink>,
+    /// Whether this window system can hide the window and show it again.
+    can_hide: bool,
+    /// Set by the tray's Quit, so the close that follows is not cancelled.
+    quitting: bool,
 }
 
 impl App {
@@ -60,6 +70,78 @@ impl App {
                 error!("Could not start receiving: {e:#}");
                 self.receive_error = Some(format!("Could not start receiving: {e:#}"));
             }
+        }
+    }
+
+    fn show_window(&self, ctx: &egui::Context) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
+
+    /// Acts on what was clicked in the tray. Nothing here answers a cast
+    /// request: the most the tray can do is show the window with the prompt.
+    fn handle_tray(&mut self, ctx: &egui::Context) {
+        let Some(tray) = &self.tray else { return };
+        let commands: Vec<TrayCommand> = tray.commands.try_iter().collect();
+        for command in commands {
+            match command {
+                TrayCommand::OpenWindow => self.show_window(ctx),
+                TrayCommand::OpenToCast | TrayCommand::StopCasting => {
+                    self.page = Page::Share;
+                    self.show_window(ctx);
+                }
+                TrayCommand::ShowCastPrompt => {
+                    self.page = Page::Receive;
+                    self.show_window(ctx);
+                }
+                TrayCommand::SetReceiving(true) => {
+                    if self.receiver.is_none() {
+                        self.start_receiving(ctx);
+                    }
+                    if self.receive_error.is_some() {
+                        self.page = Page::Receive;
+                        self.show_window(ctx);
+                    }
+                }
+                // Dropping it ends all sessions and removes the mDNS entry.
+                TrayCommand::SetReceiving(false) => self.receiver = None,
+                TrayCommand::Quit => {
+                    self.quitting = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
+    }
+
+    /// Closing the window hides it while the tray can bring it back.
+    fn handle_close(&mut self, ctx: &egui::Context) {
+        if !ctx.input(|i| i.viewport().close_requested()) {
+            return;
+        }
+        let tray_visible = self.tray.as_ref().is_some_and(TrayLink::is_visible);
+        match tray_model::close_action(self.quitting, tray_visible, self.can_hide) {
+            CloseAction::Quit => {}
+            CloseAction::Hide => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            }
+        }
+    }
+
+    fn publish_tray_state(&mut self, ctx: &egui::Context) {
+        let state = TrayState {
+            casting: self.sender.is_casting(),
+            receiving: self.receiver.is_some(),
+            cast_request: self
+                .receiver
+                .as_ref()
+                .is_some_and(ReceiverWindow::wants_attention),
+        };
+        if let Some(tray) = &mut self.tray {
+            tray.publish(state);
+            // Keep the icon current while the window is hidden.
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
     }
 
@@ -130,6 +212,8 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.handle_tray(ctx);
+        self.handle_close(ctx);
         // Casting carries on while the other page is shown.
         self.sender.poll();
 
@@ -158,6 +242,7 @@ impl eframe::App for App {
                 None => self.start_page(ctx),
             },
         }
+        self.publish_tray_state(ctx);
     }
 }
 
@@ -206,12 +291,29 @@ fn main() -> anyhow::Result<()> {
         Box::new(|cc| {
             let sender = SenderApp::new(cc, config.clone());
             theme::apply_touch_sizes(&cc.egui_ctx);
+            #[cfg(target_os = "linux")]
+            let tray = Some(tray::start(&cc.egui_ctx));
+            #[cfg(not(target_os = "linux"))]
+            let tray: Option<TrayLink> = None;
+            let can_hide = tray_model::can_hide_window(
+                std::env::var("WAYLAND_DISPLAY").ok().as_deref(),
+                std::env::var("WAYLAND_SOCKET").ok().as_deref(),
+            );
+            if tray.is_some() && !can_hide {
+                info!(
+                    "On Wayland the window cannot be hidden, so closing it quits; \
+                     the status icon works while it is open"
+                );
+            }
             Ok(Box::new(App {
                 config,
                 page: Page::Share,
                 sender,
                 receiver: None,
                 receive_error: None,
+                tray,
+                can_hide,
+                quitting: false,
             }))
         }),
     )
