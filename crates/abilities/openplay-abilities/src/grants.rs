@@ -79,11 +79,18 @@ impl ConsentPrompt {
     pub fn scope(&self) -> Scope {
         self.scope
     }
-    /// The sentence for the prompt, e.g. "Laptop wants to use your keyboard
-    /// and mouse".
+    /// The sentence for the prompt, e.g. "Laptop wants to show its screen
+    /// here". For [`Ability::Input`] the name is marked as the sender's own
+    /// word, as [`crate::LinkOffer`] does, because that ability lets the
+    /// other device act as the user.
     pub fn text(&self) -> String {
+        let mark = if self.ability == Ability::Input {
+            " (name chosen by the sender)"
+        } else {
+            ""
+        };
         format!(
-            "{} wants to {}",
+            "{}{mark} wants to {}",
             self.display_name,
             self.ability.prompt_text()
         )

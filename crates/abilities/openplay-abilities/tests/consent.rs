@@ -50,7 +50,7 @@ fn a_request_prompts_and_grants_nothing_yet() {
     assert_eq!(prompt.ability(), Ability::Input);
     assert_eq!(
         prompt.text(),
-        "Bhavana's laptop wants to use your keyboard and mouse"
+        "Bhavana's laptop (name chosen by the sender) wants to use its keyboard and mouse to control this computer. It will be able to do anything you can do here"
     );
     assert!(a.prompt().is_some());
     assert!(!a.is_granted(LAPTOP, Ability::Input));
