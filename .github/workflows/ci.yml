@@ -78,6 +78,9 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --all-targets --all-features -- -D warnings
 
+      - name: Check agent and skill definitions
+        run: sh scripts/check-agents
+
   # Every workspace member except openplay-pipeline, -sender and -receiver builds
   # without GStreamer or PipeWire, so it can be checked on macOS and Windows with
   # no system packages installed. This is what catches Linux-only code leaking

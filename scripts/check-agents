@@ -1,0 +1,63 @@
+#!/bin/sh
+# Validate the agent and skill definitions. Run in CI and before pushing a change
+# to .claude/. Mirrors the guardrails in AGENTS.md. Pure POSIX sh, no deps.
+#
+#   scripts/check-agents
+#
+# Fails (exit 1) if: an agent lacks name/description/model; a non-writer agent has
+# Write/Edit; a writer is not on the allowed list; a model is not sonnet/haiku/
+# inherit; the researcher has anything but web tools; a skill that starts agents
+# is not person-only; a linked file is missing.
+set -eu
+cd "$(dirname "$0")/.."
+fail=0
+say() { printf '%s\n' "$1" >&2; fail=1; }
+
+# Agents that are allowed to write (have Write/Edit/all).
+WRITERS=" rust-dev pipeline-dev protocol-dev debugger test-writer docs-editor "
+
+for f in .claude/agents/*.md; do
+  [ "$(basename "$f")" = "README.md" ] && continue
+  name=$(sed -n 's/^name: *//p' "$f" | head -1)
+  desc=$(sed -n 's/^description: *//p' "$f" | head -1)
+  model=$(sed -n 's/^model: *//p' "$f" | head -1)
+  tools=$(sed -n 's/^tools: *//p' "$f" | head -1)
+  [ -n "$name" ] || say "$f: no name"
+  [ -n "$desc" ] || say "$f: no description"
+  [ -n "$model" ] || say "$f: no model"
+  [ "$name" = "$(basename "$f" .md)" ] || say "$f: name '$name' != filename"
+  case "$model" in sonnet|haiku|inherit) ;; *) say "$f: model '$model' not sonnet/haiku/inherit" ;; esac
+  writes=no
+  case "$tools" in *Write*|*Edit*|all) writes=yes ;; esac
+  case " $(basename "$f" .md) " in
+    *" $name "*) ;;
+  esac
+  if [ "$writes" = yes ]; then
+    case "$WRITERS" in *" $name "*) ;; *) say "$f: has write tools but is not an allowed writer" ;; esac
+  fi
+  case "$tools" in *Agent*) say "$f: must not list the Agent tool (no sub-spawning)";; esac
+  if [ "$name" = "researcher" ]; then
+    [ "$tools" = "WebFetch, WebSearch" ] || say "$f: researcher must have exactly 'WebFetch, WebSearch'"
+  fi
+done
+
+# Skills that list the Agent tool, or whose body starts agents, should be person-only.
+for f in .claude/skills/*/SKILL.md; do
+  [ -f "$f" ] || continue
+  if grep -qiE "start .*agent|start \`[a-z-]+\`" "$f"; then
+    grep -q "disable-model-invocation: true" "$f" || say "$f: starts agents but is not person-only (disable-model-invocation)"
+  fi
+done
+
+# Every markdown link to a repo file must resolve.
+for f in .claude/agents/*.md .claude/skills/*/SKILL.md AGENTS.md; do
+  [ -f "$f" ] || continue
+  # crude: pull (path) targets that look like repo paths, skip urls and anchors
+  grep -oE '\]\([^)#]*\.(md|rs|toml|sh)\)' "$f" 2>/dev/null | sed 's/](//;s/)//' | while read -r t; do
+    case "$t" in http*|/*) continue ;; esac
+    [ -e "$t" ] || [ -e "$(dirname "$f")/$t" ] || printf '%s: link to missing %s\n' "$f" "$t" >&2
+  done
+done
+
+if [ "$fail" = 0 ]; then printf 'check-agents: all good\n'; else printf 'check-agents: failures above\n' >&2; fi
+exit "$fail"

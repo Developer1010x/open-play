@@ -1,23 +1,43 @@
-## What this changes
+<!--
+The PR body must stand alone: a reviewer who never saw the chat understands the
+change from it. Keep the headings in this order. See AGENTS.md "The PR body must
+stand alone" and docs/formats/. For a one-line change, short answers are fine,
+but keep every heading.
+-->
 
-<!-- One or two sentences. If it fixes an issue, write "Fixes #N". -->
+## The issue
 
-## Why
+<!-- The symptom or behavior. For a fix: how to reproduce it. For a feature: why it is needed. If it closes an issue, write "Fixes #N". -->
 
-<!-- The reasoning, especially if the change is not obviously correct. -->
+## Root cause
+
+<!-- Why it happened, not just what. For a feature, the reasoning behind the approach. -->
+
+## Duplicates
+
+<!-- Check open PRs first. Link any solving the same thing, or write "none found". -->
+
+## The fix
+
+<!-- How it was solved. Files changed, and code reused as path:line. -->
 
 ## How it was verified
 
 <!--
-Be specific and honest. "Ran cargo test --all" beats "tested locally", and
-"could not test on Windows, no machine" is a fine answer — an unstated gap
-is not.
+Specific and honest. "cargo test --all: 367 passed" beats "tested locally";
+"could not test on Windows, no machine" is a fine answer — an unstated gap is not.
+State plainly what is NOT verified (real hardware, two machines, a GPU).
 -->
 
 - [ ] `cargo fmt --all -- --check`
 - [ ] `cargo clippy --all-targets --all-features -- -D warnings`
 - [ ] `cargo test --all`
+- [ ] `scripts/check` (or `scripts/check <crate>` for the crate and its dependents)
 - [ ] Tested against real hardware (say which device, or N/A)
+
+## Why it matters
+
+<!-- Impact or risk if left unfixed. -->
 
 ## Anything reviewers should know
 
@@ -26,8 +46,11 @@ Platform-gated code? openplay-pipeline, -sender and -receiver are not built on
 Windows by CI (macOS does check them), so say if a Windows break there would go
 unnoticed.
 
-Touching crypto? Confirm any constant is verifiable against a specification —
-see docs/crypto.md.
+Touching crypto, the consent gate, signaling or pairing? Say so — these need a
+closer review, and any crypto constant must be verifiable against a specification
+(docs/crypto.md).
 
 Changing a message on the wire? Say whether PROTOCOL_VERSION must go up.
+
+Adding a dependency? Confirm the crate exists and is GPL-compatible.
 -->

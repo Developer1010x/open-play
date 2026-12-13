@@ -1,0 +1,35 @@
+#!/bin/sh
+# Squash-merge pull requests one at a time, only when every CI check passed on the
+# current head and GitHub reports no conflict. The merge is locked to the tested
+# commit, so nothing pushed in between slips in.
+#
+#   scripts/merge-green 70 71 72
+#
+# Needs the `gh` CLI, authenticated. It merges — an outward-facing action — so run
+# it yourself; do not have an AI run it unasked (see AGENTS.md). After each merge
+# the others may re-conflict on shared docs; see scripts/resolve-union-conflicts.
+set -eu
+command -v gh >/dev/null 2>&1 || { echo "error: gh CLI not found" >&2; exit 1; }
+repo=$(gh repo view --json nameWithOwner -q .nameWithOwner)
+
+for n in "$@"; do
+  # GitHub returns UNKNOWN while it recomputes mergeability after a merge; wait.
+  mergeable=UNKNOWN sha=
+  i=0
+  while [ "$i" -lt 12 ]; do
+    set -- $(gh pr view "$n" -R "$repo" --json mergeable,headRefOid -q '.mergeable + " " + .headRefOid')
+    mergeable=$1; sha=$2
+    [ "$mergeable" != UNKNOWN ] && break
+    i=$((i + 1)); sleep 5
+  done
+  title=$(gh pr view "$n" -R "$repo" --json title -q .title)
+  total=$(gh pr checks "$n" -R "$repo" 2>/dev/null | grep -c . || true)
+  bad=$(gh pr checks "$n" -R "$repo" 2>/dev/null | awk -F'\t' '$2!="pass"' | grep -c . || true)
+  if [ "$mergeable" = MERGEABLE ] && [ "${total:-0}" -gt 0 ] && [ "${bad:-1}" -eq 0 ]; then
+    gh pr merge "$n" -R "$repo" --squash --match-head-commit "$sha" --subject "$title (#$n)" >/dev/null
+    echo "#$n merged ($title)"
+    sleep 5
+  else
+    echo "#$n NOT merged: mergeable=$mergeable checks=$total not-passing=$bad"
+  fi
+done

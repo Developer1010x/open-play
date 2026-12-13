@@ -1,0 +1,15 @@
+# Formats
+
+Reusable shapes for planning, testing and reviewing OpenPlay changes. They keep
+work from four people and several AI sessions comparable. Use the smallest one
+that fits — a one-line fix needs none of them.
+
+| Format | When | File |
+|---|---|---|
+| Plan | A multi-file, risky or irreversible change, before code | [plan.md](plan.md) |
+| Test report | A tier-3 or tier-4 run (real desktop, or two machines) | [test-report.md](test-report.md) |
+| Pull request | Every PR | [`.github/pull_request_template.md`](../../.github/pull_request_template.md) |
+
+The workflow these fit into is in [`AGENTS.md`](../../AGENTS.md); what good code
+is, in [`CLAUDE.md`](../../CLAUDE.md); the agents that use them, in
+[`.claude/agents/`](../../.claude/agents/README.md).
