@@ -259,7 +259,19 @@ async fn run_loopback(with_audio: bool) {
     }
 
     // The adaptive bitrate controller reads these. Ask while media still flows.
-    let network = receiver.network_sample().await;
+    // webrtcbin populates inbound-rtp a short time after the first frames arrive,
+    // and on a slow CI host that lag is longer than one sample, so poll until the
+    // stats appear rather than demanding them on the first try.
+    let mut network = None;
+    for _ in 0..40 {
+        if let Some(sample) = receiver.network_sample().await {
+            if sample.packets_received > 0 {
+                network = Some(sample);
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 
     let _ = sender.set_state(gst::State::Null);
     let _ = receiver.stop();
