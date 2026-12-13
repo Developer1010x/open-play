@@ -60,7 +60,8 @@ impl ReceiverWindow {
             ctx.set_cursor_icon(egui::CursorIcon::None);
         }
 
-        let shown: Vec<&Tile> = match tiles.iter().find(|t| Some(t.id) == self.focused) {
+        let alone = self.second_screen.or(self.focused);
+        let shown: Vec<&Tile> = match tiles.iter().find(|t| Some(t.id) == alone) {
             Some(tile) => vec![tile],
             None => tiles.iter().collect(),
         };
@@ -69,11 +70,13 @@ impl ReceiverWindow {
             .iter()
             .position(|t| Some(t.id) == self.board.spotlight);
         let rects = match big {
-            Some(big) => layout::spotlight(area, shown.len(), big),
-            None => layout::grid(area, shown.len()),
+            Some(big) if self.second_screen.is_none() => layout::spotlight(area, shown.len(), big),
+            _ => layout::grid(area, shown.len()),
         };
+        // A second screen is a screen: no name or buttons over it.
+        let many = tiles.len() > 1 && self.second_screen.is_none();
         for (tile, rect) in shown.iter().zip(rects) {
-            self.tile(ui, tile, rect, tiles.len() > 1, controls);
+            self.tile(ui, tile, rect, many, controls);
         }
         // A tile which is not on screen gets no pointer input to end its stroke.
         let ids: Vec<ConnectionId> = shown.iter().map(|t| t.id).collect();
@@ -112,8 +115,12 @@ impl ReceiverWindow {
         match &view.texture {
             Some(texture) => {
                 let size = texture.size_vec2();
-                let scale = (rect.width() / size.x).min(rect.height() / size.y);
-                picture = egui::Rect::from_center_size(rect.center(), size * scale);
+                picture = if self.second_screen == Some(tile.id) {
+                    layout::unscaled(rect, size, ui.ctx().pixels_per_point())
+                } else {
+                    let scale = (rect.width() / size.x).min(rect.height() / size.y);
+                    egui::Rect::from_center_size(rect.center(), size * scale)
+                };
                 painter.image(
                     texture.id(),
                     picture,
@@ -233,6 +240,7 @@ impl ReceiverWindow {
                         ui.separator();
                     } else if self.focused.is_some() && ui.button("Show all").clicked() {
                         self.focused = None;
+                        self.second_screen = None;
                     } else if self.board.spotlight.is_some() && ui.button("Even grid").clicked() {
                         self.board.spotlight = None;
                     }
@@ -257,6 +265,7 @@ impl ReceiverWindow {
                         }
                     }
                     ui.separator();
+                    self.second_screen_button(ui, tiles);
                     if ui.button("Fullscreen (F11)").clicked() {
                         toggle_fullscreen(ui.ctx());
                     }
@@ -285,11 +294,53 @@ impl ReceiverWindow {
         }
     }
 
-    fn disconnect(&self, connection: ConnectionId) {
+    /// Shows the one sender on screen as an extra monitor: alone, fullscreen
+    /// and pixel for pixel. Offered only when one sender fills the window.
+    fn second_screen_button(&mut self, ui: &mut egui::Ui, tiles: &[Tile]) {
+        let only = match tiles {
+            [only] => Some(only.id),
+            _ => None,
+        };
+        let Some(connection) = self.second_screen.or(self.focused).or(only) else {
+            return;
+        };
+        let on = self.second_screen.is_some();
+        let clicked = ui
+            .selectable_label(on, "Second screen")
+            .on_hover_text(
+                "Show this sender full screen, pixel for pixel, as an extra monitor. \
+                 For a sender casting with Second Screen on. Esc ends it.",
+            )
+            .clicked();
+        if clicked {
+            self.second_screen = (!on).then_some(connection);
+            if !on {
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+            }
+        }
+        if self.second_screen.is_some() {
+            // What to choose as the screen size on the sender.
+            let (width, height) = screen_pixels(ui.ctx());
+            ui.label(
+                RichText::new(format!("This screen: {width} x {height} · Esc ends it"))
+                    .color(theme::MUTED),
+            );
+        }
+        ui.separator();
+    }
+
+    pub(super) fn disconnect(&self, connection: ConnectionId) {
         if let Some(net) = &self.net {
             net.disconnect(connection);
         }
     }
+}
+
+/// Size of the window in physical pixels; the screen's size when fullscreen.
+fn screen_pixels(ctx: &egui::Context) -> (u32, u32) {
+    let size = ctx.screen_rect().size() * ctx.pixels_per_point();
+    (size.x.round() as u32, size.y.round() as u32)
 }
 
 /// Uploads the newest decoded frame, if it is not already shown.
@@ -563,6 +614,52 @@ mod tests {
         // A new size gets a new buffer.
         let third = fill_image(&mut slot, [2, 2], &[0u8; 16]);
         assert_eq!(third.pixels.len(), 4);
+    }
+
+    fn esc() -> Event {
+        Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn esc_ends_a_second_screen() {
+        let ctx = egui::Context::default();
+        let mut w = window(&ctx);
+        w.second_screen = Some(ConnectionId::for_test(1));
+        let input = egui::RawInput {
+            events: vec![esc()],
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| w.handle_keys(ctx));
+        assert_eq!(w.second_screen, None);
+    }
+
+    #[test]
+    fn other_keys_leave_a_second_screen_on() {
+        let ctx = egui::Context::default();
+        let mut w = window(&ctx);
+        w.second_screen = Some(ConnectionId::for_test(1));
+        let _ = ctx.run(egui::RawInput::default(), |ctx| w.handle_keys(ctx));
+        assert_eq!(w.second_screen, Some(ConnectionId::for_test(1)));
+    }
+
+    #[test]
+    fn a_second_screen_is_shown_alone() {
+        let ctx = egui::Context::default();
+        let mut w = window(&ctx);
+        let tiles = [tile(1), tile(2)];
+        w.second_screen = Some(tiles[1].id);
+        frame(&mut w, &ctx, vec![], &tiles);
+        assert!(w.views.contains_key(&tiles[1].id));
+        assert!(
+            !w.views.contains_key(&tiles[0].id),
+            "the other sender was drawn"
+        );
     }
 
     #[test]

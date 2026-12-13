@@ -114,9 +114,11 @@ pub async fn start_openplay_cast(
         let mut capture_config = make_capture_config(&capture, settings.framerate);
         capture_config.crop = settings.crop;
         capture_config.max_height = settings.max_height;
+        capture_config.virtual_size = settings.virtual_size();
         info!(
             width = capture_config.width,
             height = capture_config.height,
+            virtual_size = ?capture_config.virtual_size,
             "Capture session started"
         );
 
@@ -171,6 +173,11 @@ pub async fn start_openplay_cast(
             };
         }
     };
+
+    // Close the portal session before saying the cast is over, so that a
+    // Second Screen's virtual monitor is gone, and its windows are back, by the
+    // time the UI shows the cast as ended.
+    capture.close().await;
 
     // Every branch must end with a message having "ended", "failed", "stopped" or
     // "error". The UI uses that to know the cast is over. Without it the Stop

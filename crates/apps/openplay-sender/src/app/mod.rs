@@ -28,7 +28,7 @@ use crate::dnd::DoNotDisturb;
 use crate::receiver_list::{DiscoveredReceiver, Protocol};
 
 use add_dialog::DEFAULT_PORT;
-use options::Quality;
+use options::{Quality, ScreenSize};
 
 // ─── App state ────────────────────────────────────────────────────────────────
 
@@ -65,6 +65,7 @@ pub struct SenderApp {
     /// Send only the sound, to an AirPlay receiver. Linux only.
     sound_only: bool,
     second_screen: bool,
+    second_screen_size: ScreenSize,
     limit_enabled: bool,
     limit_minutes: u32,
     crop: Crop,
@@ -208,6 +209,7 @@ impl SenderApp {
             share_audio: false,
             sound_only: false,
             second_screen: false,
+            second_screen_size: ScreenSize::DEFAULT,
             limit_enabled: false,
             limit_minutes: 60,
             crop: Crop::default(),

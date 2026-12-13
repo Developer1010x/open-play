@@ -52,6 +52,57 @@ impl Quality {
         (self == Quality::Light).then_some(720)
     }
 }
+/// Size of the new screen a Second Screen makes. It should match the
+/// receiver's screen, which the receiver shows while it is a second screen.
+/// The receiver cannot tell the sender its size yet: that needs a protocol
+/// field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ScreenSize {
+    /// Whatever the desktop makes.
+    Desktop,
+    Hd,
+    FullHd,
+    Qhd,
+    Uhd,
+}
+
+impl ScreenSize {
+    const ALL: [ScreenSize; 5] = [
+        ScreenSize::Hd,
+        ScreenSize::FullHd,
+        ScreenSize::Qhd,
+        ScreenSize::Uhd,
+        ScreenSize::Desktop,
+    ];
+
+    /// Let the desktop pick until a fixed size is confirmed on GNOME: a fixed
+    /// size relies on the compositor sizing the virtual monitor from the
+    /// negotiated caps, and if it does not, the cast fails to negotiate. The
+    /// fixed sizes stay one click away.
+    pub(super) const DEFAULT: ScreenSize = ScreenSize::Desktop;
+
+    fn label(self) -> &'static str {
+        match self {
+            ScreenSize::Desktop => "Desktop's choice",
+            ScreenSize::Hd => "1280 x 720",
+            ScreenSize::FullHd => "1920 x 1080",
+            ScreenSize::Qhd => "2560 x 1440",
+            ScreenSize::Uhd => "3840 x 2160",
+        }
+    }
+
+    /// Width and height in pixels, or `None` to leave it to the desktop.
+    pub(super) fn pixels(self) -> Option<(u32, u32)> {
+        match self {
+            ScreenSize::Desktop => None,
+            ScreenSize::Hd => Some((1280, 720)),
+            ScreenSize::FullHd => Some((1920, 1080)),
+            ScreenSize::Qhd => Some((2560, 1440)),
+            ScreenSize::Uhd => Some((3840, 2160)),
+        }
+    }
+}
+
 impl SenderApp {
     pub(super) fn options(&mut self, ui: &mut egui::Ui) {
         let openplay = self
@@ -107,6 +158,19 @@ impl SenderApp {
                  Works on desktops that can make a virtual monitor, such as GNOME.",
             )
             .on_disabled_hover_text("Only OpenPlay receivers on Linux can be a second screen");
+            if self.second_screen && openplay && cfg!(target_os = "linux") {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Screen size");
+                    for size in ScreenSize::ALL {
+                        ui.selectable_value(&mut self.second_screen_size, size, size.label());
+                    }
+                })
+                .response
+                .on_hover_text(
+                    "Choose the receiver's screen size, so the picture is shown pixel for pixel. \
+                     The receiver shows its size under Second screen in its controls.",
+                );
+            }
 
             ui.checkbox(
                 &mut self.config.do_not_disturb_while_casting,
@@ -177,5 +241,25 @@ impl SenderApp {
                 });
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn screen_sizes_are_even_and_listed_once() {
+        for size in ScreenSize::ALL {
+            if let Some((w, h)) = size.pixels() {
+                // 4:2:0 video needs even sizes; the label must say the same.
+                assert_eq!((w % 2, h % 2), (0, 0), "{size:?}");
+                assert_eq!(size.label(), format!("{w} x {h}"));
+            }
+            assert_eq!(ScreenSize::ALL.iter().filter(|s| **s == size).count(), 1);
+        }
+        assert!(ScreenSize::ALL.contains(&ScreenSize::DEFAULT));
+        assert_eq!(ScreenSize::DEFAULT.pixels(), None);
+        assert_eq!(ScreenSize::Desktop.pixels(), None);
     }
 }

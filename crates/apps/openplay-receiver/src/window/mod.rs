@@ -38,6 +38,10 @@ pub struct ReceiverWindow {
     views: HashMap<ConnectionId, TileView>,
     /// Sender enlarged to the full window by a double tap, if any.
     focused: Option<ConnectionId>,
+    /// Sender shown as a second screen: alone, fullscreen and pixel for pixel.
+    /// Chosen here, since the session request does not say that a cast is a
+    /// Second Screen.
+    second_screen: Option<ConnectionId>,
     /// Spotlight and drawing, set by the person at the board.
     board: annotate::Board,
     /// "Remember this device" checkbox on the prompt.
@@ -81,6 +85,7 @@ impl ReceiverWindow {
             status,
             views: HashMap::new(),
             focused: None,
+            second_screen: None,
             board: Default::default(),
             // Off: one quick Allow must not switch the code off for good.
             remember: false,
@@ -131,7 +136,9 @@ impl ReceiverWindow {
     }
 
     /// F11 or F toggles fullscreen, Esc exits it, S shows stats. In locked room
-    /// mode the fullscreen keys open the PIN pad instead.
+    /// mode the fullscreen keys open the PIN pad instead. Esc on a second
+    /// screen also ends that cast: the sender's windows on it come back only
+    /// when its virtual monitor goes away.
     fn handle_keys(&mut self, ctx: &egui::Context) {
         if let Some(room) = &mut self.room {
             if room.pad_is_open() {
@@ -158,6 +165,12 @@ impl ReceiverWindow {
         });
         if toggle {
             toggle_fullscreen(ctx);
+        }
+        if leave {
+            if let Some(connection) = self.second_screen.take() {
+                info!("Esc pressed: ending the second screen");
+                self.disconnect(connection);
+            }
         }
         if leave && is_fullscreen(ctx) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
@@ -310,6 +323,9 @@ impl eframe::App for ReceiverWindow {
         self.board.retain(&tiles);
         if !tiles.iter().any(|t| Some(t.id) == self.focused) {
             self.focused = None;
+        }
+        if !tiles.iter().any(|t| Some(t.id) == self.second_screen) {
+            self.second_screen = None;
         }
 
         let streaming = !tiles.is_empty();

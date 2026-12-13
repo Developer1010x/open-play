@@ -61,6 +61,10 @@ impl CaptureSession {
         })
     }
 
+    /// Ends the session. Nothing to close here: GStreamer's own elements do the
+    /// capture, so this only matches the Linux API.
+    pub async fn close(self) {}
+
     /// The primary capture source.
     pub fn primary_source(&self) -> Option<&CaptureSource> {
         self.sources.first()

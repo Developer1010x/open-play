@@ -300,6 +300,19 @@ impl CaptureSession {
         Ok((pw_fd, sources))
     }
 
+    /// Ends the portal session now and waits for the desktop to answer, so a
+    /// Second Screen's virtual monitor is gone (and its windows are back on a
+    /// real screen) by the time this returns. Dropping the session also closes
+    /// it, but only in a task spawned on the runtime, which nobody waits for.
+    pub async fn close(mut self) {
+        if let Some(session) = self.session.take() {
+            match within(CALL_TIMEOUT, session.close()).await {
+                Ok(()) => info!("Screen capture session closed"),
+                Err(e) => warn!(error = ?e, "Could not close the screen capture session"),
+            }
+        }
+    }
+
     /// PipeWire fd to be used with GStreamer's `pipewiresrc`. Valid while this
     /// `CaptureSession` lives.
     pub fn pipewire_fd(&self) -> RawFd {

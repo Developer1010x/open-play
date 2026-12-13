@@ -58,6 +58,30 @@ pub(super) fn spotlight(area: Rect, count: usize, big: usize) -> Vec<Rect> {
     rects
 }
 
+/// How far from 1:1 a picture may be and still be drawn 1:1, to absorb
+/// rounding between pixels and points.
+const SNAP: f32 = 0.01;
+
+/// Where a second screen's picture goes in `area`: pixel for pixel when its
+/// size matches the screen, else as large as fits, keeping its shape. `image`
+/// is in physical pixels; `pixels_per_point` is the screen's scale, so a 4K
+/// picture on a 4K screen at 200% is still 1:1. The corner is put on a whole
+/// pixel, so a 1:1 picture is not blurred across two.
+pub(super) fn unscaled(area: Rect, image: egui::Vec2, pixels_per_point: f32) -> Rect {
+    if image.x <= 0.0 || image.y <= 0.0 || pixels_per_point <= 0.0 {
+        return area;
+    }
+    let natural = image / pixels_per_point;
+    let mut scale = (area.width() / natural.x).min(area.height() / natural.y);
+    if (scale - 1.0).abs() <= SNAP {
+        scale = 1.0;
+    }
+    let size = natural * scale;
+    let min = area.center() - size / 2.0;
+    let on_pixel = |v: f32| (v * pixels_per_point).round() / pixels_per_point;
+    Rect::from_min_size(pos2(on_pixel(min.x), on_pixel(min.y)), size)
+}
+
 /// Width of the Disconnect and Make large buttons, and the space at the edge.
 const BUTTON_W: f32 = 142.0;
 const EDGE: f32 = 8.0;
@@ -178,6 +202,42 @@ mod tests {
         let roomy = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 400.0));
         let (a, b) = tile_buttons(roomy);
         assert!(a.is_some() && b.is_some());
+    }
+
+    #[test]
+    fn a_matching_second_screen_is_drawn_pixel_for_pixel() {
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(1920.0, 1080.0));
+        assert_eq!(unscaled(screen, vec2(1920.0, 1080.0), 1.0), screen);
+        // A 4K screen at 200%: 3840x2160 pixels are 1920x1080 points.
+        assert_eq!(unscaled(screen, vec2(3840.0, 2160.0), 2.0), screen);
+        // Off by a pixel or two (an odd screen, even video) is still 1:1.
+        let odd = Rect::from_min_size(egui::Pos2::ZERO, vec2(1366.0, 768.0));
+        let r = unscaled(odd, vec2(1364.0, 768.0), 1.0);
+        assert_eq!(r.size(), vec2(1364.0, 768.0));
+        assert_eq!(r.min, pos2(1.0, 0.0));
+    }
+
+    #[test]
+    fn a_second_screen_of_another_size_fills_the_screen_keeping_its_shape() {
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(1920.0, 1080.0));
+        // Smaller: scaled up, never left as a small box in the middle.
+        assert_eq!(unscaled(screen, vec2(1280.0, 720.0), 1.0), screen);
+        // Larger: scaled down.
+        assert_eq!(unscaled(screen, vec2(3840.0, 2160.0), 1.0), screen);
+        // Another shape: as large as fits, centred, on whole pixels.
+        let r = unscaled(screen, vec2(1600.0, 1200.0), 1.0);
+        assert_eq!(r.size(), vec2(1440.0, 1080.0));
+        assert_eq!(r.min, pos2(240.0, 0.0));
+        let r = unscaled(screen, vec2(1001.0, 1000.0), 1.5);
+        assert_eq!(r.min.x * 1.5, (r.min.x * 1.5).round());
+        assert!(screen.expand(1.0).contains_rect(r), "{r:?}");
+    }
+
+    #[test]
+    fn a_second_screen_without_a_size_takes_the_area() {
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0));
+        assert_eq!(unscaled(screen, vec2(0.0, 0.0), 1.0), screen);
+        assert_eq!(unscaled(screen, vec2(10.0, 10.0), 0.0), screen);
     }
 
     #[test]
