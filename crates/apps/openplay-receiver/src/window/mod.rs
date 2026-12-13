@@ -5,6 +5,8 @@
 //!   crosses before reaching this screen;
 //! - `video` — the grid of senders' tiles, the controls over them and stats.
 
+mod annotate;
+mod layout;
 mod prompt;
 mod video;
 mod waiting;
@@ -32,6 +34,8 @@ pub struct ReceiverWindow {
     views: HashMap<ConnectionId, TileView>,
     /// Sender enlarged to the full window by a double tap, if any.
     focused: Option<ConnectionId>,
+    /// Spotlight and drawing, set by the person at the board.
+    board: annotate::Board,
     /// "Remember this device" checkbox on the prompt.
     remember: bool,
     show_stats: bool,
@@ -67,6 +71,7 @@ impl ReceiverWindow {
             status,
             views: HashMap::new(),
             focused: None,
+            board: Default::default(),
             remember: true,
             show_stats: false,
             last_pointer_move: Instant::now(),
@@ -183,6 +188,7 @@ impl eframe::App for ReceiverWindow {
         self.handle_keys(ctx);
 
         self.views.retain(|id, _| tiles.iter().any(|t| t.id == *id));
+        self.board.retain(&tiles);
         if !tiles.iter().any(|t| Some(t.id) == self.focused) {
             self.focused = None;
         }

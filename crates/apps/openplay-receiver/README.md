@@ -29,6 +29,14 @@ openplay-receiver --config /path/to/config.toml
 - **Forget remembered devices** appears when something is remembered.
 - F11, F or double-click on the video for fullscreen; Esc to leave.
 - S shows the stats overlay (picture size, fps, video Mbps, audio kbps).
+- With several senders: **Make large** puts one sender's tile large and the
+  others in a strip below it; a tap on a strip tile swaps it in, **Even grid**
+  goes back. **Disconnect** on a tile removes that sender.
+- **Draw** lets whoever is at the screen draw over the video with touch or
+  mouse: pick a colour, **Undo** the last line, **Clear** all. Lines stay on
+  their spot of the picture when the window is resized, go when that sender
+  leaves, and are never sent to the sender or saved.
+  Not tested on a real touch board.
 
 ## Code layout
 
@@ -38,7 +46,7 @@ openplay-receiver --config /path/to/config.toml
 
 **`net/`** — `mod.rs` (startup, advertisement), `gate.rs` (Allow, then the code or remembered secret), `session.rs` (messages, media, teardown), `tests.rs`. Together: certificate, `ReceiverAdvertiser`, `SignalingServer` and the session loop: Allow, code or remembered secret, then `ReceiverPipeline` and the SDP answer. One prompt at a time and up to `max_screens` sessions; others get `Busy`.
 
-**`window/`** — one file per page: `prompt.rs` (Allow/Deny and the code, security-relevant), `waiting.rs`, `video.rs` (tiles, controls, stats); `mod.rs` holds the window state.
+**`window/`** — one file per page: `prompt.rs` (Allow/Deny and the code, security-relevant), `waiting.rs`, `video.rs` (tiles, controls, stats), `layout.rs` (grid and spotlight rectangles), `annotate.rs` (spotlight choice and drawing); `mod.rs` holds the window state.
 
 Remembered senders are in `paired-senders.json` (owner only) in the data
 directory.
