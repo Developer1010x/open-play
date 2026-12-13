@@ -14,6 +14,7 @@ members = [
     "crates/apps/openplay-sender",
     "crates/apps/openplay-receiver",
     "crates/apps/openplay-app",
+    "crates/abilities/openplay-abilities",
 ]
 resolver = "2"
 
@@ -44,6 +45,7 @@ openplay-dlna = { path = "crates/protocols/openplay-dlna" }
 openplay-sender = { path = "crates/apps/openplay-sender" }
 openplay-receiver = { path = "crates/apps/openplay-receiver" }
 openplay-ui = { path = "crates/ui/openplay-ui" }
+openplay-abilities = { path = "crates/abilities/openplay-abilities" }
 
 # Serialization
 serde = { version = "1", features = ["derive"] }

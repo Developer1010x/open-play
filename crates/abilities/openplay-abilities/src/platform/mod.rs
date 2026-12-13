@@ -1,0 +1,143 @@
+//! One small trait per OS service an ability needs.
+//!
+//! Each trait has a fake in [`fake`] for in-process tests. A real
+//! implementation exists only where it is small and safe today:
+//!
+//! | Trait | Real implementation | Fake |
+//! |---|---|---|
+//! | [`UrlOpener`] | `PortalUrlOpener` (Linux, XDG OpenURI portal) | [`fake::FakeUrlOpener`] |
+//! | [`Clipboard`] | none yet — Shared Clipboard job | [`fake::FakeClipboard`] |
+//! | [`Notifier`] | none yet — Notice Sync job | [`fake::FakeNotifier`] |
+//! | [`InputInjector`] | none yet — Shared Keyboard and Mouse job | [`fake::FakeInputInjector`] |
+//! | [`InputCapture`] | none yet — Shared Keyboard and Mouse job | [`fake::FakeInputCapture`] |
+//! | [`VirtualDisplay`] | none yet — Second Screen job | [`fake::FakeVirtualDisplay`] |
+//!
+//! The traits without a real implementation may change shape when that
+//! implementation is written; the fake is what keeps them honest until then.
+//! No macOS or Windows code exists until someone owns and tests that platform.
+//!
+//! **Privacy:** the payload types ([`InputEvent`], [`Notice`]) have a `Debug`
+//! that prints no content, so a stray `{:?}` cannot put a keystroke or a
+//! notification in a log. [`ServiceError`] never carries a payload either.
+
+use std::fmt;
+use std::future::Future;
+
+use thiserror::Error;
+use url::Url;
+
+pub mod fake;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::PortalUrlOpener;
+
+/// Why an OS service did not do what was asked. Never holds the payload.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ServiceError {
+    /// The system or the person at it said no (for example, closed the
+    /// portal's dialog).
+    #[error("the system refused the request")]
+    Refused,
+    /// The system did not answer in time.
+    #[error("the system did not answer in time")]
+    TimedOut,
+    /// OpenPlay refuses this input before it reaches the system.
+    #[error("not allowed: {0}")]
+    NotAllowed(&'static str),
+    /// The service failed. The text comes from the system, not the payload.
+    #[error("system service failed: {0}")]
+    Failed(String),
+}
+
+/// Opens a link on this device (Pick Up).
+pub trait UrlOpener {
+    fn open_url(&self, url: &Url) -> impl Future<Output = Result<(), ServiceError>> + Send;
+}
+
+/// Reads and writes the clipboard text (Shared Clipboard).
+pub trait Clipboard {
+    fn read_text(&self) -> impl Future<Output = Result<Option<String>, ServiceError>> + Send;
+    fn write_text(&self, text: &str) -> impl Future<Output = Result<(), ServiceError>> + Send;
+}
+
+/// Shows a notification from the other device (Notice Sync).
+pub trait Notifier {
+    fn notify(&self, notice: &Notice) -> impl Future<Output = Result<(), ServiceError>> + Send;
+}
+
+/// Plays keyboard and mouse events into this desktop (Shared Keyboard and
+/// Mouse, Remote View).
+pub trait InputInjector {
+    fn inject(&self, event: InputEvent) -> impl Future<Output = Result<(), ServiceError>> + Send;
+}
+
+/// Takes keyboard and mouse events from this desktop to send to the other
+/// device. `Ok(None)` means capture has ended (released by the person or the
+/// system).
+pub trait InputCapture {
+    fn next_event(
+        &mut self,
+    ) -> impl Future<Output = Result<Option<InputEvent>, ServiceError>> + Send;
+}
+
+/// Adds a screen to this desktop that only the other device shows (Second
+/// Screen).
+pub trait VirtualDisplay {
+    fn create(
+        &mut self,
+        width: u32,
+        height: u32,
+    ) -> impl Future<Output = Result<DisplayId, ServiceError>> + Send;
+    fn remove(&mut self, id: DisplayId) -> impl Future<Output = Result<(), ServiceError>> + Send;
+}
+
+/// Names a display made by a [`VirtualDisplay`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DisplayId(pub u64);
+
+/// A notification to show.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Notice {
+    pub title: String,
+    pub body: String,
+}
+
+impl fmt::Debug for Notice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Notice { .. }")
+    }
+}
+
+/// One keyboard or mouse event. Key codes are Linux evdev codes.
+#[derive(Clone, Copy, PartialEq)]
+pub enum InputEvent {
+    Key { code: u32, pressed: bool },
+    PointerMotion { dx: f64, dy: f64 },
+    Button { code: u32, pressed: bool },
+    Scroll { dx: f64, dy: f64 },
+}
+
+impl fmt::Debug for InputEvent {
+    /// The kind only: which key was pressed is a keystroke.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            InputEvent::Key { .. } => "Key { .. }",
+            InputEvent::PointerMotion { .. } => "PointerMotion { .. }",
+            InputEvent::Button { .. } => "Button { .. }",
+            InputEvent::Scroll { .. } => "Scroll { .. }",
+        })
+    }
+}
+
+/// The only links another device may open here: `http` and `https`. A
+/// `file:`, `javascript:` or custom-scheme link could read local files or start
+/// a program, so it is refused before any opener sees it.
+pub fn check_link_url(url: &Url) -> Result<(), ServiceError> {
+    match url.scheme() {
+        "http" | "https" => Ok(()),
+        _ => Err(ServiceError::NotAllowed(
+            "only http and https links can be opened",
+        )),
+    }
+}

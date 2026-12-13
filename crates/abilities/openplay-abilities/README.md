@@ -1,0 +1,87 @@
+# openplay-abilities
+
+What a paired device may do on this one, who said yes, and the small OS
+service traits those abilities will need. Foundation F1 and F4 of the plan
+book (issue #83).
+
+> **Status: built, not wired.** No app calls this crate yet, and nothing is
+> carried over the network. The data channels (F2) and the protocol v3
+> envelope (F3) are separate jobs, and so is the prompt UI in each app. All
+> tests are in-process (tier 1/2) with fakes.
+
+## Rules it enforces
+
+| Rule | Where | Test (`tests/consent.rs`) |
+|---|---|---|
+| A request prompts; nothing is granted until a person answers. No timeout accepts | `Abilities::request`, `decide` | `a_request_prompts_and_grants_nothing_yet`, `deny_grants_nothing` |
+| Allow grants that one ability, for this session by default | `Scope::Session` (default), `decide` | `allow_grants_for_this_session_only` |
+| Session end clears session grants (only that device's) | `end_session` | `session_end_clears_session_grants` |
+| Stop on either device revokes, whatever the scope | `stop` | `stop_on_either_side_revokes`, `always_needs_a_remembered_device_and_survives_the_session` |
+| One prompt at a time; a second request gets `Busy` and never replaces it | `request` | `a_second_request_while_a_prompt_is_open_gets_busy` |
+| An answer only applies to the prompt it was given for | `PromptId`, `decide` → `Outcome::Stale` | `an_answer_for_another_prompt_changes_nothing` |
+| An asker that leaves cannot leave everyone stuck on `Busy` | `withdraw`, `end_session` | `an_asker_that_leaves_frees_the_prompt` |
+| "Always" only for `Link` and `Files`, never `Input` or `RemoteView` | `Ability::allows_always` | `always_is_refused_for_input_and_remote_view`, `always_is_offered_only_for_link_and_files` |
+| "Always" only for a device remembered in `PairedStore`; forgetting it removes all its grants; never more than the prompt showed | `request`, `decide`, `forget_device` | `always_needs_a_remembered_device_and_survives_the_session`, `always_falls_back_to_session_if_the_device_is_forgotten_mid_prompt` |
+| The name on the prompt passes the receiver's own rule, `openplay_protocol::check_name`, and is shown as given | `request` | `a_name_the_receiver_would_refuse_gets_no_prompt` |
+| Wire names of `Ability` are stable snake_case | serde derive | `wire_names_are_stable` |
+| No payload in `Debug` output or in errors | `InputEvent`, `Notice` `Debug`; `ServiceError` | `payloads_never_show_in_debug_output` |
+| Only `http`/`https` links reach an opener | `platform::check_link_url` | `link_opens_only_with_a_grant_and_only_http` |
+
+The crate does not log at all.
+
+## How an app uses it
+
+The receiver (or any device being asked) owns one `Abilities`, built from its
+`PairedStore`:
+
+```rust
+let mut abilities = Abilities::new(paired_store.clone());
+
+// A device asked (from the v3 envelope, once F3 exists).
+match abilities.request(&device_id, &display_name, ability, scope) {
+    Ok(prompt) => { /* show prompt.text(), keep prompt.id() */ }
+    Err(RequestError::Busy) => { /* answer Busy, like the cast prompt */ }
+    Err(e) => { /* answer deny with e */ }
+}
+
+// The person pressed Allow or Deny.
+match abilities.decide(prompt_id, allowed) {
+    Outcome::Granted(grant) => { /* send grant, open the data channel */ }
+    Outcome::Denied { .. } => { /* send deny */ }
+    Outcome::Stale => {}
+}
+
+// Before acting on anything that arrives for an ability:
+if abilities.is_granted(&device_id, Ability::Link) { /* ... */ }
+
+// Stop pressed here, or a stop message from the other device:
+abilities.stop(&device_id, ability);
+// The session (connection) with that device ended:
+abilities.end_session(&device_id);
+// "Forget remembered devices":
+abilities.forget_device(&device_id);
+```
+
+The device id is the one the session already uses (the receiver's
+`sender_id`, from `pairing::sender_id_for`). Pairing — Allow, then the
+6-digit code — happens first, in the session; this crate never sees the code.
+
+## Platform traits (`platform`)
+
+`UrlOpener`, `Clipboard`, `Notifier`, `InputInjector`, `InputCapture`,
+`VirtualDisplay`. Each has a fake in `platform::fake`. Only `UrlOpener` has a
+real implementation today: `PortalUrlOpener` (Linux, XDG OpenURI portal
+through `ashpd`). The others get theirs in the feature job that needs them;
+until then their shape may change. No macOS or Windows code.
+
+## Not built
+
+- "Always" grants are kept in memory only; saving them across restarts is
+  for the Pick Up / Quick Send jobs.
+- `PortalUrlOpener` has not been run on a real desktop (tier 3).
+
+## Tests
+
+```bash
+cargo test -p openplay-abilities
+```

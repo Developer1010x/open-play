@@ -14,9 +14,9 @@ the same change as its first real code, never as an empty placeholder.
 
 | Planned crate | Path | What it owns |
 |---|---|---|
-| `openplay-link` | `crates/link/openplay-link` (*planned*) | Which devices are paired and which abilities each may use: the `Ability` enum and grants of (device, ability, until when). Reuses `PairedStore` and `auth_proof` from `crates/core/openplay-crypto/src/pairing.rs` rather than rewriting them |
-| `openplay-platform` | `crates/platform/openplay-platform` (*planned*) | One small trait per OS service (`InputCapture`, `InputInjector`, `Clipboard`, `Notifier`, `VirtualDisplay`, `UrlOpener`), each with a Linux implementation and a test fake. All `#[cfg(target_os)]` for these services lives here. A trait exists only once it has two implementations (Linux plus the fake) |
-| `openplay-abilities` | `crates/abilities/openplay-abilities` (*planned*) | One module per ability. An ability moves to its own crate only when it brings a heavy dependency the others should not pay for |
+| `openplay-link` | folded into `openplay-abilities` (#83) | Which devices are paired and which abilities each may use: the `Ability` enum and grants of (device, ability, until when). Reuses `PairedStore` and `auth_proof` from `crates/core/openplay-crypto/src/pairing.rs` rather than rewriting them |
+| `openplay-platform` | folded into `openplay-abilities` as its `platform` module (#83) | One small trait per OS service (`InputCapture`, `InputInjector`, `Clipboard`, `Notifier`, `VirtualDisplay`, `UrlOpener`), each with a Linux implementation and a test fake. All `#[cfg(target_os)]` for these services lives here. A trait exists only once it has two implementations (Linux plus the fake) |
+| `openplay-abilities` | `crates/abilities/openplay-abilities` (**built, no caller yet**) | The `Ability` enum, grants of (paired device id, ability, scope) with "always" only for Link and Files, and the exclusive ability consent prompt (`Busy` for a second asker, names checked with `openplay_protocol::check_name`), reusing `PairedStore`. Its `platform` module holds the OS service traits (`UrlOpener`, `Clipboard`, `Notifier`, `InputInjector`, `InputCapture`, `VirtualDisplay`), each with a fake; only `UrlOpener` has a real one (Linux, OpenURI portal). Tier 1/2 tests only. One module per ability will be added here; an ability moves to its own crate only when it brings a heavy dependency the others should not pay for |
 | `openplay-camera-link` | `crates/abilities/openplay-camera-link` (*planned*) | The one ability with its own crate, because of video-device dependencies |
 | `openplay-relay` | `tools/openplay-relay` (*planned*) | Reach rendezvous server: a separate binary with no database |
 
@@ -458,6 +458,7 @@ target-specific ones):
 | `openplay-app` | `-capture`, `-common`, `-crypto`, `-discovery`, `-pipeline`, `-receiver`, `-sender`, `-ui` | none |
 | `openplay-sender` | `-airplay`, `-capture`, `-common`, `-crypto`, `-discovery`, `-dlna`, `-miracast`, `-pipeline`, `-protocol`, `-signaling`, `-ui` | `-app` |
 | `openplay-app` | `-capture`, `-common`, `-pipeline`, `-receiver`, `-sender`, `-ui` | none |
+| `openplay-abilities` | `-crypto`, `-protocol` | none yet |
 
 Re-derive it with
 `cargo tree -i <crate> --workspace -e normal,build,dev --prefix none` (add

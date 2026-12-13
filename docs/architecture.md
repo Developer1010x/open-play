@@ -1,6 +1,6 @@
 # Architecture
 
-OpenPlay is a flat Cargo workspace of fourteen crates. Three are programs and each
+OpenPlay is a flat Cargo workspace of fifteen crates. Three are programs and each
 library is used by at least one of them. `openplay-app` (binary `openplay`, the PC
 app) uses `openplay-sender` and `openplay-receiver` as libraries.
 
@@ -51,6 +51,7 @@ receiver displays one, so the receiver does not depend on it.
 | `openplay-crypto` | Certificate lifecycle, `tls.rs` (server, pinned and unpinned client configs) and `pairing.rs` (SPAKE2 code, remembered devices) |
 | `openplay-capture` | Screen capture abstraction |
 | `openplay-common` | `AppConfig`, XDG paths, logging, shared constants |
+| `openplay-abilities` | Abilities, grants and the ability consent prompt; OS service traits with fakes. No caller yet |
 
 Internal dependencies are declared once in the root `Cargo.toml` under
 `[workspace.dependencies]` and referenced as `{ workspace = true }`. When adding
@@ -178,7 +179,7 @@ CI guards this with a `cross-platform-check` job on macOS and Windows, and an
 `MSRV` job. Both check `--workspace` minus `openplay-pipeline`, `-sender` and
 `-receiver`, so they cover every crate that builds without GStreamer or PipeWire
 — today `openplay-common`, `-protocol`, `-crypto`, `-capture`, `-discovery`,
-`-signaling`, `-airplay`, `-miracast` and `-dlna` — and a new crate is picked up
+`-signaling`, `-airplay`, `-miracast`, `-dlna` and `-abilities` — and a new crate is picked up
 automatically. The macOS job then installs GStreamer and runs `cargo check` on
 the other three as well. On Windows those three are not built by CI.
 
