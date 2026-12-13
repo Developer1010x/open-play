@@ -34,6 +34,9 @@ cargo test --all
 
 ## Read this first
 
+The workflow rules (for people and AI tools) are in [AGENTS.md](AGENTS.md); it points to `CLAUDE.md` for what good code is. Reusable plan/test/PR shapes are in [docs/formats/](docs/formats/README.md).
+
+
 Two documents will save you the most time:
 
 - **[docs/architecture.md](docs/architecture.md)** — how the twelve crates fit
