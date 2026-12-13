@@ -4,6 +4,8 @@
 #   scripts/two-machine-test                    this machine only
 #   scripts/two-machine-test --peer HOST:PORT    also check the other end's port
 #   scripts/two-machine-test --log FILE          also summarize a captured log
+#   scripts/two-machine-test --tailscale         also say if the VPN link is direct or relayed
+#   scripts/two-machine-test --peer H:P --soak 10   then watch the peer for 10 minutes
 #
 # Run it on both machines and paste both reports into the issue. This does not
 # replace the test: tier 4 is two real machines and a person watching the
@@ -16,9 +18,12 @@ set -eu
 
 PEER=
 LOG=
+TAILSCALE=no
+SOAK=
+peer_failed=0
 
 usage() {
-    sed -n '3,6p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,8p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
 }
 
@@ -32,6 +37,15 @@ while [ "$#" -gt 0 ]; do
         --log)
             [ "$#" -ge 2 ] || usage
             LOG=$2
+            shift 2
+            ;;
+        --tailscale)
+            TAILSCALE=yes
+            shift
+            ;;
+        --soak)
+            [ "$#" -ge 2 ] || usage
+            SOAK=$2
             shift 2
             ;;
         -h | --help) usage ;;
@@ -126,10 +140,94 @@ if [ -n "$PEER" ]; then
             printf 'TCP reachable: yes\n'
         else
             printf 'TCP reachable: NO (check the receiver is running, the port, and the firewall)\n'
-            exit 1
+            # Carry on: the Tailscale and log sections below say why. Exit 1 at the end.
+            peer_failed=1
         fi
     else
         printf 'TCP reachable: SKIPPED (nc not installed)\n'
+    fi
+fi
+
+# Tailscale: is the path to the peer direct (peer to peer) or relayed through a
+# DERP server? Issue #82 asks for exactly that word in the report. A relayed link
+# works but adds delay, and it is the usual reason a VPN cast stutters.
+if [ "$TAILSCALE" = yes ]; then
+    printf '\n## Tailscale\n\n'
+    if ! have tailscale; then
+        printf 'tailscale: NOT INSTALLED on this machine\n'
+    else
+        self_ip=$(tailscale ip -4 2>/dev/null | head -n 1 || true)
+        printf 'This machine, on the tailnet: %s\n' "${self_ip:-not connected (is tailscaled running and logged in?)}"
+        if [ -z "$PEER" ]; then
+            printf 'Path to the peer: SKIPPED (give --peer 100.x.y.z:7290)\n'
+        else
+            ts_host=${PEER%:*}
+            ts_host=${ts_host#[}
+            ts_host=${ts_host%]}
+            # Pings until the path turns direct, up to 8 tries. The output says
+            # "via DERP(...)" while relayed and "via <ip>:<port>" once direct.
+            ts_out=$(tailscale ping -c 8 "$ts_host" 2>&1 || true)
+            printf '%s\n' "$ts_out" | tail -n 5
+            if printf '%s\n' "$ts_out" | grep -q '^pong'; then
+                if printf '%s\n' "$ts_out" | grep '^pong' | tail -n 1 | grep -q 'DERP'; then
+                    printf 'Path to the peer: RELAYED (via DERP)\n'
+                else
+                    printf 'Path to the peer: DIRECT\n'
+                fi
+            else
+                printf 'Path to the peer: NO REPLY (peer offline, not on this tailnet, or ACLs block it)\n'
+            fi
+        fi
+    fi
+fi
+
+# A soak: sample the peer's port for a while, so "ran for 10 minutes without
+# dropping" has a record behind it. Start it when the picture appears. This sees
+# the receiver's port and new error lines in the log; it can NOT see the
+# picture, so a person still watches the screen and says what they saw.
+if [ -n "$SOAK" ]; then
+    [ -n "$PEER" ] || { printf 'error: --soak needs --peer HOST:PORT\n' >&2; exit 2; }
+    have nc || { printf 'error: --soak needs nc (netcat)\n' >&2; exit 2; }
+    soak_host=${PEER%:*}
+    soak_port=${PEER##*:}
+    soak_host=${soak_host#[}
+    soak_host=${soak_host%]}
+    interval=${OPENPLAY_SOAK_INTERVAL:-15}
+    total_s=$(awk -v m="$SOAK" 'BEGIN { printf "%d", m * 60 }')
+    [ "$total_s" -gt 0 ] || { printf 'error: --soak MINUTES must be above 0\n' >&2; exit 2; }
+    log_start=0
+    if [ -n "$LOG" ] && [ -r "$LOG" ]; then log_start=$(wc -l <"$LOG" | tr -d ' '); fi
+    printf '\n## Soak: %s:%s for %s minute(s), every %ss\n\n' "$soak_host" "$soak_port" "$SOAK" "$interval"
+    samples=0
+    misses=0
+    run=0
+    longest=0
+    elapsed=0
+    while [ "$elapsed" -lt "$total_s" ]; do
+        samples=$((samples + 1))
+        if nc -z -w 3 "$soak_host" "$soak_port" >/dev/null 2>&1; then
+            run=0
+        else
+            misses=$((misses + 1))
+            run=$((run + 1))
+            [ "$run" -le "$longest" ] || longest=$run
+            printf '  at %ss: port NOT reachable\n' "$elapsed"
+        fi
+        sleep "$interval"
+        elapsed=$((elapsed + interval))
+    done
+    printf 'Samples: %s, unreachable: %s, longest run of misses: %s\n' "$samples" "$misses" "$longest"
+    if [ -n "$LOG" ] && [ -r "$LOG" ]; then
+        new_bad=$(tail -n +"$((log_start + 1))" "$LOG" | grep -Eic 'disconnect|ended|failed|error|lost' || true)
+        printf 'New log lines that look like a drop or an error: %s\n' "${new_bad:-0}"
+        if [ "${new_bad:-0}" -gt 0 ]; then
+            tail -n +"$((log_start + 1))" "$LOG" | grep -Ei 'disconnect|ended|failed|error|lost' | tail -n 10
+        fi
+    fi
+    if [ "$misses" -eq 0 ]; then
+        printf 'Result: the port stayed reachable. Now write what you SAW on the screen.\n'
+    else
+        printf 'Result: the port was unreachable %s time(s). Note the time and what the screen did.\n' "$misses"
     fi
 fi
 
@@ -158,3 +256,5 @@ if [ -n "$LOG" ]; then
     printf '\nLast 40 lines:\n\n'
     tail -n 40 "$LOG"
 fi
+
+[ "$peer_failed" -eq 0 ] || exit 1

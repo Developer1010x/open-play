@@ -1,0 +1,143 @@
+#!/bin/sh
+# Say whether a release tag can be cut right now, and what is still manual.
+#
+#   scripts/release-check v0.2.0
+#   scripts/release-check v0.3.0-beta
+#
+# It only reads: it never creates, moves or pushes a tag. Tagging is the
+# outward-facing step (it starts the release workflow), so it stays a person's
+# command; the last lines of the output print it ready to paste.
+#
+# Every automated check is a FAIL or an OK. The "manual gates" at the end can
+# not be checked by a script and are printed as a reminder, never as a pass.
+# See docs/releasing.md.
+
+set -u
+
+TAG=${1:-}
+case "$TAG" in
+    -h | --help | "")
+        sed -n '3,12p' "$0" | sed 's/^# \{0,1\}//'
+        exit 2
+        ;;
+esac
+
+fail=0
+ok() { printf '  OK    %s\n' "$1"; }
+bad() {
+    printf '  FAIL  %s\n' "$1"
+    fail=$((fail + 1))
+}
+note() { printf '        %s\n' "$1"; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+cd "$(dirname "$0")/.." || exit 2
+
+printf 'Release check for %s\n\n' "$TAG"
+
+# 1. The tag is spelled the way the workflow expects: vMAJOR.MINOR.PATCH with an
+#    optional -suffix (v0.3.0-beta, v0.3.0-rc.1).
+if printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+    ok "tag name looks right"
+else
+    bad "tag name must look like v0.2.0 or v0.3.0-beta"
+fi
+VERSION=${TAG#v}
+
+# 2. We are on master, with nothing uncommitted, level with origin.
+branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)
+if [ "$branch" = master ]; then
+    ok "on master"
+else
+    bad "on '$branch', not master"
+fi
+if [ -z "$(git status --porcelain 2>/dev/null)" ]; then
+    ok "working tree is clean"
+else
+    bad "uncommitted changes in the working tree"
+fi
+if git fetch --quiet origin master 2>/dev/null; then
+    if [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/master)" ]; then
+        ok "level with origin/master ($(git rev-parse --short HEAD))"
+    else
+        bad "HEAD is not origin/master; run git pull --ff-only"
+    fi
+else
+    bad "could not fetch origin (no network?)"
+fi
+sha=$(git rev-parse HEAD)
+
+# 3. The workspace version is the tag. The .deb and the release name come from
+#    Cargo.toml, so the version bump has to be merged before the tag.
+cargo_version=$(sed -n '/^\[workspace\.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p;}' Cargo.toml | head -1)
+if [ "$cargo_version" = "$VERSION" ]; then
+    ok "Cargo.toml version is $cargo_version"
+else
+    bad "Cargo.toml says '$cargo_version', the tag says '$VERSION'"
+    note "bump [workspace.package] version, refresh Cargo.lock, merge that first"
+fi
+if have cargo; then
+    if cargo tree --locked --offline --workspace --depth 0 >/dev/null 2>&1; then
+        ok "Cargo.lock matches the manifests"
+    else
+        bad "Cargo.lock is out of date (cargo tree --locked failed)"
+    fi
+fi
+
+# 4. Nobody has used this tag, here or on origin.
+if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+    bad "tag $TAG already exists locally"
+elif git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+    bad "tag $TAG already exists on origin"
+else
+    ok "tag $TAG is not used yet"
+fi
+
+# 5. The changelog has a section for this version, and it is not empty.
+if [ -f CHANGELOG.md ] && grep -Eq "^## \[$VERSION\]" CHANGELOG.md; then
+    ok "CHANGELOG.md has a section for $VERSION"
+else
+    bad "CHANGELOG.md has no '## [$VERSION]' section"
+    note "move the Unreleased entries under a heading with the version and date"
+fi
+
+# 6. The release workflow exists, and CI is green on exactly this commit.
+if [ -f .github/workflows/release.yml ]; then
+    ok "release workflow is on master"
+else
+    bad ".github/workflows/release.yml is missing"
+fi
+if have gh; then
+    runs=$(gh run list --workflow CI --commit "$sha" --json status,conclusion \
+        -q '.[] | .status + ":" + .conclusion' 2>/dev/null || true)
+    if [ -z "$runs" ]; then
+        bad "no CI run found for $sha"
+    elif printf '%s\n' "$runs" | grep -vq '^completed:success$'; then
+        bad "CI on $sha is not all green: $(printf '%s' "$runs" | tr '\n' ' ')"
+    else
+        ok "CI is green on $sha"
+    fi
+else
+    bad "gh is not installed, so CI could not be checked"
+fi
+
+printf '\nManual gates (a script cannot check these):\n'
+cat <<'EOF'
+  [ ] Go/no-go from QA (#103 for v0.2.0, #105 for the beta) is written on the milestone.
+  [ ] Each README "Status" row still says only what was actually tried.
+      No row may say "confirmed" without a report behind it.
+  [ ] Linux to Linux: the reports are on #55 before any text says it works.
+  [ ] The .deb from the release workflow's dry run installs on a clean machine.
+EOF
+
+printf '\n'
+if [ "$fail" -gt 0 ]; then
+    printf 'NOT READY: %s check(s) failed. Nothing was tagged.\n' "$fail"
+    exit 1
+fi
+printf 'Automated checks pass. Nothing was tagged. When the manual gates are\n'
+printf 'ticked, you tag it yourself:\n\n'
+printf '  git tag -a %s -m "OpenPlay %s"\n' "$TAG" "$VERSION"
+printf '  git push origin %s\n\n' "$TAG"
+printf 'The Release workflow then builds the files and opens a DRAFT release.\n'
+printf 'Check the draft, then publish it by hand.\n'

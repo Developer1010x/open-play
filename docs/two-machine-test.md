@@ -95,6 +95,49 @@ with the receiver's VPN address (`100.x.y.z`) and port `7290`. The receiver is
 added without a pinned certificate, so the 6-digit code is what authenticates
 it. This path has never been reported working either.
 
+## Runbook: Tailscale across two networks (#82, test T2)
+
+Two Linux machines on **different** networks, one tailnet. The sender adds the
+receiver by its `100.x` address. Discovery cannot help here (no multicast over a
+VPN), and the code is what authenticates the receiver.
+
+1. **Both machines:** `tailscale up`, then `tailscale ip -4` (the `100.x` address).
+   Same commit on both: `git pull --ff-only && cargo build --release`.
+2. **Receiver** (Bhavana): `scripts/two-machine-test --tailscale` for the machine
+   block, then start the receiver with the log kept (see [Run it](#run-it)). Its
+   waiting page shows *"From another network: add 100.x.y.z, port 7290"*.
+3. **Sender** (Prajwall): `scripts/two-machine-test --peer 100.x.y.z:7290 --tailscale`.
+   It prints `Path to the peer: DIRECT` or `RELAYED (via DERP)`. Write that word
+   down; the card asks for it. Then **+ Add by address**, type the `100.x`
+   address and port 7290, and cast.
+4. On the receiver press **Allow**, read the 6-digit code out on the call, and
+   type it on the sender.
+5. When the picture appears, start the soak on the sender and **watch the screen**:
+
+   ```bash
+   scripts/two-machine-test --peer 100.x.y.z:7290 --log sender.log --soak 10 | tee soak.txt
+   ```
+
+6. Fill in the report (format: [test-report](formats/test-report.md)) and post it
+   on #55 with both machine blocks, `soak.txt`, a photo of the receiver, and
+   whether the link was direct or relayed.
+
+What the script can and cannot tell you: it sees the receiver's port and new error
+lines in the log. It cannot see the picture. "It ran 10 minutes" means a person
+watched it; the script only keeps the record.
+
+## Runbook: Linux to Linux, 10 minutes (#87)
+
+The same as above on one LAN, so discovery works and **+ Add by address** is not
+needed: pick the receiver from the list. Use `--soak 10` as in step 5 and post
+both machine blocks on #55.
+
+**After a real, watched, successful run** (and only then) these are the places that
+say "never confirmed" and need updating, each in a PR that links the report:
+`README.md` (the Status and protocol table rows that say "no cast between two machines on record"),
+`CLAUDE.md` (the "has never been reported working" sentence under Project status),
+and this page's first paragraph. A failed run changes none of them; it gets a bug.
+
 ## Why there is no automated version
 
 A tier 4 test needs two machines, two desktops, a person to press Allow, and a
