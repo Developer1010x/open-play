@@ -1,25 +1,60 @@
 # Agents
 
-A lean set of agent definitions for OpenPlay. They run the workflow in
-[`AGENTS.md`](../../AGENTS.md) under the rules in [`CLAUDE.md`](../../CLAUDE.md).
-This is deliberately small: a deep AI review on every change is costly and
-varies between runs, so the project relies on `scripts/check` and CI for the
-deterministic part and reserves agents for work that is read-heavy,
-parallelizable, or genuinely risky.
+A full specialist set for OpenPlay, modeled on the Silora handbook's roster and adapted to this project's real risk areas: crypto and pairing, the consent gate, wire-protocol compatibility, GStreamer threading, cross-platform portability, and GPL/DRM licensing. They run the workflow in [`AGENTS.md`](../../AGENTS.md) under the rules in [`CLAUDE.md`](../../CLAUDE.md).
 
-| Agent | Does | Writes code? | Model |
+**Guardrails** (enforced by [`scripts/check-agents`](../../scripts/check-agents)): only the six build agents may write; every other agent is read-only; models are `sonnet`, `haiku` or `inherit`; `researcher` has web tools and nothing else; a skill that starts agents is person-only; findings carry a quote and go through `verifier`. Running several at once: one writer per file scope, each in its own git worktree with its own `CARGO_TARGET_DIR`; the orchestrator verifies every returned branch and lets CI decide.
+
+Skills (slash commands) in [`../skills/`](../skills/) start these agents; see [`docs/formats/`](../../docs/formats/README.md) for the plan and report shapes.
+
+
+## Plan and facts
+
+| Agent | Does | Writes? | Model |
 |---|---|---|---|
-| [explore](explore.md) | Read-only search across the workspace | no | sonnet |
-| [plan](plan.md) | Turn a change into a written plan | no | inherit |
-| [feature](feature.md) | Build one change in an isolated worktree | yes | inherit |
-| [bugfix](bugfix.md) | Reproduce → fix the cause → re-run | yes | inherit |
-| [review-risky](review-risky.md) | Second read of crypto/consent/signaling | no | inherit |
-| [docs-sync](docs-sync.md) | Fix docs a change made wrong (`.md` only) | docs only | sonnet |
+| [planner](planner.md) | Draft a plan file for a non-trivial change: goal, approach, files touched and not touched, size, complexity, test tier, what is not being built | no | inherit |
+| [fact-checker](fact-checker.md) | Check every path, symbol, command and version in a document against the live tree | no | inherit |
+| [architect](architect.md) | Design note or ADR for a larger or protocol-level change: options, trade-offs, and a STRIDE sketch when it touches security | no | inherit |
+| [threat-modeler](threat-modeler.md) | STRIDE threat model for a change touching consent, pairing, signaling, capture or the network surface | no | inherit |
+| [researcher](researcher.md) | Answer one public question from the web and cite the URL | no | sonnet |
+| [explore](explore.md) | Read-only search across the OpenPlay workspace | no | sonnet |
 
-Rules when running several at once: one writer per file set, each in its own
-git worktree with its own `CARGO_TARGET_DIR`; the orchestrator verifies every
-returned branch and lets CI be the final word. See `AGENTS.md`.
 
-To add or change an agent: keep the set small, give it a clear scope and a
-stopping condition, and prefer `sonnet` for read-only/research agents and the
-default model for agents that write or judge.
+## Build (writers)
+
+| Agent | Does | Writes? | Model |
+|---|---|---|---|
+| [rust-dev](rust-dev.md) | Build one task in a crate with tests, in an isolated worktree | yes | inherit |
+| [pipeline-dev](pipeline-dev.md) | Build or change a GStreamer pipeline or encoder path in openplay-pipeline or openplay-capture, with tests | yes | inherit |
+| [protocol-dev](protocol-dev.md) | Build or change wire messages and state machines in openplay-protocol, and the code that speaks them, with tests | yes | inherit |
+| [debugger](debugger.md) | Fix a bug cause-first: reproduce, attribute the layer, fix the cause, re-run the same reproduction | yes | inherit |
+| [test-writer](test-writer.md) | Draft missing tests for existing behaviour | yes | sonnet |
+| [docs-editor](docs-editor.md) | Fix docs that a change made wrong | yes | sonnet |
+
+
+## Review a diff
+
+| Agent | Does | Writes? | Model |
+|---|---|---|---|
+| [code-reviewer](code-reviewer.md) | Review a diff for logic bugs, broken callers, unhandled Results and panics | no | inherit |
+| [security](security.md) | Review a diff for secrets, unvalidated input, injection, unsafe deserialization and path traversal | no | inherit |
+| [crypto-reviewer](crypto-reviewer.md) | Review changes to pairing, SPAKE2, certificates or crypto constants | no | inherit |
+| [consent-reviewer](consent-reviewer.md) | Review changes near the receiver's Allow/code gate | no | inherit |
+| [protocol-reviewer](protocol-reviewer.md) | Review wire-format and state-machine changes for backward compatibility and PROTOCOL_VERSION correctness | no | inherit |
+| [pipeline-reviewer](pipeline-reviewer.md) | Review GStreamer pipeline and encoder changes for threading, leaks, caps and encoder-unit mistakes | no | inherit |
+| [portability-reviewer](portability-reviewer.md) | Review for platform gating, MSRV and cross-platform/clippy breakage | no | inherit |
+| [license-reviewer](license-reviewer.md) | Review for GPL compatibility, vendoring attribution, and the no-FairPlay / no-private-key rules | no | inherit |
+| [performance](performance.md) | Review for latency, unbounded buffers, blocked runtime/streaming threads and avoidable copies on the media path | no | inherit |
+| [ui-reviewer](ui-reviewer.md) | Review egui UI changes for accessibility, touch targets, and never showing secrets on screen | no | inherit |
+| [verifier](verifier.md) | Adversarially try to disprove one finding from another reviewer | no | inherit |
+
+
+## Audit and operate
+
+| Agent | Does | Writes? | Model |
+|---|---|---|---|
+| [appsec-auditor](appsec-auditor.md) | Defensive security audit of one crate or module, before a security-relevant release | no | inherit |
+| [privacy-reviewer](privacy-reviewer.md) | Review that screen/audio content, keystrokes, clipboard and keys never reach logs or disk, and nothing leaves the LAN unasked | no | inherit |
+| [test-strategist](test-strategist.md) | Produce a test plan by risk for a change, mapped to the four tiers, with the exact commands | no | inherit |
+| [ci-reviewer](ci-reviewer.md) | Review CI, packaging and workflow diffs (.github, packaging, flatpak) for correctness and safety | no | inherit |
+| [release-notes](release-notes.md) | Write plain-English release notes from a commit list | no | haiku |
+

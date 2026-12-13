@@ -91,5 +91,5 @@ See `CLAUDE.md` and the engineering handbook for the full workflow. The floors:
 ## Other tools
 
 A tool that reads a different file is pointed here: `GEMINI.md` and
-`.claude/skills/` point to this file and to `CLAUDE.md`; they do not repeat the
+`.claude/skills/` (see its [README](.claude/skills/README.md)) point to this file and to `CLAUDE.md`; they do not repeat the
 rules.
