@@ -99,6 +99,30 @@ impl SenderApp {
         }
     }
 
+    /// The receivers found so far as `(key, label)`, in list order, for the
+    /// tray menu. Same labels as the list in the window.
+    pub fn receiver_choices(&self) -> Vec<(String, String)> {
+        let shown: Vec<(&String, &DiscoveredReceiver)> = self
+            .receiver_keys
+            .iter()
+            .filter_map(|key| self.receivers.get(key).map(|r| (key, r)))
+            .collect();
+        let names: Vec<&str> = shown.iter().map(|(_, r)| r.display_name()).collect();
+        shown
+            .into_iter()
+            .zip(display_labels(&names))
+            .map(|((key, _), label)| (key.clone(), label))
+            .collect()
+    }
+
+    /// Selects a receiver in the list, as a click would. It does not start a
+    /// cast: the person still presses Start, and types the code if one is asked.
+    pub fn select_receiver(&mut self, key: &str) {
+        if self.receivers.contains_key(key) {
+            self.selected_key = Some(key.to_string());
+        }
+    }
+
     pub(super) fn receiver_list(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Receivers").strong());

@@ -9,13 +9,18 @@ use std::sync::{mpsc, Arc};
 
 /// The state of the app that the tray shows. The app sends a fresh copy when it
 /// changes; the tray never reads the app directly.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TrayState {
     pub casting: bool,
     pub receiving: bool,
     /// Somebody is waiting for this computer's answer to a cast.
     pub cast_request: bool,
+    /// Screens found on the network, as `(key, label)`, for the "Cast to" list.
+    pub screens: Vec<(String, String)>,
 }
+
+/// The most screens listed in the menu; the rest are in the window.
+const MAX_MENU_SCREENS: usize = 12;
 
 /// What a click in the tray asks the app to do.
 ///
@@ -23,12 +28,17 @@ pub struct TrayState {
 /// opens the real prompt window, where the person sees the sender's name and
 /// code before deciding; a menu item is too easy to hit by mistake, and the
 /// prompt is the receiver's whole security model.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TrayCommand {
     /// Show the window, on whichever page it was.
     OpenWindow,
     /// Show the window on the Share page, where receivers are chosen.
     OpenToCast,
+    /// Show the window on the Share page with this screen selected. It does
+    /// not start a cast: Start, and the code if asked, stay in the window.
+    SelectScreen(String),
+    /// Show the window on the Share page, where the cast options are.
+    OpenSettings,
     /// Show the window on the Receive page, where the prompt is.
     ShowCastPrompt,
     /// Show the window on the Share page, where each cast has its Stop button.
@@ -72,11 +82,21 @@ pub fn menu(state: &TrayState) -> Vec<MenuEntry> {
         ));
         entries.push(MenuEntry::Separator);
     }
-    // The sender's receiver list lives inside `SenderApp` and is not public,
-    // so the choice is made in the window.
+    // Picking a screen selects it in the window; Start stays there, because a
+    // new device needs its code typed.
+    let mut cast_to: Vec<MenuEntry> = state
+        .screens
+        .iter()
+        .take(MAX_MENU_SCREENS)
+        .map(|(key, label)| action(label, TrayCommand::SelectScreen(key.clone())))
+        .collect();
+    if !cast_to.is_empty() {
+        cast_to.push(MenuEntry::Separator);
+    }
+    cast_to.push(action("Open OpenPlay to cast", TrayCommand::OpenToCast));
     entries.push(MenuEntry::Submenu {
         label: "Cast to".to_string(),
-        entries: vec![action("Open OpenPlay to cast", TrayCommand::OpenToCast)],
+        entries: cast_to,
     });
     if state.casting {
         entries.push(action("Stop casting…", TrayCommand::StopCasting));
@@ -87,6 +107,7 @@ pub fn menu(state: &TrayState) -> Vec<MenuEntry> {
         command: TrayCommand::SetReceiving(!state.receiving),
     });
     entries.push(MenuEntry::Separator);
+    entries.push(action("Settings…", TrayCommand::OpenSettings));
     entries.push(action("Open OpenPlay", TrayCommand::OpenWindow));
     entries.push(action("Quit", TrayCommand::Quit));
     entries
@@ -147,8 +168,8 @@ impl TrayLink {
 
     /// Sends the state to the tray if it changed since the last call.
     pub fn publish(&mut self, state: TrayState) {
-        if self.last != Some(state) {
-            self.last = Some(state);
+        if self.last.as_ref() != Some(&state) {
+            self.last = Some(state.clone());
             // The tray thread may have ended (no tray host); nothing to do then.
             let _ = self.states.send(state);
         }
@@ -170,6 +191,7 @@ mod tests {
                 casting: bits & 1 != 0,
                 receiving: bits & 2 != 0,
                 cast_request: bits & 4 != 0,
+                screens: Vec::new(),
             });
         }
         states
@@ -285,6 +307,54 @@ mod tests {
         }
     }
 
+    fn with_screens(count: usize) -> TrayState {
+        TrayState {
+            screens: (0..count)
+                .map(|i| (format!("key-{i}"), format!("Screen {i}")))
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn found_screens_are_listed_under_cast_to_and_only_select() {
+        let state = with_screens(2);
+        let cmds = commands(&state);
+        assert!(cmds.contains(&TrayCommand::SelectScreen("key-0".into())));
+        assert!(cmds.contains(&TrayCommand::SelectScreen("key-1".into())));
+        assert!(labels(&state).contains(&"Screen 1".to_string()));
+        // Choosing one never starts a cast or answers a request.
+        assert!(!labels(&state)
+            .iter()
+            .any(|l| l.to_lowercase().contains("start")));
+    }
+
+    #[test]
+    fn no_screens_still_leaves_a_way_to_open_the_window() {
+        let cmds = commands(&TrayState::default());
+        assert!(cmds.contains(&TrayCommand::OpenToCast));
+        assert!(!cmds
+            .iter()
+            .any(|c| matches!(c, TrayCommand::SelectScreen(_))));
+    }
+
+    #[test]
+    fn the_menu_lists_a_bounded_number_of_screens() {
+        let cmds = commands(&with_screens(40));
+        let listed = cmds
+            .iter()
+            .filter(|c| matches!(c, TrayCommand::SelectScreen(_)))
+            .count();
+        assert_eq!(listed, MAX_MENU_SCREENS);
+    }
+
+    #[test]
+    fn settings_is_always_in_the_menu() {
+        for state in all_states() {
+            assert!(commands(&state).contains(&TrayCommand::OpenSettings));
+        }
+    }
+
     #[test]
     fn closing_hides_only_when_the_tray_can_bring_it_back() {
         assert_eq!(close_action(false, true, true), CloseAction::Hide);
@@ -317,10 +387,13 @@ mod tests {
         let (state_tx, state_rx) = mpsc::channel();
         let mut link = TrayLink::new(cmd_rx, state_tx, Arc::new(AtomicBool::new(true)));
         let a = TrayState::default();
-        let b = TrayState { casting: true, ..a };
-        link.publish(a);
-        link.publish(a);
-        link.publish(b);
+        let b = TrayState {
+            casting: true,
+            ..Default::default()
+        };
+        link.publish(a.clone());
+        link.publish(a.clone());
+        link.publish(b.clone());
         assert_eq!(state_rx.try_iter().collect::<Vec<_>>(), vec![a, b]);
         assert!(link.is_visible());
     }
