@@ -2,6 +2,8 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+**Before you act, use the project's workflow.** [`AGENTS.md`](AGENTS.md) holds the workflow and grounding rules for every session (human or AI); this `CLAUDE.md` is what good code is, and on any conflict this file wins. The repo ships a specialist agent set in [`.claude/agents/`](.claude/agents/README.md) and skills in [`.claude/skills/`](.claude/skills/README.md): reach for them rather than improvising — `/op-plan` before a non-trivial change, `/op-build` to build one in an isolated worktree, `/op-review` before a PR, `/op-fix` for a bug. Running several agents at once: one writer per file scope, each in its own git worktree with its own `CARGO_TARGET_DIR`, and verify every returned branch before trusting it. `scripts/check-agents` enforces the agent guardrails.
+
 Longer-form documentation lives in `docs/`. Start with `docs/README.md`. See also `docs/standards.md` and `docs/roadmap.md`.
 `docs/architecture.md` and `docs/contributing.md` cover most of what follows in
 more detail; this file is the quick reference.
