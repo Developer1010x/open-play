@@ -10,7 +10,9 @@ use openplay_abilities::platform::{
     Clipboard, InputCapture, InputEvent, InputInjector, Notice, Notifier, ServiceError, UrlOpener,
     VirtualDisplay,
 };
-use openplay_abilities::{Abilities, Ability, Outcome, RequestError, Scope};
+use openplay_abilities::{
+    Abilities, Ability, LinkOutcome, LinkPrompt, OfferError, Outcome, RequestError, Scope,
+};
 use openplay_crypto::pairing::PairedStore;
 use url::Url;
 
@@ -365,22 +367,28 @@ fn payloads_never_show_in_debug_output() {
 }
 
 #[tokio::test]
-async fn link_opens_only_with_a_grant_and_only_http() {
+async fn a_link_grant_alone_opens_nothing_and_openers_refuse_non_http() {
     let f = fixture();
     let mut a = abilities(&f);
     let opener = FakeUrlOpener::default();
-    let link = Url::parse("https://example.org/page").unwrap();
+    let mut prompt = LinkPrompt::new();
+    let link = "https://example.org/page";
 
-    // What an app must do on an incoming link: check the grant first.
-    async fn on_link(a: &Abilities, opener: &FakeUrlOpener, url: &Url) -> bool {
-        a.is_granted(LAPTOP, Ability::Link) && opener.open_url(url).await.is_ok()
-    }
-    assert!(!on_link(&a, &opener, &link).await);
-    assert!(opener.opened().is_empty());
+    // No grant: no prompt.
+    assert_eq!(
+        prompt.offer(&a, LAPTOP, "Laptop", link),
+        Err(OfferError::NotGranted)
+    );
 
+    // A grant lets the device ask. It opens nothing: the person's answer does.
     allow(&mut a, LAPTOP, Ability::Link, Scope::Session);
-    assert!(on_link(&a, &opener, &link).await);
-    assert_eq!(opener.opened(), vec![link]);
+    let offer = prompt.offer(&a, LAPTOP, "Laptop", link).unwrap();
+    assert!(opener.opened().is_empty());
+    assert_eq!(
+        prompt.decide(&a, &opener, offer.id, true).await,
+        LinkOutcome::Opened
+    );
+    assert_eq!(opener.opened(), vec![Url::parse(link).unwrap()]);
 
     for refused in ["file:///etc/passwd", "javascript:alert(1)", "ssh://host"] {
         let url = Url::parse(refused).unwrap();

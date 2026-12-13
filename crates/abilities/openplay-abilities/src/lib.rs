@@ -12,7 +12,13 @@
 
 mod ability;
 mod grants;
+mod link;
 pub mod platform;
+
+pub use link::{
+    validate_link, LinkError, LinkOffer, LinkOutcome, LinkPrompt, LinkPromptId, OfferError,
+    PickUpLink, MAX_LINK_CHARS,
+};
 
 pub use ability::Ability;
 pub use grants::{Abilities, ConsentPrompt, Grant, Outcome, PromptId, RequestError, Scope};

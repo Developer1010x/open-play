@@ -130,14 +130,12 @@ impl fmt::Debug for InputEvent {
     }
 }
 
-/// The only links another device may open here: `http` and `https`. A
+/// The only links another device may open here: what [`crate::validate_link`]
+/// accepts (`http`/`https`, a host, no user name, no hidden characters). A
 /// `file:`, `javascript:` or custom-scheme link could read local files or start
 /// a program, so it is refused before any opener sees it.
 pub fn check_link_url(url: &Url) -> Result<(), ServiceError> {
-    match url.scheme() {
-        "http" | "https" => Ok(()),
-        _ => Err(ServiceError::NotAllowed(
-            "only http and https links can be opened",
-        )),
-    }
+    crate::validate_link(url.as_str())
+        .map(|_| ())
+        .map_err(|e| ServiceError::NotAllowed(e.reason()))
 }

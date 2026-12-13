@@ -25,7 +25,8 @@ book (issue #83).
 | The name on the prompt passes the receiver's own rule, `openplay_protocol::check_name`, and is shown as given | `request` | `a_name_the_receiver_would_refuse_gets_no_prompt` |
 | Wire names of `Ability` are stable snake_case | serde derive | `wire_names_are_stable` |
 | No payload in `Debug` output or in errors | `InputEvent`, `Notice` `Debug`; `ServiceError` | `payloads_never_show_in_debug_output` |
-| Only `http`/`https` links reach an opener | `platform::check_link_url` | `link_opens_only_with_a_grant_and_only_http` |
+| Only `http`/`https` links reach an opener | `platform::check_link_url` | `a_link_grant_alone_opens_nothing_and_openers_refuse_non_http`, `tests/link.rs` |
+| Pick Up: a link is checked by `validate_link` (http/https, host, no userinfo, no hidden characters, 2048 max), shown with its full host, and opened only after a person answers that link. A grant, even "always", never skips the prompt; no timeout; one at a time (`Busy`) | `link::validate_link`, `LinkPrompt` | `tests/link.rs` |
 
 The crate does not log at all.
 
