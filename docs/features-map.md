@@ -77,6 +77,7 @@ elsewhere, or the store pages.
 | Menu bar / tray | (none) | the app crates and `openplay-ui` | tier 3 on each OS |
 | Board: presenter control and drawing | (none) | `crates/apps/openplay-receiver/src/window/` (`layout.rs`, `annotate.rs`, `video.rs`); receiver-local, no protocol change | tier 1 (layout, strokes) done; tier 3 on a real touch board not done |
 | Present from a browser | (none) | `openplay-signaling` (page on the same port), receiver, a wasm build of `pairing.rs`; design and spike in [browser-sender.md](browser-sender.md) | tier 3 per browser, then 4 |
+| Room mode | (none) | `crates/apps/openplay-receiver/src/window/room.rs`; `openplay-common` config | tier 1 for the logic, then tier 3 on a board |
 
 ### Second Screen
 
@@ -290,6 +291,24 @@ desktop.
 - **Proven by:** tier 1 with a fake backend (first cast pauses, later ones do
   nothing, last stop and drop restore, GNOME's previous value is kept); tier 3
   on GNOME and KDE is still to do.
+### Room mode
+
+A receiver on a smart board or meeting-room screen. First slice built; **not
+tested on a real board**.
+
+- **Lives in:** `crates/apps/openplay-receiver/src/window/room.rs` (PIN lock,
+  lockout after wrong PINs, idle dimming), hooks in `window/mod.rs` and
+  `window/waiting.rs`, `with_room_mode` called from `src/app.rs` only (the PC
+  app does not lock). `room_mode`, `room_admin_pin` and the system overlay
+  (`AppConfig::with_system_overlay`, `system_receiver_config_path`) in
+  `crates/core/openplay-common/src/config.rs`. Autostart entry in
+  `data/autostart/`, shipped as an example in the .deb.
+- **Must not touch:** consent. Room mode locks the window only; it never
+  accepts a sender, and the Allow prompt and the code are unchanged. Without a
+  PIN, room mode refuses to start rather than lock everyone out.
+- **Proven by:** tier 1 (`config_test.rs`, `window/room.rs` tests) for the
+  overlay precedence, validation, PIN check, lockout and dimming; tier 3 on a
+  real board (fullscreen kept, close refused, dim and wake by touch) not done.
 
 ## How to add an ability
 

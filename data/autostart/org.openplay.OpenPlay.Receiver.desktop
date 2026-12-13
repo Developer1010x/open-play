@@ -1,0 +1,13 @@
+[Desktop Entry]
+# XDG autostart entry for a board or meeting-room screen. Not installed into
+# /etc/xdg/autostart by the package, because that would start the receiver for
+# every user of every desktop. To use it, copy it to /etc/xdg/autostart/ (all
+# users) or ~/.config/autostart/ (one user), and turn on room_mode in
+# /etc/openplay/receiver.toml.
+Type=Application
+Name=OpenPlay Receiver
+Comment=Show screens that are cast to this device
+Exec=openplay-receiver
+Icon=org.openplay.OpenPlay
+Terminal=false
+X-GNOME-Autostart-enabled=true
