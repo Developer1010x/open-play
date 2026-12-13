@@ -13,7 +13,7 @@ Original report: issue #8 (closed). Transient pairing was confirmed against hard
 |---|---|---|
 | HAP pair-setup (SRP-6a) | `airplay/srp.rs`, `hap_pairing.rs` | **Fixed**; the cast still cannot send video afterwards (see below) |
 | HAP pair-verify | `airplay/hap_pairing.rs` | Implemented, **no callers** |
-| Encrypted control channel | `airplay/control_channel.rs` | Used for `POST /stream` after transient pairing; video over it is **not implemented** |
+| Encrypted control channel | `airplay/control_channel.rs` | Used for `POST /stream` after transient pairing. Video over it is **not implemented**: every receiver tested needs FairPlay for the mirror stream (see "Mirroring after pairing") |
 | FairPlay | `airplay/fairplay.rs` | **Will not be implemented** (decision below), and not wired in — `fp_setup` has no callers |
 | TLS certificates | `openplay-crypto/certs.rs` | In use — the receiver generates one on first launch |
 | Signalling TLS config | `openplay-crypto/tls.rs` | In use at both ends — pinned for discovered receivers, unpinned for IP-added ones |
@@ -96,7 +96,8 @@ AirTunes/950.7.1 (AirPlay Receiver set to *Everyone*); its 384-byte public key
 confirms the 3072-bit group from the far side, and an encrypted `GET /info`
 returned `200 OK`. Getting there took #41 (`X-Apple-HKP`), #42/#43 (`g` hashed in
 its minimal encoding; transient pairing ends at M4) and #44. **Mirroring after
-pairing is not confirmed, and not built** (issue #66).
+pairing is not built.** The receivers tested need FairPlay for it; see
+"Mirroring after pairing" below (issue #66).
 
 There are two probes for this:
 
@@ -110,6 +111,61 @@ Note that success here does not mean a cast will work: after transient pairing
 the sender sends `POST /stream` over the encrypted channel and then stops with an
 error, because the mirror stream cannot yet send video over that channel
 (`negotiate_with_auth` in `session.rs`).
+
+### Mirroring after pairing: what receivers require (issue #66)
+
+Issue #66 asked for the mirror stream to be sent after transient pairing, and
+proven on a receiver that does not need FairPlay. **It was not built**, because no
+receiver tested gets that far without FairPlay. This is what was found.
+
+**UxPlay 1.73.7** (the GPL receiver, run on a Mac on loopback, 12 Dec 2026) does
+not support OpenPlay's AirPlay path at any step. It also needs FairPlay for the
+mirror stream key:
+
+1. **No HTTP `POST /stream`.** UxPlay handles a request with no `CSeq` header
+   only as HLS video. It drops OpenPlay's `GET /info`, which is HTTP and has no
+   `CSeq`, without a response: `ignoring AirPlay video streaming request (use
+   option -hls to activate HLS support)` (`lib/raop.c`). With `-hls`, its HTTP
+   routes are `/reverse`, `/play`, `/stop`, `/action`, `/fp-setup2`,
+   `/server-info`, `/playback-info` and `PUT`; there is no `/stream` route.
+2. **No HAP transient pairing.** UxPlay clears feature bit 48 (`uxplay.cpp`,
+   `dnssd_set_airplay_features(dnssd, 48, 0)`; advertised `Features` =
+   `0x527FFEE6`, high word 0). Its `/pair-setup` takes only a 32-byte Ed25519
+   key. A HAP TLV8 M1 sent over RTSP gets `*** ERROR: Invalid pair-setup data`.
+   OpenPlay's bit-48 check would refuse UxPlay before it tried to pair.
+3. **The mirror stream key comes from FairPlay.** UxPlay mirrors through RTSP
+   `SETUP`, not `/stream`. The first `SETUP` must carry `ekey` (72 bytes) and
+   `eiv`. UxPlay decrypts `ekey` with `fairplay_decrypt` (`lib/raop_handlers.h`),
+   which needs the 164-byte key message from the sender's `/fp-setup`
+   (`lib/fairplay_playfair.c`). The video AES-CTR key and IV are SHA-512 of
+   `"AirPlayStreamKey<streamConnectionID>"` (and `"AirPlayStreamIV…"`) with that
+   decrypted key (`lib/mirror_buffer.c`). The UxPlay wiki page
+   [AirPlay2](https://github.com/FDH2/UxPlay/wiki/AirPlay2) describes the same
+   chain. A `SETUP` without `ekey` gets `200 OK` and a `dataPort`, but UxPlay
+   logs `*** ERROR: Mirroring not initialized at SETUP, playing will fail!` and
+   drops the connection.
+
+The mirror stream sent after UxPlay's own pairing would not use the HAP control
+channel either. It goes on a separate TCP connection to the `dataPort`, with each
+payload under AES-CTR. So "encrypt `MirrorStream` with the control-channel keys"
+is not what UxPlay expects.
+
+Reaching the mirror stream therefore depends on FairPlay in every receiver
+examined. OpenPlay does not implement FairPlay and will not work around it (see
+the decision below), so this path is closed for these receivers regardless of
+implementation details on either side.
+
+**Mac (AirTunes/950.7.1)**, from issue #66: after transient pairing, `/fp-setup`
+answers 400, RTSP `SETUP` 455 and `/stream` 404. That is the same wall.
+
+**What would work without FairPlay.** The mirror-packet format says only that
+"the payload can be optionally AES encrypted"
+([airplay-spec, stream packets](https://openairplay.github.io/airplay-spec/screen_mirroring/stream_packets.html)).
+A receiver that accepts `POST /stream` with no authentication and no key already
+gets video from the existing unauthenticated path. That path is unchanged and,
+like everything else here, not confirmed on hardware. No receiver found so far
+both pairs transiently and then mirrors without FairPlay. If you have one, report
+it on issue #66 with `RUST_LOG=openplay_airplay=debug` logs from both ends.
 
 ### What a real attempt actually produced
 
