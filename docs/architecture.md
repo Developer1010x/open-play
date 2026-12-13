@@ -1,6 +1,6 @@
 # Architecture
 
-OpenPlay is a flat Cargo workspace of thirteen crates. Three are programs and each
+OpenPlay is a flat Cargo workspace of fourteen crates. Three are programs and each
 library is used by at least one of them. `openplay-app` (binary `openplay`, the PC
 app) uses `openplay-sender` and `openplay-receiver` as libraries.
 
@@ -21,6 +21,7 @@ openplay-sender (bin)                     openplay-receiver (bin)
       ▼                                             ▼
  openplay-airplay   openplay-capture         openplay-discovery
  openplay-miracast  openplay-discovery       openplay-signaling
+ openplay-dlna
  openplay-pipeline  openplay-signaling       openplay-protocol
  openplay-protocol  openplay-crypto          openplay-crypto
  openplay-ui                                 openplay-pipeline
@@ -42,6 +43,7 @@ receiver displays one, so the receiver does not depend on it.
 | `openplay-ui` | Theme and widgets of both windows. egui only |
 | `openplay-airplay` | AirPlay: HAP pairing, SRP, NTP, mirror stream, TLV8. Also `fairplay.rs`, which has no callers |
 | `openplay-miracast` | Miracast/WFD: RTSP, WFD params, Wi-Fi Direct (Linux) |
+| `openplay-dlna` | Play a file on a UPnP/DLNA TV: SSDP search, device description, AVTransport SOAP, and a one-file HTTP server with Range support. Used by the sender's `app/media.rs`. Not tried on a real TV |
 | `openplay-pipeline` | GStreamer pipeline construction, encoder probing, and `webrtc.rs` — SDP and trickle ICE over `webrtcbin` |
 | `openplay-signaling` | TLS WebSocket signalling client and server |
 | `openplay-discovery` | mDNS advertisement and browsing |
@@ -176,7 +178,7 @@ CI guards this with a `cross-platform-check` job on macOS and Windows, and an
 `MSRV` job. Both check `--workspace` minus `openplay-pipeline`, `-sender` and
 `-receiver`, so they cover every crate that builds without GStreamer or PipeWire
 — today `openplay-common`, `-protocol`, `-crypto`, `-capture`, `-discovery`,
-`-signaling`, `-airplay` and `-miracast` — and a new crate is picked up
+`-signaling`, `-airplay`, `-miracast` and `-dlna` — and a new crate is picked up
 automatically. The macOS job then installs GStreamer and runs `cargo check` on
 the other three as well. On Windows those three are not built by CI.
 

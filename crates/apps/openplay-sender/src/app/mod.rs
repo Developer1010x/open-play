@@ -9,6 +9,7 @@ mod add_dialog;
 mod cast_view;
 mod casts;
 mod list;
+mod media;
 mod options;
 
 use std::collections::HashMap;
@@ -74,6 +75,9 @@ pub struct SenderApp {
     add_port: String,
     add_p2p: bool,
     add_error: Option<&'static str>,
+
+    // DLNA TVs ("Play a file")
+    media: media::MediaState,
 }
 
 /// One cast which is running or starting.
@@ -183,6 +187,8 @@ impl SenderApp {
             });
         }
 
+        let media = media::MediaState::start(&tokio_rt);
+
         Self {
             config,
             tokio_rt,
@@ -209,6 +215,7 @@ impl SenderApp {
             add_port: DEFAULT_PORT.to_string(),
             add_p2p: false,
             add_error: None,
+            media,
         }
     }
     /// Takes in what the discovery and cast threads have sent. The combined app
@@ -216,6 +223,7 @@ impl SenderApp {
     pub fn poll(&mut self) {
         self.poll_discovery();
         self.poll_status();
+        self.media.poll();
     }
 
     /// Tells if anything is being shared now.
