@@ -310,10 +310,12 @@ pub(crate) mod test_support {
     pub fn decrypt_payload(key: &[u8; 16], iv: &[u8; 16], payload: &mut [u8]) {
         let cipher = Aes128::new(GenericArray::from_slice(key));
         let mut chain = *iv;
-        for block in payload.chunks_exact_mut(16) {
-            let saved: [u8; 16] = block.try_into().unwrap();
-            cipher.decrypt_block(GenericArray::from_mut_slice(block));
-            for (b, c) in block.iter_mut().zip(chain) {
+        let (blocks, _rest) = payload.as_chunks_mut::<16>();
+        for block in blocks {
+            let saved: [u8; 16] = *block;
+            let slice = block.as_mut_slice();
+            cipher.decrypt_block(GenericArray::from_mut_slice(slice));
+            for (b, c) in slice.iter_mut().zip(chain) {
                 *b ^= c;
             }
             chain = saved;
