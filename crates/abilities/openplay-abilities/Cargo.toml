@@ -1,0 +1,27 @@
+[package]
+name = "openplay-abilities"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "Abilities, per-device grants, the ability consent prompt and OS service traits for OpenPlay"
+
+[dependencies]
+serde = { workspace = true }
+thiserror = { workspace = true }
+url = { workspace = true }
+# `PairedStore`: an "always" grant needs a remembered device.
+openplay-crypto = { workspace = true }
+# `check_name`: the one rule for a name shown on a prompt.
+openplay-protocol = { workspace = true }
+
+# XDG OpenURI portal for `PortalUrlOpener` — Linux only. tokio for its timeout.
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true }

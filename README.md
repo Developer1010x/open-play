@@ -302,7 +302,7 @@ See [docs/configuration.md](docs/configuration.md).
 
 ## Repository layout
 
-A flat Cargo workspace of thirteen crates. The programs are `openplay` (PC app),
+A flat Cargo workspace of fifteen crates. The programs are `openplay` (PC app),
 `openplay-sender` and `openplay-receiver`; the rest are libraries.
 
 ```
@@ -321,6 +321,7 @@ openplay/
     openplay-capture/     Screen capture (XDG Portal / PipeWire on Linux)
     openplay-crypto/      TLS certificate, TLS settings and the approval code
     openplay-common/      Configuration, logging, paths, constants
+    openplay-abilities/   Abilities, grants, ability consent prompt, OS service traits (no caller yet)
   data/                   Desktop entry, AppStream metainfo, icon, D-Bus policy file
   flatpak/                Flatpak manifest
   docs/                   Documentation
