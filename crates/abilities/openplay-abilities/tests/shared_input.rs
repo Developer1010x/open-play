@@ -83,10 +83,23 @@ impl InputInjector for Log {
                 tokio::task::yield_now().await;
             }
             me.attempts.lock().unwrap().push(event);
-            let skip = me
-                .fail_n
-                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
-                .is_ok();
+            // Count one planned failure down, if any are left. A plain compare-and-swap
+            // loop: `fetch_update` is deprecated on the newest Rust and `try_update`
+            // does not exist on the 1.88 minimum, so neither name works on both.
+            let mut skip = false;
+            let mut n = me.fail_n.load(Ordering::SeqCst);
+            while n > 0 {
+                match me
+                    .fail_n
+                    .compare_exchange(n, n - 1, Ordering::SeqCst, Ordering::SeqCst)
+                {
+                    Ok(_) => {
+                        skip = true;
+                        break;
+                    }
+                    Err(now) => n = now,
+                }
+            }
             if skip || me.fail.load(Ordering::SeqCst) {
                 Err(ServiceError::Refused)
             } else {
