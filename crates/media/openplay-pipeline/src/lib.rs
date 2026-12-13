@@ -15,6 +15,7 @@
 
 mod airplay_audio_pipeline;
 mod airplay_sender_pipeline;
+mod bitrate;
 mod capture_config;
 mod encoder;
 mod miracast_sender_pipeline;
@@ -27,8 +28,9 @@ pub use airplay_audio_pipeline::{
     AirPlayAudioPipeline, AIRPLAY_AUDIO_CHANNELS, AIRPLAY_AUDIO_RATE,
 };
 pub use airplay_sender_pipeline::AirPlaySenderPipeline;
+pub use bitrate::{AdaptReason, BitrateController, BitrateTarget, NetworkSample};
 pub use capture_config::{CaptureConfig, Crop};
-pub use encoder::{probe_best_encoder, EncoderType};
+pub use encoder::{probe_best_encoder, set_encoder_bitrate, EncoderType};
 pub use miracast_sender_pipeline::MiracastSenderPipeline;
 pub use receiver_pipeline::{FrameHandler, ReceiverPipeline, VideoFrame};
 pub use sender_pipeline::{attach_audio, system_audio_source, SenderPipeline};

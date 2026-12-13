@@ -93,6 +93,8 @@ pub(super) async fn run_openplay_pipeline(
     let mut meter = StatsMeter::new(pipeline.counters(), encoder_type.label());
     let outcome = drive_session(
         &peer,
+        &pipeline,
+        settings.bitrate_kbps,
         &connection.outgoing,
         &mut connection.incoming,
         &mut webrtc_rx,
@@ -117,8 +119,15 @@ pub(super) async fn run_openplay_pipeline(
 }
 
 /// Passes SDP and ICE both ways till the cast ends.
+///
+/// It runs only once the receiver has let us in, so a `BitrateHint` seen here
+/// comes from the receiver we are casting to, after approval. One that comes
+/// earlier is dropped by `wait_for_session_accept`.
+#[allow(clippy::too_many_arguments)]
 async fn drive_session(
     peer: &WebRtcPeer,
+    pipeline: &SenderPipeline,
+    ceiling_kbps: u32,
     outgoing: &mpsc::Sender<SignalingMessage>,
     incoming: &mut mpsc::Receiver<SignalingMessage>,
     webrtc_rx: &mut mpsc::UnboundedReceiver<WebRtcEvent>,
@@ -188,6 +197,14 @@ async fn drive_session(
                 }
                 Some(SignalingMessage::IceComplete) => {
                     debug!("Receiver finished gathering ICE candidates");
+                }
+                Some(SignalingMessage::BitrateHint { target_kbps, reason }) => {
+                    // Never above what we started at, never below a usable
+                    // stream, whatever the receiver asks.
+                    let floor = openplay_common::MIN_BITRATE_KBPS;
+                    let kbps = target_kbps.clamp(floor, ceiling_kbps.max(floor));
+                    info!(target_kbps, kbps, ?reason, "Receiver asked for a new bitrate");
+                    pipeline.set_bitrate(kbps);
                 }
                 Some(SignalingMessage::Pong { timestamp_ms, .. }) => {
                     meter.round_trip_ms = Some(now_millis().saturating_sub(timestamp_ms));

@@ -218,14 +218,23 @@ pub fn configure_encoder(encoder: &gst::Element, encoder_type: EncoderType, bitr
         }
         EncoderType::VtH264 => {
             // macOS: VideoToolbox
-            encoder.set_property("bitrate", bitrate_kbps * 1000); // VT uses bits/s
+            // kbps, like the others: "Target video bitrate in kbps (0 = auto)"
+            // (gst-inspect-1.0 vtenc_h264). It used to be multiplied by 1000.
+            encoder.set_property("bitrate", bitrate_kbps);
+            // In the default `abr` mode VideoToolbox can ignore the bitrate
+            // outright: on GStreamer 1.28 / macOS, noise at 640x480 came out at
+            // ~33 Mbps whether 300 or 4000 kbps was asked. `cbr` follows it.
+            // Older GStreamer has no `rate-control`, and then this is skipped.
+            set_enum_property(encoder, "rate-control", &["cbr"]);
             encoder.set_property("max-keyframe-interval", 60i32);
             encoder.set_property("realtime", true);
             encoder.set_property("allow-frame-reordering", false);
         }
         EncoderType::MfH264 => {
             // Windows: Media Foundation
-            encoder.set_property("bitrate", bitrate_kbps * 1000); // MF uses bits/s
+            // kbps: "Bitrate in kbit/sec", range 1..=G_MAXUINT>>10. Bits/s here
+            // would be out of range for any bitrate above 4.2 Mbps.
+            encoder.set_property("bitrate", bitrate_kbps);
             set_enum_property(encoder, "rc-mode", &["cbr", "vbr"]);
             encoder.set_property("low-latency", true);
         }
@@ -237,6 +246,41 @@ pub fn configure_encoder(encoder: &gst::Element, encoder_type: EncoderType, bitr
             encoder.set_property_from_str("speed-preset", "ultrafast");
         }
     }
+}
+
+/// Changes the bitrate of a running encoder.
+///
+/// Every encoder [`probe_best_encoder`] can return names the property `bitrate`
+/// and takes it as a `guint` in **kbps** (checked against each element's docs:
+/// `x264enc`, `vtenc_h264`, `vah264enc`, `vah264lpenc`, `vaapih264enc`,
+/// `nvh264enc`, `mfh264enc`). How soon the new value bites differs: `x264enc`
+/// and `nvh264enc` reconfigure on the next frame, `vaapih264enc` reconfigures
+/// the running encoder, `vah264enc` applies its rate control at the next IDR
+/// (at most `key-int-max` = 60 frames later), `mfh264enc` marks the encoder for
+/// reconfiguration. With a VA driver that offers only `cqp`, the bitrate is
+/// ignored by the driver.
+///
+/// Returns `false`, and logs, if the element has no such property of the
+/// expected type. Nothing is set then.
+pub fn set_encoder_bitrate(
+    encoder: &gst::Element,
+    encoder_type: EncoderType,
+    bitrate_kbps: u32,
+) -> bool {
+    let factory = encoder_type.factory_name();
+    let usable = encoder
+        .find_property("bitrate")
+        .is_some_and(|pspec| pspec.value_type() == u32::static_type());
+    if !usable {
+        warn!(
+            encoder = factory,
+            "Encoder has no kbps `bitrate` property — ignoring the bitrate change"
+        );
+        return false;
+    }
+    encoder.set_property("bitrate", bitrate_kbps);
+    info!(encoder = factory, bitrate_kbps, "Encoder bitrate changed");
+    true
 }
 
 /// Makes the screen capture source element for this platform.
