@@ -1,0 +1,160 @@
+#!/bin/sh
+# Gather the facts issue #55 asks for, from one machine, as one paste-ready block.
+#
+#   scripts/two-machine-test                    this machine only
+#   scripts/two-machine-test --peer HOST:PORT    also check the other end's port
+#   scripts/two-machine-test --log FILE          also summarize a captured log
+#
+# Run it on both machines and paste both reports into the issue. This does not
+# replace the test: tier 4 is two real machines and a person watching the
+# screen. It only makes the report uniform, and catches the usual mismatch
+# (different commits, a missing `nice` plugin, a closed port) before the cast.
+#
+# It changes nothing, installs nothing, and never prints a secret or a code.
+
+set -eu
+
+PEER=
+LOG=
+
+usage() {
+    sed -n '3,6p' "$0" | sed 's/^# \{0,1\}//'
+    exit 2
+}
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --peer)
+            [ "$#" -ge 2 ] || usage
+            PEER=$2
+            shift 2
+            ;;
+        --log)
+            [ "$#" -ge 2 ] || usage
+            LOG=$2
+            shift 2
+            ;;
+        -h | --help) usage ;;
+        *) usage ;;
+    esac
+done
+
+# One line per fact, in the order the issue asks for them. Values which cannot
+# be read say so; an empty line reads as "fine" and that would be a lie.
+have() { command -v "$1" >/dev/null 2>&1; }
+
+os_name=unknown
+if [ -r /etc/os-release ]; then
+    # shellcheck disable=SC1091
+    os_name=$( . /etc/os-release && printf '%s' "${PRETTY_NAME:-${NAME:-unknown}}" )
+fi
+
+desktop=${XDG_CURRENT_DESKTOP:-${DESKTOP_SESSION:-not set}}
+session=${XDG_SESSION_TYPE:-not set}
+if [ "$session" = not\ set ]; then
+    if [ -n "${WAYLAND_DISPLAY:-}" ]; then session=wayland; fi
+    if [ -n "${DISPLAY:-}" ]; then session="x11 (or xwayland)"; fi
+fi
+
+gpu="not detected"
+if have lspci; then
+    gpu=$(lspci 2>/dev/null | grep -Ei 'vga|3d|display' | sed 's/^[0-9a-f:.]* //' | paste -sd '; ' - || true)
+    [ -n "$gpu" ] || gpu="not detected"
+fi
+
+nice_plugin=missing
+if have gst-inspect-1.0; then
+    if gst-inspect-1.0 nice >/dev/null 2>&1; then
+        nice_plugin=present
+    fi
+else
+    nice_plugin="gst-inspect-1.0 not installed"
+fi
+
+commit=unknown
+dirty=unknown
+if have git && [ -d .git ]; then
+    commit=$(git rev-parse --short HEAD 2>/dev/null || printf unknown)
+    if [ -n "$(git status --porcelain 2>/dev/null)" ]; then
+        dirty="yes (uncommitted changes)"
+    else
+        dirty=no
+    fi
+fi
+
+rustc_version="not installed"
+cargo_version="not installed"
+if have rustc; then rustc_version=$(rustc --version); fi
+if have cargo; then cargo_version=$(cargo --version); fi
+
+port="not set"
+if [ -r "${XDG_CONFIG_HOME:-$HOME/.config}/openplay/config.toml" ]; then
+    port=$(sed -n 's/^ *port *= *\([0-9][0-9]*\).*/\1/p' \
+        "${XDG_CONFIG_HOME:-$HOME/.config}/openplay/config.toml" | head -n 1)
+    [ -n "$port" ] || port="not set"
+fi
+data_dir="${XDG_DATA_HOME:-$HOME/.local/share}/openplay"
+paired=no
+if [ -d "$data_dir" ]; then
+    paired=$(find "$data_dir" -maxdepth 1 -name 'paired-*.json' 2>/dev/null | wc -l | tr -d ' ')
+fi
+
+printf '## Machine report: %s\n\n' "$(hostname 2>/dev/null || printf unknown)"
+printf -- '- Distro: %s\n' "$os_name"
+printf -- '- Kernel: %s\n' "$(uname -sr)"
+printf -- '- Desktop: %s\n' "$desktop"
+printf -- '- Session: %s\n' "$session"
+printf -- '- GPU: %s\n' "$gpu"
+printf -- '- GStreamer nice plugin: %s\n' "$nice_plugin"
+printf -- '- OpenPlay commit: %s (dirty: %s)\n' "$commit" "$dirty"
+printf -- '- rustc: %s\n' "$rustc_version"
+printf -- '- cargo: %s\n' "$cargo_version"
+printf -- '- Signaling port in config: %s\n' "$port"
+printf -- '- Pairing files in %s: %s\n' "$data_dir" "$paired"
+printf '\nCompare the commit line with the other machine: both ends must run the same build.\n'
+
+# TCP reachability. TLS is not needed to know whether the port is open, and a
+# refusal here is the difference between "discovery failed" and "firewall".
+if [ -n "$PEER" ]; then
+    host=${PEER%:*}
+    peer_port=${PEER##*:}
+    host=${host#[}
+    host=${host%]}
+    printf '\n## Peer %s:%s\n\n' "$host" "$peer_port"
+    if have nc; then
+        if nc -z -w 3 "$host" "$peer_port" >/dev/null 2>&1; then
+            printf 'TCP reachable: yes\n'
+        else
+            printf 'TCP reachable: NO (check the receiver is running, the port, and the firewall)\n'
+            exit 1
+        fi
+    else
+        printf 'TCP reachable: SKIPPED (nc not installed)\n'
+    fi
+fi
+
+# A summary of a log, not the whole thing. The issue asks for the last 40 lines;
+# the markers say which part of the cast those lines are about, so a reader does
+# not have to guess from a wall of GStreamer warnings.
+if [ -n "$LOG" ]; then
+    if [ ! -r "$LOG" ]; then
+        printf '\nLog %s is not readable\n' "$LOG" >&2
+        exit 1
+    fi
+    printf '\n## Log %s\n\n' "$LOG"
+    printf 'Lines: %s\n\n' "$(wc -l <"$LOG" | tr -d ' ')"
+    for marker in \
+        'version' \
+        'Wrong code|wrong code' \
+        'Allow|code' \
+        'encoder' \
+        'ICE|ice' \
+        'connected|Connected' \
+        'error|ERROR|failed|Failed'
+    do
+        count=$(grep -Eic "$marker" "$LOG" 2>/dev/null || true)
+        printf -- '- /%s/: %s\n' "$marker" "${count:-0}"
+    done
+    printf '\nLast 40 lines:\n\n'
+    tail -n 40 "$LOG"
+fi

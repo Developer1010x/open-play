@@ -17,6 +17,9 @@
 - **[troubleshooting.md](troubleshooting.md)** — capture, encoder, discovery and
   per-protocol failures, starting with the symptoms that are unimplemented
   features rather than bugs
+- **[two-machine-test.md](two-machine-test.md)** — how to run one OpenPlay cast
+  between two Linux machines and report it (issue #55), with
+  `scripts/two-machine-test` for the environment and log summary
 
 ## Working on it
 
@@ -53,6 +56,7 @@ Depending on what you are doing:
 | If you want to… | Read |
 |---|---|
 | Cast something | [install.md](install.md) |
+| Test a cast between two machines | [two-machine-test.md](two-machine-test.md) |
 | Work out why it will not cast | [troubleshooting.md](troubleshooting.md) |
 | Understand the codebase | [architecture.md](architecture.md) |
 | Implement a protocol feature | [protocols.md](protocols.md) |
