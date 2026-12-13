@@ -238,12 +238,27 @@ The `*_pub_ecdh` fields carry SPAKE2 messages.
 - `IceCandidate { candidate, sdp_mid, sdp_mline_index }` / `IceComplete`
 
 **Session control**
-- `BitrateHint { target_kbps, reason }` — defined, never sent or handled
+- `BitrateHint { target_kbps, reason }` — receiver → sender, see below
 - `Ping { timestamp_ms }` / `Pong { timestamp_ms, receiver_timestamp_ms }`
 - `SessionEnd { reason }`
 
 The sender lists `opus` in `audio_codecs` only when sound is shared, and the
 receiver then answers `audio_codec: "opus"`.
+
+**`BitrateHint`.** Only the receiver sends it, and only for a session it has
+admitted whose media is connected. Every 2 seconds it reads the video
+`inbound-rtp` stats of its `webrtcbin` (`packets-received`, `packets-lost`,
+`jitter`) and feeds them to `BitrateController`
+(`openplay-pipeline/src/bitrate.rs`). Two congested intervals in a row (loss
+≥ 2 % or jitter ≥ 30 ms), or one with loss ≥ 10 %, step the target down to 70 %;
+five clean intervals step it up by 15 %. The target never leaves
+`[500 kbps, negotiated max_bitrate_kbps]`, at least two intervals pass between
+hints, and changes under 5 % are not sent. `reason` is `packet_loss`,
+`recovery`, or `high_rtt` for jitter (the receiver measures no round trip of
+its own; jitter is its delay signal). The sender handles the hint only inside
+its session loop, which starts after `SessionAccept`; one that arrives earlier
+is dropped. It clamps `target_kbps` to `[MIN_BITRATE_KBPS, the bitrate it
+started with]` and sets the encoder's `bitrate` property while playing.
 
 The `Pong` carries a real clock reading from the receiver. The sender uses only
 its own echoed timestamp to show the round trip.
@@ -274,5 +289,8 @@ authentication. See [crypto.md](crypto.md#the-approval-code).
 ### What is still missing
 
 - **Renegotiation.** A second `SdpOffer` is logged and ignored.
-- **Applying negotiated bitrate and frame rate.** The sender uses its own values.
+- **Applying negotiated bitrate and frame rate.** The sender starts at its own
+  values. A `BitrateHint` can only lower it from there, and the receiver keeps
+  its hints at or below the `max_bitrate_kbps` it offered, but the sender never
+  reads that value itself.
 - **A cross-machine run.** All tests run in one process.

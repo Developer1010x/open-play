@@ -354,6 +354,8 @@ struct Active {
 struct Media {
     pipeline: ReceiverPipeline,
     peer: WebRtcPeer,
+    /// Decides the `BitrateHint`s sent to this sender.
+    bitrate: openplay_pipeline::BitrateController,
 }
 
 /// A WebRTC event, tagged with the session it belongs to.
