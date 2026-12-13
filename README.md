@@ -242,6 +242,20 @@ On a computer, one app does both:
 ./target/release/openplay
 ```
 
+On Linux it also puts an OpenPlay icon in the system tray (a StatusNotifierItem),
+with **Cast to**, **Stop casting**, **Receive** on/off, **Open OpenPlay** and
+**Quit**. Closing the window then hides it and OpenPlay keeps running; **Quit**
+ends it. The tray never accepts a cast for you: when someone asks to cast, it
+only opens the window with the real prompt.
+
+- **KDE** shows the icon as it is.
+- **GNOME** shows it only with the AppIndicator extension
+  (`gnome-shell-extension-appindicator`; Ubuntu has it on, Fedora does not).
+  Without a tray host there is no icon, OpenPlay logs why at startup, and
+  closing the window quits as before.
+- **Wayland** sessions cannot hide the window (the windowing library has no way
+  to), so there closing the window quits even with the icon shown.
+
 The separate programs are below, for a smart board or for development.
 
 On the machine which will show the picture:

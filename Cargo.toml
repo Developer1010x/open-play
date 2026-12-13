@@ -107,6 +107,12 @@ ashpd = { version = "0.12", features = ["tokio"] }
 # D-Bus (Linux only — for Wi-Fi Direct via wpa_supplicant)
 zbus = "5"
 
+# Status icon (Linux only — StatusNotifierItem over D-Bus, for the openplay app's
+# tray). Unlicense. `blocking` because the tray runs on its own thread beside
+# eframe's event loop; the default `tokio` backend matches zbus/tokio, which
+# ashpd already turns on.
+ksni = { version = "0.3.9", features = ["blocking"] }
+
 # Win32 (Windows only — primary display metrics for the capture stub)
 windows = { version = "0.58", features = ["Win32_UI_WindowsAndMessaging"] }
 
