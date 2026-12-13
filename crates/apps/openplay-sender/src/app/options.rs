@@ -75,8 +75,11 @@ impl ScreenSize {
         ScreenSize::Desktop,
     ];
 
-    /// Most TVs and meeting-room screens.
-    pub(super) const DEFAULT: ScreenSize = ScreenSize::FullHd;
+    /// Let the desktop pick until a fixed size is confirmed on GNOME: a fixed
+    /// size relies on the compositor sizing the virtual monitor from the
+    /// negotiated caps, and if it does not, the cast fails to negotiate. The
+    /// fixed sizes stay one click away.
+    pub(super) const DEFAULT: ScreenSize = ScreenSize::Desktop;
 
     fn label(self) -> &'static str {
         match self {
@@ -256,7 +259,7 @@ mod tests {
             assert_eq!(ScreenSize::ALL.iter().filter(|s| **s == size).count(), 1);
         }
         assert!(ScreenSize::ALL.contains(&ScreenSize::DEFAULT));
-        assert_eq!(ScreenSize::DEFAULT.pixels(), Some((1920, 1080)));
+        assert_eq!(ScreenSize::DEFAULT.pixels(), None);
         assert_eq!(ScreenSize::Desktop.pixels(), None);
     }
 }
