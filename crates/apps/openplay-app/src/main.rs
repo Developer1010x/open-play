@@ -77,6 +77,12 @@ impl App {
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        // On Wayland the app may neither un-minimise nor raise its own window
+        // (winit ignores both), so ask the desktop to flag it instead; the
+        // shell then shows "OpenPlay is ready" and a click brings it forward.
+        ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+            egui::UserAttentionType::Informational,
+        ));
     }
 
     /// Acts on what was clicked in the tray. Nothing here answers a cast
