@@ -9,6 +9,7 @@
 mod config;
 mod error;
 mod logging;
+mod net;
 mod paths;
 
 pub use config::{
@@ -17,6 +18,7 @@ pub use config::{
 };
 pub use error::OpenPlayError;
 pub use logging::init_logging;
+pub use net::is_tailscale_range;
 pub use paths::{config_dir, data_dir, ensure_dirs};
 
 /// Default signaling port for OpenPlay receivers.
