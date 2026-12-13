@@ -18,6 +18,9 @@ cargo build --release
 # Run the PC app (share and receive)
 cargo run -p openplay-app
 
+# PC app command line, no window (crates/apps/openplay-app/src/cli.rs)
+cargo run -p openplay-app -- list            # or: -- cast --to "Living Room" [--protocol airplay] [--minutes 30]
+
 # Run the sender
 cargo run -p openplay-sender
 
