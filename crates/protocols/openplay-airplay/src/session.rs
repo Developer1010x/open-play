@@ -1,7 +1,6 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use tokio::net::TcpStream;
 use tokio::sync::{mpsc, Mutex};
 use tokio::time::{interval, Duration};
 use tracing::{error, info, warn};
@@ -178,23 +177,29 @@ async fn run_session(
         }
     });
 
-    // Process commands
-    while let Some(cmd) = cmd_rx.recv().await {
-        match cmd {
-            SessionCommand::SendCodecData(data) => {
-                let mut stream = mirror_stream.lock().await;
-                stream.send_codec_data(&data).await?;
-            }
-            SessionCommand::SendVideoFrame(data) => {
-                let mut stream = mirror_stream.lock().await;
-                stream.send_video_frame(&data).await?;
-            }
-            SessionCommand::Stop => {
-                info!("AirPlay session stop requested");
-                break;
+    // Process commands. The result is kept (not returned with `?`) so the
+    // cleanup below runs on every exit path; an early return used to leave the
+    // heartbeat task holding the TCP socket.
+    let result: Result<(), AirPlayError> = async {
+        while let Some(cmd) = cmd_rx.recv().await {
+            match cmd {
+                SessionCommand::SendCodecData(data) => {
+                    let mut stream = mirror_stream.lock().await;
+                    stream.send_codec_data(&data).await?;
+                }
+                SessionCommand::SendVideoFrame(data) => {
+                    let mut stream = mirror_stream.lock().await;
+                    stream.send_video_frame(&data).await?;
+                }
+                SessionCommand::Stop => {
+                    info!("AirPlay session stop requested");
+                    break;
+                }
             }
         }
+        Ok(())
     }
+    .await;
 
     // Cleanup
     heartbeat_handle.abort();
@@ -202,7 +207,7 @@ async fn run_session(
     let _ = evt_tx.send(SessionEvent::Ended(None)).await;
     info!("AirPlay session ended");
 
-    Ok(())
+    result
 }
 
 /// Tells whether a failed unauthenticated `POST /stream` should be tried again
@@ -253,9 +258,7 @@ async fn negotiate_with_auth(
     let device_name = params.device_name.as_str();
 
     // Step 1: Reconnect and GET /info to check the device type (with proper AirPlay headers).
-    let mut stream = TcpStream::connect(receiver_addr)
-        .await
-        .map_err(|e| AirPlayError::Connection(format!("Failed to connect: {e}")))?;
+    let mut stream = http_session::connect_with_timeout(receiver_addr).await?;
 
     let (_headers, body) = http_session::get_info_raw(&mut stream, session_id, device_name).await?;
     let server_info = http_session::parse_info_response_pub(&body)?;

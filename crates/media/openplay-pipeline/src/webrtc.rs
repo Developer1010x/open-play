@@ -360,24 +360,57 @@ const EVENTS_KEY: &str = "openplay-webrtc-events";
 /// Logs anything unexpected coming on the pipeline bus.
 ///
 /// Mostly, a silent WebRTC session means a GStreamer error which nobody was
-/// watching. So both binaries should install this.
+/// watching. This only logs. To also end the session on an error, use
+/// [`bus_handler_with_events`].
 pub fn log_bus_message(_bus: &gst::Bus, message: &gst::Message) -> gst::BusSyncReply {
+    bus_message_failure(message);
+    gst::BusSyncReply::Pass
+}
+
+/// Like [`log_bus_message`], and also sends [`WebRtcEvent::Failed`] on a
+/// pipeline error or end-of-stream.
+///
+/// Without this, a closed shared window, an encoder dying after the start or a
+/// decode error only reaches the log: the status stays "Casting" and the other
+/// end freezes, because WebRTC itself still looks connected.
+pub fn bus_handler_with_events(
+    events: mpsc::UnboundedSender<WebRtcEvent>,
+) -> impl Fn(&gst::Bus, &gst::Message) -> gst::BusSyncReply + Send + Sync + 'static {
+    move |_bus, message| {
+        if let Some(reason) = bus_message_failure(message) {
+            let _ = events.send(WebRtcEvent::Failed(reason));
+        }
+        gst::BusSyncReply::Pass
+    }
+}
+
+/// Logs the message, and gives the reason if it means the pipeline is finished.
+fn bus_message_failure(message: &gst::Message) -> Option<String> {
     use gst::MessageView;
     match message.view() {
         MessageView::Error(err) => {
+            let source = err
+                .src()
+                .map(|s| s.path_string().to_string())
+                .unwrap_or_else(|| "unknown".into());
             error!(
-                source = %err.src().map(|s| s.path_string()).unwrap_or_else(|| "unknown".into()),
+                %source,
                 error = %err.error(),
                 debug = ?err.debug(),
                 "GStreamer error"
             );
+            Some(format!("Media pipeline error: {}", err.error()))
+        }
+        MessageView::Eos(_) => {
+            warn!("Media pipeline reached end of stream");
+            Some("Media stream ended".to_string())
         }
         MessageView::Warning(w) => {
             warn!(warning = %w.error(), "GStreamer warning");
+            None
         }
-        _ => {}
+        _ => None,
     }
-    gst::BusSyncReply::Pass
 }
 
 #[cfg(test)]
@@ -388,6 +421,25 @@ mod tests {
     fn sdp_kind_maps_to_gst_types() {
         assert_eq!(SdpKind::Offer.to_gst(), gst_webrtc::WebRTCSDPType::Offer);
         assert_eq!(SdpKind::Answer.to_gst(), gst_webrtc::WebRTCSDPType::Answer);
+    }
+
+    #[test]
+    fn a_pipeline_error_or_eos_becomes_a_failed_event() {
+        gst::init().unwrap();
+        let bus = gst::Bus::new();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        bus.set_sync_handler(bus_handler_with_events(tx));
+
+        bus.post(gst::message::Warning::new(gst::CoreError::Failed, "meh"))
+            .unwrap();
+        assert!(rx.try_recv().is_err(), "a warning must not end the cast");
+
+        bus.post(gst::message::Error::new(gst::CoreError::Failed, "boom"))
+            .unwrap();
+        assert!(matches!(rx.try_recv(), Ok(WebRtcEvent::Failed(m)) if m.contains("boom")));
+
+        bus.post(gst::message::Eos::new()).unwrap();
+        assert!(matches!(rx.try_recv(), Ok(WebRtcEvent::Failed(_))));
     }
 
     #[test]

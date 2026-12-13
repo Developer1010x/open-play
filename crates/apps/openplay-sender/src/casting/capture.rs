@@ -23,15 +23,17 @@ pub(super) fn make_capture_config(capture: &CaptureSession, framerate: u32) -> C
     #[cfg(target_os = "linux")]
     {
         let node_id = capture.primary_source().map(|s| s.node_id).unwrap_or(0);
-        let width = capture
-            .primary_source()
-            .and_then(|s| s.width)
-            .unwrap_or(1920);
-        let height = capture
-            .primary_source()
-            .and_then(|s| s.height)
-            .unwrap_or(1080);
-        CaptureConfig::new(capture.pipewire_fd(), node_id, width, height, framerate)
+        let source = capture.primary_source();
+        // The portal does not always know the size (Second Screen, some
+        // windows). AirPlay and Miracast need some number, so they get the
+        // 1920x1080 guess, but the config says it is a guess and the OpenPlay
+        // pipeline then neither crops nor scales to it.
+        let known = source.and_then(|s| s.width.zip(s.height));
+        let (width, height) = known.unwrap_or((1920, 1080));
+        let mut config =
+            CaptureConfig::new(capture.pipewire_fd(), node_id, width, height, framerate);
+        config.size_known = known.is_some();
+        config
     }
     #[cfg(not(target_os = "linux"))]
     {

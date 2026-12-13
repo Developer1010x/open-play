@@ -10,21 +10,10 @@ use tokio_tungstenite::tungstenite::Message;
 use tracing::{debug, error, info, warn};
 use url::Url;
 
-use crate::SignalingError;
+use crate::{SignalingError, MAX_MESSAGE_BYTES};
 
 /// How often we ping the receiver. Much less than its 120 s idle timeout.
 const KEEPALIVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
-
-/// Maximum signaling frame size accepted from a peer.
-///
-/// Same limit as the server, for the same reason and against the same kind of
-/// peer. A receiver is not trusted just because we dialled it. In fact a hostile
-/// receiver on the LAN is in the better position to attack, because the sender is
-/// the machine whose screen is worth capturing. Tungstenite's default limit is
-/// 64 MiB, which the peer can use to make us allocate that much, twice over,
-/// since serde parses the text into owned `String` fields in addition to the raw
-/// buffer.
-const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 
 /// Time allowed for the receiver to finish TLS and the WebSocket upgrade.
 ///

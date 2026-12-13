@@ -33,11 +33,12 @@ pub(super) fn why_not(
     }
     None
 }
-impl SenderApp {
-    pub(super) fn poll_status(&mut self) {
-        let mut finished = Vec::new();
-        for (index, cast) in self.casts.iter_mut().enumerate() {
-            while let Ok(msg) = cast.status_rx.try_recv() {
+
+/// Takes in the status messages of one cast. Returns `true` when it is over.
+fn poll_cast(cast: &mut Cast) -> bool {
+    loop {
+        match cast.status_rx.try_recv() {
+            Ok(msg) => {
                 let lower = msg.to_lowercase();
                 let done = ["ended", "failed", "stopped", "error"]
                     .iter()
@@ -47,9 +48,27 @@ impl SenderApp {
                     if cast.control.is_expired() {
                         cast.status = "Casting ended: time limit reached".to_string();
                     }
-                    finished.push(index);
-                    break;
+                    return true;
                 }
+            }
+            Err(std_mpsc::TryRecvError::Empty) => return false,
+            // The cast thread is gone without a final status (it panicked or
+            // returned early). Without this the card and the receiver's slot
+            // would stay for ever.
+            Err(std_mpsc::TryRecvError::Disconnected) => {
+                cast.status = "Casting ended unexpectedly".to_string();
+                return true;
+            }
+        }
+    }
+}
+
+impl SenderApp {
+    pub(super) fn poll_status(&mut self) {
+        let mut finished = Vec::new();
+        for (index, cast) in self.casts.iter_mut().enumerate() {
+            if poll_cast(cast) {
+                finished.push(index);
             }
         }
         for index in finished.into_iter().rev() {
@@ -190,6 +209,10 @@ impl SenderApp {
                                 &mac, bitrate, fps, force_sw, handle, control, status_cb,
                             ));
                         });
+                    } else {
+                        // No thread was started, so drop the card and let discovery
+                        // run again (fail_cast does both).
+                        self.fail_cast("Receiver has no Wi-Fi Direct address");
                     }
                     #[cfg(not(target_os = "linux"))]
                     {
@@ -275,5 +298,37 @@ mod tests {
             .map(|k| (k, Protocol::OpenPlay))
             .to_vec();
         assert!(why_not(&full, "6", Protocol::OpenPlay).is_some());
+    }
+
+    fn cast_with(rx: std_mpsc::Receiver<String>) -> Cast {
+        Cast {
+            key: "k".into(),
+            name: "n".into(),
+            protocol: Protocol::OpenPlay,
+            control: CastControl::new(None),
+            status: String::new(),
+            status_rx: rx,
+            code_input: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_cast_thread_which_vanishes_ends_the_cast() {
+        let (tx, rx) = std_mpsc::channel::<String>();
+        let mut cast = cast_with(rx);
+        tx.send("Connecting".into()).unwrap();
+        assert!(!poll_cast(&mut cast), "still alive");
+        assert_eq!(cast.status, "Connecting");
+        drop(tx);
+        assert!(poll_cast(&mut cast), "thread gone with no final status");
+        assert!(cast.status.contains("ended"));
+    }
+
+    #[test]
+    fn a_final_status_ends_the_cast() {
+        let (tx, rx) = std_mpsc::channel::<String>();
+        let mut cast = cast_with(rx);
+        tx.send("Casting stopped".into()).unwrap();
+        assert!(poll_cast(&mut cast));
     }
 }

@@ -10,8 +10,8 @@ device discovery through stream setup to per-frame video delivery.
 > channel. Issue #66 found that every receiver tested needs FairPlay at that
 > point. UxPlay 1.73.7 has no `/stream` and no transient pairing, and it keys the
 > mirror stream from a FairPlay-encrypted `ekey`. A Mac answers `/stream` 404. So
-> this was not built; see docs/crypto.md. Transient pairing is confirmed against
-> a Mac (issue #27). Mirroring is not confirmed against any receiver.
+> this was not built; see docs/crypto.md. Transient pairing was reported working
+> against a Mac (issue #27; not independently reproduced, no log in the repo). Mirroring is not confirmed against any receiver.
 > `fairplay.rs` uses an invented key derivation and **has no callers**. Read
 > [docs/crypto.md](../../docs/crypto.md) before debugging a receiver that rejects
 > a connection.

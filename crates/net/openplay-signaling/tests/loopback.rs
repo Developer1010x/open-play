@@ -506,3 +506,206 @@ async fn dropping_the_client_closes_the_connection() {
     .expect("the receiver still thinks a finished sender is connected");
     shutdown(inbox, server_task).await;
 }
+
+/// Starts a server which `tune` has set up, for the limit tests.
+async fn start_tuned_server(
+    certs: &CertificateManager,
+    tune: impl FnOnce(SignalingServer) -> SignalingServer,
+) -> (SocketAddr, ServerInbox, ServerTask) {
+    let tls_config = certs.server_config().expect("build a ServerConfig");
+    let server = SignalingServer::bind(SocketAddr::from(([127, 0, 0, 1], 0)), tls_config)
+        .await
+        .expect("bind an ephemeral loopback port");
+    let server = tune(server);
+    let addr = server.local_addr().expect("read back the bound port");
+    let (inbox_tx, inbox) = mpsc::channel::<IncomingMessage>(32);
+    let task = tokio::spawn(async move { server.run(inbox_tx).await });
+    (addr, inbox, task)
+}
+
+type Link = (
+    mpsc::Sender<SignalingMessage>,
+    mpsc::Receiver<SignalingMessage>,
+);
+
+/// Waits till the server closes the connection.
+async fn assert_closed_by_server(link: &mut Link, why: &str) {
+    let closed = timeout(STEP, link.1.recv()).await;
+    assert!(matches!(closed, Ok(None)), "{why}: {closed:?}");
+}
+
+/// The total limit is the same code path as the 16 of the default. It is set lower
+/// here, because loopback is one source address.
+#[tokio::test]
+async fn a_connection_over_the_total_limit_is_refused_and_slots_are_given_back() {
+    let certs = CertificateManager::generate().expect("generate a certificate");
+    let (addr, inbox, server_task) =
+        start_tuned_server(&certs, |s| s.with_limits_for_test(4, 100)).await;
+
+    let mut kept = Vec::new();
+    for _ in 0..4 {
+        kept.push(
+            connect_client(addr, certs.fingerprint())
+                .await
+                .expect("connect"),
+        );
+    }
+    assert!(
+        connect_client(addr, certs.fingerprint()).await.is_err(),
+        "the connection over the limit must be refused"
+    );
+
+    drop(kept.pop());
+    timeout(STEP, async {
+        loop {
+            if connect_client(addr, certs.fingerprint()).await.is_ok() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("a slot was not given back after a connection ended");
+    shutdown(inbox, server_task).await;
+}
+
+#[tokio::test]
+async fn one_address_may_hold_only_three_connections() {
+    let certs = CertificateManager::generate().expect("generate a certificate");
+    let (addr, inbox, server_task) = start_server(&certs).await;
+    let mut kept = Vec::new();
+    for _ in 0..3 {
+        kept.push(
+            connect_client(addr, certs.fingerprint())
+                .await
+                .expect("connect"),
+        );
+    }
+    assert!(connect_client(addr, certs.fingerprint()).await.is_err());
+    drop(kept);
+    shutdown(inbox, server_task).await;
+}
+
+#[tokio::test]
+async fn a_message_over_64_kib_is_not_delivered_and_closes_the_connection() {
+    let certs = CertificateManager::generate().expect("generate a certificate");
+    let (addr, mut inbox, server_task) = start_server(&certs).await;
+    let mut link = connect_client(addr, certs.fingerprint())
+        .await
+        .expect("connect");
+
+    send_from_sender(
+        &link.0,
+        SignalingMessage::SdpOffer {
+            sdp: "a".repeat(70_000),
+        },
+        "an oversized SdpOffer",
+    )
+    .await;
+
+    assert_closed_by_server(
+        &mut link,
+        "the oversized message should close the connection",
+    )
+    .await;
+    assert!(inbox.try_recv().is_err(), "nothing may be delivered");
+    shutdown(inbox, server_task).await;
+}
+
+/// Pongs do not count. Only a `SessionRequest` does.
+#[tokio::test]
+async fn a_connection_which_never_asks_for_a_session_is_dropped() {
+    let certs = CertificateManager::generate().expect("generate a certificate");
+    let (addr, inbox, server_task) = start_tuned_server(&certs, |s| {
+        s.with_hello_deadline_for_test(Duration::from_millis(300))
+            .with_timers_for_test(Duration::from_millis(50), STEP * 10)
+    })
+    .await;
+    let mut link = connect_client(addr, certs.fingerprint())
+        .await
+        .expect("connect");
+
+    assert_closed_by_server(&mut link, "a silent peer should be dropped").await;
+    shutdown(inbox, server_task).await;
+}
+
+#[tokio::test]
+async fn a_connection_which_asked_for_a_session_is_not_dropped_by_the_deadline() {
+    let certs = CertificateManager::generate().expect("generate a certificate");
+    let (addr, mut inbox, server_task) = start_tuned_server(&certs, |s| {
+        s.with_hello_deadline_for_test(Duration::from_millis(300))
+            .with_timers_for_test(Duration::from_millis(50), STEP * 10)
+    })
+    .await;
+    let link = connect_client(addr, certs.fingerprint())
+        .await
+        .expect("connect");
+    send_from_sender(
+        &link.0,
+        SignalingMessage::SessionRequest {
+            sender_id: "s".to_string(),
+            display_name: "Sender".to_string(),
+            protocol_version: PROTOCOL_VERSION,
+            capabilities: Capabilities::default(),
+            paired: false,
+        },
+        "SessionRequest",
+    )
+    .await;
+    let reply = recv_at_receiver(&mut inbox, "SessionRequest").await.reply;
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert!(reply.is_connected());
+    shutdown(inbox, server_task).await;
+}
+
+#[tokio::test]
+async fn a_flood_of_messages_closes_the_connection() {
+    let certs = CertificateManager::generate().expect("generate a certificate");
+    let (addr, mut inbox, server_task) = start_server(&certs).await;
+    let mut link = connect_client(addr, certs.fingerprint())
+        .await
+        .expect("connect");
+
+    let tx = link.0.clone();
+    let flood = tokio::spawn(async move {
+        for n in 0..500 {
+            if tx
+                .send(SignalingMessage::Ping { timestamp_ms: n })
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+    // Keep the inbox empty, so that the server is never held up by it.
+    let drain = tokio::spawn(async move { while inbox.recv().await.is_some() {} });
+
+    assert_closed_by_server(&mut link, "a flood should close the connection").await;
+    flood.abort();
+    drain.abort();
+    server_task.abort();
+}
+
+#[tokio::test]
+async fn closing_the_handle_closes_the_socket_after_the_queued_message() {
+    let certs = CertificateManager::generate().expect("generate a certificate");
+    let (addr, mut inbox, server_task) = start_server(&certs).await;
+    let mut link = connect_client(addr, certs.fingerprint())
+        .await
+        .expect("connect");
+    send_from_sender(&link.0, SignalingMessage::Ping { timestamp_ms: 1 }, "Ping").await;
+    let reply = recv_at_receiver(&mut inbox, "Ping").await.reply;
+
+    reply.send(SignalingMessage::SessionEnd {
+        reason: openplay_protocol::SessionEndReason::UserStopped,
+    });
+    reply.close();
+
+    assert!(matches!(
+        recv_at_sender(&mut link.1, "the last message").await,
+        SignalingMessage::SessionEnd { .. }
+    ));
+    assert_closed_by_server(&mut link, "close() should end the connection").await;
+    shutdown(inbox, server_task).await;
+}

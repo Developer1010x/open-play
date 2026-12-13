@@ -1,6 +1,8 @@
 # Roadmap
 
-Planned, **not built**.
+Mostly planned, **not built**. "Second Screen" is partly built: capture of a
+virtual monitor and a sender option exist on Linux (GNOME) for OpenPlay
+receivers, and it has never been tried with a real cast.
 
 ## Sound Only
 

@@ -1,42 +1,42 @@
 # Plan: structure and tests for the next features
 
-A plan, **not done**. Written so that the features in `docs/roadmap.md` (Second
-Screen, Shared Keyboard and Mouse, Shared Clipboard, Quick Send, Camera Link,
-Pick Up, Sound Only, Notice Sync, Remote View) can be added without every one
-of them touching the same few files.
+A plan record, partly done. It was written so that the features in
+`docs/roadmap.md` (Second Screen, Shared Keyboard and Mouse, Shared Clipboard,
+Quick Send, Camera Link, Pick Up, Sound Only, Notice Sync, Remote View) can be
+added without every one of them touching the same few files.
 
-## Where we are (measured)
+## Done (PR #63, merged)
 
-Baseline: `cargo test --all` gives **367 passed, 0 failed**.
+- Crates moved into folders by layer: `core/ net/ media/ protocols/ ui/ apps/`.
+- The three big files split by concern: sender `casting/` and `app/`, receiver
+  `net/` and `window/`.
+- `docs/features-map.md` (where each planned feature goes) and `scripts/check`
+  (what CI runs, in CI's order). See `docs/features-map.md` for the current
+  layout; the layout section below is the original target, kept for the record.
 
-| Crate | Lines | Tests | Note |
-|---|---|---|---|
-| openplay-airplay | 4949 | 98 | |
-| openplay-sender | 3306 | 27 | `casting.rs` 1659 lines, `app.rs` 1203 lines |
-| openplay-miracast | 3178 | 59 | |
-| openplay-pipeline | 2627 | 16 | thin for its size |
-| openplay-receiver | 2276 | 14 | `net.rs` 1442 lines (the Allow gate lives here) |
-| openplay-crypto | 1374 | 35 | |
-| openplay-protocol | 1266 | 54 | |
-| openplay-signaling | 1122 | 6 | thin for a network server |
-| openplay-discovery | 1111 | 25 | |
-| openplay-capture | 704 | 14 | |
-| openplay-common | 576 | 20 | |
-| openplay-app | 202 | 0 | |
-| openplay-ui | 114 | 0 | |
+Current line and test counts are not kept here, because they go stale; run
+`cargo test --all` and `wc -l` for the real numbers.
 
-Problems for what comes next:
+## Still planned, none of it started
 
-1. **Three huge files do too much.** `casting.rs` holds OpenPlay, AirPlay and
-   Miracast sending plus capture and statistics. `net.rs` holds discovery,
-   the server, the Allow gate and the session loop. A new feature would edit all of them.
+- The test gaps (see Tests below), with the gate and signaling first.
+- `openplay-link`: pairing and per-ability permission.
+- `openplay-platform`: one trait per OS service, with a Linux module and fakes.
+- The message envelope, with a `PROTOCOL_VERSION` bump.
+- The abilities themselves, one at a time, in the order in `docs/roadmap.md`.
+
+## Why (the original problems)
+
+1. **Three huge files did too much.** `casting.rs` held OpenPlay, AirPlay and
+   Miracast sending plus capture and statistics; `net.rs` held discovery, the
+   server, the Allow gate and the session loop. (Split: done.)
 2. **No place for an ability that is not a cast.** There is one wire message
    type (`SignalingMessage`) for the cast session only. Typing, clipboard and files
-   need their own permission and their own messages.
+   need their own permission and their own messages. (Open.)
 3. **Platform code is scattered** as `#[cfg(target_os = ...)]` in many files.
-   Input injection, clipboard and notifications differ on every system.
-4. **Thirteen crates in one flat folder** with no hint of which layer each is.
-5. **Gaps in tests**, listed below.
+   Input injection, clipboard and notifications differ on every system. (Open.)
+4. **Thirteen crates in one flat folder.** (Done.)
+5. **Gaps in tests**, listed below. (Open.)
 
 ## Target folder layout
 
@@ -96,7 +96,7 @@ android/       later, made with the app: Android and its Java/Kotlin capture sou
 
 Four tiers, each said out loud so nobody thinks a green run means more than it does.
 
-1. **Unit** (today's 367): pure logic, no network, no GStreamer devices.
+1. **Unit** (count changes; run `cargo test --all`): pure logic, no network, no GStreamer devices.
 2. **In-process loopback**: two real peers in one process (signaling loopback,
    WebRTC loopback). Used for every new ability with a fake `platform` underneath.
 3. **Real desktop, on one machine** (`#[ignore]`, run by hand): the portals, a
@@ -122,9 +122,9 @@ Also add: a `scripts/check` that runs exactly what CI runs (fmt, clippy with
 are the same sentence. CI already uses the newest stable Rust, which has broken
 us once on a lint.
 
-## Progress on branch `refactor/folder-layout`
+## Progress record (branch `refactor/folder-layout`, merged in #63)
 
-- Done: crates moved into `core/ net/ media/ protocols/ ui/ apps/` (367 tests pass).
+- Done: crates moved into `core/ net/ media/ protocols/ ui/ apps/`.
 - Done: `sender/src/casting.rs` split into `casting/{mod, airplay, miracast, openplay, capture}.rs`.
 - Done: `receiver/src/net.rs` split into `net/{mod, gate, session, tests}.rs`.
 - Dropped: README-only placeholder folders for planned abilities, `link/`,
@@ -132,7 +132,7 @@ us once on a lint.
   exists; each folder is now made together with its crate.
 - Done: `sender/src/app.rs`, `casting/openplay.rs` and `receiver/src/window.rs` split (no behaviour change; test counts unchanged).
 - Done: `docs/features-map.md` (where each planned feature goes) and `scripts/check`.
-- Not yet: the test gaps;
+- Not yet (still open): the test gaps;
   `openplay-link`; `openplay-platform`; the message envelope.
 
 ## Order of work
@@ -142,9 +142,9 @@ makes every review conflict.
 
 1. Merge #60 and #61.
 2. **Move folders only.** No code change. `git mv` keeps history. Done when
-   `cargo test --all` still gives 367 passed, and CI, the `.deb` and the Flatpak
+   `cargo test --all` still passes, and CI, the `.deb` and the Flatpak
    paths all still work.
-3. **Split the three big files.** No behaviour change. Same 367 tests.
+3. **Split the three big files.** No behaviour change. Same tests.
 4. **Fill the test gaps above**, with the gate and signaling fixes first.
 5. **`openplay-link` and the message envelope**, and bump `PROTOCOL_VERSION`.
 6. **`openplay-platform`** with the Linux module and the fakes.

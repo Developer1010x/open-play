@@ -47,6 +47,23 @@ fn rank(ip: &IpAddr) -> u8 {
     }
 }
 
+/// Keeps only addresses we could really dial: drops unspecified, loopback and
+/// multicast ones, and IPv6 link-local (mDNS gives no zone index, so it
+/// cannot be dialled and could only point at the wrong interface). Then sorts.
+pub fn usable_addresses(addrs: impl IntoIterator<Item = IpAddr>) -> Vec<IpAddr> {
+    let mut out: Vec<IpAddr> = addrs
+        .into_iter()
+        .filter(|ip| {
+            !ip.is_unspecified()
+                && !ip.is_loopback()
+                && !ip.is_multicast()
+                && !matches!(ip, IpAddr::V6(v6) if (v6.segments()[0] & 0xffc0) == 0xfe80)
+        })
+        .collect();
+    sort_by_connectability(&mut out);
+    out
+}
+
 /// Sorts discovered addresses, most connectable first.
 ///
 /// If rank is same, the address value decides, so that the result is the same on
@@ -58,6 +75,28 @@ pub fn sort_by_connectability(addrs: &mut [IpAddr]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unusable_addresses_are_dropped() {
+        let raw = [
+            "0.0.0.0",
+            "::",
+            "127.0.0.1",
+            "::1",
+            "224.0.0.251",
+            "ff02::fb",
+            "fe80::1",
+            "192.168.1.5",
+            "169.254.3.3",
+        ];
+        let got = usable_addresses(raw.iter().map(|s| s.parse().unwrap()));
+        let want: Vec<IpAddr> = ["192.168.1.5", "169.254.3.3"]
+            .iter()
+            .map(|s| s.parse().unwrap())
+            .collect();
+        assert_eq!(got.len(), 2);
+        assert!(want.iter().all(|w| got.contains(w)));
+    }
 
     fn ips(raw: &[&str]) -> Vec<IpAddr> {
         raw.iter().map(|s| s.parse().unwrap()).collect()

@@ -2,7 +2,7 @@
 
 use super::*;
 
-use super::connect::connect_to_receiver;
+use super::connect::{connect_to_receiver, Connection};
 use super::handshake::{wait_for_session_accept, Admission, Handshake};
 use super::identity::{sanitise_display_name, sender_id, PAIRED_FILE, SENDER_ID_FILE};
 
@@ -19,7 +19,8 @@ pub(super) async fn run_openplay_pipeline(
         "Using encoder for OpenPlay"
     );
 
-    let mut connection = match connect_to_receiver(&target).await {
+    // Each address may take 5 s to time out, so Stop has to be noticed while dialling.
+    let mut connection = match unless_stopped(&control, connect_to_receiver(&target)).await? {
         Ok(connection) => connection,
         Err(e) => return Ok(SessionOutcome::NotStarted(e.to_string())),
     };
@@ -33,7 +34,12 @@ pub(super) async fn run_openplay_pipeline(
     let request_sent = connection
         .outgoing
         .send(SignalingMessage::SessionRequest {
-            sender_id: sender_id(data_dir.join(SENDER_ID_FILE)),
+            // A different id for each receiver, so two receivers cannot link
+            // this sender (see `pairing::sender_id_for`).
+            sender_id: pairing::sender_id_for(
+                &sender_id(data_dir.join(SENDER_ID_FILE)),
+                &connection.fingerprint,
+            ),
             display_name: sanitise_display_name(&settings.display_name),
             protocol_version: openplay_common::PROTOCOL_VERSION,
             capabilities: Capabilities {
@@ -43,7 +49,8 @@ pub(super) async fn run_openplay_pipeline(
                     .then(|| "opus".to_string())
                     .into_iter()
                     .collect(),
-                max_resolution: Some(Resolution {
+                // A guessed size would be a false claim to the receiver.
+                max_resolution: capture_config.size_known.then_some(Resolution {
                     width: capture_config.width,
                     height: capture_config.height,
                 }),
@@ -79,11 +86,14 @@ pub(super) async fn run_openplay_pipeline(
     if settings.share_audio {
         pipeline.add_audio(system_audio_source()?)?;
     }
-    if let Err(e) = pipeline.setup_bus_watch(openplay_pipeline::log_bus_message) {
+    let (webrtc_tx, mut webrtc_rx) = mpsc::unbounded_channel::<WebRtcEvent>();
+    // A pipeline error or end-of-stream (shared window closed, encoder died)
+    // arrives as WebRtcEvent::Failed, so the cast ends and can reconnect.
+    if let Err(e) = pipeline.setup_bus_watch(openplay_pipeline::bus_handler_with_events(
+        webrtc_tx.clone(),
+    )) {
         warn!(%e, "Could not watch the sender pipeline bus");
     }
-
-    let (webrtc_tx, mut webrtc_rx) = mpsc::unbounded_channel::<WebRtcEvent>();
     let peer = WebRtcPeer::new(pipeline.webrtcbin(), Role::Offerer, webrtc_tx);
 
     // Playing the pipeline makes webrtcbin ask for negotiation, which gives the offer.
@@ -92,11 +102,10 @@ pub(super) async fn run_openplay_pipeline(
 
     let mut meter = StatsMeter::new(pipeline.counters(), encoder_type.label());
     let outcome = drive_session(
-        &peer,
         &pipeline,
+        &peer,
         settings.bitrate_kbps,
-        &connection.outgoing,
-        &mut connection.incoming,
+        &mut connection,
         &mut webrtc_rx,
         &mut meter,
         &control,
@@ -113,10 +122,17 @@ pub(super) async fn run_openplay_pipeline(
         .outgoing
         .send(SignalingMessage::SessionEnd { reason })
         .await;
-    pipeline.stop()?;
+    // A failed stop must not hide how the cast really ended: a lost session has
+    // to reconnect, and a user Stop has to stay a Stop.
+    if let Err(e) = pipeline.stop() {
+        warn!(%e, "Could not stop the sender pipeline cleanly");
+    }
 
     outcome
 }
+
+/// How long a dropped media link may take to come back before the cast is given up.
+const LINK_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Passes SDP and ICE both ways till the cast ends.
 ///
@@ -125,17 +141,22 @@ pub(super) async fn run_openplay_pipeline(
 /// earlier is dropped by `wait_for_session_accept`.
 #[allow(clippy::too_many_arguments)]
 async fn drive_session(
-    peer: &WebRtcPeer,
     pipeline: &SenderPipeline,
+    peer: &WebRtcPeer,
     ceiling_kbps: u32,
-    outgoing: &mpsc::Sender<SignalingMessage>,
-    incoming: &mut mpsc::Receiver<SignalingMessage>,
+    connection: &mut Connection,
     webrtc_rx: &mut mpsc::UnboundedReceiver<WebRtcEvent>,
     meter: &mut StatsMeter,
     control: &CastControl,
     status: &mpsc::UnboundedSender<&'static str>,
 ) -> anyhow::Result<SessionOutcome> {
+    let Connection {
+        outgoing, incoming, ..
+    } = connection;
     let lost = |reason: &str| Ok(SessionOutcome::Lost(reason.to_string()));
+    // A WebRTC "disconnected" is often a short Wi-Fi blip that recovers by itself,
+    // so wait a little before giving up on the session. "Failed" ends it at once.
+    let mut dropped_at: Option<std::time::Instant> = None;
     let mut every_second = tokio::time::interval(std::time::Duration::from_secs(1));
     every_second.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
@@ -177,10 +198,16 @@ async fn drive_session(
                     }
                     WebRtcEvent::Connected => {
                         info!("Media session connected — streaming");
+                        dropped_at = None;
+                        // Do not make the receiver wait for the next regular keyframe.
+                        pipeline.request_keyframe();
                         control.mark_streaming();
                         let _ = status.send(STATUS_STREAMING);
                     }
-                    WebRtcEvent::Disconnected => return lost("Media session disconnected"),
+                    WebRtcEvent::Disconnected => {
+                        info!("Media session disconnected — waiting to see if it recovers");
+                        dropped_at.get_or_insert_with(std::time::Instant::now);
+                    }
                     WebRtcEvent::Failed(reason) => {
                         return lost(&reason);
                     }
@@ -227,6 +254,9 @@ async fn drive_session(
             },
 
             _ = every_second.tick() => {
+                if dropped_at.is_some_and(|at| at.elapsed() >= LINK_GRACE) {
+                    return lost("Media session disconnected");
+                }
                 control.set_stats(Some(meter.sample()));
                 // No problem if a ping is lost, the next one goes after one second.
                 let _ = outgoing.try_send(SignalingMessage::Ping {

@@ -190,6 +190,8 @@ fn apply(found: &mut BTreeMap<String, DiscoveredReceiver>, event: DiscoveryEvent
                         addr,
                         port: info.port,
                     },
+                    // The mDNS name, which is what a later "lost" event carries.
+                    discovered_name: Some(info.name.clone()),
                 });
                 found.insert(info.name, receiver);
             }

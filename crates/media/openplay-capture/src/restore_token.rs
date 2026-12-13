@@ -8,9 +8,10 @@
 //! The portal's permission store ties the token to this application, so it is
 //! of no use to anyone else. Still, it allows capture to start without a
 //! dialog, so we write it owner-only like the rest of the data directory. If
-//! the portal rejects it (revoked, expired, a different compositor), it shows
-//! the picker again and returns a fresh token, which overwrites this one. So a
-//! stale token only costs one dialog. It never causes a failure.
+//! the portal rejects it (revoked, expired, a different compositor), it usually
+//! shows the picker again and returns a fresh token, which overwrites this one.
+//! But some compositors (GNOME) can wait for a dialog nobody sees, so `portal.rs`
+//! times out a start that uses a token, clears it and retries once without it.
 
 use std::fs;
 use std::io::{self, ErrorKind, Write};

@@ -31,12 +31,15 @@
 - **[packaging.md](packaging.md)** — what lives in `data/` and `flatpak/`, and
   the D-Bus setup Wi-Fi Direct needs
 
+- **[testing.md](testing.md)** — the four test tiers, the commands, and what has never been tried
+
 ## Planned work
 
 - **[features-map.md](features-map.md)** — where each planned feature goes, what it must not touch, and how to change one crate without breaking the rest
 
-"Sound Only" casting and "Second Screen" (extend the desktop) are planned and
-not built. See [roadmap.md](roadmap.md).
+"Sound Only" casting is planned and not built. "Second Screen" (extend the
+desktop) has capture and a sender option on Linux (GNOME) and has never been
+tried with a real cast. See [roadmap.md](roadmap.md).
 
 - **[airplay-receiver-design.md](airplay-receiver-design.md)** — design for
   receiving AirPlay on Linux (iPhone or Mac casting *to* this machine). Design

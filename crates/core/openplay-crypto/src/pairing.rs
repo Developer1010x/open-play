@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use tracing::warn;
 
 use anyhow::{anyhow, Result};
 use hmac::{Hmac, Mac};
@@ -119,6 +120,20 @@ impl SessionKey {
     }
 }
 
+/// The id a sender shows to ONE receiver: a keyed hash of its private install id
+/// and that receiver's certificate fingerprint. Two receivers get two unrelated
+/// ids, so they cannot tell they were visited by the same sender.
+pub fn sender_id_for(install_id: &str, receiver_fingerprint: &str) -> String {
+    let fingerprint = normalise(receiver_fingerprint);
+    let digest = mac(
+        install_id.as_bytes(),
+        &[b"sender-id", fingerprint.as_bytes()],
+    )
+    .finalize()
+    .into_bytes();
+    format!("openplay-{}", &to_hex(&digest)[..32])
+}
+
 /// Proof that `side` has a remembered `secret`. It is tied to the two nonces of
 /// this connection, so it cannot be replayed.
 pub fn auth_proof(
@@ -211,17 +226,20 @@ impl PairedStore {
     /// Secret remembered for `peer`. If the file cannot be read, we treat it as
     /// none. The only cost is entering the code once.
     pub fn secret(&self, peer: &str) -> Option<String> {
-        self.load().remove(&normalise_key(peer))
+        let _guard = lock();
+        self.load().unwrap_or_default().remove(&normalise_key(peer))
     }
 
     pub fn remember(&self, peer: &str, secret: &str) -> io::Result<()> {
-        let mut all = self.load();
+        let _guard = lock();
+        let mut all = self.load()?;
         all.insert(normalise_key(peer), secret.to_string());
         write_private(&self.path, &serde_json::to_vec(&all)?)
     }
 
     pub fn forget(&self, peer: &str) -> io::Result<()> {
-        let mut all = self.load();
+        let _guard = lock();
+        let mut all = self.load()?;
         if all.remove(&normalise_key(peer)).is_some() {
             write_private(&self.path, &serde_json::to_vec(&all)?)?;
         }
@@ -229,6 +247,7 @@ impl PairedStore {
     }
 
     pub fn forget_all(&self) -> io::Result<()> {
+        let _guard = lock();
         match std::fs::remove_file(&self.path) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
@@ -236,15 +255,43 @@ impl PairedStore {
     }
 
     pub fn count(&self) -> usize {
-        self.load().len()
+        let _guard = lock();
+        self.load().unwrap_or_default().len()
     }
 
-    fn load(&self) -> BTreeMap<String, String> {
-        std::fs::read(&self.path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+    /// A missing file is an empty store. A file which exists but cannot be
+    /// read or parsed is an error, never an empty map: writing that back
+    /// would erase every other remembered device. An unparsable file is moved
+    /// aside to `<name>.corrupt` (one copy kept) so the data can be recovered.
+    fn load(&self) -> io::Result<BTreeMap<String, String>> {
+        let bytes = match std::fs::read(&self.path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+            Err(e) => {
+                warn!(path = %self.path.display(), "Cannot read remembered devices: {e}");
+                return Err(e);
+            }
+        };
+        serde_json::from_slice(&bytes).map_err(|e| {
+            let mut aside = self.path.clone().into_os_string();
+            aside.push(".corrupt");
+            let moved = std::fs::rename(&self.path, &aside);
+            warn!(
+                path = %self.path.display(),
+                moved = moved.is_ok(),
+                "Remembered devices file is damaged ({e}); kept as {}",
+                Path::new(&aside).display()
+            );
+            io::Error::new(io::ErrorKind::InvalidData, e)
+        })
     }
+}
+
+/// One writer at a time in this process, so that two load-modify-write
+/// sequences cannot lose an update or bring back a forgotten device.
+fn lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Fingerprints may come with or without colons. Identifiers never have them.
@@ -261,17 +308,37 @@ fn write_private(path: &Path, contents: &[u8]) -> io::Result<()> {
     }
     // Write to a side file first and then rename. If there is a crash or the
     // disk is full, the old file remains as it was, not half written.
+    // A stale side file (maybe with loose permissions, maybe a symlink) is
+    // removed and the new one created exclusively with mode 0600.
     let temporary = path.with_extension("tmp");
+    match std::fs::remove_file(&temporary) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(&temporary)?.write_all(contents)?;
+    let mut file = options.open(&temporary)?;
+    file.write_all(contents)?;
+    file.sync_all()?;
+    drop(file);
     std::fs::rename(&temporary, path)
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_sender_shows_each_receiver_a_different_id() {
+        let a = super::sender_id_for("install-1", &"aa".repeat(32));
+        let b = super::sender_id_for("install-1", &"bb".repeat(32));
+        assert_ne!(a, b, "two receivers must not see the same id");
+        assert_eq!(a, super::sender_id_for("install-1", &"AA".repeat(32)));
+        assert_ne!(a, super::sender_id_for("install-2", &"aa".repeat(32)));
+        assert!(a.starts_with("openplay-") && a.len() == "openplay-".len() + 32);
+        assert!(!a.contains("install-1"));
+    }
+
     use super::*;
 
     const FP: &str = "AA:BB:CC";
@@ -369,5 +436,60 @@ mod tests {
         store.forget_all().unwrap();
         store.forget_all().unwrap();
         assert_eq!(store.count(), 0);
+    }
+
+    #[test]
+    fn a_damaged_file_is_kept_and_not_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("paired.json");
+        let store = PairedStore::new(path.clone());
+        std::fs::write(&path, b"{ not json, but precious").unwrap();
+        assert!(store.remember("a", "s").is_err());
+        let kept = dir.path().join("paired.json.corrupt");
+        assert_eq!(std::fs::read(&kept).unwrap(), b"{ not json, but precious");
+        assert!(!path.exists());
+        // The store is usable again afterwards, and the copy is untouched.
+        store.remember("a", "s").unwrap();
+        assert_eq!(store.secret("a").as_deref(), Some("s"));
+        assert_eq!(std::fs::read(&kept).unwrap(), b"{ not json, but precious");
+    }
+
+    #[test]
+    fn a_failed_read_is_an_error_not_an_empty_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("paired.json");
+        std::fs::create_dir(&path).unwrap(); // exists, but cannot be read as a file
+        assert!(PairedStore::new(path).remember("a", "s").is_err());
+    }
+
+    #[test]
+    fn concurrent_remembers_all_survive() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("paired.json");
+        let handles: Vec<_> = (0..16)
+            .map(|i| {
+                let store = PairedStore::new(path.clone());
+                std::thread::spawn(move || store.remember(&format!("p{i}"), "s").unwrap())
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        assert_eq!(PairedStore::new(path).count(), 16);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stale_loose_or_symlinked_temp_file_is_not_reused() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("paired.json");
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, b"keep").unwrap();
+        symlink(&victim, dir.path().join("paired.tmp")).unwrap();
+        PairedStore::new(path.clone()).remember("a", "s").unwrap();
+        assert_eq!(std::fs::read(&victim).unwrap(), b"keep");
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
     }
 }

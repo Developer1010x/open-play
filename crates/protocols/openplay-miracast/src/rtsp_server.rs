@@ -137,6 +137,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin> RtspConnection<S> {
     /// against a timer and the timer wins, the next call continues from there.
     async fn read_message(&mut self) -> Result<String, MiracastError> {
         loop {
+            // Refuse a message that declares itself too big before waiting for
+            // it (and treat an overflowing length as too big).
+            if let Some(total) = declared_message_len(&self.buf) {
+                if total > MAX_MESSAGE_BYTES {
+                    return Err(MiracastError::Rtsp("RTSP message too large".to_string()));
+                }
+            } else if find_subslice(&self.buf, b"\r\n\r\n").is_some() {
+                return Err(MiracastError::Rtsp("RTSP message too large".to_string()));
+            }
             if let Some(len) = framed_message_len(&self.buf) {
                 let raw = self.buf.split_to(len);
                 return Ok(String::from_utf8_lossy(&raw).into_owned());
@@ -392,7 +401,6 @@ async fn handle_control_message<S: AsyncRead + AsyncWrite + Unpin>(
 
 // --- RTSP message types ---
 
-#[allow(dead_code)]
 #[derive(Debug)]
 struct RtspResponse {
     /// Numeric status code, taken from the status line.
@@ -402,16 +410,12 @@ struct RtspResponse {
     /// every response from a sink would get rejected.
     code: u16,
     status: String,
-    headers: String,
     body: String,
 }
 
-#[allow(dead_code)]
 struct RtspRequest {
     method: String,
-    uri: String,
     headers: String,
-    body: String,
     cseq: u32,
 }
 
@@ -532,6 +536,17 @@ async fn send_keepalive<S: AsyncRead + AsyncWrite + Unpin>(
 /// anywhere would shift all offsets (the replacement character has a different
 /// length) and the message would be cut at the wrong place.
 fn framed_message_len(buf: &[u8]) -> Option<usize> {
+    let total = declared_message_len(buf)?;
+    (buf.len() >= total).then_some(total)
+}
+
+/// The length the first message says it has (headers + Content-Length), or
+/// `None` if the headers are not complete yet or the sum overflows.
+///
+/// The Content-Length comes from the sink, so `usize::MAX` must not panic in
+/// debug or wrap in release: `checked_add`, and the caller rejects anything
+/// above `MAX_MESSAGE_BYTES`.
+fn declared_message_len(buf: &[u8]) -> Option<usize> {
     let header_end = find_subslice(buf, b"\r\n\r\n")?;
     let body_start = header_end + 4;
 
@@ -543,8 +558,7 @@ fn framed_message_len(buf: &[u8]) -> Option<usize> {
         .and_then(|v| v.trim().parse::<usize>().ok())
         .unwrap_or(0);
 
-    let total = body_start + content_length;
-    (buf.len() >= total).then_some(total)
+    body_start.checked_add(content_length)
 }
 
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -563,20 +577,14 @@ fn parse_response(raw: &str) -> RtspResponse {
         .nth(1)
         .and_then(|c| c.parse().ok())
         .unwrap_or(0);
-    RtspResponse {
-        code,
-        status,
-        headers: header_part.to_string(),
-        body,
-    }
+    RtspResponse { code, status, body }
 }
 
 fn parse_request(raw: &str) -> RtspRequest {
-    let (header_part, body) = split_header_body(raw);
+    let (header_part, _body) = split_header_body(raw);
     let first_line = header_part.lines().next().unwrap_or("");
     let parts: Vec<&str> = first_line.split_whitespace().collect();
     let method = parts.first().unwrap_or(&"").to_string();
-    let uri = parts.get(1).unwrap_or(&"").to_string();
 
     let cseq = header_part
         .lines()
@@ -587,9 +595,7 @@ fn parse_request(raw: &str) -> RtspRequest {
 
     RtspRequest {
         method,
-        uri,
         headers: header_part.to_string(),
-        body,
         cseq,
     }
 }
@@ -903,7 +909,6 @@ mod tests {
             "SETUP rtsp://localhost/wfd1.0 RTSP/1.0\r\nCSeq: 42\r\nSession: 1\r\n\r\n",
         );
         assert_eq!(req.method, "SETUP");
-        assert_eq!(req.uri, "rtsp://localhost/wfd1.0");
         assert_eq!(req.cseq, 42);
     }
 
@@ -929,6 +934,25 @@ mod tests {
         assert_eq!(framed_message_len(partial), None);
         let complete = b"RTSP/1.0 200 OK\r\nCSeq: 1\r\nContent-Length: 10\r\n\r\nabcdefghij";
         assert_eq!(framed_message_len(complete), Some(complete.len()));
+    }
+
+    #[test]
+    fn huge_content_length_does_not_overflow() {
+        let msg = format!("RTSP/1.0 200 OK\r\nContent-Length: {}\r\n\r\n", usize::MAX);
+        assert_eq!(framed_message_len(msg.as_bytes()), None);
+        assert_eq!(declared_message_len(msg.as_bytes()), None);
+    }
+
+    #[tokio::test]
+    async fn huge_content_length_is_a_clean_error() {
+        for len in [usize::MAX.to_string(), "10000000".to_string()] {
+            let (mut sink, source) = tokio::io::duplex(1024);
+            let msg = format!("RTSP/1.0 200 OK\r\nContent-Length: {len}\r\n\r\n");
+            sink.write_all(msg.as_bytes()).await.unwrap();
+            let mut conn = RtspConnection::new(source);
+            let err = conn.read_message().await.unwrap_err();
+            assert!(err.to_string().contains("too large"), "{err}");
+        }
     }
 
     #[test]

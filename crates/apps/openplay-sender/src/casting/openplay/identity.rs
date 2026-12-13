@@ -16,7 +16,9 @@ pub(super) const SENDER_ID_FILE: &str = "sender-id";
 pub(super) fn sanitise_display_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
-        .filter(|c| !c.is_control())
+        // Also bidi overrides, zero-width and format marks: the receiver shows this
+        // name on the Allow prompt, so it must not be able to hide or imitate text.
+        .filter(|c| !crate::receiver_list::is_hidden_char(*c))
         .take(openplay_protocol::MAX_NAME_CHARS)
         .collect();
 
@@ -71,6 +73,18 @@ mod tests {
         assert_eq!(
             sanitise_display_name("Laptop\nWARN forged"),
             "LaptopWARN forged"
+        );
+    }
+
+    #[test]
+    fn bidi_and_zero_width_characters_are_stripped() {
+        assert_eq!(
+            sanitise_display_name("Ann\u{202E}evil\u{200B}\u{2066}"),
+            "Annevil"
+        );
+        assert_eq!(
+            sanitise_display_name("\u{200B}\u{FEFF}\u{2028}"),
+            "OpenPlay Sender"
         );
     }
 

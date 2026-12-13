@@ -9,7 +9,6 @@ pub struct AirPlayFeatures {
 
 // AirPlay feature bits which we know
 const FEATURE_VIDEO: u64 = 1 << 0;
-const FEATURE_PHOTO: u64 = 1 << 1;
 const FEATURE_SCREEN: u64 = 1 << 7; // Screen mirroring
 const FEATURE_AUDIO: u64 = 1 << 9;
 const FEATURE_SUPPORTS_HK_PAIRING: u64 = 1 << 46;
@@ -52,11 +51,6 @@ impl AirPlayFeatures {
     /// True if the receiver supports video playback (bit 0).
     pub fn supports_video(&self) -> bool {
         self.raw & FEATURE_VIDEO != 0
-    }
-
-    /// True if the receiver supports photo display (bit 1).
-    pub fn supports_photo(&self) -> bool {
-        self.raw & FEATURE_PHOTO != 0
     }
 
     /// True if the receiver supports audio streaming (bit 9).

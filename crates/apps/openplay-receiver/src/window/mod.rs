@@ -79,7 +79,8 @@ impl ReceiverWindow {
             views: HashMap::new(),
             focused: None,
             board: Default::default(),
-            remember: true,
+            // Off: one quick Allow must not switch the code off for good.
+            remember: false,
             show_stats: false,
             last_pointer_move: Instant::now(),
             local_address: local_address(),

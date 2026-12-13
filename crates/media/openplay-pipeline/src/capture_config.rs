@@ -60,6 +60,10 @@ pub struct CaptureConfig {
     pub height: u32,
     /// Framerate we want.
     pub framerate: u32,
+    /// False when `width` and `height` are a guess (the portal gave no size,
+    /// as with a Second Screen or some windows). The pipeline then neither
+    /// crops nor scales to a fixed size, as the numbers would be wrong.
+    pub size_known: bool,
     /// Edges to cut. Only the OpenPlay pipeline applies this.
     pub crop: Crop,
     /// Scale down a taller picture to this height, to save CPU and network on
@@ -81,6 +85,7 @@ impl CaptureConfig {
             width,
             height,
             framerate,
+            size_known: true,
             crop: Crop::default(),
             max_height: None,
             pw_fd,
@@ -97,6 +102,7 @@ impl CaptureConfig {
             width,
             height,
             framerate,
+            size_known: true,
             crop: Crop::default(),
             max_height: None,
         }

@@ -81,3 +81,114 @@ async fn start_capture(
         CaptureSession::start().await
     }
 }
+
+/// How often a waiting cast looks at the Stop button.
+const STOP_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Starts the screen capture for AirPlay and Miracast, or tells the user why it
+/// could not. The `CaptureSession` must be kept alive for the whole cast.
+async fn start_capture_or_report(
+    framerate: u32,
+    status_callback: &impl Fn(&str),
+) -> Option<(CaptureSession, CaptureConfig)> {
+    status_callback("Starting screen capture...");
+    match start_capture(false).await {
+        Ok(capture) => {
+            let config = make_capture_config(&capture, framerate);
+            Some((capture, config))
+        }
+        Err(e) => {
+            error!(%e, "Screen capture failed");
+            status_callback(&format!("Capture failed: {e}"));
+            None
+        }
+    }
+}
+
+/// Runs `fut` but gives up with an error containing "stopped" within 250 ms of
+/// Stop. Without this, Stop did nothing while connecting or while no frames came.
+async fn unless_stopped<T>(
+    control: &CastControl,
+    fut: impl std::future::Future<Output = T>,
+) -> anyhow::Result<T> {
+    tokio::pin!(fut);
+    loop {
+        if control.is_stopped() {
+            anyhow::bail!("Casting stopped by user");
+        }
+        tokio::select! {
+            out = &mut fut => return Ok(out),
+            _ = tokio::time::sleep(STOP_POLL) => {}
+        }
+    }
+}
+
+/// The final status line of an AirPlay or Miracast cast. It always contains one
+/// of "ended", "failed", "stopped" or "error". `Ok(Some(reason))` is a cast the
+/// receiver ended mid-stream.
+fn final_status(
+    result: &Result<anyhow::Result<Option<String>>, tokio::task::JoinError>,
+    stopped: bool,
+) -> String {
+    match result {
+        // The user pressed Stop, so whatever the loop returned, that is why it ended.
+        _ if stopped => "Casting stopped".to_string(),
+        Ok(Ok(None)) => "Casting ended".to_string(),
+        Ok(Ok(Some(reason))) => format!("Casting ended: {reason}"),
+        Ok(Err(e)) => format!("Casting failed: {e}"),
+        Err(e) if e.is_cancelled() => "Casting stopped".to_string(),
+        Err(e) => format!("Casting error: {e}"),
+    }
+}
+
+/// Sends [`final_status`] to the window.
+fn report_result(
+    result: Result<anyhow::Result<Option<String>>, tokio::task::JoinError>,
+    control: &CastControl,
+    status_callback: &impl Fn(&str),
+) {
+    match &result {
+        Ok(Err(e)) => error!(%e, "Casting failed"),
+        Err(e) if !e.is_cancelled() => error!(%e, "Casting task panicked"),
+        _ => {}
+    }
+    status_callback(&final_status(&result, control.is_stopped()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_final_status_says_why_it_ended() {
+        let ok: Result<anyhow::Result<Option<String>>, _> = Ok(Ok(None));
+        assert_eq!(final_status(&ok, false), "Casting ended");
+        assert_eq!(final_status(&ok, true), "Casting stopped");
+        let why: Result<anyhow::Result<Option<String>>, _> = Ok(Ok(Some("sink left".into())));
+        assert_eq!(final_status(&why, false), "Casting ended: sink left");
+        let err: Result<anyhow::Result<Option<String>>, _> = Ok(Err(anyhow::anyhow!("boom")));
+        assert_eq!(final_status(&err, false), "Casting failed: boom");
+        assert_eq!(final_status(&err, true), "Casting stopped");
+    }
+
+    #[tokio::test]
+    async fn stop_is_noticed_while_waiting_for_something_which_never_comes() {
+        let control = CastControl::new(None);
+        let stopper = control.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            stopper.stop();
+        });
+        let started = std::time::Instant::now();
+        let out = unless_stopped(&control, std::future::pending::<()>()).await;
+        let err = out.expect_err("must give up on Stop");
+        assert!(err.to_string().contains("stopped"));
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    #[tokio::test]
+    async fn a_ready_future_is_returned_when_not_stopped() {
+        let control = CastControl::new(None);
+        assert_eq!(unless_stopped(&control, async { 7 }).await.unwrap(), 7);
+    }
+}

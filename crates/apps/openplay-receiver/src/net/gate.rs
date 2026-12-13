@@ -44,6 +44,25 @@ impl SessionLoop {
             return;
         }
 
+        // A second request on a connection which already has a prompt (or a code)
+        // must not change it. Else the name could change under the user's click.
+        // The first request's data stays.
+        if self.pending.contains_key(&connection) {
+            debug!(%connection, "Ignoring a repeated request; the first one is pending");
+            return;
+        }
+
+        // A source which was just refused gets no prompt, so it cannot make the
+        // Allow dialog appear again and again. This only refuses, never accepts.
+        if self.in_cooldown(peer.ip()) {
+            debug!(%peer, "Refusing a request: this source was refused a moment ago");
+            reply.send(SignalingMessage::SessionReject {
+                reason: RejectReason::Busy,
+            });
+            reply.close();
+            return;
+        }
+
         // Only so many fit on the screen. Whoever comes after that is refused,
         // nobody already on screen gets replaced.
         if self.active.len() >= self.config.max_screens as usize {
@@ -63,18 +82,18 @@ impl SessionLoop {
         // this on purpose by sending requests till a click happens. So we refuse. If
         // the first sender goes away, its prompt is removed within one liveness tick,
         // so the receiver cannot get stuck.
-        if let Some((pending_id, existing)) = self.pending.iter().next() {
-            if *pending_id != connection {
-                warn!(
-                    sender = %display_name,
-                    waiting_on = %existing.display_name,
-                    "Rejecting session: a consent prompt is already on screen"
-                );
-                reply.send(SignalingMessage::SessionReject {
-                    reason: RejectReason::Busy,
-                });
-                return;
-            }
+        // (A request on a connection which has its own prompt was dropped above, so
+        // any prompt found here belongs to someone else.)
+        if let Some(existing) = self.pending.values().next() {
+            warn!(
+                sender = %display_name,
+                waiting_on = %existing.display_name,
+                "Rejecting session: a consent prompt is already on screen"
+            );
+            reply.send(SignalingMessage::SessionReject {
+                reason: RejectReason::Busy,
+            });
+            return;
         }
 
         let framerate = capabilities
@@ -102,6 +121,7 @@ impl SessionLoop {
             connection,
             Pending {
                 reply,
+                peer_ip: peer.ip(),
                 display_name,
                 framerate,
                 audio: capabilities.audio_codecs.iter().any(|c| c == "opus"),
@@ -174,12 +194,20 @@ impl SessionLoop {
         message: &str,
         proof: &str,
     ) {
+        // Look at the stage before touching it. Taking it first turned a stray
+        // answer into a downgrade of a remembered sender to `Consent`, which left
+        // a prompt nobody could see and blocked everyone else with `Busy`.
+        if !matches!(
+            self.pending.get(&connection).map(|p| &p.stage),
+            Some(Stage::Code(_))
+        ) {
+            warn!(%connection, "Ignoring a code answer that was not asked for");
+            return;
+        }
         let Some(mut pending) = self.pending.remove(&connection) else {
             return;
         };
         let Stage::Code(exchange) = std::mem::replace(&mut pending.stage, Stage::Consent) else {
-            warn!(%connection, "Ignoring a code answer that was not asked for");
-            self.pending.insert(connection, pending);
             return;
         };
 
@@ -199,7 +227,16 @@ impl SessionLoop {
             receiver_cert_fingerprint: self.security.fingerprint.clone(),
         });
         if pending.remember {
-            if let Err(e) = self
+            // The sender picks its own id, so a sender must never replace a saved
+            // entry: one that claimed another device's id could otherwise make
+            // that device pair again. A sender that really lost its secret is
+            // asked for the code each time until "Forget remembered devices".
+            if self.security.paired.secret(&pending.sender_id).is_some() {
+                warn!(
+                    sender = %pending.display_name,
+                    "A device with this id is already remembered; keeping the saved one"
+                );
+            } else if let Err(e) = self
                 .security
                 .paired
                 .remember(&pending.sender_id, &key.remembered_secret())
@@ -248,13 +285,62 @@ impl SessionLoop {
     }
 
     /// Refuses a pending request and removes the prompt.
+    ///
+    /// The connection is closed after the refusal and its source waits a while
+    /// before it can ask again. Without both, a peer could send the next request
+    /// at once and keep the Allow dialog on the screen.
     pub(super) fn reject(&mut self, connection: ConnectionId, reason: RejectReason) {
         if let Some(pending) = self.pending.remove(&connection) {
             pending
                 .reply
                 .send(SignalingMessage::SessionReject { reason });
+            pending.reply.close();
+            self.start_cooldown(pending.peer_ip);
         }
         self.reset_status();
+    }
+
+    fn in_cooldown(&self, ip: IpAddr) -> bool {
+        self.cooldowns
+            .get(&ip)
+            .is_some_and(|c| std::time::Instant::now() < c.until)
+    }
+
+    /// 10 s after a refusal, doubling on each repeat up to 2 minutes. An entry is
+    /// forgotten after 10 minutes without a refusal. The table is capped, and a full
+    /// table drops the entry which expires first (that only lifts a refusal).
+    pub(super) fn start_cooldown(&mut self, ip: IpAddr) {
+        use std::time::{Duration, Instant};
+        const FIRST: Duration = Duration::from_secs(10);
+        const MAX: Duration = Duration::from_secs(120);
+        const FORGET_AFTER: Duration = Duration::from_secs(600);
+        const MAX_ENTRIES: usize = 64;
+
+        let now = Instant::now();
+        self.cooldowns
+            .retain(|_, c| now.duration_since(c.last) < FORGET_AFTER);
+        if self.cooldowns.len() >= MAX_ENTRIES && !self.cooldowns.contains_key(&ip) {
+            if let Some(oldest) = self
+                .cooldowns
+                .iter()
+                .min_by_key(|(_, c)| c.until)
+                .map(|(ip, _)| *ip)
+            {
+                self.cooldowns.remove(&oldest);
+            }
+        }
+        let delay = self
+            .cooldowns
+            .get(&ip)
+            .map_or(FIRST, |c| (c.delay * 2).min(MAX));
+        self.cooldowns.insert(
+            ip,
+            Cooldown {
+                until: now + delay,
+                delay,
+                last: now,
+            },
+        );
     }
 
     /// Starts the session once the sender has crossed both gates.
@@ -276,6 +362,7 @@ impl SessionLoop {
             media: None,
             frame: SharedFrame::default(),
             connected: false,
+            disconnected_since: None,
         });
         self.reset_status();
         self.publish();

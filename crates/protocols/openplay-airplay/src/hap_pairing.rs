@@ -7,9 +7,9 @@
 //! [`crate::srp`]; its tests derive the group again from RFC 3526's formula and
 //! check the client against an independent implementation of the server side.
 //!
-//! That removes the known blocker for pairing with real hardware. But it is not
-//! confirmed against physical Apple hardware, so treat pairing as untested in
-//! the field, not as proven.
+//! That removed the known blocker for pairing with real hardware. Transient
+//! pairing was reported working against a Mac in issue #27 (not independently
+//! reproduced; no log in the repo). Video after pairing is issue #66.
 //!
 //! Note that a receiver which requires FairPlay will still fail later in the
 //! session, for a different reason. See [`crate::fairplay`].
@@ -171,7 +171,7 @@ async fn pair_setup_srp(
     pin: &str,
     transient: bool,
 ) -> anyhow::Result<(TcpStream, Vec<u8>)> {
-    let mut stream = TcpStream::connect(addr).await?;
+    let mut stream = crate::http_session::connect_with_timeout(addr).await?;
     info!(%addr, transient, "Starting HAP pair-setup");
 
     // M1: Client → Server: State=1, Method=PairSetup, [Flags=Transient]
@@ -367,7 +367,7 @@ pub async fn pair_verify(
     addr: SocketAddr,
     paired: &PairedDevice,
 ) -> anyhow::Result<(TcpStream, PairVerifyResult)> {
-    let mut stream = TcpStream::connect(addr).await?;
+    let mut stream = crate::http_session::connect_with_timeout(addr).await?;
     info!(%addr, "Starting HAP pair-verify");
 
     // Generate a temporary (ephemeral) X25519 key pair
@@ -582,7 +582,18 @@ async fn send_post(
     Ok(())
 }
 
+/// Reads one pairing reply, giving up after 10 seconds so a receiver that
+/// goes silent cannot hang pairing forever.
 async fn recv_response(stream: &mut TcpStream) -> anyhow::Result<Vec<u8>> {
+    tokio::time::timeout(
+        crate::http_session::NETWORK_TIMEOUT,
+        recv_response_inner(stream),
+    )
+    .await
+    .map_err(|_| anyhow::anyhow!("The screen did not answer in 10 seconds"))?
+}
+
+async fn recv_response_inner(stream: &mut TcpStream) -> anyhow::Result<Vec<u8>> {
     let mut buf = vec![0u8; 8192];
     let mut total = 0;
 
@@ -608,6 +619,8 @@ async fn recv_response(stream: &mut TcpStream) -> anyhow::Result<Vec<u8>> {
             check_http_status(&header_str)?;
 
             let content_length = parse_content_length(&header_str).unwrap_or(0);
+            // Reject before any allocation; checked_add so a huge value cannot wrap.
+            crate::http_session::check_body_len(content_length)?;
             let body_start = header_end + 4; // after \r\n\r\n
             let body_received = total - body_start;
 
@@ -1158,5 +1171,19 @@ mod tests {
         ]);
         // Single byte, the way pyatv writes it: tag 0x13, length 1, value 0x10.
         assert_eq!(&m1[m1.len() - 3..], &[0x13, 0x01, 0x10]);
+    }
+    #[tokio::test]
+    async fn huge_content_length_is_rejected_before_allocating() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let reply = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", usize::MAX);
+            s.write_all(reply.as_bytes()).await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        });
+        let mut stream = TcpStream::connect(addr).await.unwrap();
+        let err = recv_response(&mut stream).await.unwrap_err();
+        assert!(err.to_string().contains("too large"), "{err}");
     }
 }

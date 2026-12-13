@@ -55,8 +55,8 @@ second machine. These are not the same thing.
   sent over the encrypted connection
   ([#66](https://github.com/Developer1010x/open-play/issues/66)). The receivers
   tested (a Mac, and UxPlay 1.73.7) need FairPlay for the mirror stream after
-  that point, so this cannot be built for them. Pairing itself is
-  confirmed against a Mac ([#27](https://github.com/Developer1010x/open-play/issues/27)). FairPlay will
+  that point, so this cannot be built for them. Pairing itself was
+  reported working against a Mac ([#27](https://github.com/Developer1010x/open-play/issues/27); a reported result, not independently reproduced). FairPlay will
   not be implemented (see [docs/crypto.md](docs/crypto.md)).
 
 **Not built**
@@ -64,7 +64,10 @@ second machine. These are not the same thing.
 - Sound on AirPlay and Miracast. These two send video only.
 - AirPlay and Miracast receiving.
 - **"Sound Only" casting** (planned).
-- **"Second Screen"**, that is, extending the desktop to the receiver (planned).
+
+**Started, never tried with a real cast**
+
+- **"Second Screen"**, that is, extending the desktop to the receiver. Capture and a sender option exist on Linux (GNOME) for OpenPlay receivers; no real cast has used it.
 
 **Written but not tested:** screen capture on macOS and Windows.
 
@@ -116,7 +119,7 @@ is no config key for this; a deployment which needs STUN has to call
 |---|---|---|---|---|
 | OpenPlay (WebRTC) | Sender and receiver | Yes | Optional, from Linux | Wired; no cast between two machines on record |
 | Miracast / Wi-Fi Display | Sender only | Yes | No | Wired; **never verified against a real sink** |
-| AirPlay | Sender only | Partly | No | Only receivers which need no authentication get video; pairing confirmed on a Mac ([#27](https://github.com/Developer1010x/open-play/issues/27)), video after pairing not built: tested receivers need FairPlay for it ([#66](https://github.com/Developer1010x/open-play/issues/66)) |
+| AirPlay | Sender only | Partly | No | Only receivers which need no authentication get video; pairing reported working on a Mac ([#27](https://github.com/Developer1010x/open-play/issues/27)), video after pairing not built: tested receivers need FairPlay for it ([#66](https://github.com/Developer1010x/open-play/issues/66)) |
 
 ## Features
 

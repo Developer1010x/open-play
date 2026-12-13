@@ -17,24 +17,19 @@ pub async fn start_airplay_cast(
         ..
     } = settings;
 
-    status_callback("Starting screen capture...");
-
-    let capture = match CaptureSession::start().await {
-        Ok(c) => c,
-        Err(e) => {
-            error!(%e, "Screen capture failed");
-            status_callback(&format!("Capture failed: {e}"));
-            return;
-        }
+    let Some((_capture, capture_config)) =
+        start_capture_or_report(framerate, &status_callback).await
+    else {
+        return;
     };
-
-    let capture_config = make_capture_config(&capture, framerate);
-    let width = capture_config.width;
-    let height = capture_config.height;
-
-    info!(width, height, "Capture session started");
+    info!(
+        width = capture_config.width,
+        height = capture_config.height,
+        "Capture session started"
+    );
     status_callback("Connecting to AirPlay receiver...");
 
+    let stop = control.clone();
     let result = tokio_handle
         .spawn(async move {
             run_airplay_pipeline(
@@ -49,26 +44,7 @@ pub async fn start_airplay_cast(
         })
         .await;
 
-    match result {
-        Ok(Ok(())) => status_callback("Casting ended"),
-        Ok(Err(e)) => {
-            let msg = e.to_string();
-            if msg.contains("stopped by user") {
-                status_callback("Casting stopped");
-            } else {
-                error!(%e, "AirPlay casting failed");
-                status_callback(&format!("Casting failed: {e}"));
-            }
-        }
-        Err(e) => {
-            if e.is_cancelled() {
-                status_callback("Casting stopped");
-            } else {
-                error!(%e, "AirPlay task panicked");
-                status_callback(&format!("Casting error: {e}"));
-            }
-        }
-    }
+    report_result(result, &stop, &status_callback);
 }
 
 async fn run_airplay_pipeline(
@@ -78,7 +54,7 @@ async fn run_airplay_pipeline(
     force_sw_encode: bool,
     display_name: String,
     control: CastControl,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Option<String>> {
     let encoder_type = select_encoder(force_sw_encode);
     info!(
         encoder = encoder_type.factory_name(),
@@ -112,16 +88,25 @@ async fn run_airplay_pipeline(
         capture_config.framerate,
     );
     info!(%receiver_addr, width, height, "Starting AirPlay session");
-    let mut session = AirPlaySession::start(receiver_addr, width, height, framerate, &display_name)
-        .await
-        .map_err(|e| anyhow::anyhow!("AirPlay session start failed: {e}"))?;
+    let mut session = unless_stopped(
+        &control,
+        AirPlaySession::start(receiver_addr, width, height, framerate, &display_name),
+    )
+    .await?
+    .map_err(|e| anyhow::anyhow!("AirPlay session start failed: {e}"))?;
 
-    match session.events().recv().await {
-        Some(AirPlayEvent::Ready) => info!("AirPlay session ready"),
-        Some(AirPlayEvent::Ended(Some(e))) => {
+    // Stop must work while connecting too, so wait for Ready in 250 ms slices.
+    let ready = unless_stopped(&control, session.events().recv()).await;
+    match ready {
+        Ok(Some(AirPlayEvent::Ready)) => info!("AirPlay session ready"),
+        Ok(Some(AirPlayEvent::Ended(Some(e)))) => {
             return Err(anyhow::anyhow!("AirPlay setup failed: {e}"));
         }
-        _ => return Err(anyhow::anyhow!("AirPlay session closed unexpectedly")),
+        Ok(_) => return Err(anyhow::anyhow!("AirPlay session closed unexpectedly")),
+        Err(stopped) => {
+            let _ = session.stop().await;
+            return Err(stopped);
+        }
     }
 
     pipeline.start()?;
@@ -131,7 +116,32 @@ async fn run_airplay_pipeline(
     let mut sent_codec_data = false;
     let mut frame_count: u64 = 0;
 
-    while let Some(data) = frame_rx.recv().await {
+    let mut ended = None;
+    let mut tick = tokio::time::interval(STOP_POLL);
+    loop {
+        // Stop and the receiver leaving are looked at even when no frame comes,
+        // which is why this is a select and not `while let Some(..) = recv()`.
+        let data = tokio::select! {
+            data = frame_rx.recv() => match data {
+                Some(data) => data,
+                None => break,
+            },
+            event = session.events().recv() => {
+                match event {
+                    Some(AirPlayEvent::Ended(Some(e))) => ended = Some(e.to_string()),
+                    Some(AirPlayEvent::Ended(None)) | None => {}
+                    Some(AirPlayEvent::Ready) => continue,
+                }
+                break;
+            }
+            _ = tick.tick() => {
+                if control.is_stopped() {
+                    info!("AirPlay casting stopped by user");
+                    break;
+                }
+                continue;
+            }
+        };
         if control.is_stopped() {
             info!("AirPlay casting stopped by user");
             break;
@@ -143,6 +153,7 @@ async fn run_airplay_pipeline(
             if let Some(sps_pps) = extract_sps_pps(&data) {
                 if let Err(e) = session.send_codec_data(sps_pps).await {
                     error!(%e, "Failed to send codec data");
+                    ended = Some(format!("could not send video: {e}"));
                     break;
                 }
                 sent_codec_data = true;
@@ -150,6 +161,7 @@ async fn run_airplay_pipeline(
         }
         if let Err(e) = session.send_video_frame(data).await {
             error!(%e, "Failed to send video frame");
+            ended = Some(format!("could not send video: {e}"));
             break;
         }
         frame_count += 1;
@@ -161,7 +173,7 @@ async fn run_airplay_pipeline(
     info!(frame_count, "AirPlay casting ended");
     pipeline.stop()?;
     let _ = session.stop().await;
-    Ok(())
+    Ok(ended)
 }
 
 // ─── H.264 NALU helpers ───────────────────────────────────────────────────────

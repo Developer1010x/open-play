@@ -21,6 +21,7 @@ impl SessionLoop {
             undiscoverable,
             security,
             tiles: SharedTiles::default(),
+            cooldowns: HashMap::new(),
         }
     }
 
@@ -185,13 +186,15 @@ impl SessionLoop {
             }
         };
 
-        if let Err(e) = pipeline.setup_bus_watch(log_bus_message) {
-            warn!("Could not watch the receiver pipeline bus: {e:#}");
-        }
-
         // Each session has its own channel, and we tag its events with the
         // connection before they reach the session loop.
         let (events_tx, mut events_rx) = mpsc::unbounded_channel::<WebRtcEvent>();
+
+        // A pipeline error or end-of-stream (a decoder that died) arrives as a
+        // Failed event, so the tile ends instead of freezing on the last frame.
+        if let Err(e) = pipeline.setup_bus_watch(bus_handler_with_events(events_tx.clone())) {
+            warn!("Could not watch the receiver pipeline bus: {e:#}");
+        }
         let tagged = webrtc_tx.clone();
         tokio::spawn(async move {
             while let Some(event) = events_rx.recv().await {
@@ -264,11 +267,18 @@ impl SessionLoop {
             WebRtcEvent::Connected => {
                 info!(sender = %active.display_name, "Media session connected");
                 active.connected = true;
+                active.disconnected_since = None;
                 self.publish();
             }
             WebRtcEvent::Disconnected => {
-                info!("Media session disconnected");
-                self.tear_down(connection, SessionEndReason::NetworkLost);
+                // Often a short Wi-Fi blip. Wait for it to come back; the liveness
+                // tick ends the tile if it does not (see `LINK_GRACE`).
+                info!("Media session disconnected — waiting to see if it recovers");
+                active.connected = false;
+                active
+                    .disconnected_since
+                    .get_or_insert_with(std::time::Instant::now);
+                self.publish();
             }
             WebRtcEvent::Failed(reason) => {
                 error!(%reason, "Media session failed");
@@ -336,6 +346,21 @@ impl SessionLoop {
             info!(%connection, "Sender disconnected — ending the session");
             self.tear_down(connection, SessionEndReason::NetworkLost);
         }
+
+        // A media link which dropped and did not come back within the grace time.
+        let stale: Vec<ConnectionId> = self
+            .active
+            .iter()
+            .filter(|a| {
+                a.disconnected_since
+                    .is_some_and(|at| at.elapsed() >= LINK_GRACE)
+            })
+            .map(|a| a.connection)
+            .collect();
+        for connection in stale {
+            info!(%connection, "Media link did not recover — ending the session");
+            self.tear_down(connection, SessionEndReason::NetworkLost);
+        }
     }
 
     /// Media of `connection`, only if it has a session.
@@ -366,6 +391,9 @@ impl SessionLoop {
             }
         }
         active.reply.send(SignalingMessage::SessionEnd { reason });
+        // The session is over. Close the socket, else the peer keeps its connection
+        // slot just by answering pings.
+        active.reply.close();
         self.publish();
         self.reset_status();
     }
