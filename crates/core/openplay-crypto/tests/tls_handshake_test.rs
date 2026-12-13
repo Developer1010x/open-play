@@ -74,7 +74,10 @@ async fn the_default_verifier_would_reject_the_same_certificate() {
     let port = spawn_server(&mgr).await;
 
     let roots = rustls::RootCertStore::empty();
-    let config = rustls::ClientConfig::builder()
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
         .with_root_certificates(roots)
         .with_no_client_auth();
 
