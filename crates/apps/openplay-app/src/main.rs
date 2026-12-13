@@ -93,7 +93,12 @@ impl App {
         for command in commands {
             match command {
                 TrayCommand::OpenWindow => self.show_window(ctx),
-                TrayCommand::OpenToCast | TrayCommand::StopCasting => {
+                TrayCommand::OpenToCast | TrayCommand::StopCasting | TrayCommand::OpenSettings => {
+                    self.page = Page::Share;
+                    self.show_window(ctx);
+                }
+                TrayCommand::SelectScreen(key) => {
+                    self.sender.select_receiver(&key);
                     self.page = Page::Share;
                     self.show_window(ctx);
                 }
@@ -143,6 +148,7 @@ impl App {
                 .receiver
                 .as_ref()
                 .is_some_and(ReceiverWindow::wants_attention),
+            screens: self.sender.receiver_choices(),
         };
         if let Some(tray) = &mut self.tray {
             tray.publish(state);

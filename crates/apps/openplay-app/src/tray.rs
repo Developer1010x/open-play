@@ -40,7 +40,7 @@ fn to_ksni(entry: MenuEntry) -> ksni::MenuItem<OpenPlayTray> {
     match entry {
         MenuEntry::Action { label, command } => StandardItem {
             label,
-            activate: Box::new(move |tray: &mut OpenPlayTray| tray.send(command)),
+            activate: Box::new(move |tray: &mut OpenPlayTray| tray.send(command.clone())),
             ..Default::default()
         }
         .into(),
@@ -51,7 +51,7 @@ fn to_ksni(entry: MenuEntry) -> ksni::MenuItem<OpenPlayTray> {
         } => CheckmarkItem {
             label,
             checked,
-            activate: Box::new(move |tray: &mut OpenPlayTray| tray.send(command)),
+            activate: Box::new(move |tray: &mut OpenPlayTray| tray.send(command.clone())),
             ..Default::default()
         }
         .into(),
