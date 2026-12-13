@@ -29,12 +29,10 @@ pub fn run(config: AppConfig, fullscreen: bool) -> anyhow::Result<()> {
         "OpenPlay Receiver",
         native_options,
         Box::new(|cc| {
-            Ok(Box::new(ReceiverWindow::new(
-                &cc.egui_ctx,
-                config,
-                net,
-                fullscreen,
-            )))
+            Ok(Box::new(
+                ReceiverWindow::new(&cc.egui_ctx, config, net, fullscreen)
+                    .with_room_mode(&cc.egui_ctx),
+            ))
         }),
     )
     .map_err(|e| anyhow::anyhow!("GUI error: {e}"))

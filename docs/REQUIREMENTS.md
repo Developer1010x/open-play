@@ -49,6 +49,7 @@ defect affects it. Paths are relative to `crates/`.
 | F24 | "Second Screen": extend the desktop to the receiver | Planned, not built | None |
 | F25 | Pause the sender's notifications while casting, restore them after; on by default | Implemented for KDE Plasma and GNOME, never tried on a real desktop; other desktops, macOS and Windows do nothing | `openplay-sender/src/dnd.rs`, `app/casts.rs`, `app/options.rs` |
 | F26 | Adapt an OpenPlay cast's bitrate to the network | Implemented: the receiver sends `BitrateHint` from loss and jitter, the sender changes the live encoder bitrate; never tried on a real lossy network | `openplay-pipeline/src/bitrate.rs`, `receiver/src/net/session.rs`, `sender/src/casting/openplay/session.rs` |
+| F27 | Room mode for boards: locked fullscreen behind an admin PIN, large waiting page that dims when idle, system-wide `/etc/openplay/receiver.toml` (Linux) that wins over the user's config, autostart entry | First slice built; config overlay and lock logic unit-tested; not tested on a real board. Never accepts a sender: Allow and the code are unchanged | `openplay-receiver/src/window/room.rs`, `window/mod.rs`, `window/waiting.rs`, `openplay-common/src/config.rs`, `data/autostart/` |
 
 ## Non-functional requirements
 
