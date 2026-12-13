@@ -241,6 +241,12 @@ impl ReceiverWindow {
                     }
                     if self.board.drawing {
                         self.pens(ui);
+                        if ui
+                            .selectable_label(self.board.tidy, "Tidy shapes")
+                            .clicked()
+                        {
+                            self.board.tidy = !self.board.tidy;
+                        }
                     }
                     if self.board.has_strokes() {
                         if ui.button("Undo").clicked() {
