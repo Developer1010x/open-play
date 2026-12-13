@@ -76,6 +76,7 @@ elsewhere, or the store pages.
 | Reach | (none) | `tools/openplay-relay` + ICE config in the pipeline | tier 4b |
 | Menu bar / tray | (none) | the app crates and `openplay-ui` | tier 3 on each OS |
 | Board: presenter control and drawing | (none) | `crates/apps/openplay-receiver/src/window/` (`layout.rs`, `annotate.rs`, `video.rs`); receiver-local, no protocol change | tier 1 (layout, strokes) done; tier 3 on a real touch board not done |
+| Present from a browser | (none) | `openplay-signaling` (page on the same port), receiver, a wasm build of `pairing.rs`; design and spike in [browser-sender.md](browser-sender.md) | tier 3 per browser, then 4 |
 | Play a file on a TV | (none) | `crates/protocols/openplay-dlna` + `crates/apps/openplay-sender/src/app/media.rs` | tier 2, then a real TV |
 
 ### Second Screen
