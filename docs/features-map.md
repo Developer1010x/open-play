@@ -265,8 +265,12 @@ The same OpenPlay session carried across the internet.
   address, which the sender already offers (`crates/apps/openplay-sender`).
   mDNS discovery does not cross a VPN, so `crates/net/openplay-discovery` is
   not involved.
-- **R1** touches `crates/apps/openplay-receiver` (show a VPN address) and
-  `crates/apps/openplay-sender` (label receivers reached through a VPN).
+- **R1** — the receiver side is **built**: it detects a VPN address
+  (Tailscale CGNAT `100.64.0.0/10`, or a `tailscale*`/`tun*`/`wg*`/`utun*`/`zt*`
+  interface) in `crates/apps/openplay-receiver/src/window/netaddr.rs` and shows
+  it on the waiting page (`window/waiting.rs`). Not confirmed across real
+  networks. Still to do: label a VPN-reached receiver in
+  `crates/apps/openplay-sender`. See [reach.md](reach.md).
 - **R2 will live in:** `tools/openplay-relay` (*planned*) for the rendezvous;
   STUN and TURN in Reach mode only, through `WebRtcPeer::set_stun_server` in
   `crates/media/openplay-pipeline/src/webrtc.rs` and TURN alongside it.

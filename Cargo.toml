@@ -80,6 +80,9 @@ rand = "0.8"
 
 # Discovery
 mdns-sd = "0.11"
+# Enumerate network interfaces (to find a VPN address). Already in the lock via
+# mdns-sd, so declaring it here adds no new transitive dependency.
+if-addrs = "0.13"
 
 # Storage
 rusqlite = { version = "0.32", features = ["bundled"] }

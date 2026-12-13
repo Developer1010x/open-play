@@ -8,6 +8,7 @@
 
 mod annotate;
 mod layout;
+mod netaddr;
 mod prompt;
 mod room;
 mod video;
@@ -45,6 +46,8 @@ pub struct ReceiverWindow {
     last_pointer_move: Instant,
     /// Address to type on a sender which cannot discover us.
     local_address: Option<std::net::IpAddr>,
+    /// A VPN address (Tailscale/WireGuard), for a sender on another network.
+    vpn_address: Option<std::net::IpAddr>,
     /// Room mode, when it is on and has a PIN.
     room: Option<RoomLock>,
     /// Why room mode was asked for and not started.
@@ -84,6 +87,7 @@ impl ReceiverWindow {
             show_stats: false,
             last_pointer_move: Instant::now(),
             local_address: local_address(),
+            vpn_address: netaddr::vpn_address(),
             room: None,
             room_refused: None,
         }
