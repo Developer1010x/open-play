@@ -90,7 +90,8 @@ pub fn encode_uncompressed(pcm: &[u8]) -> Vec<u8> {
     if partial {
         w.write(frames as u32, 32);
     }
-    for frame in pcm.chunks_exact(BYTES_PER_FRAME) {
+    let (frames_chunks, _rest) = pcm.as_chunks::<BYTES_PER_FRAME>();
+    for frame in frames_chunks {
         // Little-endian in, big-endian bits out.
         w.write(u32::from(u16::from_le_bytes([frame[0], frame[1]])), 16);
         w.write(u32::from(u16::from_le_bytes([frame[2], frame[3]])), 16);

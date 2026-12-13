@@ -226,12 +226,14 @@ impl AudioKey {
     pub fn encrypt_payload(&self, payload: &mut [u8]) {
         let cipher = Aes128::new(GenericArray::from_slice(&self.key));
         let mut chain = self.iv;
-        for block in payload.chunks_exact_mut(16) {
+        let (blocks, _rest) = payload.as_chunks_mut::<16>();
+        for block in blocks {
             for (b, c) in block.iter_mut().zip(chain) {
                 *b ^= c;
             }
-            cipher.encrypt_block(GenericArray::from_mut_slice(block));
-            chain.copy_from_slice(block);
+            let slice = block.as_mut_slice();
+            cipher.encrypt_block(GenericArray::from_mut_slice(slice));
+            chain.copy_from_slice(slice);
         }
     }
 }
