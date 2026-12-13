@@ -1,6 +1,7 @@
 //! Everything that starts a cast, one file for each way of casting.
 //!
 //! - `airplay`: send to an AirPlay receiver
+//! - `airplay_audio`: send only the computer's sound to an AirPlay receiver (Linux)
 //! - `miracast`: send to a Miracast sink (over the network, and Wi-Fi Direct on Linux)
 //! - `openplay`: send to an OpenPlay receiver (Allow, a code, then WebRTC)
 //! - `capture`: choosing the encoder and turning a capture into a pipeline config
@@ -9,6 +10,7 @@
 //! capture.
 
 mod airplay;
+mod airplay_audio;
 pub(crate) mod capture;
 mod miracast;
 mod openplay;
@@ -43,6 +45,7 @@ use crate::control::{CastControl, CastStats};
 use capture::{make_capture_config, select_encoder};
 
 pub use airplay::start_airplay_cast;
+pub use airplay_audio::{start_airplay_audio_cast, AirPlayAudioTarget};
 pub use miracast::start_miracast_cast;
 #[cfg(target_os = "linux")]
 pub use miracast::start_miracast_p2p_cast;

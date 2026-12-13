@@ -16,6 +16,10 @@
 //! - **FairPlay** still derives its AES key from an invented seed, so it cannot
 //!   interoperate. Receivers which require it, like Apple TV 3rd gen, will
 //!   reject the handshake. See [`fairplay`].
+//! - **Audio** ([`raop`], classic AirPlay audio over RTSP) sends this computer's
+//!   sound unencrypted or with the RSA key wrap. It is **not tested against real
+//!   AirPlay hardware**, and it refuses receivers that want FairPlay, MFi
+//!   authentication, a password or pairing for audio.
 
 pub mod control_channel;
 pub mod fairplay;
@@ -25,6 +29,7 @@ pub mod http_session;
 pub mod mirror_header;
 pub mod mirror_stream;
 pub mod ntp;
+pub mod raop;
 pub mod session;
 pub mod srp;
 pub mod tlv8;
@@ -81,6 +86,11 @@ pub enum AirPlayError {
 
     #[error("Pairing error: {0}")]
     Pairing(String),
+
+    /// AirPlay audio (RAOP) failed or was refused. The text is meant for the
+    /// person: it says what the receiver wanted that OpenPlay cannot do.
+    #[error("AirPlay audio: {0}")]
+    Raop(String),
 
     #[error("Session closed")]
     SessionClosed,

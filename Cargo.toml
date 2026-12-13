@@ -65,6 +65,8 @@ rcgen = { version = "0.13", features = ["pem"] }
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 ed25519-dalek = { version = "2", features = ["rand_core"] }
 sha2 = "0.10"
+# SHA-1 only for RSA-OAEP padding in AirPlay audio (RAOP); see docs/crypto.md.
+sha1 = "0.10"
 hkdf = "0.12"
 hmac = "0.12"
 spake2 = "0.4"
@@ -121,6 +123,7 @@ anyhow = "1"
 uuid = { version = "1", features = ["v4"] }
 url = "2"
 bytes = "1"
+base64 = "0.22"
 tempfile = "3"
 
 [profile.release]

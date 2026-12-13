@@ -7,7 +7,8 @@ use tracing::warn;
 
 use super::{Cast, SenderApp};
 use crate::casting::{
-    start_airplay_cast, start_miracast_cast, start_openplay_cast, CastSettings, OpenPlayTarget,
+    start_airplay_audio_cast, start_airplay_cast, start_miracast_cast, start_openplay_cast,
+    AirPlayAudioTarget, CastSettings, OpenPlayTarget,
 };
 use crate::control::CastControl;
 use crate::receiver_list::{DiscoveredReceiver, Protocol};
@@ -179,11 +180,23 @@ impl SenderApp {
                     return;
                 };
                 let rt_handle = handle.clone();
-                std::thread::spawn(move || {
-                    rt_handle.block_on(start_airplay_cast(
-                        addr, settings, handle, control, status_cb,
-                    ));
-                });
+                if self.sound_only && cfg!(target_os = "linux") {
+                    let device_id = match &receiver {
+                        DiscoveredReceiver::AirPlay(info) => info.device_id.clone(),
+                        _ => String::new(),
+                    };
+                    let target = AirPlayAudioTarget { addr, device_id };
+                    std::thread::spawn(move || {
+                        rt_handle
+                            .block_on(start_airplay_audio_cast(target, handle, control, status_cb));
+                    });
+                } else {
+                    std::thread::spawn(move || {
+                        rt_handle.block_on(start_airplay_cast(
+                            addr, settings, handle, control, status_cb,
+                        ));
+                    });
+                }
             }
             Protocol::Miracast => {
                 if receiver.is_wifi_direct() {
