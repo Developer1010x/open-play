@@ -10,8 +10,9 @@
 //! start debugging.
 //!
 //! - **HAP pairing** was using a fabricated SRP group, so it could never succeed.
-//!   This is fixed now (see [`srp`]), but it is **not confirmed against physical
-//!   Apple hardware**.
+//!   This is fixed now (see [`srp`]). Transient pairing was reported working
+//!   against a Mac in issue #27 (not independently reproduced; no log in the
+//!   repo). Video after pairing is issue #66.
 //! - **FairPlay** still derives its AES key from an invented seed, so it cannot
 //!   interoperate. Receivers which require it, like Apple TV 3rd gen, will
 //!   reject the handshake. See [`fairplay`].

@@ -382,3 +382,270 @@ fn one_sender_leaving_keeps_the_others_and_the_prompt() {
         }
     );
 }
+
+fn request_from(
+    session: &mut SessionLoop,
+    number: u64,
+    message: SignalingMessage,
+) -> (ConnectionHandle, mpsc::Receiver<SignalingMessage>) {
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    let id = ConnectionId::for_test(number);
+    let (reply, rx) = ConnectionHandle::for_test(id, 8);
+    session.handle_message(incoming(message, &reply, id), &webrtc_tx);
+    (reply, rx)
+}
+
+fn remembered_request() -> SignalingMessage {
+    let mut message = request("Alice");
+    if let SignalingMessage::SessionRequest { paired, .. } = &mut message {
+        *paired = true;
+    }
+    message
+}
+
+fn is_reject(rx: &mut mpsc::Receiver<SignalingMessage>, expected: RejectReason) -> bool {
+    matches!(rx.try_recv(), Ok(SignalingMessage::SessionReject { reason }) if reason == expected)
+}
+
+#[test]
+fn a_version_mismatch_is_rejected_without_a_prompt() {
+    let mut session = loop_under_test();
+    let mut message = request("Alice");
+    if let SignalingMessage::SessionRequest {
+        protocol_version, ..
+    } = &mut message
+    {
+        *protocol_version = PROTOCOL_VERSION + 1;
+    }
+    let (_reply, mut rx) = request_from(&mut session, 1, message);
+    assert!(is_reject(&mut rx, RejectReason::VersionMismatch));
+    assert!(session.pending.is_empty());
+    assert_eq!(status_of(&session), Status::Waiting);
+}
+
+#[test]
+fn a_sender_without_h264_is_rejected_without_a_prompt() {
+    let mut session = loop_under_test();
+    let mut message = request("Alice");
+    if let SignalingMessage::SessionRequest { capabilities, .. } = &mut message {
+        capabilities.video_codecs = vec!["vp8".to_string()];
+    }
+    let (_reply, mut rx) = request_from(&mut session, 1, message);
+    assert!(is_reject(&mut rx, RejectReason::NoCompatibleCodecs));
+    assert!(session.pending.is_empty());
+    assert_eq!(status_of(&session), Status::Waiting);
+}
+
+/// Deny ends the request, closes the connection, and the same address gets no new
+/// prompt for a while. Without the cooldown the sender asks again at once.
+#[test]
+fn deny_closes_the_connection_and_the_source_waits() {
+    let mut session = loop_under_test();
+    let (reply, mut rx) = request_from(&mut session, CONNECTION, request("Alice"));
+    session.handle_decision(Decision {
+        connection: ConnectionId::for_test(CONNECTION),
+        accept: false,
+        remember: false,
+    });
+    assert!(is_reject(&mut rx, RejectReason::Denied));
+    assert!(reply.close_requested());
+    assert_eq!(status_of(&session), Status::Waiting);
+
+    let (again, mut again_rx) = request_from(&mut session, 8, request("Alice"));
+    assert!(is_reject(&mut again_rx, RejectReason::Busy));
+    assert!(again.close_requested());
+    assert!(session.pending.is_empty(), "no prompt may appear");
+    assert_eq!(status_of(&session), Status::Waiting);
+}
+
+#[test]
+fn a_wrong_code_also_starts_the_cooldown() {
+    let mut session = loop_under_test();
+    let _ = pair(&mut session, Some("not-it"), false);
+    let (_reply, mut rx) = request_from(&mut session, 9, request("Alice"));
+    assert!(is_reject(&mut rx, RejectReason::Busy));
+    assert!(session.pending.is_empty());
+}
+
+#[test]
+fn the_cooldown_doubles_and_the_table_stays_small() {
+    let mut session = loop_under_test();
+    let ip: IpAddr = "192.0.2.1".parse().unwrap();
+    session.start_cooldown(ip);
+    assert_eq!(session.cooldowns[&ip].delay.as_secs(), 10);
+    session.start_cooldown(ip);
+    assert_eq!(session.cooldowns[&ip].delay.as_secs(), 20);
+    for _ in 0..10 {
+        session.start_cooldown(ip);
+    }
+    assert_eq!(session.cooldowns[&ip].delay.as_secs(), 120);
+    for n in 0..200u32 {
+        session.start_cooldown(IpAddr::from([10, 0, (n >> 8) as u8, n as u8]));
+    }
+    assert!(session.cooldowns.len() <= 64);
+}
+
+#[test]
+fn a_remembered_sender_with_a_wrong_proof_is_rejected() {
+    let mut session = loop_under_test();
+    session
+        .security
+        .paired
+        .remember("sender-1", "secret")
+        .unwrap();
+    let (reply, mut rx) = request_from(&mut session, CONNECTION, remembered_request());
+    allow(&mut session, false);
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(SignalingMessage::AuthChallenge { .. })
+    ));
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    let answer = SignalingMessage::AuthResponse {
+        nonce: "mine".to_string(),
+        proof: "wrong".to_string(),
+    };
+    let id = ConnectionId::for_test(CONNECTION);
+    session.handle_message(incoming(answer, &reply, id), &webrtc_tx);
+
+    assert!(is_reject(&mut rx, RejectReason::NotPaired));
+    assert!(session.active.is_empty());
+    assert!(session.pending.is_empty());
+}
+
+/// Earlier a stray code answer swapped the stage of a remembered sender for
+/// `Consent` and left a prompt nobody could see, which then said `Busy` to all.
+#[test]
+fn a_stray_code_answer_does_not_downgrade_a_remembered_sender() {
+    let mut session = loop_under_test();
+    session
+        .security
+        .paired
+        .remember("sender-1", "secret")
+        .unwrap();
+    let (reply, mut rx) = request_from(&mut session, CONNECTION, remembered_request());
+    allow(&mut session, false);
+    let Ok(SignalingMessage::AuthChallenge { nonce }) = rx.try_recv() else {
+        panic!("expected an authentication challenge");
+    };
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    let id = ConnectionId::for_test(CONNECTION);
+    let stray = SignalingMessage::PairingResponse {
+        sender_pub_ecdh: "x".to_string(),
+        pin_proof: "y".to_string(),
+    };
+    session.handle_message(incoming(stray, &reply, id), &webrtc_tx);
+
+    assert!(matches!(
+        session.pending[&id].stage,
+        Stage::Remembered { .. }
+    ));
+    let answer = SignalingMessage::AuthResponse {
+        nonce: "mine".to_string(),
+        proof: pairing::auth_proof("secret", Side::Sender, &nonce, "mine", FINGERPRINT),
+    };
+    session.handle_message(incoming(answer, &reply, id), &webrtc_tx);
+    assert!(!session.active.is_empty());
+}
+
+#[test]
+fn a_code_answer_from_another_connection_is_ignored() {
+    let mut session = loop_under_test();
+    let (reply, mut rx) = request_from(&mut session, CONNECTION, request("Alice"));
+    allow(&mut session, false);
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(SignalingMessage::PairingChallenge { .. })
+    ));
+    let code = shown_code(&session);
+
+    let (exchange, message) = CodeExchange::start(Side::Sender, &code, FINGERPRINT);
+    let (_, receiver_message) = CodeExchange::start(Side::Receiver, &code, FINGERPRINT);
+    let key = exchange.finish(&receiver_message).unwrap();
+    let answer = SignalingMessage::PairingResponse {
+        sender_pub_ecdh: message,
+        pin_proof: key.proof(Side::Sender),
+    };
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    let other = ConnectionId::for_test(99);
+    let (other_reply, mut other_rx) = ConnectionHandle::for_test(other, 8);
+    session.handle_message(incoming(answer, &other_reply, other), &webrtc_tx);
+
+    assert!(session.active.is_empty());
+    assert!(other_rx.try_recv().is_err());
+    assert!(session
+        .pending
+        .contains_key(&ConnectionId::for_test(CONNECTION)));
+    assert!(matches!(status_of(&session), Status::ShowingCode { .. }));
+    drop(reply);
+}
+
+#[test]
+fn session_end_from_another_connection_is_ignored() {
+    let mut session = loop_under_test();
+    let _kept = join(&mut session, 1);
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    let other = ConnectionId::for_test(2);
+    let (other_reply, _other_rx) = ConnectionHandle::for_test(other, 8);
+    let end = SignalingMessage::SessionEnd {
+        reason: SessionEndReason::UserStopped,
+    };
+    session.handle_message(incoming(end, &other_reply, other), &webrtc_tx);
+    assert_eq!(session.active.len(), 1);
+}
+
+#[test]
+fn ending_a_session_closes_its_connection() {
+    let mut session = loop_under_test();
+    let _kept = join(&mut session, 1);
+    let reply = session.active[0].reply.clone();
+    assert!(!reply.close_requested());
+    session.tear_down(ConnectionId::for_test(1), SessionEndReason::UserStopped);
+    assert!(reply.close_requested());
+}
+
+/// A second request while the code is on screen must not rename the prompt, and
+/// must not restart the exchange.
+#[test]
+fn a_repeated_request_while_the_code_is_shown_changes_nothing() {
+    let mut session = loop_under_test();
+    let (reply, _rx) = request_from(&mut session, CONNECTION, request("Alice"));
+    allow(&mut session, false);
+    let before = status_of(&session);
+
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    let id = ConnectionId::for_test(CONNECTION);
+    session.handle_message(incoming(request("Mallory"), &reply, id), &webrtc_tx);
+
+    assert_eq!(status_of(&session), before);
+    assert_eq!(session.pending[&id].display_name, "Alice");
+    assert!(matches!(session.pending[&id].stage, Stage::Code(_)));
+}
+
+#[test]
+fn a_repeated_request_cannot_rename_the_prompt() {
+    let mut session = loop_under_test();
+    let (reply, _rx) = request_from(&mut session, CONNECTION, request("Alice"));
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    let id = ConnectionId::for_test(CONNECTION);
+    session.handle_message(incoming(request("Mallory"), &reply, id), &webrtc_tx);
+    assert_eq!(session.pending[&id].display_name, "Alice");
+}
+
+#[test]
+fn a_full_receiver_with_a_prompt_pending_keeps_the_prompt() {
+    let mut session = loop_under_test();
+    session.config.max_screens = 2;
+    let _first = join(&mut session, 1);
+    let (_second, _second_rx) = request_from(&mut session, 2, request("Asking"));
+    let asking = status_of(&session);
+
+    let (_third, mut third_rx) = request_from(&mut session, 3, request("Late"));
+    assert!(is_reject(&mut third_rx, RejectReason::Busy));
+    assert_eq!(status_of(&session), asking);
+
+    // Now the screen is full too.
+    session.config.max_screens = 1;
+    let (_fourth, mut fourth_rx) = request_from(&mut session, 4, request("Later"));
+    assert!(is_reject(&mut fourth_rx, RejectReason::Busy));
+    assert_eq!(status_of(&session), asking);
+}

@@ -2,25 +2,18 @@ use anyhow::Result;
 use futures_util::{SinkExt, StreamExt};
 use openplay_protocol::SignalingMessage;
 use rustls::ServerConfig;
-use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::net::TcpListener;
-use tokio::sync::{mpsc, Semaphore};
+use tokio::sync::{mpsc, Notify, Semaphore};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message;
 use tracing::{debug, error, info, warn};
 
-use crate::SignalingError;
-
-/// Maximum signaling frame size accepted from a peer.
-///
-/// The biggest genuine message is an SDP offer, a few KB at most. Tungstenite's
-/// default limit is 64 MiB, which an unauthenticated peer can use to make the
-/// receiver allocate that much, twice over, since serde parses the text into
-/// owned `String` fields in addition to the raw buffer.
-const MAX_MESSAGE_BYTES: usize = 64 * 1024;
+use crate::{SignalingError, MAX_MESSAGE_BYTES};
 
 /// Time allowed for a peer to finish TLS and the WebSocket upgrade.
 ///
@@ -48,6 +41,20 @@ const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
 /// A receiver has only one screen, so this just needs to cover a few senders
 /// browsing at the same time.
 const MAX_CONNECTIONS: usize = 16;
+
+/// Maximum concurrent connections from one source address.
+///
+/// Without it, one host which opens 16 silent sockets locks every other sender out.
+const MAX_CONNECTIONS_PER_IP: usize = 3;
+
+/// A connection which has not sent a valid `SessionRequest` this long after the
+/// WebSocket upgrade is closed. A real sender asks at once.
+const HELLO_DEADLINE: Duration = Duration::from_secs(15);
+
+/// Messages per second one connection may send. A real sender uses a handful, the
+/// trickle of ICE candidates at the start being the busiest moment. More than this
+/// would only fill the queue which all connections share.
+const MAX_MESSAGES_PER_SECOND: u32 = 50;
 
 /// Wait time after an `accept` error before trying again.
 ///
@@ -93,6 +100,14 @@ impl std::fmt::Display for ConnectionId {
 pub struct ConnectionHandle {
     id: ConnectionId,
     tx: mpsc::Sender<SignalingMessage>,
+    close: Arc<CloseSignal>,
+}
+
+/// Asks the connection task to flush what is queued and then close.
+#[derive(Debug, Default)]
+struct CloseSignal {
+    requested: AtomicBool,
+    wake: Notify,
 }
 
 impl ConnectionHandle {
@@ -119,6 +134,22 @@ impl ConnectionHandle {
         }
     }
 
+    /// Closes the connection once the messages already queued are sent.
+    ///
+    /// Without this a peer which is finished with (rejected, ended) can keep the
+    /// socket open by answering pings, and holds one of the connection slots.
+    pub fn close(&self) {
+        self.close.requested.store(true, Ordering::SeqCst);
+        // `notify_one` stores a permit, so a close before the task waits is not lost.
+        self.close.wake.notify_one();
+    }
+
+    /// Whether [`Self::close`] was called. Not part of the supported API.
+    #[doc(hidden)]
+    pub fn close_requested(&self) -> bool {
+        self.close.requested.load(Ordering::SeqCst)
+    }
+
     /// Whether the peer is still connected.
     pub fn is_connected(&self) -> bool {
         !self.tx.is_closed()
@@ -133,7 +164,8 @@ impl ConnectionHandle {
     #[doc(hidden)]
     pub fn for_test(id: ConnectionId, capacity: usize) -> (Self, mpsc::Receiver<SignalingMessage>) {
         let (tx, rx) = mpsc::channel(capacity);
-        (Self { id, tx }, rx)
+        let close = Arc::new(CloseSignal::default());
+        (Self { id, tx, close }, rx)
     }
 }
 
@@ -156,6 +188,9 @@ pub struct SignalingServer {
     tls_config: Arc<ServerConfig>,
     keepalive_interval: Duration,
     idle_timeout: Duration,
+    hello_deadline: Duration,
+    max_connections: usize,
+    max_per_ip: usize,
 }
 
 impl SignalingServer {
@@ -172,6 +207,9 @@ impl SignalingServer {
             tls_config,
             keepalive_interval: KEEPALIVE_INTERVAL,
             idle_timeout: IDLE_TIMEOUT,
+            hello_deadline: HELLO_DEADLINE,
+            max_connections: MAX_CONNECTIONS,
+            max_per_ip: MAX_CONNECTIONS_PER_IP,
         })
     }
 
@@ -181,6 +219,23 @@ impl SignalingServer {
     pub fn with_timers_for_test(mut self, keepalive: Duration, idle: Duration) -> Self {
         self.keepalive_interval = keepalive;
         self.idle_timeout = idle;
+        self
+    }
+
+    /// Makes the deadline for a first `SessionRequest` shorter. Not part of the
+    /// supported API.
+    #[doc(hidden)]
+    pub fn with_hello_deadline_for_test(mut self, deadline: Duration) -> Self {
+        self.hello_deadline = deadline;
+        self
+    }
+
+    /// Changes the connection limits, so that a test need not open 16 sockets from
+    /// distinct addresses. Not part of the supported API.
+    #[doc(hidden)]
+    pub fn with_limits_for_test(mut self, total: usize, per_ip: usize) -> Self {
+        self.max_connections = total;
+        self.max_per_ip = per_ip;
         self
     }
 
@@ -203,7 +258,9 @@ impl SignalingServer {
         info!(addr = %local_addr, "Signaling server listening");
 
         let tls_acceptor = tokio_rustls::TlsAcceptor::from(self.tls_config.clone());
-        let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+        let connections = Arc::new(Semaphore::new(self.max_connections));
+        let per_ip: Arc<Mutex<HashMap<IpAddr, usize>>> = Arc::default();
+        let (hello_deadline, max_per_ip) = (self.hello_deadline, self.max_per_ip);
         let next_id = Arc::new(AtomicU64::new(1));
 
         loop {
@@ -234,6 +291,14 @@ impl SignalingServer {
                 continue;
             };
 
+            // The guard gives the slot back when dropped, so every exit path of the
+            // task releases it. Keyed by IP only, the port differs for each socket.
+            let Some(ip_slot) = IpSlot::take(&per_ip, peer_addr.ip(), max_per_ip) else {
+                warn!(peer = %peer_addr, "Too many connections from this address — refusing");
+                drop(tcp_stream);
+                continue;
+            };
+
             let id = ConnectionId(next_id.fetch_add(1, Ordering::Relaxed));
             info!(peer = %peer_addr, connection = %id, "Incoming connection");
 
@@ -243,6 +308,7 @@ impl SignalingServer {
             tokio::spawn(async move {
                 // The permit is released when this task ends, in whatever way it ends.
                 let _permit = permit;
+                let _ip_slot = ip_slot;
                 serve_connection(
                     tls_acceptor,
                     tcp_stream,
@@ -251,6 +317,7 @@ impl SignalingServer {
                     incoming_tx,
                     keepalive_interval,
                     idle_timeout,
+                    hello_deadline,
                 )
                 .await;
             });
@@ -258,7 +325,44 @@ impl SignalingServer {
     }
 }
 
+/// One of the connection slots of a source address, given back on drop.
+struct IpSlot {
+    table: Arc<Mutex<HashMap<IpAddr, usize>>>,
+    ip: IpAddr,
+}
+
+impl IpSlot {
+    /// Takes a slot, or gives `None` when `ip` already has `max` connections.
+    fn take(table: &Arc<Mutex<HashMap<IpAddr, usize>>>, ip: IpAddr, max: usize) -> Option<Self> {
+        let mut map = table.lock().ok()?;
+        let count = map.entry(ip).or_insert(0);
+        if *count >= max {
+            return None;
+        }
+        *count += 1;
+        Some(Self {
+            table: Arc::clone(table),
+            ip,
+        })
+    }
+}
+
+impl Drop for IpSlot {
+    fn drop(&mut self) {
+        if let Ok(mut map) = self.table.lock() {
+            if let Some(count) = map.get_mut(&self.ip) {
+                *count -= 1;
+                // Remove empty entries so the table stays as small as the live set.
+                if *count == 0 {
+                    map.remove(&self.ip);
+                }
+            }
+        }
+    }
+}
+
 /// Handles one accepted connection till it ends.
+#[allow(clippy::too_many_arguments)]
 async fn serve_connection(
     tls_acceptor: tokio_rustls::TlsAcceptor,
     tcp_stream: tokio::net::TcpStream,
@@ -267,6 +371,7 @@ async fn serve_connection(
     incoming_tx: mpsc::Sender<IncomingMessage>,
     keepalive_interval: Duration,
     idle_timeout: Duration,
+    hello_deadline: Duration,
 ) {
     let tls_stream =
         match tokio::time::timeout(HANDSHAKE_TIMEOUT, tls_acceptor.accept(tcp_stream)).await {
@@ -307,14 +412,16 @@ async fn serve_connection(
     info!(peer = %peer_addr, connection = %id, "WebSocket connection established");
 
     let (response_tx, mut response_rx) = mpsc::channel::<SignalingMessage>(32);
+    let close = Arc::new(CloseSignal::default());
     let handle = ConnectionHandle {
         id,
         tx: response_tx,
+        close: Arc::clone(&close),
     };
 
     let (mut ws_sink, mut ws_stream_read) = ws_stream.split();
 
-    let send_task = tokio::spawn(async move {
+    let mut send_task = tokio::spawn(async move {
         let mut keepalive = tokio::time::interval(keepalive_interval);
         keepalive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         keepalive.reset(); // the first tick of an interval is otherwise immediate
@@ -332,6 +439,21 @@ async fn serve_connection(
                     }
                 }
                 _ = keepalive.tick() => Message::Ping(Vec::new()),
+                _ = close.wake.notified() => {
+                    // Send what is queued (the last SessionEnd or SessionReject), then
+                    // close. Our handle is still alive, so `recv` would wait, not end.
+                    while let Ok(msg) = response_rx.try_recv() {
+                        if let Ok(json) = serde_json::to_string(&msg) {
+                            let _ = tokio::time::timeout(
+                                HANDSHAKE_TIMEOUT,
+                                ws_sink.send(Message::Text(json)),
+                            )
+                            .await;
+                        }
+                    }
+                    let _ = ws_sink.close().await;
+                    break;
+                }
             };
             // A peer which has stopped reading must not block this task forever.
             match tokio::time::timeout(HANDSHAKE_TIMEOUT, ws_sink.send(frame)).await {
@@ -348,15 +470,43 @@ async fn serve_connection(
         }
     });
 
+    // A peer which has not asked for a session by then is only holding a slot.
+    // Pongs and pings do not count, only a valid `SessionRequest`.
+    let hello = tokio::time::sleep(hello_deadline);
+    tokio::pin!(hello);
+    let mut said_hello = false;
+
+    // Fixed one-second window of the message count.
+    let mut window_start = tokio::time::Instant::now();
+    let mut in_window = 0u32;
+
     loop {
-        let next = match tokio::time::timeout(idle_timeout, ws_stream_read.next()).await {
-            Ok(Some(result)) => result,
-            Ok(None) => break,
-            Err(_) => {
-                info!(peer = %peer_addr, "Connection idle — closing");
+        let next = tokio::select! {
+            _ = &mut hello, if !said_hello => {
+                info!(peer = %peer_addr, "No session request in time — closing");
                 break;
             }
+            // The send task ends when `close` was called or the socket broke.
+            _ = &mut send_task => break,
+            read = tokio::time::timeout(idle_timeout, ws_stream_read.next()) => match read {
+                Ok(Some(result)) => result,
+                Ok(None) => break,
+                Err(_) => {
+                    info!(peer = %peer_addr, "Connection idle — closing");
+                    break;
+                }
+            },
         };
+
+        if window_start.elapsed() >= Duration::from_secs(1) {
+            window_start = tokio::time::Instant::now();
+            in_window = 0;
+        }
+        in_window += 1;
+        if in_window > MAX_MESSAGES_PER_SECOND {
+            warn!(peer = %peer_addr, "Too many messages — closing");
+            break;
+        }
 
         match next {
             Ok(Message::Text(text)) => match serde_json::from_str::<SignalingMessage>(&text) {
@@ -372,6 +522,9 @@ async fn serve_connection(
                         msg_type = ?std::mem::discriminant(&message),
                         "Received message"
                     );
+                    if matches!(message, SignalingMessage::SessionRequest { .. }) {
+                        said_hello = true;
+                    }
                     let incoming = IncomingMessage {
                         message,
                         reply: handle.clone(),

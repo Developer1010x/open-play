@@ -50,6 +50,10 @@ pub enum MiracastMode {
 pub struct MiracastReceiver {
     pub display_name: String,
     pub mode: MiracastMode,
+    /// The mDNS name, for a receiver found on the network. `MiracastReceiverLost`
+    /// carries this name, so the key must be built from it or a lost receiver is
+    /// never removed. `None` for one added by hand.
+    pub discovered_name: Option<String>,
 }
 
 impl DiscoveredReceiver {
@@ -165,11 +169,153 @@ impl DiscoveredReceiver {
             DiscoveredReceiver::ManualOpenPlay { addr, .. } => format!("manual-openplay-{addr}"),
             DiscoveredReceiver::AirPlay(r) => r.name.clone(),
             DiscoveredReceiver::Miracast(r) => match &r.mode {
-                MiracastMode::Infrastructure { addr, .. } => format!("miracast-{addr}"),
+                MiracastMode::Infrastructure { addr, .. } => match &r.discovered_name {
+                    Some(name) => name.clone(),
+                    None => format!("miracast-{addr}"),
+                },
                 MiracastMode::WifiDirect { device_address } => {
                     format!("miracast-p2p-{device_address}")
                 }
             },
         }
+    }
+}
+
+/// Longest name shown for a receiver.
+const MAX_NAME_CHARS: usize = 64;
+
+/// Characters which draw nothing or change how the text around them is drawn:
+/// control characters, bidi overrides and isolates, zero-width and format marks,
+/// line and paragraph separators. A receiver chooses its own name, so such a
+/// name could imitate another or hide its real text.
+pub(crate) fn is_hidden_char(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2028}' | '\u{2029}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{FEFF}'
+        )
+}
+
+/// An address worth dialling. A receiver which advertises `0.0.0.0` or
+/// `127.0.0.1` would make us connect to this very computer.
+pub(crate) fn usable_ip(ip: &IpAddr) -> bool {
+    !(ip.is_unspecified() || ip.is_loopback() || ip.is_multicast())
+}
+
+fn clean_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .filter(|c| !is_hidden_char(*c))
+        .take(MAX_NAME_CHARS)
+        .collect();
+    let cleaned = cleaned.trim();
+    if cleaned.is_empty() {
+        "Unnamed screen".to_string()
+    } else {
+        cleaned.to_string()
+    }
+}
+
+impl DiscoveredReceiver {
+    /// Cleans what the network told us: the name and the address list. Not for
+    /// receivers typed in by the user.
+    pub fn cleaned(mut self) -> Self {
+        match &mut self {
+            DiscoveredReceiver::OpenPlay(r) => {
+                r.display_name = clean_name(&r.display_name);
+                r.addresses.retain(usable_ip);
+            }
+            DiscoveredReceiver::AirPlay(r) => {
+                r.display_name = clean_name(&r.display_name);
+                r.addresses.retain(usable_ip);
+            }
+            DiscoveredReceiver::Miracast(r) => r.display_name = clean_name(&r.display_name),
+            DiscoveredReceiver::ManualOpenPlay { .. } => {}
+        }
+        self
+    }
+}
+
+/// Names to show for rows in the list: the second screen with the same name gets
+/// " (2)", the third " (3)". Only for display, the keys stay as they are.
+pub(crate) fn display_labels(names: &[&str]) -> Vec<String> {
+    names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let nth = names[..=i].iter().filter(|n| *n == name).count();
+            if nth == 1 {
+                name.to_string()
+            } else {
+                format!("{name} ({nth})")
+            }
+        })
+        .collect()
+}
+
+/// Name for a receiver added by hand without one. Never the address.
+pub(crate) fn default_manual_name<'a>(existing: impl Iterator<Item = &'a str>) -> String {
+    const BASE: &str = "Screen added by hand";
+    let existing: Vec<&str> = existing.collect();
+    let mut name = BASE.to_string();
+    let mut n = 2;
+    while existing.contains(&name.as_str()) {
+        name = format!("{BASE} {n}");
+        n += 1;
+    }
+    name
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_names_get_numbers_only_in_the_display() {
+        assert_eq!(
+            display_labels(&["TV", "Board", "TV", "TV"]),
+            ["TV", "Board", "TV (2)", "TV (3)"]
+        );
+    }
+
+    #[test]
+    fn hand_added_screens_are_named_without_an_address() {
+        assert_eq!(default_manual_name([].into_iter()), "Screen added by hand");
+        let taken = ["Screen added by hand", "Screen added by hand 2"];
+        assert_eq!(
+            default_manual_name(taken.into_iter()),
+            "Screen added by hand 3"
+        );
+    }
+
+    #[test]
+    fn network_names_and_addresses_are_cleaned() {
+        let info = ReceiverInfo {
+            name: "x".into(),
+            display_name: "Room\u{202E}1\n\u{200B}".into(),
+            addresses: vec![
+                "0.0.0.0".parse().unwrap(),
+                "127.0.0.1".parse().unwrap(),
+                "224.0.0.1".parse().unwrap(),
+                "192.168.1.5".parse().unwrap(),
+            ],
+            port: 7290,
+            fingerprint: String::new(),
+            video_codecs: vec![],
+            resolution: String::new(),
+            max_fps: 60,
+        };
+        let DiscoveredReceiver::OpenPlay(r) = DiscoveredReceiver::OpenPlay(info).cleaned() else {
+            unreachable!()
+        };
+        assert_eq!(r.display_name, "Room1");
+        assert_eq!(r.addresses, vec!["192.168.1.5".parse::<IpAddr>().unwrap()]);
+        assert_eq!(clean_name("\u{200B}"), "Unnamed screen");
+        assert_eq!(clean_name(&"n".repeat(100)).chars().count(), 64);
     }
 }

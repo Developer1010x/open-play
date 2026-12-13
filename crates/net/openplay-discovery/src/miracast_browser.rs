@@ -97,12 +97,10 @@ fn run_browser_thread(
     for event in receiver {
         match event {
             ServiceEvent::ServiceResolved(info) => {
-                let display_name = info
-                    .get_fullname()
-                    .split('.')
-                    .next()
-                    .unwrap_or(info.get_fullname())
-                    .to_string();
+                let display_name = crate::record::clean_display_name(
+                    crate::record::instance_name(info.get_fullname()),
+                    info.get_fullname(),
+                );
 
                 // Take device info from the TXT records, if present
                 let device_info = info
@@ -112,7 +110,7 @@ fn run_browser_thread(
                         let k = p.key().to_lowercase();
                         k == "model" || k == "manufacturer" || k == "deviceinfo" || k == "fn"
                     })
-                    .map(|p| p.val_str().to_string())
+                    .map(|p| crate::record::clean_text(p.val_str(), 128))
                     .unwrap_or_default();
 
                 // Use the advertised port, else the standard WFD RTSP port 7236
@@ -123,9 +121,7 @@ fn run_browser_thread(
                     name: info.get_fullname().to_string(),
                     display_name: display_name.clone(),
                     addresses: {
-                        let mut addrs: Vec<_> = info.get_addresses().iter().copied().collect();
-                        crate::address::sort_by_connectability(&mut addrs);
-                        addrs
+                        crate::address::usable_addresses(info.get_addresses().iter().copied())
                     },
                     port,
                     device_info: device_info.clone(),

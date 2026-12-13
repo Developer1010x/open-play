@@ -3244,7 +3244,6 @@ dependencies = [
  "gstreamer-sdp",
  "gstreamer-video",
  "gstreamer-webrtc",
- "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

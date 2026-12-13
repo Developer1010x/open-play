@@ -29,6 +29,11 @@ pub struct VideoFrame {
 /// Called for each decoded frame, on a GStreamer streaming thread.
 pub type FrameHandler = Arc<dyn Fn(VideoFrame) + Send + Sync>;
 
+/// Jitter buffer of the receiver's `webrtcbin`. The default is 200 ms while the
+/// sender uses 40 ms, which leaves audio and video far apart. 100 ms is a
+/// middle value which still absorbs normal Wi-Fi jitter.
+const RECEIVER_LATENCY_MS: u32 = 100;
+
 /// Receiver pipeline: WebRTC, decode, then appsink.
 ///
 /// `appsink` gives RGBA output, so video display works on all platforms. The
@@ -65,6 +70,7 @@ impl ReceiverPipeline {
         let webrtcbin = gst::ElementFactory::make("webrtcbin")
             .name("recv")
             .property_from_str("bundle-policy", "max-bundle")
+            .property("latency", RECEIVER_LATENCY_MS)
             .build()
             .map_err(|e| PipelineError::MissingElement(format!("webrtcbin: {e}")))?;
 

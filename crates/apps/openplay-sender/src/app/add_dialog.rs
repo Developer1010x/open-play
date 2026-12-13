@@ -69,7 +69,10 @@ impl SenderApp {
     fn add_manual(&mut self) {
         let address = self.add_address.trim();
         let name = if self.add_name.trim().is_empty() {
-            address.to_string()
+            // Never the address: the list does not show addresses.
+            crate::receiver_list::default_manual_name(
+                self.receivers.values().map(|r| r.display_name()),
+            )
         } else {
             self.add_name.trim().to_string()
         };
@@ -84,6 +87,7 @@ impl SenderApp {
                 mode: MiracastMode::WifiDirect {
                     device_address: address.to_string(),
                 },
+                discovered_name: None,
             })
         } else {
             let Ok(ip) = IpAddr::from_str(address) else {
@@ -113,6 +117,7 @@ impl SenderApp {
                 Protocol::Miracast => DiscoveredReceiver::Miracast(MiracastReceiver {
                     display_name: name,
                     mode: MiracastMode::Infrastructure { addr: ip, port },
+                    discovered_name: None,
                 }),
             }
         };
@@ -199,6 +204,7 @@ mod tests {
                 addr: "192.168.0.105".parse().unwrap(),
                 port: 7290,
             },
+            discovered_name: None,
         });
 
         let addr = r.addr().expect("infrastructure mode always has an address");

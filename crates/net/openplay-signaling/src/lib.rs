@@ -16,6 +16,15 @@ pub use server::{ConnectionHandle, ConnectionId, IncomingMessage, SignalingServe
 
 use thiserror::Error;
 
+/// Maximum signaling frame size accepted from a peer, by server and client alike.
+///
+/// The biggest genuine message is an SDP offer, a few KB at most. Tungstenite's
+/// default limit is 64 MiB, which a peer can use to make us allocate that much,
+/// twice over, since serde parses the text into owned `String` fields in addition
+/// to the raw buffer. A receiver is not trusted just because we dialled it, so the
+/// sender uses the same limit.
+pub(crate) const MAX_MESSAGE_BYTES: usize = 64 * 1024;
+
 #[derive(Error, Debug)]
 pub enum SignalingError {
     #[error("Connection failed: {0}")]

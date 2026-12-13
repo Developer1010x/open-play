@@ -23,6 +23,12 @@ pub(super) const PENS: [Color32; 5] = [
 ];
 
 const PEN_WIDTH: f32 = 4.0;
+/// Limits, because every stroke is rebuilt and painted on every frame. The
+/// oldest go first.
+const MAX_STROKES: usize = 500;
+const MAX_POINTS: usize = 2000;
+/// A point closer than this (in screen pixels) to the last one adds nothing.
+const MIN_STEP: f32 = 1.0;
 
 /// One line drawn without lifting the finger.
 struct Stroke {
@@ -55,11 +61,32 @@ impl Board {
         let present = |id: &ConnectionId| tiles.iter().any(|t| t.id == *id);
         self.strokes.retain(|id, _| present(id));
         self.history.retain(present);
+        // Nobody left: the next presenter must not start in drawing mode.
+        if tiles.is_empty() {
+            self.drawing = false;
+            self.pen = 0;
+        }
         if !self.active.as_ref().is_some_and(present) {
             self.active = None;
         }
         if !self.spotlight.as_ref().is_some_and(present) {
             self.spotlight = None;
+        }
+    }
+
+    /// Turns drawing on or off. Turning it off ends any stroke in progress, or
+    /// the next press would extend the old stroke with a stray line.
+    pub(super) fn set_drawing(&mut self, on: bool) {
+        self.drawing = on;
+        if !on {
+            self.active = None;
+        }
+    }
+
+    /// Ends the stroke in progress if its tile is not among `shown`.
+    pub(super) fn end_stroke_unless_shown(&mut self, shown: &[ConnectionId]) {
+        if !self.drawing || !self.active.is_some_and(|t| shown.contains(&t)) {
+            self.active = None;
         }
     }
 
@@ -69,7 +96,7 @@ impl Board {
             Some(pos) => {
                 let point = normalise(picture, pos);
                 if self.active == Some(tile) {
-                    self.extend(point);
+                    self.extend(picture, point);
                 } else {
                     self.begin(tile, point);
                 }
@@ -87,12 +114,25 @@ impl Board {
         });
         self.history.push(tile);
         self.active = Some(tile);
+        if self.history.len() > MAX_STROKES {
+            // history and each tile's strokes are both oldest first.
+            let oldest = self.history.remove(0);
+            if let Some(strokes) = self.strokes.get_mut(&oldest) {
+                strokes.remove(0);
+            }
+        }
     }
 
-    fn extend(&mut self, point: Pos2) {
+    fn extend(&mut self, picture: Rect, point: Pos2) {
         let Some(tile) = self.active else { return };
         if let Some(stroke) = self.strokes.get_mut(&tile).and_then(|s| s.last_mut()) {
-            if stroke.points.last() != Some(&point) {
+            let far_enough = stroke.points.last().is_none_or(|last| {
+                (denormalise(picture, *last) - denormalise(picture, point)).length() >= MIN_STEP
+            });
+            if far_enough {
+                if stroke.points.len() >= MAX_POINTS {
+                    stroke.points.remove(0);
+                }
                 stroke.points.push(point);
             }
         }
@@ -116,6 +156,12 @@ impl Board {
         self.strokes.clear();
         self.history.clear();
         self.active = None;
+    }
+
+    /// Whether a stroke is being drawn right now.
+    #[cfg(test)]
+    pub(super) fn is_stroking(&self) -> bool {
+        self.active.is_some()
     }
 
     pub(super) fn has_strokes(&self) -> bool {
@@ -247,6 +293,88 @@ mod tests {
         assert!(!board.has_strokes());
         assert!(points(&board, 1).is_empty());
         board.undo(); // Nothing left: no panic.
+    }
+
+    #[test]
+    fn strokes_and_points_are_capped_oldest_first_and_undo_stays_in_step() {
+        let mut board = Board::default();
+        let picture = rect(0.0, 0.0, 1000.0, 1000.0);
+        for i in 0..MAX_STROKES + 5 {
+            draw(
+                &mut board,
+                1 + (i as u64 % 2),
+                picture,
+                &[pos2(i as f32, 0.0)],
+            );
+        }
+        assert_eq!(board.history.len(), MAX_STROKES);
+        let total: usize = board.strokes.values().map(Vec::len).sum();
+        assert_eq!(total, MAX_STROKES);
+        // The first five (x = 0..5) are gone; the oldest left is x = 5.
+        let oldest = board.strokes[&ConnectionId::for_test(2)][0].points[0];
+        assert_eq!(oldest, pos2(0.005, 0.0));
+        // Undo still removes exactly what history says, down to empty.
+        while board.has_strokes() {
+            board.undo();
+        }
+        assert!(board.strokes.values().all(Vec::is_empty));
+
+        let long: Vec<Pos2> = (0..MAX_POINTS + 10)
+            .map(|i| pos2(i as f32 * 2.0, 0.0))
+            .collect();
+        let wide = rect(0.0, 0.0, 8000.0, 100.0);
+        draw(&mut board, 1, wide, &long);
+        let kept = &board.strokes[&ConnectionId::for_test(1)][0].points;
+        assert_eq!(kept.len(), MAX_POINTS);
+        assert_eq!(
+            *kept.last().unwrap(),
+            normalise(wide, *long.last().unwrap())
+        );
+    }
+
+    #[test]
+    fn points_under_a_pixel_apart_are_skipped() {
+        let mut board = Board::default();
+        let picture = rect(0.0, 0.0, 100.0, 100.0);
+        draw(
+            &mut board,
+            1,
+            picture,
+            &[pos2(10.0, 10.0), pos2(10.4, 10.0), pos2(11.0, 10.0)],
+        );
+        assert_eq!(points(&board, 1)[0].len(), 2);
+    }
+
+    #[test]
+    fn turning_drawing_off_or_hiding_the_tile_ends_the_stroke() {
+        let picture = rect(0.0, 0.0, 100.0, 100.0);
+        let id = ConnectionId::for_test(1);
+        let mut board = Board::default();
+        board.set_drawing(true);
+        board.pointer(id, picture, Some(pos2(10.0, 10.0)));
+        board.set_drawing(false);
+        assert_eq!(board.active, None);
+        // The next press starts a new stroke instead of extending the old one.
+        board.set_drawing(true);
+        board.pointer(id, picture, Some(pos2(90.0, 90.0)));
+        assert_eq!(points(&board, 1).len(), 2);
+
+        board.end_stroke_unless_shown(&[id]);
+        assert_eq!(board.active, Some(id));
+        board.end_stroke_unless_shown(&[ConnectionId::for_test(2)]);
+        assert_eq!(board.active, None);
+    }
+
+    #[test]
+    fn drawing_mode_does_not_outlive_the_last_sender() {
+        let mut board = Board::default();
+        board.set_drawing(true);
+        board.pen = 3;
+        board.retain(&[tile(1)]);
+        assert!(board.drawing);
+        board.retain(&[]);
+        assert!(!board.drawing);
+        assert_eq!(board.pen, 0);
     }
 
     #[test]

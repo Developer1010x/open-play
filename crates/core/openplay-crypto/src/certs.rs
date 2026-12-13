@@ -1,10 +1,7 @@
 use anyhow::{Context, Result};
 use rcgen::{CertificateParams, KeyPair, PKCS_ECDSA_P256_SHA256};
 use std::path::{Path, PathBuf};
-use tracing::{debug, info};
-
-#[cfg(unix)]
-use tracing::warn;
+use tracing::{debug, info, warn};
 
 use crate::certificate_fingerprint;
 
@@ -52,6 +49,14 @@ impl CertificateManager {
             debug!("Loading existing certificate from {}", cert_path.display());
             Self::load_from_files(&cert_path, &key_path)
         } else {
+            if is_half_identity(&cert_path, &key_path) {
+                warn!(
+                    cert = %cert_path.display(),
+                    key = %key_path.display(),
+                    "Only one of the certificate and key files exists. Generating a NEW \
+                     identity: the fingerprint changes and every sender must pair again."
+                );
+            }
             info!("Generating new ECDSA P-256 certificate");
             let manager = Self::generate()?;
             manager.save_to_files(&cert_path, &key_path)?;
@@ -128,11 +133,12 @@ impl CertificateManager {
     }
 
     fn save_to_files(&self, cert_path: &Path, key_path: &Path) -> Result<()> {
-        // The certificate is public, every peer that connects gets it. So the
-        // default mode is fine.
-        std::fs::write(cert_path, &self.cert_pem).context("Failed to write certificate file")?;
-
-        write_key_file(key_path, &self.key_pem)?;
+        // Key first, then certificate. The certificate is what marks an
+        // identity as complete, so a crash in between leaves a key only, which
+        // is reported as a half identity instead of loading a mismatched pair.
+        // The certificate is public, so its default mode is fine.
+        write_atomic(key_path, &self.key_pem, true)?;
+        write_atomic(cert_path, &self.cert_pem, false)?;
 
         info!(
             cert = %cert_path.display(),
@@ -243,15 +249,46 @@ fn open_private_file(path: &Path) -> Result<std::fs::File> {
     Ok(file)
 }
 
-/// Writes the private key such that others can never read it.
-fn write_key_file(path: &Path, key_pem: &str) -> Result<()> {
+/// Writes `contents` to `path` via a temp file in the same directory: any
+/// stale temp (it may be a symlink or have loose permissions) is removed first,
+/// the data is synced, and only then renamed over `path`. A crash leaves either
+/// the old file or the whole new one, never half of it. A private file is
+/// created at 0600 from the start.
+fn write_atomic(path: &Path, contents: &str, private: bool) -> Result<()> {
     use std::io::Write;
 
-    let mut file = open_private_file(path)?;
-    file.write_all(key_pem.as_bytes())
-        .with_context(|| format!("Failed to write key file: {}", path.display()))?;
+    let mut temp = path.as_os_str().to_owned();
+    temp.push(".tmp");
+    let temp = PathBuf::from(temp);
+    match std::fs::remove_file(&temp) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(e).with_context(|| format!("Failed to remove stale {}", temp.display()))
+        }
+        _ => {}
+    }
+
+    let mut file = if private {
+        open_private_file(&temp)?
+    } else {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+            .with_context(|| format!("Failed to create {}", temp.display()))?
+    };
+    file.write_all(contents.as_bytes())
+        .with_context(|| format!("Failed to write {}", temp.display()))?;
     file.sync_all()
-        .with_context(|| format!("Failed to flush key file: {}", path.display()))
+        .with_context(|| format!("Failed to flush {}", temp.display()))?;
+    drop(file);
+    std::fs::rename(&temp, path).with_context(|| format!("Failed to replace {}", path.display()))
+}
+
+/// True when exactly one of the two identity files exists. Generating a new
+/// identity then changes the fingerprint every sender has pinned, so the
+/// caller must say so loudly.
+fn is_half_identity(cert_path: &Path, key_path: &Path) -> bool {
+    cert_path.exists() != key_path.exists()
 }
 
 /// Tightens a key file which other users can read, and logs a clear warning.
@@ -451,5 +488,33 @@ mod tests {
             "every component created on the way is inside the user's own data \
              home, so each one gets the same mode"
         );
+    }
+
+    #[test]
+    fn a_half_written_pair_is_detected() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (c, k) = (tmp.path().join("c"), tmp.path().join("k"));
+        assert!(!is_half_identity(&c, &k));
+        std::fs::write(&k, "key").unwrap();
+        assert!(is_half_identity(&c, &k));
+        std::fs::write(&c, "cert").unwrap();
+        assert!(!is_half_identity(&c, &k));
+    }
+
+    #[test]
+    fn saving_replaces_files_atomically_and_leaves_no_temp() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = CertificateManager::load_or_generate(tmp.path()).unwrap();
+        // A stale temp, even a symlink, is not written through.
+        let victim = tmp.path().join("victim");
+        std::fs::write(&victim, "keep").unwrap();
+        let stale = tmp.path().join(format!("{KEY_FILENAME}.tmp"));
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&victim, &stale).unwrap();
+        write_atomic(&CertificateManager::key_path(tmp.path()), m.key_pem(), true).unwrap();
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
+        assert!(!stale.exists());
+        let again = CertificateManager::load_or_generate(tmp.path()).unwrap();
+        assert_eq!(again.fingerprint(), m.fingerprint());
     }
 }

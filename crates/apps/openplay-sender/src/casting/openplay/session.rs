@@ -2,7 +2,7 @@
 
 use super::*;
 
-use super::connect::connect_to_receiver;
+use super::connect::{connect_to_receiver, Connection};
 use super::handshake::{wait_for_session_accept, Admission, Handshake};
 use super::identity::{sanitise_display_name, sender_id, PAIRED_FILE, SENDER_ID_FILE};
 
@@ -19,7 +19,8 @@ pub(super) async fn run_openplay_pipeline(
         "Using encoder for OpenPlay"
     );
 
-    let mut connection = match connect_to_receiver(&target).await {
+    // Each address may take 5 s to time out, so Stop has to be noticed while dialling.
+    let mut connection = match unless_stopped(&control, connect_to_receiver(&target)).await? {
         Ok(connection) => connection,
         Err(e) => return Ok(SessionOutcome::NotStarted(e.to_string())),
     };
@@ -43,7 +44,8 @@ pub(super) async fn run_openplay_pipeline(
                     .then(|| "opus".to_string())
                     .into_iter()
                     .collect(),
-                max_resolution: Some(Resolution {
+                // A guessed size would be a false claim to the receiver.
+                max_resolution: capture_config.size_known.then_some(Resolution {
                     width: capture_config.width,
                     height: capture_config.height,
                 }),
@@ -79,11 +81,14 @@ pub(super) async fn run_openplay_pipeline(
     if settings.share_audio {
         pipeline.add_audio(system_audio_source()?)?;
     }
-    if let Err(e) = pipeline.setup_bus_watch(openplay_pipeline::log_bus_message) {
+    let (webrtc_tx, mut webrtc_rx) = mpsc::unbounded_channel::<WebRtcEvent>();
+    // A pipeline error or end-of-stream (shared window closed, encoder died)
+    // arrives as WebRtcEvent::Failed, so the cast ends and can reconnect.
+    if let Err(e) = pipeline.setup_bus_watch(openplay_pipeline::bus_handler_with_events(
+        webrtc_tx.clone(),
+    )) {
         warn!(%e, "Could not watch the sender pipeline bus");
     }
-
-    let (webrtc_tx, mut webrtc_rx) = mpsc::unbounded_channel::<WebRtcEvent>();
     let peer = WebRtcPeer::new(pipeline.webrtcbin(), Role::Offerer, webrtc_tx);
 
     // Playing the pipeline makes webrtcbin ask for negotiation, which gives the offer.
@@ -92,9 +97,9 @@ pub(super) async fn run_openplay_pipeline(
 
     let mut meter = StatsMeter::new(pipeline.counters(), encoder_type.label());
     let outcome = drive_session(
+        &pipeline,
         &peer,
-        &connection.outgoing,
-        &mut connection.incoming,
+        &mut connection,
         &mut webrtc_rx,
         &mut meter,
         &control,
@@ -111,21 +116,28 @@ pub(super) async fn run_openplay_pipeline(
         .outgoing
         .send(SignalingMessage::SessionEnd { reason })
         .await;
-    pipeline.stop()?;
+    // A failed stop must not hide how the cast really ended: a lost session has
+    // to reconnect, and a user Stop has to stay a Stop.
+    if let Err(e) = pipeline.stop() {
+        warn!(%e, "Could not stop the sender pipeline cleanly");
+    }
 
     outcome
 }
 
 /// Passes SDP and ICE both ways till the cast ends.
 async fn drive_session(
+    pipeline: &SenderPipeline,
     peer: &WebRtcPeer,
-    outgoing: &mpsc::Sender<SignalingMessage>,
-    incoming: &mut mpsc::Receiver<SignalingMessage>,
+    connection: &mut Connection,
     webrtc_rx: &mut mpsc::UnboundedReceiver<WebRtcEvent>,
     meter: &mut StatsMeter,
     control: &CastControl,
     status: &mpsc::UnboundedSender<&'static str>,
 ) -> anyhow::Result<SessionOutcome> {
+    let Connection {
+        outgoing, incoming, ..
+    } = connection;
     let lost = |reason: &str| Ok(SessionOutcome::Lost(reason.to_string()));
     let mut every_second = tokio::time::interval(std::time::Duration::from_secs(1));
     every_second.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -168,6 +180,8 @@ async fn drive_session(
                     }
                     WebRtcEvent::Connected => {
                         info!("Media session connected — streaming");
+                        // Do not make the receiver wait for the next regular keyframe.
+                        pipeline.request_keyframe();
                         control.mark_streaming();
                         let _ = status.send(STATUS_STREAMING);
                     }

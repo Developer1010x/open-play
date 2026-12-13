@@ -88,10 +88,12 @@ impl ReceiverWindow {
         }
     }
 
-    fn decide(&self, connection: ConnectionId, accept: bool) {
+    pub(super) fn decide(&mut self, connection: ConnectionId, accept: bool) {
         if let Some(net) = &self.net {
             net.decide(connection, accept, self.remember);
         }
+        // Each prompt starts unticked; a tick never carries to the next sender.
+        self.remember = false;
     }
 
     /// The prompt or the code, floating over the videos already on screen.

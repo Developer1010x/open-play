@@ -95,6 +95,9 @@ pub const MAX_CANDIDATE_BYTES: usize = 1024;
 /// Maximum size of a pairing or authentication blob, in bytes.
 pub const MAX_PROOF_BYTES: usize = 1024;
 
+/// Highest allowed `sdp_mline_index` of an ICE candidate.
+pub const MAX_MLINE_INDEX: u32 = 8;
+
 /// Maximum number of codec names in one capability list.
 pub const MAX_CODECS: usize = 16;
 
@@ -134,9 +137,26 @@ impl SignalingMessage {
                 check_len("sdp", sdp.len(), MAX_SDP_BYTES)?;
             }
             SignalingMessage::IceCandidate {
-                candidate, sdp_mid, ..
+                candidate,
+                sdp_mid,
+                sdp_mline_index,
             } => {
                 check_len("candidate", candidate.len(), MAX_CANDIDATE_BYTES)?;
+                // The line goes to webrtcbin as is, so it must look like one.
+                if !candidate.starts_with("candidate:")
+                    || !candidate.bytes().all(|b| (0x20..=0x7e).contains(&b))
+                {
+                    return Err(ValidationError(
+                        "candidate must start with \"candidate:\" and be printable ASCII"
+                            .to_string(),
+                    ));
+                }
+                // A cast has one video and one audio section. Anything big is junk.
+                if sdp_mline_index.is_some_and(|i| i > MAX_MLINE_INDEX) {
+                    return Err(ValidationError(format!(
+                        "sdp_mline_index must be at most {MAX_MLINE_INDEX}"
+                    )));
+                }
                 if let Some(mid) = sdp_mid {
                     check_len("sdp_mid", mid.len(), MAX_NAME_CHARS)?;
                 }
@@ -187,11 +207,32 @@ impl SignalingMessage {
     }
 }
 
-/// Rejects a name which is empty, too long, or has control characters.
+/// Characters which draw nothing or change how the text around them is drawn:
+/// controls, bidi overrides and isolates, zero-width and other format
+/// characters, line and paragraph separators, private use and tags.
 ///
-/// Control characters are not only a display problem: a newline in a name can
-/// create fake lines in the receiver's structured log.
-fn check_name(field: &str, value: &str) -> Result<(), ValidationError> {
+/// A name is shown on the Allow prompt, so a name which hides or reorders text
+/// can make the person approve the wrong sender.
+fn is_hidden_or_misleading(c: char) -> bool {
+    c.is_control()
+        || matches!(c,
+            '\u{00AD}' | '\u{061C}' | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{2028}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{E000}'..='\u{F8FF}'
+            | '\u{E0000}'..='\u{E007F}'
+            | '\u{F0000}'..='\u{10FFFF}')
+}
+
+/// Rejects a name which is empty, too long, has no visible character, or has
+/// control, bidi, zero-width or other hidden characters.
+///
+/// This is the one rule for every name shown to the user. The sender calls it
+/// too, on its own display name. Control characters are not only a display
+/// problem: a newline in a name can create fake lines in the receiver's log.
+pub fn check_name(field: &str, value: &str) -> Result<(), ValidationError> {
     if value.is_empty() {
         return Err(ValidationError(format!("{field} must not be empty")));
     }
@@ -201,9 +242,14 @@ fn check_name(field: &str, value: &str) -> Result<(), ValidationError> {
             "{field} must be at most {MAX_NAME_CHARS} characters, got {chars}"
         )));
     }
-    if value.chars().any(|c| c.is_control()) {
+    if value.chars().any(is_hidden_or_misleading) {
         return Err(ValidationError(format!(
-            "{field} must not contain control characters"
+            "{field} must not contain control, bidi, zero-width or other hidden characters"
+        )));
+    }
+    if value.trim().is_empty() {
+        return Err(ValidationError(format!(
+            "{field} must have a visible character"
         )));
     }
     Ok(())
@@ -325,6 +371,45 @@ mod tests {
 
         let deserialized: SignalingMessage = serde_json::from_str(&json).unwrap();
         assert_eq!(msg, deserialized);
+    }
+
+    fn ice(candidate: &str, index: Option<u32>) -> SignalingMessage {
+        SignalingMessage::IceCandidate {
+            candidate: candidate.to_string(),
+            sdp_mid: None,
+            sdp_mline_index: index,
+        }
+    }
+
+    #[test]
+    fn names_with_hidden_or_reordering_characters_are_refused() {
+        for bad in [
+            "Al\u{202E}ice",
+            "Al\u{2066}ice",
+            "Al\u{200B}ice",
+            "Al\u{FEFF}ice",
+            "Al\u{2028}ice",
+            "Al\u{E000}ice",
+            "Al\u{00AD}ice",
+            "Al\nice",
+            "   ",
+            "\u{3000}\u{3000}",
+        ] {
+            assert!(check_name("n", bad).is_err(), "{bad:?} should be refused");
+        }
+        assert!(check_name("n", "Alice's Laptop \u{00e9}").is_ok());
+        assert!(check_name("n", "\u{5c71}\u{7530}").is_ok());
+    }
+
+    #[test]
+    fn ice_candidates_are_checked_for_shape_and_index() {
+        let good = "candidate:1 1 UDP 2122252543 192.168.1.5 50000 typ host";
+        assert!(ice(good, Some(8)).validate().is_ok());
+        assert!(ice(good, None).validate().is_ok());
+        assert!(ice(good, Some(9)).validate().is_err());
+        assert!(ice("a=candidate:1", Some(0)).validate().is_err());
+        assert!(ice("candidate:1 \u{e9}", Some(0)).validate().is_err());
+        assert!(ice("candidate:1\r\n", Some(0)).validate().is_err());
     }
 
     #[test]

@@ -29,7 +29,9 @@ pub use miracast_sender_pipeline::MiracastSenderPipeline;
 pub use receiver_pipeline::{FrameHandler, ReceiverPipeline, VideoFrame};
 pub use sender_pipeline::{attach_audio, system_audio_source, SenderPipeline};
 pub use stats::StreamCounters;
-pub use webrtc::{log_bus_message, Role, SdpKind, WebRtcEvent, WebRtcPeer};
+pub use webrtc::{
+    bus_handler_with_events, log_bus_message, Role, SdpKind, WebRtcEvent, WebRtcPeer,
+};
 
 use thiserror::Error;
 

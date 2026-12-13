@@ -18,6 +18,7 @@ impl SessionLoop {
             undiscoverable,
             security,
             tiles: SharedTiles::default(),
+            cooldowns: HashMap::new(),
         }
     }
 
@@ -181,13 +182,15 @@ impl SessionLoop {
             }
         };
 
-        if let Err(e) = pipeline.setup_bus_watch(log_bus_message) {
-            warn!("Could not watch the receiver pipeline bus: {e:#}");
-        }
-
         // Each session has its own channel, and we tag its events with the
         // connection before they reach the session loop.
         let (events_tx, mut events_rx) = mpsc::unbounded_channel::<WebRtcEvent>();
+
+        // A pipeline error or end-of-stream (a decoder that died) arrives as a
+        // Failed event, so the tile ends instead of freezing on the last frame.
+        if let Err(e) = pipeline.setup_bus_watch(bus_handler_with_events(events_tx.clone())) {
+            warn!("Could not watch the receiver pipeline bus: {e:#}");
+        }
         let tagged = webrtc_tx.clone();
         tokio::spawn(async move {
             while let Some(event) = events_rx.recv().await {
@@ -324,6 +327,9 @@ impl SessionLoop {
             }
         }
         active.reply.send(SignalingMessage::SessionEnd { reason });
+        // The session is over. Close the socket, else the peer keeps its connection
+        // slot just by answering pings.
+        active.reply.close();
         self.publish();
         self.reset_status();
     }

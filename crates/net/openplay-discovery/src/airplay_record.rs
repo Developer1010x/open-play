@@ -25,13 +25,15 @@ impl AirPlayTxtRecord {
         };
 
         // An AirPlay TXT record must have at least deviceid
-        let device_id = get("deviceid")?;
-        let features = get("features").unwrap_or_default();
+        // Network data: cap lengths and strip hostile characters.
+        let clean = |v: String| crate::record::clean_text(&v, 128);
+        let device_id = clean(get("deviceid")?);
+        let features = clean(get("features").unwrap_or_default());
 
         Some(Self {
             device_id,
             features,
-            model: get("model").unwrap_or_default(),
+            model: clean(get("model").unwrap_or_default()),
             pk: get("pk").unwrap_or_default(),
             flags: get("flags").unwrap_or_default(),
             source_version: get("srcvers").unwrap_or_default(),

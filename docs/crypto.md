@@ -5,7 +5,7 @@ looked complete, were well commented, and could never have worked. Anyone
 debugging an AirPlay receiver that "just rejects the connection" should read
 this before reaching for tcpdump.
 
-Original report: issue #8 (closed). Transient pairing was confirmed against hardware in issue #27 (closed); video after pairing is tracked in issue #66.
+Original report: issue #8 (closed). Transient pairing was reported working against hardware in issue #27 (closed; no log or capture is kept in the repo, not independently reproduced); video after pairing is tracked in issue #66.
 
 ## Summary
 
@@ -88,15 +88,16 @@ and continuing would derive a session key an attacker can predict.
 The private exponent was reduced from 2048 bits to 256. The old code called
 `random_bigint(256)` against a parameter named `bytes`.
 
-### Confirmed against hardware: pairing only
+### Reported against hardware: pairing only
 
-**Transient pairing is confirmed against a real receiver.** A run reported in
-issue #27 reached `SRP-6a verification successful` against a Mac running
+**Transient pairing was reported working against a real receiver.** A run
+reported in issue #27 (2026-08-26, wire-tested; no log or capture is kept here,
+not independently reproduced) reached `SRP-6a verification successful` against a Mac running
 AirTunes/950.7.1 (AirPlay Receiver set to *Everyone*); its 384-byte public key
 confirms the 3072-bit group from the far side, and an encrypted `GET /info`
 returned `200 OK`. Getting there took #41 (`X-Apple-HKP`), #42/#43 (`g` hashed in
 its minimal encoding; transient pairing ends at M4) and #44. **Mirroring after
-pairing is not confirmed, and not built** (issue #66).
+pairing is not built** (issue #66).
 
 There are two probes for this:
 

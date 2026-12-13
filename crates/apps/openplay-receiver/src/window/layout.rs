@@ -58,6 +58,30 @@ pub(super) fn spotlight(area: Rect, count: usize, big: usize) -> Vec<Rect> {
     rects
 }
 
+/// Width of the Disconnect and Make large buttons, and the space at the edge.
+const BUTTON_W: f32 = 142.0;
+const EDGE: f32 = 8.0;
+
+/// Where the per-tile buttons go in `tile`: Disconnect, then Make large to its
+/// left. A button which does not fit inside its own tile is left out, so that
+/// buttons of neighbouring tiles never overlap and a tap cannot reach the
+/// wrong sender. (A tile too small for Disconnect can still be made full
+/// window by a double tap.)
+pub(super) fn tile_buttons(tile: Rect) -> (Option<Rect>, Option<Rect>) {
+    let at = |right: f32| {
+        Rect::from_min_size(
+            tile.right_top() + vec2(-right, EDGE),
+            vec2(BUTTON_W, theme::TOUCH_TARGET),
+        )
+    };
+    let fits = |r: Rect| r.min.x >= tile.min.x + EDGE && r.max.y <= tile.max.y - EDGE;
+    let disconnect = at(BUTTON_W + EDGE);
+    let large = at(2.0 * BUTTON_W + 2.0 * EDGE);
+    let first = fits(disconnect).then_some(disconnect);
+    let second = (first.is_some() && fits(large)).then_some(large);
+    (first, second)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -115,6 +139,45 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn tile_buttons_stay_inside_their_own_tile_and_never_overlap() {
+        let areas = [
+            vec2(639.0, 359.0),
+            vec2(500.0, 300.0),
+            vec2(320.0, 240.0),
+            vec2(200.0, 200.0),
+            vec2(640.0, 360.0) - vec2(1.0, 0.0),
+        ];
+        for size in areas {
+            let area = Rect::from_min_size(pos2(3.0, 4.0), size);
+            for count in 1..=5 {
+                let mut layouts = vec![grid(area, count)];
+                if count >= 2 {
+                    layouts.extend((0..count).map(|big| spotlight(area, count, big)));
+                }
+                for tiles in layouts {
+                    let mut buttons = Vec::new();
+                    for (i, tile) in tiles.iter().enumerate() {
+                        let (a, b) = tile_buttons(*tile);
+                        for r in a.into_iter().chain(b) {
+                            assert!(tile.contains_rect(r), "{size:?} {count}: {r:?} {tile:?}");
+                            buttons.push((i, r));
+                        }
+                    }
+                    for (n, (_, a)) in buttons.iter().enumerate() {
+                        for (_, b) in &buttons[n + 1..] {
+                            assert!(!a.intersects(*b), "{size:?} {count}: {a:?} {b:?}");
+                        }
+                    }
+                }
+            }
+        }
+        // A roomy tile gets both buttons.
+        let roomy = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 400.0));
+        let (a, b) = tile_buttons(roomy);
+        assert!(a.is_some() && b.is_some());
     }
 
     #[test]

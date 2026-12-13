@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use gstreamer as gst;
+use gstreamer::glib;
 use gstreamer::prelude::*;
 use tracing::{debug, error, info};
 
@@ -14,6 +15,7 @@ use crate::PipelineError;
 pub struct SenderPipeline {
     pipeline: gst::Pipeline,
     webrtcbin: gst::Element,
+    encoder: gst::Element,
     encoder_type: EncoderType,
     counters: Arc<StreamCounters>,
 }
@@ -82,6 +84,9 @@ impl SenderPipeline {
                 PipelineError::MissingElement(format!("{}: {e}", encoder_type.factory_name()))
             })?;
         configure_encoder(&encoder, encoder_type, bitrate_kbps);
+        // One keyframe a second, not every 60 frames. A receiver that joins or
+        // loses the first one is then black for a second at most.
+        set_keyframe_interval(&encoder, encoder_type, capture.framerate);
 
         // Restrict only the alignment. `vtenc_h264` gives only
         // `stream-format=avc` and has no `profile` field, so asking byte-stream
@@ -178,24 +183,15 @@ impl SenderPipeline {
             }
         }
 
-        pipeline
-            .add_many([
-                &src,
-                &videoconvert,
-                &videorate,
-                &capsfilter,
-                &video_queue,
-                &encoder,
-                &h264_caps,
-                &rtppay,
-                &rtp_caps,
-                &rtp_queue,
-                &webrtcbin,
-            ])
-            .map_err(|e| PipelineError::Gstreamer(format!("Failed to add elements: {e}")))?;
+        // Crop and scale come first, before any conversion, so a 4K desktop cast
+        // at 720p does not convert and rate-convert full-size frames. The chain
+        // always ends in an even, fixed (or even-stepped) size: encoders refuse
+        // or garble odd sizes, also after a window resize.
+        let size_chain = size_chain(capture)?;
 
-        gst::Element::link_many([
-            &src,
+        let mut all: Vec<&gst::Element> = vec![&src];
+        all.extend(size_chain.iter());
+        all.extend([
             &videoconvert,
             &videorate,
             &capsfilter,
@@ -205,8 +201,12 @@ impl SenderPipeline {
             &rtppay,
             &rtp_caps,
             &rtp_queue,
-        ])
-        .map_err(|e| PipelineError::Gstreamer(format!("Failed to link elements: {e}")))?;
+        ]);
+        pipeline
+            .add_many(all.iter().copied().chain(std::iter::once(&webrtcbin)))
+            .map_err(|e| PipelineError::Gstreamer(format!("Failed to add elements: {e}")))?;
+        gst::Element::link_many(all)
+            .map_err(|e| PipelineError::Gstreamer(format!("Failed to link elements: {e}")))?;
 
         let rtp_queue_src = rtp_queue
             .static_pad("src")
@@ -218,56 +218,6 @@ impl SenderPipeline {
         rtp_queue_src
             .link(&webrtc_sink)
             .map_err(|e| PipelineError::Gstreamer(format!("Failed to link to webrtcbin: {e}")))?;
-
-        // Crop and scale come before the queue, so nothing outside the selected
-        // area reaches the encoder, and the encoder has less work.
-        let mut extra = Vec::new();
-        let crop = capture.crop.fitted(capture.width, capture.height);
-        if !crop.is_none() {
-            let videocrop = gst::ElementFactory::make("videocrop")
-                .property("left", crop.left as i32)
-                .property("top", crop.top as i32)
-                .property("right", crop.right as i32)
-                .property("bottom", crop.bottom as i32)
-                .build()
-                .map_err(|e| PipelineError::MissingElement(format!("videocrop: {e}")))?;
-            extra.push(videocrop);
-        }
-        let (width, height) = (
-            capture.width.saturating_sub(crop.left + crop.right),
-            capture.height.saturating_sub(crop.top + crop.bottom),
-        );
-        if let Some((width, height)) = capture
-            .max_height
-            .and_then(|max| scaled_size(width, height, max))
-        {
-            let videoscale = gst::ElementFactory::make("videoscale")
-                .build()
-                .map_err(|e| PipelineError::MissingElement(format!("videoscale: {e}")))?;
-            let size = gst::ElementFactory::make("capsfilter")
-                .property(
-                    "caps",
-                    gst::Caps::builder("video/x-raw")
-                        .field("width", width as i32)
-                        .field("height", height as i32)
-                        .build(),
-                )
-                .build()
-                .map_err(|e| PipelineError::MissingElement(format!("size capsfilter: {e}")))?;
-            extra.extend([videoscale, size]);
-        }
-        if !extra.is_empty() {
-            pipeline
-                .add_many(&extra)
-                .map_err(|e| PipelineError::Gstreamer(format!("Failed to add crop/scale: {e}")))?;
-            capsfilter.unlink(&video_queue);
-            let chain: Vec<&gst::Element> = std::iter::once(&capsfilter)
-                .chain(&extra)
-                .chain(std::iter::once(&video_queue))
-                .collect();
-            gst::Element::link_many(chain)
-                .map_err(|e| PipelineError::Gstreamer(format!("Failed to link crop/scale: {e}")))?;
-        }
 
         let counters = Arc::new(StreamCounters::default());
         let encoded = encoder.static_pad("src").context("No src pad on encoder")?;
@@ -283,6 +233,7 @@ impl SenderPipeline {
         Ok(Self {
             pipeline,
             webrtcbin,
+            encoder,
             encoder_type,
             counters,
         })
@@ -305,6 +256,14 @@ impl SenderPipeline {
 
     pub fn webrtcbin(&self) -> &gst::Element {
         &self.webrtcbin
+    }
+
+    /// Asks the encoder for a keyframe with fresh SPS/PPS right now. Call it
+    /// when the link connects, so the receiver does not wait for the next one.
+    pub fn request_keyframe(&self) {
+        if let Some(pad) = self.encoder.static_pad("src") {
+            force_keyframe(&pad);
+        }
     }
 
     pub fn encoder_type(&self) -> EncoderType {
@@ -336,6 +295,98 @@ impl SenderPipeline {
         debug!("Bus watch set up");
         Ok(())
     }
+}
+
+/// Sends the upstream force-key-unit event from `encoder_src`'s pad.
+fn force_keyframe(encoder_src: &gst::Pad) {
+    let event = gstreamer_video::UpstreamForceKeyUnitEvent::builder()
+        .all_headers(true)
+        .build();
+    if !encoder_src.send_event(event) {
+        debug!("Encoder did not take the keyframe request");
+    }
+}
+
+/// Sets how many frames lie between keyframes, for whatever property name this
+/// encoder has. A missing property is skipped: this is only a refinement.
+fn set_keyframe_interval(encoder: &gst::Element, encoder_type: EncoderType, frames: u32) {
+    let frames = frames.max(1);
+    let name = match encoder_type {
+        EncoderType::VaH264 | EncoderType::VaH264Lp | EncoderType::X264 => "key-int-max",
+        EncoderType::VaapiH264 => "keyframe-period",
+        EncoderType::NvH264 => "gop-size",
+        EncoderType::VtH264 => "max-keyframe-interval",
+        EncoderType::MfH264 => "gop-size",
+    };
+    let Some(spec) = encoder.find_property(name) else {
+        return;
+    };
+    // The property types differ (signed or unsigned), so set by value type.
+    if spec.value_type() == glib::Type::I32 {
+        encoder.set_property(name, frames as i32);
+    } else if spec.value_type() == glib::Type::U32 {
+        encoder.set_property(name, frames);
+    }
+}
+
+/// Crop, then scale, ending in a size an encoder can take. Goes before any
+/// colour or rate conversion.
+///
+/// * Size known: crop as asked. If the picture is taller than `max_height`,
+///   fix the even target size; else allow any even size.
+/// * Size unknown (Second Screen, some windows): the numbers in `capture` are
+///   a guess, so no crop and no fixed size. Only limit the height, keep square
+///   pixels and even sizes, and let videoscale keep the aspect ratio.
+fn size_chain(capture: &CaptureConfig) -> Result<Vec<gst::Element>> {
+    let even = |min: i32, max: i32| gst::IntRange::<i32>::with_step(min, max, 2);
+    let mut chain = Vec::new();
+    let mut caps = gst::Caps::builder("video/x-raw");
+    if capture.size_known {
+        let crop = capture.crop.fitted(capture.width, capture.height);
+        if !crop.is_none() {
+            let videocrop = gst::ElementFactory::make("videocrop")
+                .property("left", crop.left as i32)
+                .property("top", crop.top as i32)
+                .property("right", crop.right as i32)
+                .property("bottom", crop.bottom as i32)
+                .build()
+                .map_err(|e| PipelineError::MissingElement(format!("videocrop: {e}")))?;
+            chain.push(videocrop);
+        }
+        let (width, height) = (
+            capture.width.saturating_sub(crop.left + crop.right),
+            capture.height.saturating_sub(crop.top + crop.bottom),
+        );
+        caps = match capture
+            .max_height
+            .and_then(|max| scaled_size(width, height, max))
+        {
+            Some((w, h)) => caps.field("width", w as i32).field("height", h as i32),
+            None => caps
+                .field("width", even(2, 16384))
+                .field("height", even(2, 16384)),
+        };
+    } else {
+        caps = caps
+            .field("width", even(2, 16384))
+            .field(
+                "height",
+                even(
+                    2,
+                    capture.max_height.map_or(16384, |h| (h.max(2) & !1) as i32),
+                ),
+            )
+            .field("pixel-aspect-ratio", gst::Fraction::new(1, 1));
+    }
+    let videoscale = gst::ElementFactory::make("videoscale")
+        .build()
+        .map_err(|e| PipelineError::MissingElement(format!("videoscale: {e}")))?;
+    let size = gst::ElementFactory::make("capsfilter")
+        .property("caps", caps.build())
+        .build()
+        .map_err(|e| PipelineError::MissingElement(format!("size capsfilter: {e}")))?;
+    chain.extend([videoscale, size]);
+    Ok(chain)
 }
 
 /// Element which captures the sound playing on the computer.
@@ -418,5 +469,127 @@ impl Drop for SenderPipeline {
         if let Err(e) = self.pipeline.set_state(gst::State::Null) {
             error!("Failed to stop pipeline on drop: {e}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gstreamer_app as gst_app;
+
+    fn config(width: u32, height: u32, max_height: Option<u32>, known: bool) -> CaptureConfig {
+        #[cfg(target_os = "linux")]
+        let mut c = CaptureConfig::new(0, 0, width, height, 30);
+        #[cfg(not(target_os = "linux"))]
+        let mut c = CaptureConfig::new(width, height, 30);
+        c.max_height = max_height;
+        c.size_known = known;
+        c
+    }
+
+    /// Pushes a `w` x `h` test picture through the size chain, returns the size out.
+    fn size_after(capture: &CaptureConfig, w: i32, h: i32) -> (i32, i32) {
+        gst::init().unwrap();
+        let src = gst::ElementFactory::make("videotestsrc")
+            .property("num-buffers", 2i32)
+            .build()
+            .unwrap();
+        let input = gst::ElementFactory::make("capsfilter")
+            .property(
+                "caps",
+                gst::Caps::builder("video/x-raw")
+                    .field("width", w)
+                    .field("height", h)
+                    .build(),
+            )
+            .build()
+            .unwrap();
+        let sink = gst_app::AppSink::builder().build();
+        let pipeline = gst::Pipeline::new();
+        let chain = size_chain(capture).unwrap();
+        let mut all: Vec<&gst::Element> = vec![&src, &input];
+        all.extend(chain.iter());
+        all.push(sink.upcast_ref());
+        pipeline.add_many(all.iter().copied()).unwrap();
+        gst::Element::link_many(all).unwrap();
+        pipeline.set_state(gst::State::Playing).unwrap();
+        let sample = sink.pull_sample().expect("a frame");
+        let s = sample.caps().unwrap().structure(0).unwrap().to_owned();
+        pipeline.set_state(gst::State::Null).unwrap();
+        (s.get("width").unwrap(), s.get("height").unwrap())
+    }
+
+    #[test]
+    fn odd_sizes_never_reach_the_encoder() {
+        let (w, h) = size_after(&config(641, 479, None, true), 641, 479);
+        assert_eq!((w % 2, h % 2), (0, 0), "got {w}x{h}");
+    }
+
+    #[test]
+    fn a_known_tall_picture_is_scaled_to_the_limit() {
+        assert_eq!(
+            size_after(&config(1920, 1080, Some(720), true), 1920, 1080),
+            (1280, 720)
+        );
+    }
+
+    #[test]
+    fn an_unknown_size_is_limited_in_height_without_a_guessed_crop() {
+        // The "guess" (1920x1080) is wrong: the real picture is 1000x1000.
+        let mut c = config(1920, 1080, Some(500), false);
+        c.crop = crate::Crop {
+            left: 400,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        assert_eq!(size_after(&c, 1000, 1000), (500, 500));
+    }
+
+    #[test]
+    fn a_keyframe_can_be_forced() {
+        gst::init().unwrap();
+        if gst::ElementFactory::find("x264enc").is_none() {
+            eprintln!("x264enc missing, skipping");
+            return;
+        }
+        let pipeline = gst::parse::launch(
+            "videotestsrc is-live=true ! video/x-raw,framerate=30/1 ! x264enc key-int-max=10000 tune=zerolatency ! appsink name=out sync=false",
+        )
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+        let sink = pipeline
+            .by_name("out")
+            .unwrap()
+            .downcast::<gst_app::AppSink>()
+            .unwrap();
+        pipeline.set_state(gst::State::Playing).unwrap();
+        // First frame is a keyframe; the next ones are not, with a GOP this long.
+        for _ in 0..5 {
+            sink.pull_sample().unwrap();
+        }
+        let enc = pipeline
+            .iterate_elements()
+            .into_iter()
+            .flatten()
+            .find(|e| e.factory().is_some_and(|f| f.name() == "x264enc"))
+            .unwrap();
+        force_keyframe(&enc.static_pad("src").unwrap());
+        let mut saw_key = false;
+        for _ in 0..10 {
+            let sample = sink.pull_sample().unwrap();
+            if !sample
+                .buffer()
+                .unwrap()
+                .flags()
+                .contains(gst::BufferFlags::DELTA_UNIT)
+            {
+                saw_key = true;
+                break;
+            }
+        }
+        pipeline.set_state(gst::State::Null).unwrap();
+        assert!(saw_key, "no keyframe after the request");
     }
 }

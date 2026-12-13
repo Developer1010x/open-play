@@ -92,11 +92,16 @@ pub async fn start_openplay_cast(
 ) {
     status_callback("Starting screen capture...");
 
-    let mut capture = match start_capture(settings.second_screen).await {
-        Ok(c) => c,
-        Err(e) => {
+    // The screen-sharing dialog can stay open for ever, so Stop must work there too.
+    let mut capture = match unless_stopped(&control, start_capture(settings.second_screen)).await {
+        Ok(Ok(c)) => c,
+        Ok(Err(e)) => {
             error!(%e, "Screen capture failed");
             status_callback(&format!("Capture failed: {e}"));
+            return;
+        }
+        Err(_) => {
+            status_callback("Casting stopped");
             return;
         }
     };
@@ -159,9 +164,10 @@ pub async fn start_openplay_cast(
         // a new one if it was used. The portal remembers the chosen screen, so
         // normally it does not ask again.
         if capture_used {
-            capture = match start_capture(settings.second_screen).await {
-                Ok(c) => c,
-                Err(e) => break Err(anyhow::anyhow!("Screen capture: {e}")),
+            capture = match unless_stopped(&control, start_capture(settings.second_screen)).await {
+                Ok(Ok(c)) => c,
+                Ok(Err(e)) => break Err(anyhow::anyhow!("Screen capture: {e}")),
+                Err(stopped) => break Err(stopped),
             };
         }
     };

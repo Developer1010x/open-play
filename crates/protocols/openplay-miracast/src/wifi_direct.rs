@@ -74,6 +74,36 @@ pub enum WifiDirectEvent {
 pub struct WifiDirectManager {
     _event_tx: mpsc::Sender<WifiDirectEvent>,
     p2p_interface_path: Option<String>,
+    /// The discovery task. Kept so that dropping the manager ends it (and so
+    /// releases its D-Bus match rules) instead of leaking it.
+    discovery_task: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Drop for WifiDirectManager {
+    fn drop(&mut self) {
+        if let Some(task) = self.discovery_task.take() {
+            task.abort();
+        }
+        // Aborting skips the task's own StopFind, so ask for it here
+        // (best effort; needs a runtime).
+        if let (Some(path), Ok(rt)) = (
+            self.p2p_interface_path.clone(),
+            tokio::runtime::Handle::try_current(),
+        ) {
+            rt.spawn(async move {
+                let _ = stop_find(&path).await;
+            });
+        }
+    }
+}
+
+/// Tells wpa_supplicant to stop the P2P Find scan.
+async fn stop_find(interface_path: &str) -> anyhow::Result<()> {
+    let connection = zbus::Connection::system().await?;
+    let proxy =
+        zbus::Proxy::new(&connection, WPA_SERVICE, interface_path, WPA_P2P_INTERFACE).await?;
+    let _ = proxy.call_method("StopFind", &()).await;
+    Ok(())
 }
 
 impl WifiDirectManager {
@@ -90,18 +120,19 @@ impl WifiDirectManager {
         // Set WFD IEs, so that sinks see us as a Miracast source
         set_wfd_ies().await;
 
-        let manager = Self {
+        let mut manager = Self {
             _event_tx: event_tx.clone(),
             p2p_interface_path: Some(p2p_interface_path.clone()),
+            discovery_task: None,
         };
 
         // Start P2P device discovery
         let tx = event_tx.clone();
-        tokio::spawn(async move {
+        manager.discovery_task = Some(tokio::spawn(async move {
             if let Err(e) = run_p2p_discovery(&p2p_interface_path, tx).await {
                 error!(%e, "P2P discovery failed");
             }
-        });
+        }));
 
         Ok((manager, event_rx))
     }
@@ -119,18 +150,19 @@ impl WifiDirectManager {
         // Set WFD IEs
         set_wfd_ies().await;
 
-        let manager = Self {
+        let mut manager = Self {
             _event_tx: event_tx.clone(),
             p2p_interface_path: Some(p2p_interface_path.clone()),
+            discovery_task: None,
         };
 
         // Start P2P Find and the signal listeners. Find MUST be running for Connect to work
         let tx = event_tx.clone();
-        tokio::spawn(async move {
+        manager.discovery_task = Some(tokio::spawn(async move {
             if let Err(e) = run_p2p_discovery(&p2p_interface_path, tx).await {
                 error!(%e, "P2P discovery/signal listener failed");
             }
-        });
+        }));
 
         // Give the signal listener some time to register before connect() is called
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -259,14 +291,6 @@ pub async fn find_p2p_interface_path() -> anyhow::Result<String> {
     find_p2p_interface().await
 }
 
-/// Gets the Linux ifname for a D-Bus object path (public, for session use).
-pub async fn resolve_ifname(
-    connection: &zbus::Connection,
-    obj_path: &str,
-) -> anyhow::Result<String> {
-    resolve_ifname_from_dbus(connection, obj_path).await
-}
-
 /// Finds a P2P-capable wireless interface through wpa_supplicant D-Bus.
 async fn find_p2p_interface() -> anyhow::Result<String> {
     let connection = zbus::Connection::system().await.map_err(|e| {
@@ -392,7 +416,10 @@ async fn run_p2p_discovery(
 
     info!("P2P discovery started, listening for peers...");
 
-    listen_for_signals(&connection, interface_path, event_tx).await
+    let result = listen_for_signals(&connection, interface_path, event_tx).await;
+    // The listener returns once nobody reads the events any more; stop the scan.
+    let _ = proxy.call_method("StopFind", &()).await;
+    result
 }
 
 /// Signal listener, used by both discovery and connect.
@@ -419,6 +446,10 @@ async fn listen_for_signals(
 
     loop {
         tokio::select! {
+            // The receiver of our events is gone: nobody is listening, so end
+            // the task (dropping the signal streams removes the D-Bus match
+            // rules). Without this the loop ran forever, one leak per attempt.
+            _ = event_tx.closed() => break,
             Some(signal) = StreamExt::next(&mut device_found) => {
                 let body: zbus::message::Body = signal.body();
                 if let Ok(args) = body.deserialize::<(zbus::zvariant::OwnedObjectPath,)>() {

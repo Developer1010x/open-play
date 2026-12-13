@@ -1,6 +1,7 @@
 //! The senders' video: the grid of tiles, the controls which come up over it
 //! on touch (spotlight, remove, draw), and the stats.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui::{Color32, RichText, Vec2};
@@ -30,6 +31,8 @@ pub(super) struct TileView {
     stats: Stats,
     /// Totals at the last sample, for the per-second figures.
     last_sample: (Instant, u64, u64, u64),
+    /// Pixel buffer reused from frame to frame (see [`fill_image`]).
+    image: Option<Arc<egui::ColorImage>>,
 }
 
 impl Default for TileView {
@@ -39,6 +42,7 @@ impl Default for TileView {
             sequence: 0,
             stats: Stats::default(),
             last_sample: (Instant::now(), 0, 0, 0),
+            image: None,
         }
     }
 }
@@ -71,6 +75,9 @@ impl ReceiverWindow {
         for (tile, rect) in shown.iter().zip(rects) {
             self.tile(ui, tile, rect, tiles.len() > 1, controls);
         }
+        // A tile which is not on screen gets no pointer input to end its stroke.
+        let ids: Vec<ConnectionId> = shown.iter().map(|t| t.id).collect();
+        self.board.end_stroke_unless_shown(&ids);
         if controls {
             self.control_bar(&ctx, tiles);
         }
@@ -175,26 +182,21 @@ impl ReceiverWindow {
         }
         let spotlit = self.board.spotlight == Some(tile.id);
         if many && controls {
-            let button = |right: f32| {
-                egui::Rect::from_min_size(
-                    rect.right_top() + egui::vec2(-right, 8.0),
-                    egui::vec2(142.0, theme::TOUCH_TARGET),
-                )
-            };
-            if ui
-                .put(button(150.0), egui::Button::new("Disconnect"))
-                .clicked()
-            {
-                self.disconnect(tile.id);
+            // Buttons which do not fit inside this tile are left out, so a tap
+            // can never land on another sender's button.
+            let (disconnect, large) = layout::tile_buttons(rect);
+            if let Some(at) = disconnect {
+                if ui.put(at, egui::Button::new("Disconnect")).clicked() {
+                    self.disconnect(tile.id);
+                }
             }
             // A narrow tile in the strip has room for one button; a tap on it
             // makes it large anyway.
             let label = if spotlit { "Even grid" } else { "Make large" };
-            if self.focused.is_none()
-                && rect.width() >= 310.0
-                && ui.put(button(300.0), egui::Button::new(label)).clicked()
-            {
-                self.board.spotlight = (!spotlit).then_some(tile.id);
+            if let (Some(at), None) = (large, self.focused) {
+                if ui.put(at, egui::Button::new(label)).clicked() {
+                    self.board.spotlight = (!spotlit).then_some(tile.id);
+                }
             }
         }
 
@@ -235,7 +237,7 @@ impl ReceiverWindow {
                         self.board.spotlight = None;
                     }
                     if ui.selectable_label(self.board.drawing, "Draw").clicked() {
-                        self.board.drawing = !self.board.drawing;
+                        self.board.set_drawing(!self.board.drawing);
                     }
                     if self.board.drawing {
                         self.pens(ui);
@@ -303,7 +305,8 @@ fn refresh_texture(ctx: &egui::Context, tile: &Tile, view: &mut TileView) {
 
     // Video has no transparency, so the cheaper premultiplied conversion gives
     // the same picture.
-    let image = egui::ColorImage::from_rgba_premultiplied(
+    let image = fill_image(
+        &mut view.image,
         [frame.width as usize, frame.height as usize],
         &frame.rgba,
     );
@@ -314,6 +317,37 @@ fn refresh_texture(ctx: &egui::Context, tile: &Tile, view: &mut TileView) {
             view.texture = Some(ctx.load_texture(name, image, egui::TextureOptions::LINEAR));
         }
     }
+}
+
+/// Fills the pixel buffer in `slot` from packed RGBA bytes and returns a
+/// handle to it. The buffer is refilled in place when the size is unchanged
+/// and egui has let go of the previous upload; otherwise a new one is made.
+/// This avoids a full-frame allocation for every frame (hundreds of MB/s at
+/// 1080p).
+fn fill_image(
+    slot: &mut Option<Arc<egui::ColorImage>>,
+    size: [usize; 2],
+    rgba: &[u8],
+) -> Arc<egui::ColorImage> {
+    let pixels = size[0] * size[1];
+    let reusable = slot
+        .as_mut()
+        .and_then(Arc::get_mut)
+        .filter(|image| image.size == size && image.pixels.len() == pixels);
+    match reusable {
+        Some(image) => {
+            for (dst, src) in image.pixels.iter_mut().zip(rgba.chunks_exact(4)) {
+                *dst = Color32::from_rgba_premultiplied(src[0], src[1], src[2], src[3]);
+            }
+        }
+        None => {
+            *slot = Some(Arc::new(egui::ColorImage::from_rgba_premultiplied(
+                size, rgba,
+            )));
+        }
+    }
+    // `slot` is always `Some` here.
+    Arc::clone(slot.as_ref().expect("image was just stored"))
 }
 
 /// Calculates the per-second figures, once a second.
@@ -356,6 +390,8 @@ fn user_is_active(input: &egui::InputState) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use openplay_common::AppConfig;
+
     use super::*;
 
     fn active_after(events: Vec<egui::Event>) -> bool {
@@ -379,5 +415,156 @@ mod tests {
         };
         assert!(active_after(vec![button(true), button(false)]));
         assert!(!active_after(vec![]));
+    }
+
+    use std::sync::Mutex;
+
+    use egui::{pos2, Event, PointerButton};
+
+    use crate::net::Tile;
+
+    fn tile(id: u64) -> Tile {
+        Tile {
+            id: ConnectionId::for_test(id),
+            sender_name: format!("sender {id}"),
+            connected: true,
+            frame: Arc::new(Mutex::new(Default::default())),
+            counters: None,
+        }
+    }
+
+    /// Runs one frame of the video page over two tiles in a 1200x600 window.
+    fn frame(window: &mut ReceiverWindow, ctx: &egui::Context, events: Vec<Event>, tiles: &[Tile]) {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 600.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| window.video_page(ui, tiles));
+        });
+    }
+
+    fn button(pos: egui::Pos2, pressed: bool) -> Event {
+        Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    /// Presses at `from`, drags to `to`, releases.
+    fn drag(
+        window: &mut ReceiverWindow,
+        ctx: &egui::Context,
+        tiles: &[Tile],
+        from: egui::Pos2,
+        to: egui::Pos2,
+    ) {
+        frame(window, ctx, vec![Event::PointerMoved(from)], tiles);
+        frame(window, ctx, vec![button(from, true)], tiles);
+        frame(window, ctx, vec![Event::PointerMoved(to)], tiles);
+        frame(
+            window,
+            ctx,
+            vec![Event::PointerMoved(pos2(to.x + 5.0, to.y))],
+            tiles,
+        );
+        frame(window, ctx, vec![button(to, false)], tiles);
+        frame(window, ctx, vec![], tiles);
+    }
+
+    fn window(ctx: &egui::Context) -> ReceiverWindow {
+        ReceiverWindow::new(ctx, AppConfig::default(), None, false)
+    }
+
+    // First tile is x 0..598; its "Make large" button sits at about x 298..440, y 8..56.
+    const ON_BUTTON: egui::Pos2 = pos2(370.0, 30.0);
+
+    #[test]
+    fn dragging_while_drawing_makes_ink_and_never_presses_a_tile_button() {
+        let ctx = egui::Context::default();
+        let mut w = window(&ctx);
+        let tiles = [tile(1), tile(2)];
+        w.board.set_drawing(true);
+        drag(&mut w, &ctx, &tiles, ON_BUTTON, pos2(500.0, 300.0));
+        assert!(w.board.has_strokes(), "dragging should leave ink");
+        assert_eq!(w.board.spotlight, None, "a drawing touch pressed a button");
+        assert_eq!(w.focused, None);
+    }
+
+    #[test]
+    fn the_same_tap_with_drawing_off_presses_the_button() {
+        // Proves the position above really is on a button.
+        let ctx = egui::Context::default();
+        let mut w = window(&ctx);
+        let tiles = [tile(1), tile(2)];
+        drag(&mut w, &ctx, &tiles, ON_BUTTON, ON_BUTTON);
+        assert!(w.board.spotlight.is_some());
+        assert!(!w.board.has_strokes());
+    }
+
+    #[test]
+    fn switching_drawing_off_mid_stroke_leaves_no_active_stroke() {
+        let ctx = egui::Context::default();
+        let mut w = window(&ctx);
+        let tiles = [tile(1), tile(2)];
+        w.board.set_drawing(true);
+        frame(
+            &mut w,
+            &ctx,
+            vec![Event::PointerMoved(pos2(100.0, 300.0))],
+            &tiles,
+        );
+        frame(&mut w, &ctx, vec![button(pos2(100.0, 300.0), true)], &tiles);
+        frame(
+            &mut w,
+            &ctx,
+            vec![Event::PointerMoved(pos2(150.0, 320.0))],
+            &tiles,
+        );
+        assert!(w.board.is_stroking());
+        w.board.set_drawing(false);
+        frame(
+            &mut w,
+            &ctx,
+            vec![Event::PointerMoved(pos2(160.0, 330.0))],
+            &tiles,
+        );
+        assert!(!w.board.is_stroking());
+    }
+
+    #[test]
+    fn the_image_buffer_is_reused_when_the_size_is_unchanged() {
+        let mut slot = None;
+        let rgba = vec![10u8; 4 * 4 * 2];
+        let first = fill_image(&mut slot, [4, 2], &rgba);
+        let at = first.pixels.as_ptr();
+        drop(first); // egui letting go of the upload
+        let rgba = vec![200u8; 4 * 4 * 2];
+        let second = fill_image(&mut slot, [4, 2], &rgba);
+        assert_eq!(second.pixels.as_ptr(), at);
+        assert_eq!(
+            second.pixels[0],
+            Color32::from_rgba_premultiplied(200, 200, 200, 200)
+        );
+        drop(second);
+        // A new size gets a new buffer.
+        let third = fill_image(&mut slot, [2, 2], &[0u8; 16]);
+        assert_eq!(third.pixels.len(), 4);
+    }
+
+    #[test]
+    fn a_new_prompt_starts_without_remember_ticked() {
+        let ctx = egui::Context::default();
+        let mut w = window(&ctx);
+        assert!(!w.remember);
+        w.remember = true;
+        w.decide(ConnectionId::for_test(1), true);
+        assert!(!w.remember);
     }
 }

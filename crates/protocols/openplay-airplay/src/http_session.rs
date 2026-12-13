@@ -73,9 +73,7 @@ pub async fn negotiate(
     session_id: &str,
     device_name: &str,
 ) -> Result<NegotiatedStream, AirPlayError> {
-    let mut stream = TcpStream::connect(addr)
-        .await
-        .map_err(|e| AirPlayError::Connection(format!("Failed to connect to {addr}: {e}")))?;
+    let mut stream = connect_with_timeout(addr).await?;
 
     info!(%addr, "Connected to AirPlay receiver");
 
@@ -202,8 +200,54 @@ async fn post_stream(
     Ok(())
 }
 
-/// Reads one HTTP response (headers + body).
+/// How long a connect or one response may take. Without a limit, a receiver
+/// that accepts TCP and never answers hangs the cast forever (the OS connect
+/// timeout alone is about two minutes).
+pub(crate) const NETWORK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Largest HTTP body accepted. The Content-Length is chosen by the receiver
+/// (or whoever is on the network) and must not decide how much we allocate.
+pub(crate) const MAX_BODY_BYTES: usize = 1024 * 1024;
+
+/// `TcpStream::connect` that gives up after [`NETWORK_TIMEOUT`].
+pub(crate) async fn connect_with_timeout(addr: SocketAddr) -> Result<TcpStream, AirPlayError> {
+    match tokio::time::timeout(NETWORK_TIMEOUT, TcpStream::connect(addr)).await {
+        Ok(Ok(s)) => Ok(s),
+        Ok(Err(e)) => Err(AirPlayError::Connection(format!(
+            "Failed to connect to {addr}: {e}"
+        ))),
+        Err(_) => Err(AirPlayError::Connection(format!(
+            "The screen at {addr} did not answer in {} seconds",
+            NETWORK_TIMEOUT.as_secs()
+        ))),
+    }
+}
+
+/// Checks a Content-Length before anything is allocated for it.
+pub(crate) fn check_body_len(content_length: usize) -> Result<(), AirPlayError> {
+    if content_length > MAX_BODY_BYTES {
+        return Err(AirPlayError::Http(format!(
+            "The screen sent a reply that is too large ({content_length} bytes)"
+        )));
+    }
+    Ok(())
+}
+
+/// Reads one HTTP response (headers + body), giving up after [`NETWORK_TIMEOUT`].
 async fn read_http_response(stream: &mut TcpStream) -> Result<(String, Vec<u8>), AirPlayError> {
+    tokio::time::timeout(NETWORK_TIMEOUT, read_http_response_inner(stream))
+        .await
+        .map_err(|_| {
+            AirPlayError::Http(format!(
+                "The screen did not answer in {} seconds",
+                NETWORK_TIMEOUT.as_secs()
+            ))
+        })?
+}
+
+async fn read_http_response_inner(
+    stream: &mut TcpStream,
+) -> Result<(String, Vec<u8>), AirPlayError> {
     let mut buf = BytesMut::with_capacity(4096);
 
     // Keep reading till we get \r\n\r\n
@@ -231,6 +275,7 @@ async fn read_http_response(stream: &mut TcpStream) -> Result<(String, Vec<u8>),
 
     // Parse Content-Length
     let content_length = parse_content_length(&headers).unwrap_or(0);
+    check_body_len(content_length)?;
 
     // Body starts after \r\n\r\n
     let body_start = header_end + 4;
@@ -451,17 +496,6 @@ pub fn build_stream_request(
     Ok(request)
 }
 
-pub async fn post_stream_on(
-    stream: &mut TcpStream,
-    width: u32,
-    height: u32,
-    fps: u32,
-    session_id: &str,
-    device_name: &str,
-) -> Result<(), AirPlayError> {
-    post_stream(stream, width, height, fps, session_id, device_name).await
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -609,6 +643,41 @@ mod tests {
         assert!(
             !status_line.contains("1200"),
             "the Content-Length must not reach the auth-fallback match"
+        );
+    }
+    /// A receiver sending a huge Content-Length gets a clean error, not a
+    /// giant allocation or a panic.
+    #[tokio::test]
+    async fn huge_content_length_is_rejected() {
+        for len in [usize::MAX.to_string(), "2000000000".to_string()] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let reply = format!("HTTP/1.1 200 OK\r\nContent-Length: {len}\r\n\r\n");
+            tokio::spawn(async move {
+                let (mut s, _) = listener.accept().await.unwrap();
+                s.write_all(reply.as_bytes()).await.unwrap();
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            });
+            let mut stream = TcpStream::connect(addr).await.unwrap();
+            let err = read_http_response(&mut stream).await.unwrap_err();
+            assert!(err.to_string().contains("too large"), "{err}");
+        }
+    }
+
+    /// A receiver which accepts TCP and then says nothing must not hang us.
+    #[tokio::test]
+    async fn silent_receiver_times_out() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (_s, _) = listener.accept().await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let mut stream = TcpStream::connect(addr).await.unwrap();
+        let err = read_http_response(&mut stream).await.unwrap_err();
+        assert!(
+            err.to_string().contains("did not answer in 10 seconds"),
+            "{err}"
         );
     }
 }

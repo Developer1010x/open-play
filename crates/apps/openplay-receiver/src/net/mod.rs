@@ -27,7 +27,7 @@
 //! refused with [`RejectReason::Busy`].
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
@@ -36,8 +36,8 @@ use openplay_crypto::pairing::{self, CodeExchange, PairedStore, Side};
 use openplay_crypto::CertificateManager;
 use openplay_discovery::{ReceiverAdvertiser, TxtRecord};
 use openplay_pipeline::{
-    log_bus_message, ReceiverPipeline, Role, SdpKind, StreamCounters, VideoFrame, WebRtcEvent,
-    WebRtcPeer,
+    bus_handler_with_events, ReceiverPipeline, Role, SdpKind, StreamCounters, VideoFrame,
+    WebRtcEvent, WebRtcPeer,
 };
 use openplay_protocol::{
     Capabilities, NegotiatedParams, RejectReason, SessionEndReason, SignalingMessage,
@@ -312,6 +312,8 @@ fn txt_record(config: &AppConfig, fingerprint: &str) -> TxtRecord {
 /// A sender which has asked to cast and is not yet let in.
 struct Pending {
     reply: ConnectionHandle,
+    /// Where it came from, for the cooldown after a refusal.
+    peer_ip: IpAddr,
     display_name: String,
     framerate: u32,
     audio: bool,
@@ -372,6 +374,18 @@ struct SessionLoop {
     undiscoverable: Option<String>,
     security: Security,
     tiles: SharedTiles,
+    /// Sources which were refused lately. See `gate.rs`.
+    cooldowns: HashMap<IpAddr, Cooldown>,
+}
+
+/// A source which was turned down by the user or failed the code. Its requests
+/// get `Busy` without a prompt until `until`. It only ever refuses.
+struct Cooldown {
+    until: std::time::Instant,
+    /// Length of the last wait. The next one is twice as long.
+    delay: std::time::Duration,
+    /// Last refusal. After a quiet spell the entry is forgotten.
+    last: std::time::Instant,
 }
 
 mod gate;

@@ -367,7 +367,12 @@ async fn run_wifi_direct_session(
                     // Timed out, try connecting to the sink as a fallback
                     info!(peer_ip = %peer_ip, "No incoming connection after 30s, connecting to sink");
                     let sink_addr = SocketAddr::new(peer_ip, rtsp_port);
-                    let stream = TcpStream::connect(sink_addr).await
+                    let stream = tokio::time::timeout(SINK_CONNECT_TIMEOUT, TcpStream::connect(sink_addr))
+                        .await
+                        .map_err(|_| MiracastError::Connection(format!(
+                            "The screen did not answer in {} seconds",
+                            SINK_CONNECT_TIMEOUT.as_secs()
+                        )))?
                         .map_err(|e| MiracastError::Connection(
                             format!("Both listen and connect failed. Connect error: {e}")
                         ))?;

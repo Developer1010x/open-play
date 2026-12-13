@@ -1,48 +1,63 @@
-use std::net::IpAddr;
-
 use egui::{Color32, RichText};
 use openplay_discovery::DiscoveryEvent;
 use openplay_ui as theme;
 
 use super::SenderApp;
-use crate::receiver_list::{DiscoveredReceiver, MiracastMode, MiracastReceiver, Protocol};
+use crate::receiver_list::{
+    display_labels, is_hidden_char, usable_ip, DiscoveredReceiver, MiracastMode, MiracastReceiver,
+    Protocol,
+};
+
+/// Most receivers kept in the list.
+const MAX_RECEIVERS: usize = 64;
+
+/// Turns an mDNS Miracast result into a receiver, or `None` if it cannot be
+/// dialled. One without a usable address used to become `0.0.0.0`, which is this
+/// computer.
+fn miracast_from_discovery(
+    info: openplay_discovery::MiracastReceiverInfo,
+) -> Option<DiscoveredReceiver> {
+    // device_info is a MAC for Wi-Fi Direct, else it is an IP
+    let mode = if info.device_info.contains(':') && info.device_info.len() == 17 {
+        MiracastMode::WifiDirect {
+            device_address: info.device_info.clone(),
+        }
+    } else {
+        let addr = info.addresses.iter().copied().find(usable_ip)?;
+        MiracastMode::Infrastructure {
+            addr,
+            port: info.port,
+        }
+    };
+    Some(
+        DiscoveredReceiver::Miracast(MiracastReceiver {
+            display_name: info.display_name,
+            mode,
+            // The key is this name, which is what `MiracastReceiverLost` carries.
+            discovered_name: Some(info.name),
+        })
+        .cleaned(),
+    )
+}
 
 impl SenderApp {
     pub(super) fn poll_discovery(&mut self) {
         while let Ok(event) = self.event_rx.try_recv() {
             match event {
                 DiscoveryEvent::ReceiverFound(info) => {
-                    let r = DiscoveredReceiver::OpenPlay(info);
+                    let r = DiscoveredReceiver::OpenPlay(info).cleaned();
                     self.add_receiver(r);
                 }
                 DiscoveryEvent::ReceiverLost { name } => self.remove_receiver(&name),
                 DiscoveryEvent::AirPlayReceiverFound(info) => {
-                    let r = DiscoveredReceiver::AirPlay(info);
+                    let r = DiscoveredReceiver::AirPlay(info).cleaned();
                     self.add_receiver(r);
                 }
                 DiscoveryEvent::AirPlayReceiverLost { name } => self.remove_receiver(&name),
                 DiscoveryEvent::MiracastReceiverFound(info) => {
-                    let addr = info
-                        .addresses
-                        .first()
-                        .copied()
-                        .unwrap_or(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
-                    // device_info is a MAC for Wi-Fi Direct, else it is an IP
-                    let mode = if info.device_info.contains(':') && info.device_info.len() == 17 {
-                        MiracastMode::WifiDirect {
-                            device_address: info.device_info.clone(),
-                        }
-                    } else {
-                        MiracastMode::Infrastructure {
-                            addr,
-                            port: info.port,
-                        }
-                    };
-                    let r = DiscoveredReceiver::Miracast(MiracastReceiver {
-                        display_name: info.display_name,
-                        mode,
-                    });
-                    self.add_receiver(r);
+                    if let Some(r) = miracast_from_discovery(info) {
+                        self.add_receiver(r);
+                    }
                 }
                 DiscoveryEvent::MiracastReceiverLost { name } => self.remove_receiver(&name),
             }
@@ -61,11 +76,18 @@ impl SenderApp {
     /// knows at that time, not only the changes. So the latest event is the most
     /// complete one. The key is the service fullname and does not change, so the row
     /// stays in the same place and remains selected.
+    ///
+    /// The list is capped. Anybody on the network can announce receivers, and each
+    /// one becomes a row. A key already in the list still updates.
     pub(super) fn add_receiver(&mut self, r: DiscoveredReceiver) {
         let key = r.key();
-        if self.receivers.insert(key.clone(), r).is_none() {
-            self.receiver_keys.push(key);
+        if !self.receivers.contains_key(&key) {
+            if self.receivers.len() >= MAX_RECEIVERS {
+                return;
+            }
+            self.receiver_keys.push(key.clone());
         }
+        self.receivers.insert(key, r);
     }
 
     fn remove_receiver(&mut self, key: &str) {
@@ -103,13 +125,17 @@ impl SenderApp {
             return;
         }
 
+        let shown: Vec<(&String, &DiscoveredReceiver)> = self
+            .receiver_keys
+            .iter()
+            .filter_map(|key| self.receivers.get(key).map(|r| (key, r)))
+            .collect();
+        let names: Vec<&str> = shown.iter().map(|(_, r)| r.display_name()).collect();
+        let labels = display_labels(&names);
         let mut clicked = None;
-        for key in &self.receiver_keys {
-            let Some(receiver) = self.receivers.get(key) else {
-                continue;
-            };
-            let selected = self.selected_key.as_deref() == Some(key);
-            if receiver_row(ui, receiver, selected) {
+        for ((key, receiver), label) in shown.into_iter().zip(&labels) {
+            let selected = self.selected_key.as_deref() == Some(key.as_str());
+            if receiver_row(ui, receiver, label, selected) {
                 clicked = Some(key.clone());
             }
         }
@@ -120,7 +146,12 @@ impl SenderApp {
 }
 
 /// One row in the receiver list. Returns `true` if clicked.
-fn receiver_row(ui: &mut egui::Ui, receiver: &DiscoveredReceiver, selected: bool) -> bool {
+fn receiver_row(
+    ui: &mut egui::Ui,
+    receiver: &DiscoveredReceiver,
+    label_text: &str,
+    selected: bool,
+) -> bool {
     let (label, colour) = protocol_badge(receiver.protocol());
     let (fill, border) = if selected {
         (theme::ACCENT.gamma_multiply(0.22), theme::ACCENT)
@@ -138,7 +169,7 @@ fn receiver_row(ui: &mut egui::Ui, receiver: &DiscoveredReceiver, selected: bool
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.label(RichText::new(receiver.display_name()).strong());
+                    ui.label(RichText::new(label_text).strong());
                     ui.label(
                         RichText::new(receiver_subtitle(receiver))
                             .small()
@@ -171,20 +202,34 @@ fn protocol_badge(protocol: Protocol) -> (&'static str, Color32) {
 fn receiver_subtitle(receiver: &DiscoveredReceiver) -> String {
     match receiver {
         DiscoveredReceiver::ManualOpenPlay { .. } => "Added by hand".to_string(),
-        DiscoveredReceiver::OpenPlay(_) => "Ready to cast".to_string(),
+        DiscoveredReceiver::OpenPlay(_) => "OpenPlay screen".to_string(),
         DiscoveredReceiver::AirPlay(r) if r.model == "Manual" => "Added by hand".to_string(),
-        DiscoveredReceiver::AirPlay(r) if r.model.is_empty() => "AirPlay screen".to_string(),
-        DiscoveredReceiver::AirPlay(r) => r.model.clone(),
+        DiscoveredReceiver::AirPlay(r) if plain_model(&r.model) => r.model.clone(),
+        DiscoveredReceiver::AirPlay(_) => "AirPlay screen".to_string(),
         DiscoveredReceiver::Miracast(r) => match &r.mode {
             MiracastMode::Infrastructure { .. } => "Miracast screen".to_string(),
             MiracastMode::WifiDirect { .. } => "Nearby over Wi-Fi Direct".to_string(),
         },
     }
 }
+/// The model string is written by the receiver itself, so show it only when it is
+/// short, printable and does not look like an address.
+fn plain_model(model: &str) -> bool {
+    let chars: Vec<char> = model.chars().collect();
+    let digit_dot_digit = chars
+        .windows(3)
+        .any(|w| w[0].is_ascii_digit() && w[1] == '.' && w[2].is_ascii_digit());
+    !model.is_empty()
+        && chars.len() <= 32
+        && !chars.iter().any(|c| is_hidden_char(*c))
+        && !model.contains(':')
+        && !digit_dot_digit
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::SocketAddr;
+    use std::net::{IpAddr, SocketAddr};
 
     #[test]
     fn the_receiver_list_never_shows_an_address_or_port() {
@@ -215,22 +260,64 @@ mod tests {
                     addr: ip,
                     port: 7236,
                 },
+                discovered_name: None,
             }),
             DiscoveredReceiver::Miracast(MiracastReceiver {
                 display_name: "Direct".into(),
                 mode: MiracastMode::WifiDirect {
                     device_address: "aa:bb:cc:dd:ee:ff".into(),
                 },
+                discovered_name: None,
             }),
         ];
         for receiver in &all {
             let line = receiver_subtitle(receiver);
+            // The name is shown in the list as well, so it is checked also.
+            let name = receiver.display_name();
             for banned in ["192.168", "7290", "7000", "7236", "aa:bb", ":"] {
                 assert!(
                     !line.contains(banned),
                     "{receiver:?} shows {banned:?} in {line:?}"
                 );
+                assert!(
+                    !name.contains(banned),
+                    "{receiver:?} shows {banned:?} in its name {name:?}"
+                );
             }
         }
+        assert_eq!(
+            receiver_subtitle(&airplay("10.0.0.5 box")),
+            "AirPlay screen"
+        );
+        assert_eq!(receiver_subtitle(&airplay("a\u{202E}b")), "AirPlay screen");
+        assert_eq!(
+            receiver_subtitle(&airplay(&"m".repeat(33))),
+            "AirPlay screen"
+        );
+        assert_eq!(receiver_subtitle(&airplay("AppleTV6,2")), "AppleTV6,2");
+    }
+
+    fn miracast_info(name: &str, addrs: &[&str]) -> openplay_discovery::MiracastReceiverInfo {
+        openplay_discovery::MiracastReceiverInfo {
+            name: name.into(),
+            display_name: "Sink".into(),
+            addresses: addrs.iter().map(|a| a.parse().unwrap()).collect(),
+            port: 7236,
+            device_info: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_found_miracast_sink_is_keyed_by_the_name_that_lost_carries() {
+        let found = miracast_from_discovery(miracast_info("sink._display._tcp", &["192.168.1.9"]))
+            .expect("has an address");
+        // `MiracastReceiverLost { name }` goes to `remove_receiver(name)`.
+        assert_eq!(found.key(), "sink._display._tcp");
+    }
+
+    #[test]
+    fn a_miracast_result_without_a_usable_address_is_skipped() {
+        assert!(miracast_from_discovery(miracast_info("a", &[])).is_none());
+        assert!(miracast_from_discovery(miracast_info("a", &["0.0.0.0", "127.0.0.1"])).is_none());
     }
 }

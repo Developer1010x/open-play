@@ -32,8 +32,8 @@ defect affects it. Paths are relative to `crates/`.
 | F8 | Encode H.264 in hardware, with a software fallback | Implemented | `openplay-pipeline/src/encoder.rs` |
 | F9 | Cast to an OpenPlay receiver | Implemented; no cast between two machines on record | `openplay-sender/src/casting/openplay/`, `openplay-receiver/src/net/` |
 | F10 | Cast to a Miracast sink | Partial: negotiated resolution not applied; never tried on a real sink | `openplay-miracast/src/`, `openplay-pipeline/src/miracast_sender_pipeline.rs` |
-| F11 | Cast to an AirPlay receiver that needs no authentication | Implemented, not confirmed on hardware | `openplay-airplay/src/session.rs`, `openplay-pipeline/src/airplay_sender_pipeline.rs` |
-| F12 | Cast to an AirPlay receiver that needs authentication | Not implemented: transient pairing exists, video over the encrypted channel does not | `openplay-airplay/src/session.rs`, `control_channel.rs`, `mirror_stream.rs` |
+| F11 | Cast to an AirPlay receiver that needs no authentication | Implemented, not confirmed on hardware (pairing alone was reported working in #27, which is not this feature) | `openplay-airplay/src/session.rs`, `openplay-pipeline/src/airplay_sender_pipeline.rs` |
+| F12 | Cast to an AirPlay receiver that needs authentication | Not implemented: transient pairing exists (reported working against a Mac in #27, not independently reproduced); video over the encrypted channel does not ([#66](https://github.com/Developer1010x/open-play/issues/66)). FairPlay is not in OpenPlay's AirPlay sender | `openplay-airplay/src/session.rs`, `control_channel.rs`, `mirror_stream.rs` |
 | F13 | Ask the receiving user to allow or deny each OpenPlay cast | Implemented | `openplay-receiver/src/net/gate.rs`, `window/prompt.rs` |
 | F14 | Check a new OpenPlay sender with a 6-digit code, and remember devices | Implemented | `openplay-crypto/src/pairing.rs`, `receiver/src/net/`, `sender/src/casting/openplay/handshake.rs` |
 | F15 | Stop a cast from the sender | Implemented | `openplay-sender/src/control.rs` (`CastControl`) |
@@ -46,7 +46,7 @@ defect affects it. Paths are relative to `crates/`.
 | F21 | Receive AirPlay or Miracast | Not implemented | None |
 | F22 | Configure name, port, bitrate, frame rate, software encoding and protocols | Implemented; the OpenPlay receiver's bitrate is reported to the sender but not applied | `openplay-common/src/config.rs` |
 | F23 | "Sound Only" casting | Planned, not built | None |
-| F24 | "Second Screen": extend the desktop to the receiver | Planned, not built | None |
+| F24 | "Second Screen": extend the desktop to the receiver | Partial: capture of a virtual monitor and a sender option exist (Linux, GNOME, OpenPlay receivers only); never tried with a real cast, not tried between two machines | `openplay-capture/src/portal.rs`, `openplay-sender/src/app/options.rs` |
 | F25 | Pause the sender's notifications while casting, restore them after; on by default | Implemented for KDE Plasma and GNOME, never tried on a real desktop; other desktops, macOS and Windows do nothing | `openplay-sender/src/dnd.rs`, `app/casts.rs`, `app/options.rs` |
 
 ## Non-functional requirements
