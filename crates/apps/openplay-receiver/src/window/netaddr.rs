@@ -12,6 +12,8 @@
 
 use std::net::IpAddr;
 
+use openplay_common::is_tailscale_range;
+
 /// This machine's VPN address, if it has one. Enumerates interfaces with
 /// `if_addrs` and applies [`pick_vpn_address`].
 pub(super) fn vpn_address() -> Option<IpAddr> {
@@ -44,21 +46,6 @@ pub(super) fn pick_vpn_address(interfaces: &[(String, IpAddr)]) -> Option<IpAddr
         .iter()
         .find(|(name, ip)| is_vpn_interface_name(name) && is_routable(ip))
         .map(|(_, ip)| *ip)
-}
-
-/// True for an address in a range a VPN hands out: Tailscale's CGNAT IPv4 block
-/// `100.64.0.0/10`, or its IPv6 ULA prefix `fd7a:115c:a1e0::/48`.
-fn is_tailscale_range(ip: &IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => {
-            let o = v4.octets();
-            o[0] == 100 && (64..=127).contains(&o[1])
-        }
-        IpAddr::V6(v6) => {
-            let s = v6.segments();
-            s[0] == 0xfd7a && s[1] == 0x115c && s[2] == 0xa1e0
-        }
-    }
 }
 
 /// True when the interface name is one a VPN typically uses.

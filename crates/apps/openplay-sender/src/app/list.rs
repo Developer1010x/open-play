@@ -179,6 +179,9 @@ fn receiver_row(
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     theme::badge(ui, label, colour);
+                    if via_vpn(receiver) {
+                        theme::badge(ui, "via VPN", theme::MUTED);
+                    }
                 });
             });
         });
@@ -188,6 +191,17 @@ fn receiver_row(
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .clicked()
 }
+
+/// Whether the row gets a "via VPN" label: the address the sender dials first is
+/// in Tailscale's range. Only `addr()` counts, not every advertised address — a
+/// LAN receiver that also runs Tailscale may advertise its `100.x` address too,
+/// but it is reached over the LAN.
+fn via_vpn(receiver: &DiscoveredReceiver) -> bool {
+    receiver
+        .addr()
+        .is_some_and(|a| openplay_common::is_tailscale_range(&a.ip()))
+}
+
 fn protocol_badge(protocol: Protocol) -> (&'static str, Color32) {
     let color = match protocol {
         Protocol::OpenPlay => Color32::from_rgb(80, 160, 255),
@@ -296,6 +310,38 @@ mod tests {
             "AirPlay screen"
         );
         assert_eq!(receiver_subtitle(&airplay("AppleTV6,2")), "AppleTV6,2");
+    }
+
+    #[test]
+    fn via_vpn_is_shown_only_for_tailscale_addresses() {
+        let manual = |ip: &str| DiscoveredReceiver::ManualOpenPlay {
+            display_name: "Board".into(),
+            addr: SocketAddr::new(ip.parse().unwrap(), 7290),
+        };
+        for ip in ["100.64.0.1", "100.127.255.254", "fd7a:115c:a1e0::1234"] {
+            assert!(via_vpn(&manual(ip)), "{ip} should be labelled");
+        }
+        for ip in [
+            "100.63.255.255",
+            "100.128.0.1",
+            "192.168.1.8",
+            "10.0.0.5",
+            "169.254.1.1",
+            "fe80::1",
+        ] {
+            assert!(!via_vpn(&manual(ip)), "{ip} should not be labelled");
+        }
+        // A discovered receiver is judged by the address dialled first.
+        let found = miracast_from_discovery(miracast_info("s", &["100.90.1.2"])).unwrap();
+        assert!(via_vpn(&found));
+        let wifi_direct = DiscoveredReceiver::Miracast(MiracastReceiver {
+            display_name: "Direct".into(),
+            mode: MiracastMode::WifiDirect {
+                device_address: "aa:bb:cc:dd:ee:ff".into(),
+            },
+            discovered_name: None,
+        });
+        assert!(!via_vpn(&wifi_direct));
     }
 
     fn miracast_info(name: &str, addrs: &[&str]) -> openplay_discovery::MiracastReceiverInfo {
