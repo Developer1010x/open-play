@@ -1,0 +1,62 @@
+# Changelog
+
+All notable changes to OpenPlay. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+**How to read this:** an entry says what was *built*. It does not say a feature
+works unless it says it was tried, and where. The README's Status table is the
+current word on what has been confirmed on real hardware. A release's section is
+copied into the GitHub Release by `.github/workflows/release.yml`, so write each
+line as something a person who does not read the code can understand.
+
+## [Unreleased]
+
+Everything below is on `master` and is **not in any release yet**. When the
+version is chosen, move these lines under `## [x.y.z] - date` (see
+`docs/releasing.md`).
+
+### Added
+- **Pick Up, first part.** The check that a link is safe to show, and the
+  one-at-a-time prompt that opens it only after a person presses Allow. Nothing
+  calls it yet: no transport and no window prompt, so you cannot use it.
+- **Linux tray icon** with the screens found on the network, Stop casting,
+  Receive on/off, Settings and Quit. Read back over D-Bus; not yet seen working
+  by a person.
+- **Second Screen on GNOME** (extend the desktop to an OpenPlay receiver).
+  Capture of a virtual monitor and a sender option exist. Never cast for real.
+- **Permissions model** (`openplay-abilities`): per-device grants, a session-only
+  default, and the platform services with fakes for tests. Not called by either
+  app yet.
+- **Receivers over a VPN:** the receiver's waiting page shows its VPN address,
+  and the sender labels a receiver reached that way ("via VPN").
+- **Tidy drawings** on the smart-board receiver.
+- **Command line:** `openplay list` and `openplay cast`.
+- **Sound Only** to AirPlay speakers and TVs (Linux). Not tested on real AirPlay
+  hardware.
+- **Play a file on a DLNA TV** (`openplay-dlna`). Never tried on a real TV.
+- **Room mode** and **presenter control with drawing** for boards. Unit-tested only.
+- **Bitrate follows the network** (`BitrateHint`).
+- Vendored **UxPlay** for receiving from iPhones and Macs. Built separately;
+  nothing wires it into the receiver yet.
+- **Agent and guardrail files** (`AGENTS.md`, agents, skills, `scripts/check-agents`).
+- Release tooling: `scripts/release-check`, the Release workflow, this changelog.
+
+### Changed
+- The README was rewritten with window screenshots and a Status table.
+- The crates now live in folders by layer (`core`, `net`, `media`, `protocols`,
+  `ui`, `apps`, `abilities`). Crate names did not change.
+
+### Fixed
+- **A hardening pass** on the Allow prompt, the signalling server, pairing,
+  capture and casting (#79).
+- **A receiver advertised a Docker address** (`172.17.0.1`) to the network, so
+  senders tried a bridge nobody could reach. Virtual interfaces are now left out.
+- A cast dropped after two minutes, and a second cast never started.
+- A green picture instead of the screen, and dropped video packets.
+
+### Known limits
+- OpenPlay casting between two separate machines has **never been reported
+  working**. See issue #55 and `docs/two-machine-test.md`.
+- AirPlay video after pairing is not built (#66). Miracast has never been
+  verified against a real sink.
+- Capture is only exercised on Linux.
