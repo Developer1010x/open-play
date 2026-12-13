@@ -69,6 +69,20 @@ pub struct CastSettings {
     /// Show a new extra screen on the receiver instead of a copy of this one.
     /// Only for OpenPlay.
     pub second_screen: bool,
+    /// Size of the new screen, for a Second Screen. `None` lets the desktop
+    /// choose. Set it to the receiver's screen size, so the picture is shown
+    /// there pixel for pixel instead of being scaled.
+    pub second_screen_size: Option<(u32, u32)>,
+}
+
+impl CastSettings {
+    /// The size to ask the virtual monitor for: only for a Second Screen, and
+    /// only if a size was chosen.
+    fn virtual_size(&self) -> Option<(u32, u32)> {
+        self.second_screen
+            .then_some(self.second_screen_size)
+            .flatten()
+    }
 }
 
 /// Starts capturing the screen, or a new virtual monitor for a second screen.
@@ -158,6 +172,27 @@ fn report_result(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_second_screen_asks_for_a_screen_size() {
+        let mut settings = CastSettings {
+            bitrate_kbps: 6_000,
+            framerate: 30,
+            force_sw_encode: false,
+            display_name: "test".to_string(),
+            share_audio: false,
+            crop: Crop::default(),
+            max_height: None,
+            second_screen: false,
+            second_screen_size: Some((2560, 1440)),
+        };
+        // A mirror has a real screen, whose size nobody may change.
+        assert_eq!(settings.virtual_size(), None);
+        settings.second_screen = true;
+        assert_eq!(settings.virtual_size(), Some((2560, 1440)));
+        settings.second_screen_size = None;
+        assert_eq!(settings.virtual_size(), None);
+    }
 
     #[test]
     fn the_final_status_says_why_it_ended() {

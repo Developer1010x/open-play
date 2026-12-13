@@ -146,6 +146,7 @@ impl SenderApp {
             crop: self.crop,
             max_height: self.quality.max_height(),
             second_screen: self.second_screen,
+            second_screen_size: self.second_screen_size.pixels(),
         };
         // All casts must run on the app's own runtime, never one per cast. ashpd
         // caches its D-Bus connection for the whole process, and the task which reads

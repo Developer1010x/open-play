@@ -188,8 +188,10 @@ impl SenderPipeline {
         // always ends in an even, fixed (or even-stepped) size: encoders refuse
         // or garble odd sizes, also after a window resize.
         let size_chain = size_chain(capture)?;
+        let virtual_size = virtual_size_filter(capture)?;
 
         let mut all: Vec<&gst::Element> = vec![&src];
+        all.extend(virtual_size.iter());
         all.extend(size_chain.iter());
         all.extend([
             &videoconvert,
@@ -334,6 +336,26 @@ fn set_keyframe_interval(encoder: &gst::Element, encoder_type: EncoderType, fram
     } else if spec.value_type() == glib::Type::U32 {
         encoder.set_property(name, frames);
     }
+}
+
+/// For a Second Screen: a filter right after the source that asks it for
+/// `capture.virtual_size`. Nothing may stand between the two, because a
+/// scaler would accept any size upstream and the compositor would then make
+/// the virtual monitor whatever size it likes. `None` when no size is set.
+fn virtual_size_filter(capture: &CaptureConfig) -> Result<Option<gst::Element>> {
+    let Some((width, height)) = capture.virtual_size else {
+        return Ok(None);
+    };
+    let caps = gst::Caps::builder("video/x-raw")
+        .field("width", width as i32)
+        .field("height", height as i32)
+        .build();
+    gst::ElementFactory::make("capsfilter")
+        .name("virtual_size")
+        .property("caps", caps)
+        .build()
+        .map(Some)
+        .map_err(|e| PipelineError::MissingElement(format!("virtual size capsfilter: {e}")).into())
 }
 
 /// Crop, then scale, ending in a size an encoder can take. Goes before any
@@ -538,6 +560,39 @@ mod tests {
             size_after(&config(1920, 1080, Some(720), true), 1920, 1080),
             (1280, 720)
         );
+    }
+
+    #[test]
+    fn a_second_screen_asks_the_source_for_its_size() {
+        gst::init().unwrap();
+        let mut c = config(1920, 1080, None, false);
+        c.virtual_size = Some((1280, 720));
+        // videotestsrc, like a virtual monitor, makes whatever size it is asked for.
+        let src = gst::ElementFactory::make("videotestsrc")
+            .property("num-buffers", 2i32)
+            .build()
+            .unwrap();
+        let filter = virtual_size_filter(&c).unwrap().expect("a size filter");
+        let sink = gst_app::AppSink::builder().build();
+        let pipeline = gst::Pipeline::new();
+        let all: Vec<&gst::Element> = vec![&src, &filter, sink.upcast_ref()];
+        pipeline.add_many(all.iter().copied()).unwrap();
+        gst::Element::link_many(all).unwrap();
+        pipeline.set_state(gst::State::Playing).unwrap();
+        let sample = sink.pull_sample().expect("a frame");
+        let s = sample.caps().unwrap().structure(0).unwrap().to_owned();
+        pipeline.set_state(gst::State::Null).unwrap();
+        assert_eq!(
+            (
+                s.get::<i32>("width").unwrap(),
+                s.get::<i32>("height").unwrap()
+            ),
+            (1280, 720)
+        );
+        // An ordinary cast gets no filter.
+        assert!(virtual_size_filter(&config(1920, 1080, None, true))
+            .unwrap()
+            .is_none());
     }
 
     #[test]

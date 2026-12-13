@@ -69,6 +69,10 @@ pub struct CaptureConfig {
     /// Scale down a taller picture to this height, to save CPU and network on
     /// weak machines. Only the OpenPlay pipeline applies this.
     pub max_height: Option<u32>,
+    /// Size to ask the source for, for a Second Screen. A virtual monitor
+    /// takes the size its PipeWire consumer negotiates, so this sets the size
+    /// of the new screen. `None` leaves it to the desktop.
+    pub virtual_size: Option<(u32, u32)>,
     /// PipeWire file descriptor from XDG Desktop Portal (Linux only).
     #[cfg(target_os = "linux")]
     pub pw_fd: i32,
@@ -88,6 +92,7 @@ impl CaptureConfig {
             size_known: true,
             crop: Crop::default(),
             max_height: None,
+            virtual_size: None,
             pw_fd,
             node_id,
         }
@@ -105,6 +110,7 @@ impl CaptureConfig {
             size_known: true,
             crop: Crop::default(),
             max_height: None,
+            virtual_size: None,
         }
     }
 }

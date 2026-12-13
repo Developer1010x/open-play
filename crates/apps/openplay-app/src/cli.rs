@@ -425,6 +425,7 @@ fn cast(rt: &tokio::runtime::Runtime, config: &AppConfig, args: CastArgs) -> any
         crop: Crop::default(),
         max_height: None,
         second_screen: false,
+        second_screen_size: None,
     };
     let limit = args.minutes.map(|m| Duration::from_secs(u64::from(m) * 60));
     let control = CastControl::new(limit);
