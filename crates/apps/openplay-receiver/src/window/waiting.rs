@@ -35,6 +35,26 @@ impl ReceiverWindow {
                         self.config.port
                     ));
                     ui.label(if room { hint.size(24.0) } else { hint.small() }.color(theme::MUTED));
+
+                    // Reach R1: on a VPN (Tailscale/WireGuard), the address above
+                    // is the LAN one, useless from another network. Show the VPN
+                    // address too, so someone elsewhere on the same VPN can add it.
+                    if let Some(vpn) = self.vpn_address {
+                        ui.add_space(4.0);
+                        let line = RichText::new(format!(
+                            "From another network: add {vpn}, port {}",
+                            self.config.port
+                        ));
+                        ui.label(
+                            if room { line.size(24.0) } else { line.small() }.color(theme::ACCENT),
+                        );
+                        let note = RichText::new(
+                            "Both computers must be on the same VPN (e.g. Tailscale).",
+                        );
+                        ui.label(
+                            if room { note.size(20.0) } else { note.small() }.color(theme::MUTED),
+                        );
+                    }
                 });
             });
             if let Some(why) = self.room_refused {

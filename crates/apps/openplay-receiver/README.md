@@ -80,7 +80,7 @@ room_admin_pin = "2468"   # 4 to 12 digits
 
 **`net/`** — `mod.rs` (startup, advertisement), `gate.rs` (Allow, then the code or remembered secret), `session.rs` (messages, media, teardown), `tests.rs`. Together: certificate, `ReceiverAdvertiser`, `SignalingServer` and the session loop: Allow, code or remembered secret, then `ReceiverPipeline` and the SDP answer. One prompt at a time and up to `max_screens` sessions; others get `Busy`.
 
-**`window/`** — one file per page: `prompt.rs` (Allow/Deny and the code, security-relevant), `waiting.rs`, `video.rs` (tiles, controls, stats), `layout.rs` (grid and spotlight rectangles), `annotate.rs` (spotlight choice and drawing), `room.rs` (room mode: PIN pad, lock, dimming); `mod.rs` holds the window state.
+**`window/`** — one file per page: `prompt.rs` (Allow/Deny and the code, security-relevant), `waiting.rs`, `video.rs` (tiles, controls, stats), `layout.rs` (grid and spotlight rectangles), `annotate.rs` (spotlight choice and drawing), `room.rs` (room mode: PIN pad, lock, dimming), `netaddr.rs` (finds a VPN address so the waiting page can show it — Reach R1, see [docs/reach.md](../../docs/reach.md)); `mod.rs` holds the window state.
 
 Remembered senders are in `paired-senders.json` (owner only) in the data
 directory.

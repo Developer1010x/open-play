@@ -39,6 +39,7 @@
 ## Planned work
 
 - **[features-map.md](features-map.md)** — where each planned feature goes, what it must not touch, and how to change one crate without breaking the rest
+- **[reach.md](reach.md)** — casting across networks: over a VPN today (the receiver shows its VPN address), and the planned relay
 
 "Sound Only" casting is planned and not built. "Second Screen" (extend the
 desktop) has capture and a sender option on Linux (GNOME) and has never been
