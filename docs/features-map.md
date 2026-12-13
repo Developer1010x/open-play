@@ -76,6 +76,9 @@ elsewhere, or the store pages.
 | Reach | (none) | `tools/openplay-relay` + ICE config in the pipeline | tier 4b |
 | Menu bar / tray | (none) | the app crates and `openplay-ui` | tier 3 on each OS |
 | Board: presenter control and drawing | (none) | `crates/apps/openplay-receiver/src/window/` (`layout.rs`, `annotate.rs`, `video.rs`); receiver-local, no protocol change | tier 1 (layout, strokes) done; tier 3 on a real touch board not done |
+| Present from a browser | (none) | `openplay-signaling` (page on the same port), receiver, a wasm build of `pairing.rs`; design and spike in [browser-sender.md](browser-sender.md) | tier 3 per browser, then 4 |
+| Room mode | (none) | `crates/apps/openplay-receiver/src/window/room.rs`; `openplay-common` config | tier 1 for the logic, then tier 3 on a board |
+| Command line | (none) | `crates/apps/openplay-app/src/cli.rs` | tier 1, then 4 |
 
 ### Second Screen
 
@@ -289,6 +292,47 @@ desktop.
 - **Proven by:** tier 1 with a fake backend (first cast pauses, later ones do
   nothing, last stop and drop restore, GNOME's previous value is kept); tier 3
   on GNOME and KDE is still to do.
+### Room mode
+
+A receiver on a smart board or meeting-room screen. First slice built; **not
+tested on a real board**.
+
+- **Lives in:** `crates/apps/openplay-receiver/src/window/room.rs` (PIN lock,
+  lockout after wrong PINs, idle dimming), hooks in `window/mod.rs` and
+  `window/waiting.rs`, `with_room_mode` called from `src/app.rs` only (the PC
+  app does not lock). `room_mode`, `room_admin_pin` and the system overlay
+  (`AppConfig::with_system_overlay`, `system_receiver_config_path`) in
+  `crates/core/openplay-common/src/config.rs`. Autostart entry in
+  `data/autostart/`, shipped as an example in the .deb.
+- **Must not touch:** consent. Room mode locks the window only; it never
+  accepts a sender, and the Allow prompt and the code are unchanged. Without a
+  PIN, room mode refuses to start rather than lock everyone out.
+- **Proven by:** tier 1 (`config_test.rs`, `window/room.rs` tests) for the
+  overlay precedence, validation, PIN check, lockout and dimming; tier 3 on a
+  real board (fullscreen kept, close refused, dim and wake by touch) not done.
+### Command line
+
+`openplay list` and `openplay cast --to <name|address>` on the PC app's
+binary, for scripts and hotkeys. Built; `list` has been run on a real network,
+a real cast from the command line has not.
+
+- **Touches today:** `crates/apps/openplay-app/src/cli.rs` (parsing, finding
+  the receiver, the code prompt, Ctrl-C) and `main.rs`; the `pub use` lines
+  in `crates/apps/openplay-sender/src/lib.rs` that export the casting
+  functions, `CastControl` and the receiver types.
+- **Must not touch:** casting logic. The command line calls the same
+  `start_*_cast` functions and `CastControl` as the window. The security rules
+  hold unchanged: a discovered OpenPlay receiver is pinned to its published
+  fingerprint and refused without one; one given by address is unpinned and
+  relies on the 6-digit code, the same as "Add receiver"; Allow is still
+  pressed on the receiver.
+- **Not yet:** `openplay stop` (needs a way to reach a running instance),
+  Wi-Fi Direct Miracast (the command line browses mDNS only), and the window's
+  quality, crop, sound and second-screen options (the command line uses the
+  config file's bitrate and frame rate).
+- **Proven by:** tier 1 for argument parsing, name and address matching,
+  pinning and the code's shape (`cargo test -p openplay-app`); tier 4 for a
+  cast.
 
 ## How to add an ability
 
@@ -333,7 +377,7 @@ target-specific ones):
 | `openplay-signaling` | `-protocol` (`-crypto` dev only) | `-sender`, `-receiver`, `-app` |
 | `openplay-receiver` | `-common`, `-crypto`, `-discovery`, `-pipeline`, `-protocol`, `-signaling`, `-ui` | `-app` |
 | `openplay-sender` | `-airplay`, `-capture`, `-common`, `-crypto`, `-discovery`, `-miracast`, `-pipeline`, `-protocol`, `-signaling`, `-ui` | `-app` |
-| `openplay-app` | `-capture`, `-common`, `-pipeline`, `-receiver`, `-sender`, `-ui` | none |
+| `openplay-app` | `-capture`, `-common`, `-crypto`, `-discovery`, `-pipeline`, `-receiver`, `-sender`, `-ui` | none |
 
 Re-derive it with
 `cargo tree -i <crate> --workspace -e normal,build,dev --prefix none` (add

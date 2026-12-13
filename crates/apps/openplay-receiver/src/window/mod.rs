@@ -3,11 +3,13 @@
 //! - `waiting` — the page shown with no sender, and the failure page;
 //! - `prompt` — the consent prompt and the code page, the gates a sender
 //!   crosses before reaching this screen;
-//! - `video` — the grid of senders' tiles, the controls over them and stats.
+//! - `video` — the grid of senders' tiles, the controls over them and stats;
+//! - `room` — room mode: the admin PIN lock and the idle dimming.
 
 mod annotate;
 mod layout;
 mod prompt;
+mod room;
 mod video;
 mod waiting;
 
@@ -18,9 +20,10 @@ use egui::{Color32, Vec2};
 use openplay_common::AppConfig;
 use openplay_signaling::ConnectionId;
 use openplay_ui as theme;
-use tracing::info;
+use tracing::{error, info};
 
 use crate::net::{NetHandle, SharedStatus, Status};
+use room::RoomLock;
 use video::TileView;
 
 /// Main window of the OpenPlay receiver.
@@ -42,6 +45,10 @@ pub struct ReceiverWindow {
     last_pointer_move: Instant,
     /// Address to type on a sender which cannot discover us.
     local_address: Option<std::net::IpAddr>,
+    /// Room mode, when it is on and has a PIN.
+    room: Option<RoomLock>,
+    /// Why room mode was asked for and not started.
+    room_refused: Option<&'static str>,
 }
 
 impl ReceiverWindow {
@@ -77,7 +84,30 @@ impl ReceiverWindow {
             show_stats: false,
             last_pointer_move: Instant::now(),
             local_address: local_address(),
+            room: None,
+            room_refused: None,
         }
+    }
+
+    /// Turns on room mode if the config asks for it. Only the receive-only
+    /// binary calls this. Without a PIN it refuses, rather than lock the
+    /// screen with no way out, and says so on the waiting page.
+    pub fn with_room_mode(mut self, ctx: &egui::Context) -> Self {
+        if !self.config.room_mode {
+            return self;
+        }
+        if self.config.room_admin_pin.is_empty() {
+            error!("room_mode is on but room_admin_pin is not set: room mode is off");
+            self.room_refused = Some("Room mode is off: no room_admin_pin is set.");
+            return self;
+        }
+        info!("Room mode on");
+        self.room = Some(RoomLock::new(
+            self.config.room_admin_pin.clone(),
+            Instant::now(),
+        ));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+        self
     }
 
     /// Reads the shared status. Shows a failure if the network side never started
@@ -96,8 +126,25 @@ impl ReceiverWindow {
         }
     }
 
-    /// F11 or F toggles fullscreen, Esc exits it, S shows stats.
+    /// F11 or F toggles fullscreen, Esc exits it, S shows stats. In locked room
+    /// mode the fullscreen keys open the PIN pad instead.
     fn handle_keys(&mut self, ctx: &egui::Context) {
+        if let Some(room) = &mut self.room {
+            if room.pad_is_open() {
+                return; // the pad takes the keys
+            }
+            if room.is_locked() {
+                let wants_out = ctx.input_mut(|i| {
+                    // Consumed, so the pad opened now does not read it as Cancel.
+                    i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
+                        | i.key_pressed(egui::Key::F11)
+                        | i.key_pressed(egui::Key::F)
+                });
+                if wants_out {
+                    room.open_pad();
+                }
+            }
+        }
         let (toggle, leave, stats) = ctx.input(|i| {
             (
                 i.key_pressed(egui::Key::F11) || i.key_pressed(egui::Key::F),
@@ -134,14 +181,28 @@ fn is_fullscreen(ctx: &egui::Context) -> bool {
     ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))
 }
 
+/// Set each frame while room mode is locked; [`toggle_fullscreen`] then does
+/// nothing, wherever it is called from.
+fn fullscreen_lock_id() -> egui::Id {
+    egui::Id::new("openplay-room-fullscreen-lock")
+}
+
 fn toggle_fullscreen(ctx: &egui::Context) {
+    if ctx.data(|d| d.get_temp::<bool>(fullscreen_lock_id()).unwrap_or(false)) {
+        return;
+    }
     let next = !is_fullscreen(ctx);
     ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(next));
 }
 
 /// Column in the middle of the window, with a comfortable reading width.
 fn centred_column(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
-    let width = ui.available_width().min(520.0);
+    centred_column_width(ui, 520.0, contents);
+}
+
+/// [`centred_column`] at most `max_width` wide.
+fn centred_column_width(ui: &mut egui::Ui, max_width: f32, contents: impl FnOnce(&mut egui::Ui)) {
+    let width = ui.available_width().min(max_width);
     ui.vertical_centered(|ui| {
         ui.add_space(ui.available_height() * 0.18);
         ui.allocate_ui_with_layout(
@@ -182,10 +243,63 @@ fn local_address() -> Option<std::net::IpAddr> {
     socket.local_addr().ok().map(|a| a.ip())
 }
 
+impl ReceiverWindow {
+    /// Room mode's part of a frame: keep the window fullscreen and open while
+    /// locked, and track idleness. Returns whether to dim this frame.
+    fn room_frame(&mut self, ctx: &egui::Context, status: &Status, streaming: bool) -> bool {
+        let Some(room) = &mut self.room else {
+            return false;
+        };
+        let locked = room.is_locked();
+        ctx.data_mut(|d| d.insert_temp(fullscreen_lock_id(), locked));
+        if locked {
+            if ctx.input(|i| i.viewport().close_requested()) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                room.open_pad();
+            }
+            // Back to fullscreen if the window manager or a stray toggle left it.
+            if ctx.input(|i| i.viewport().fullscreen == Some(false)) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+            }
+        }
+
+        let now = Instant::now();
+        // Decided before waking, so the touch that wakes the screen lands on
+        // the dim layer and not on a button under it.
+        let dimmed = room.is_dimmed(now) && !streaming && matches!(status, Status::Waiting);
+        let active = streaming
+            || !matches!(status, Status::Waiting)
+            || ctx.input(|i| {
+                !i.events.is_empty() || i.pointer.any_down() || i.pointer.delta() != Vec2::ZERO
+            });
+        if active {
+            room.wake(now);
+        } else if dimmed && !locked {
+            // An admin who walked away: lock again.
+            room.lock();
+        }
+        dimmed
+    }
+}
+
+/// Darkens the whole window and takes the click that wakes it.
+fn dim_overlay(ctx: &egui::Context) {
+    egui::Area::new(egui::Id::new("room-dim"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(egui::Pos2::ZERO)
+        .show(ctx, |ui| {
+            let rect = ctx.screen_rect();
+            ui.allocate_rect(rect, egui::Sense::click());
+            ui.painter()
+                .rect_filled(rect, 0.0, Color32::from_black_alpha(220));
+        });
+}
+
 impl eframe::App for ReceiverWindow {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let status = self.current_status();
         let tiles = self.net.as_ref().map(NetHandle::tiles).unwrap_or_default();
+        let dimmed = self.room_frame(ctx, &status, !tiles.is_empty());
         self.handle_keys(ctx);
 
         self.views.retain(|id, _| tiles.iter().any(|t| t.id == *id));
@@ -233,6 +347,11 @@ impl eframe::App for ReceiverWindow {
         {
             self.floating_question(ctx, &status);
         }
+
+        if dimmed {
+            dim_overlay(ctx);
+        }
+        self.room_pin_pad(ctx);
 
         // Status and frames are written from signaling and GStreamer threads,
         // which cannot wake the UI. So repaint on a timer: fast while video is
