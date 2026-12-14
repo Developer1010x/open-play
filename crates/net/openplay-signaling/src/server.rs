@@ -62,6 +62,12 @@ const MAX_MESSAGES_PER_SECOND: u32 = 50;
 /// a full core and floods the log as long as the condition continues.
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 
+/// How long we wait for the sender to close too, after we have closed.
+///
+/// A sender replies in one round trip. One which does not must give its connection
+/// slot back soon.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// Identifies one sender connection as long as that connection lives.
 ///
 /// Session state (pairing, an accepted cast, a peer connection) belongs to a
@@ -487,7 +493,16 @@ async fn serve_connection(
                 break;
             }
             // The send task ends when `close` was called or the socket broke.
-            _ = &mut send_task => break,
+            _ = &mut send_task => {
+                // Keep reading, and ignore it, until the sender closes too. If we drop the
+                // socket while the sender still sends, the connection is reset, and Windows
+                // then throws away what the sender has not read yet: our last message.
+                let _ = tokio::time::timeout(CLOSE_TIMEOUT, async {
+                    while let Some(Ok(_)) = ws_stream_read.next().await {}
+                })
+                .await;
+                break;
+            }
             read = tokio::time::timeout(idle_timeout, ws_stream_read.next()) => match read {
                 Ok(Some(result)) => result,
                 Ok(None) => break,

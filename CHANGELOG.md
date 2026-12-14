@@ -68,6 +68,8 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 - **A receiver advertised a Docker address** (`172.17.0.1`) to the network, so
   senders tried a bridge nobody could reach. Virtual interfaces are now left out.
 - A cast dropped after two minutes, and a second cast never started.
+- On Windows, a receiver that ended or refused a cast could close the connection
+  before the sender had read why.
 - A green picture instead of the screen, and dropped video packets.
 
 ### Known limits
