@@ -147,6 +147,11 @@ impl SenderApp {
             max_height: self.quality.max_height(),
             second_screen: self.second_screen,
             second_screen_size: self.second_screen_size.pixels(),
+            // Only an OpenPlay cast takes it here: AirPlay has its own sound-only
+            // path below, and Miracast has none.
+            sound_only: self.sound_only
+                && cfg!(target_os = "linux")
+                && receiver.protocol() == Protocol::OpenPlay,
         };
         // All casts must run on the app's own runtime, never one per cast. ashpd
         // caches its D-Bus connection for the whole process, and the task which reads

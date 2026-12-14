@@ -1,0 +1,28 @@
+name: PR body
+
+# Fails a pull request whose body lacks a required heading or leaves one empty.
+# The headings are the ones in .github/PULL_REQUEST_TEMPLATE.md; the rule is in
+# scripts/check-pr-body, which anyone can run before opening a PR.
+#
+# The body is passed through `env`, never pasted into the script text: a PR body
+# is typed by whoever opens the PR. The job has no secrets and read-only access.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  headings:
+    name: PR body headings
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # Bots (Dependabot) write their own bodies.
+    if: github.actor != 'dependabot[bot]'
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the headings
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: printf '%s\n' "$PR_BODY" | sh scripts/check-pr-body

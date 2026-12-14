@@ -698,3 +698,85 @@ fn a_full_receiver_with_a_prompt_pending_keeps_the_prompt() {
     assert!(is_reject(&mut fourth_rx, RejectReason::Busy));
     assert_eq!(status_of(&session), asking);
 }
+
+/// A repeated request that changes the name, the sender id and the `paired`
+/// flag at once. It must change none of them: the identity the person is
+/// approving is the first request's.
+fn mallory_request() -> SignalingMessage {
+    SignalingMessage::SessionRequest {
+        display_name: "Mallory".to_string(),
+        protocol_version: PROTOCOL_VERSION,
+        capabilities: Capabilities::default(),
+        sender_id: "sender-evil".to_string(),
+        paired: true,
+    }
+}
+
+#[test]
+fn a_repeated_request_cannot_change_the_sender_id_or_remembered_flag() {
+    let mut session = loop_under_test();
+    let (reply, mut rx) = request_from(&mut session, CONNECTION, request("Alice"));
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    let id = ConnectionId::for_test(CONNECTION);
+    session.handle_message(incoming(mallory_request(), &reply, id), &webrtc_tx);
+
+    let pending = &session.pending[&id];
+    assert_eq!(pending.display_name, "Alice");
+    assert_eq!(pending.sender_id, "sender-1");
+    assert!(!pending.paired);
+    assert!(rx.try_recv().is_err(), "a repeat is dropped, not answered");
+}
+
+/// While the remembered-device proof is awaited the prompt is gone, but the
+/// request is still pending: a repeat must not restart the stage or rename it.
+#[test]
+fn a_repeated_request_while_the_proof_is_awaited_changes_nothing() {
+    let mut session = loop_under_test();
+    session
+        .security
+        .paired
+        .remember("sender-1", "secret")
+        .unwrap();
+    let (reply, mut rx) = request_from(&mut session, CONNECTION, remembered_request());
+    allow(&mut session, false);
+    let Ok(SignalingMessage::AuthChallenge { nonce }) = rx.try_recv() else {
+        panic!("expected an authentication challenge");
+    };
+
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    let id = ConnectionId::for_test(CONNECTION);
+    session.handle_message(incoming(mallory_request(), &reply, id), &webrtc_tx);
+
+    let pending = &session.pending[&id];
+    assert_eq!(pending.display_name, "Alice");
+    assert_eq!(pending.sender_id, "sender-1");
+    match &pending.stage {
+        Stage::Remembered { nonce: kept, .. } => assert_eq!(*kept, nonce, "same challenge"),
+        _ => panic!("the stage must still be the remembered-device check"),
+    }
+    assert!(rx.try_recv().is_err(), "no new challenge was sent");
+}
+
+/// Once a sender is on screen, a repeat on its connection must not rename its
+/// tile or raise a new prompt.
+#[test]
+fn a_request_from_a_sender_already_on_screen_does_not_rename_it() {
+    let mut session = loop_under_test();
+    let _rx = join(&mut session, 1);
+    assert_eq!(session.active[0].display_name, "Guest");
+    let before = status_of(&session);
+
+    let id = ConnectionId::for_test(1);
+    let (reply, mut reply_rx) = ConnectionHandle::for_test(id, 8);
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    session.handle_message(incoming(mallory_request(), &reply, id), &webrtc_tx);
+
+    assert_eq!(session.active.len(), 1);
+    assert_eq!(session.active[0].display_name, "Guest");
+    assert!(
+        session.pending.is_empty(),
+        "no prompt for a sender on screen"
+    );
+    assert_eq!(status_of(&session), before);
+    assert!(reply_rx.try_recv().is_err());
+}

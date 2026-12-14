@@ -426,6 +426,7 @@ fn cast(rt: &tokio::runtime::Runtime, config: &AppConfig, args: CastArgs) -> any
         max_height: None,
         second_screen: false,
         second_screen_size: None,
+        sound_only: false,
     };
     let limit = args.minutes.map(|m| Duration::from_secs(u64::from(m) * 60));
     let control = CastControl::new(limit);
@@ -766,5 +767,219 @@ mod tests {
         assert!(!is_final(
             "Waiting for Allow to be pressed on the receiver..."
         ));
+    }
+
+    #[test]
+    fn every_final_word_ends_a_cast_in_any_case() {
+        for word in ["ended", "failed", "stopped", "error"] {
+            assert!(is_final(&format!("Cast {}", word.to_uppercase())), "{word}");
+        }
+        assert!(!is_final(""));
+        assert!(!is_final("Casting to Living Room"));
+    }
+
+    #[test]
+    fn protocol_arguments_map_to_the_sender_protocols() {
+        assert_eq!(Protocol::from(ProtocolArg::Openplay), Protocol::OpenPlay);
+        assert_eq!(Protocol::from(ProtocolArg::Airplay), Protocol::AirPlay);
+        assert_eq!(Protocol::from(ProtocolArg::Miracast), Protocol::Miracast);
+    }
+
+    #[test]
+    fn protocol_names_are_lower_case_and_case_sensitive() {
+        for (arg, want) in [
+            ("openplay", ProtocolArg::Openplay),
+            ("airplay", ProtocolArg::Airplay),
+            ("miracast", ProtocolArg::Miracast),
+        ] {
+            let parsed = parse(&["cast", "--to", "tv", "--protocol", arg]).unwrap();
+            let Some(Command::Cast(args)) = parsed else {
+                panic!("expected cast")
+            };
+            assert_eq!(args.protocol, Some(want));
+        }
+        assert!(parse(&["cast", "--to", "tv", "--protocol", ""]).is_err());
+    }
+
+    #[test]
+    fn wait_and_minutes_have_upper_limits() {
+        assert!(parse(&["list", "--wait", "60"]).is_ok());
+        assert!(parse(&["list", "--wait", "61"]).is_err());
+        assert!(parse(&["list", "--wait", "x"]).is_err());
+        assert!(parse(&["cast", "--to", "tv", "--minutes", "1440"]).is_ok());
+        assert!(parse(&["cast", "--to", "tv", "--minutes", "1441"]).is_err());
+        assert!(parse(&["cast", "--to", "tv", "--minutes", "1"]).is_ok());
+    }
+
+    #[test]
+    fn unknown_commands_and_flags_are_refused() {
+        assert!(parse(&["stream"]).is_err());
+        assert!(parse(&["list", "--nope"]).is_err());
+        assert!(parse(&["cast", "--to"]).is_err(), "--to needs a value");
+    }
+
+    #[test]
+    fn text_that_is_not_an_address_is_a_name() {
+        let op = Protocol::OpenPlay;
+        for text in [
+            "",
+            "   ",
+            "1.2.3",
+            "300.1.1.1",
+            "1.2.3.4:",
+            "1.2.3.4:99999",
+            "[1.2.3.4",
+        ] {
+            assert_eq!(parse_address(text, op), None, "{text:?}");
+        }
+        // A bracketed IPv4 address is read as an address too.
+        assert_eq!(
+            parse_address("[10.0.0.1]", op),
+            Some("10.0.0.1:7290".parse().unwrap())
+        );
+    }
+
+    #[test]
+    fn a_miracast_or_airplay_address_is_a_plain_socket_target() {
+        let addr: SocketAddr = "192.168.1.40:7236".parse().unwrap();
+        assert!(matches!(
+            target_for_address(addr, Protocol::Miracast),
+            Target::Miracast(a) if a == addr
+        ));
+        assert!(matches!(
+            target_for_address(addr, Protocol::AirPlay),
+            Target::AirPlay(a) if a == addr
+        ));
+    }
+
+    #[test]
+    fn an_airplay_receiver_is_cast_to_at_its_advertised_port() {
+        match target_for_receiver(&airplay("Kitchen", "192.168.1.30")).unwrap() {
+            Target::AirPlay(addr) => assert_eq!(addr, "192.168.1.30:7000".parse().unwrap()),
+            other => panic!("expected AirPlay, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_receiver_without_an_address_is_refused() {
+        let DiscoveredReceiver::AirPlay(mut info) = airplay("Kitchen", "192.168.1.30") else {
+            unreachable!()
+        };
+        info.addresses.clear();
+        let err = target_for_receiver(&DiscoveredReceiver::AirPlay(info))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("no reachable address"), "{err}");
+
+        let DiscoveredReceiver::OpenPlay(mut info) = openplay("TV", "192.168.1.20", "ab") else {
+            unreachable!()
+        };
+        info.addresses.clear();
+        assert!(target_for_receiver(&DiscoveredReceiver::OpenPlay(info)).is_err());
+    }
+
+    #[test]
+    fn a_manual_openplay_receiver_is_unpinned_but_a_discovered_one_never_is() {
+        let manual = DiscoveredReceiver::ManualOpenPlay {
+            display_name: "Hall".to_string(),
+            addr: "192.168.1.50:7290".parse().unwrap(),
+        };
+        match target_for_receiver(&manual).unwrap() {
+            Target::OpenPlay(t) => assert_eq!(t.fingerprint, None),
+            other => panic!("expected OpenPlay, got {other:?}"),
+        }
+        // An empty fingerprint from the network must not switch pinning off.
+        assert!(target_for_receiver(&openplay("TV", "192.168.1.20", "")).is_err());
+    }
+
+    #[test]
+    fn wifi_direct_miracast_is_left_to_the_window() {
+        let direct = DiscoveredReceiver::Miracast(MiracastReceiver {
+            display_name: "Projector".to_string(),
+            mode: MiracastMode::WifiDirect {
+                device_address: "aa:bb:cc:dd:ee:ff".to_string(),
+            },
+            discovered_name: None,
+        });
+        let err = target_for_receiver(&direct).unwrap_err().to_string();
+        assert!(err.contains("Wi-Fi Direct"), "{err}");
+    }
+
+    #[test]
+    fn a_miracast_sink_found_over_mdns_is_listed_only_with_an_address() {
+        let info = |addresses: Vec<std::net::IpAddr>| openplay_discovery::MiracastReceiverInfo {
+            name: "Sink._display._tcp.local.".to_string(),
+            display_name: "Sink".to_string(),
+            addresses,
+            port: 7236,
+            device_info: String::new(),
+        };
+        let mut found = BTreeMap::new();
+        apply(
+            &mut found,
+            DiscoveryEvent::MiracastReceiverFound(info(vec![])),
+        );
+        assert!(found.is_empty(), "no address, not reachable");
+
+        apply(
+            &mut found,
+            DiscoveryEvent::MiracastReceiverFound(info(vec!["192.168.1.60".parse().unwrap()])),
+        );
+        let listed: Vec<DiscoveredReceiver> = found.values().cloned().collect();
+        assert_eq!(listed[0].addr(), Some("192.168.1.60:7236".parse().unwrap()));
+        assert_eq!(listed[0].protocol(), Protocol::Miracast);
+
+        apply(
+            &mut found,
+            DiscoveryEvent::MiracastReceiverLost {
+                name: "Sink._display._tcp.local.".to_string(),
+            },
+        );
+        assert!(found.is_empty());
+    }
+
+    #[test]
+    fn a_receiver_seen_again_replaces_the_old_entry() {
+        let mut found = BTreeMap::new();
+        for ip in ["192.168.1.20", "192.168.1.21"] {
+            let DiscoveredReceiver::OpenPlay(info) = openplay("TV", ip, "ab") else {
+                unreachable!()
+            };
+            apply(&mut found, DiscoveryEvent::ReceiverFound(info));
+        }
+        assert_eq!(found.len(), 1);
+        let only = found.values().next().unwrap();
+        assert_eq!(only.addr(), Some("192.168.1.21:7290".parse().unwrap()));
+    }
+
+    #[test]
+    fn losing_an_unknown_receiver_is_harmless() {
+        let mut found = BTreeMap::new();
+        apply(
+            &mut found,
+            DiscoveryEvent::AirPlayReceiverLost {
+                name: "nobody".to_string(),
+            },
+        );
+        assert!(found.is_empty());
+    }
+
+    #[test]
+    fn printable_replaces_every_control_character() {
+        assert_eq!(printable("a\tb\nc\rd\u{7}e\u{0}f"), "a b c d e f");
+        assert_eq!(printable("Wohnzimmer ü"), "Wohnzimmer ü");
+    }
+
+    #[test]
+    fn an_empty_list_prints_nothing_and_a_missing_address_is_a_dash() {
+        assert!(list_lines(&[]).is_empty());
+        let direct = DiscoveredReceiver::Miracast(MiracastReceiver {
+            display_name: "Projector".to_string(),
+            mode: MiracastMode::WifiDirect {
+                device_address: "aa:bb:cc:dd:ee:ff".to_string(),
+            },
+            discovered_name: None,
+        });
+        assert_eq!(list_lines(&[direct]), ["Projector\tMiracast\t-"]);
     }
 }

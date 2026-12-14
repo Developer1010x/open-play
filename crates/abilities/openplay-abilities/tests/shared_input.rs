@@ -16,10 +16,9 @@ use openplay_abilities::input::{
 use openplay_abilities::input::{EndReason as End, Reject as Rj};
 use openplay_abilities::platform::{InputEvent, InputInjector, ServiceError};
 use openplay_abilities::{Abilities, Ability, Outcome as Grant, Scope};
-use openplay_crypto::pairing::PairedStore;
 
-const LAPTOP: &str = "openplay-0123456789abcdef0123456789abcdef";
-const PHONE: &str = "openplay-fedcba9876543210fedcba9876543210";
+mod common;
+use common::{LAPTOP, PHONE};
 
 const CTRL: u32 = 29;
 const SHIFT: u32 = 42;
@@ -110,7 +109,7 @@ impl InputInjector for Log {
 }
 
 struct Rig {
-    _dir: tempfile::TempDir,
+    _base: common::Rig,
     a: Abilities,
     host: InputHost<Log>,
     log: Log,
@@ -120,10 +119,11 @@ struct Rig {
 
 impl Rig {
     fn with(config: InputConfig, log: Log) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let a = Abilities::new(PairedStore::new(dir.path().join("paired.json")));
+        let mut base = common::Rig::new();
+        let fresh = base.new_abilities();
+        let a = std::mem::replace(&mut base.abilities, fresh);
         Rig {
-            _dir: dir,
+            _base: base,
             a,
             host: InputHost::new(log.clone(), config),
             log,
@@ -1726,9 +1726,7 @@ fn outbound_and_inbound_are_different_types() {
 
 #[test]
 fn the_input_prompt_says_which_way_and_marks_the_name() {
-    let mut a = Abilities::new(PairedStore::new(
-        std::env::temp_dir().join("openplay-unused.json"),
-    ));
+    let mut a = common::Rig::new().abilities;
     let text = a
         .request(LAPTOP, "Laptop", Ability::Input, Scope::Session)
         .unwrap()
