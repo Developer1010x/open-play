@@ -72,6 +72,9 @@ modules:
       - install -Dm755 target/release/openplay-sender /app/bin/openplay-sender
       - install -Dm755 target/release/openplay-receiver /app/bin/openplay-receiver
       - install -Dm644 data/org.openplay.OpenPlay.desktop /app/share/applications/org.openplay.OpenPlay.desktop
+      # The metainfo lists both launchables; appstreamcli compose (run by
+      # flatpak-builder) fails with file-read-error if one is not installed.
+      - install -Dm644 data/org.openplay.OpenPlay.Receiver.desktop /app/share/applications/org.openplay.OpenPlay.Receiver.desktop
       - install -Dm644 data/org.openplay.OpenPlay.metainfo.xml /app/share/metainfo/org.openplay.OpenPlay.metainfo.xml
       - install -Dm644 data/icons/hicolor/scalable/apps/org.openplay.OpenPlay.svg /app/share/icons/hicolor/scalable/apps/org.openplay.OpenPlay.svg
     sources:

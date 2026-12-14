@@ -18,8 +18,7 @@ distribution packages and for making Wi-Fi Direct work on a developer machine.
 The first desktop entry launches `openplay`, the PC app, which can share and
 receive. The second launches `openplay-receiver`, which only receives. It is
 for a receive-only device such as a smart board, where nobody has a terminal to
-start the receiver from. Both use the same icon. The `.deb` installs both; the
-Flatpak manifest installs only the first.
+start the receiver from. Both use the same icon. The `.deb` and the Flatpak manifest install both.
 
 Validate the first three after editing:
 
