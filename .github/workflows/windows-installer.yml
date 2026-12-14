@@ -1,0 +1,103 @@
+name: Windows installer (dry run)
+
+# DRY RUN, run by hand. This workflow has never been run. A full Windows
+# release build of openplay-pipeline, -sender, -receiver and -app has never been
+# tried (ci.yml only `cargo check`s the portable crates on Windows), so the
+# first run may well fail to compile; the uploaded log says where.
+#
+# It publishes nothing: no release, no tag, no push. The only output is a
+# workflow artifact, which is unsigned and untested on a real machine.
+#
+#   gh workflow run windows-installer.yml
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Official GStreamer MSVC x86_64 installer (Inno Setup, 1.28+). To bump it,
+  # change both lines; the sha256 comes from the .sha256sum file next to the
+  # installer on gstreamer.freedesktop.org and is verified before it is run.
+  GST_VERSION: 1.28.9
+  GST_SHA256: ce4008705e8c6fe92803535b82fb3d6551e183f438e6ef26682ac4d0aca61076
+  GST_ROOT: C:\gstreamer
+
+jobs:
+  installer:
+    name: Build Windows installer (unsigned, untested)
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Prepare log directory
+        run: New-Item -ItemType Directory -Force logs | Out-Null
+
+      - name: Install GStreamer ${{ env.GST_VERSION }} (runtime + development)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = "$env:RUNNER_TEMP\gstreamer.exe"
+          $url = "https://gstreamer.freedesktop.org/pkg/windows/$env:GST_VERSION/msvc/gstreamer-1.0-msvc-x86_64-$env:GST_VERSION.exe"
+          Invoke-WebRequest $url -OutFile $exe
+          $got = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          if ($got -ne $env:GST_SHA256) { throw "GStreamer installer sha256 mismatch: got $got" }
+          $p = Start-Process $exe -Wait -PassThru -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/ALLUSERS', '/TYPE=devel', "/DIR=$env:GST_ROOT", "/LOG=$PWD\logs\gstreamer-install.log"
+          if ($p.ExitCode -ne 0) { throw "GStreamer installer exited $($p.ExitCode)" }
+          # The installer sets these machine-wide, which this job's shell does
+          # not see, so set them for the later steps explicitly.
+          "GSTREAMER_1_0_ROOT_MSVC_X86_64=$env:GST_ROOT" >> $env:GITHUB_ENV
+          "PKG_CONFIG_PATH=$env:GST_ROOT\lib\pkgconfig" >> $env:GITHUB_ENV
+          "$env:GST_ROOT\bin" >> $env:GITHUB_PATH
+
+      # gstreamer-rs finds GStreamer through pkg-config. Not assumed to be on the
+      # runner image; installed only if missing.
+      - name: Ensure pkg-config, NASM and Inno Setup
+        run: |
+          if (-not (Get-Command pkg-config -ErrorAction SilentlyContinue)) { choco install pkgconfiglite -y --no-progress }
+          # aws-lc-sys (rustls) wants NASM on x86_64 Windows.
+          if (-not (Get-Command nasm -ErrorAction SilentlyContinue)) {
+            choco install nasm -y --no-progress
+            "C:\Program Files\NASM" >> $env:GITHUB_PATH
+          }
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --version 6.4.3 -y --no-progress }
+
+      - name: Check GStreamer is visible to the build
+        run: |
+          pkg-config --modversion gstreamer-1.0 gstreamer-webrtc-1.0 2>&1 | Tee-Object logs\pkg-config.log
+          & "$env:GST_ROOT\bin\gst-inspect-1.0.exe" nice 2>&1 | Tee-Object logs\gst-inspect-nice.log
+
+      - name: Build release binaries
+        run: |
+          cargo build --locked --release -p openplay-app -p openplay-sender -p openplay-receiver 2>&1 | Tee-Object logs\cargo-build.log
+          if ($LASTEXITCODE -ne 0) { throw "cargo build failed with exit code $LASTEXITCODE" }
+
+      - name: Build installer
+        run: ./packaging/windows/build-installer.ps1 2>&1 | Tee-Object logs\build-installer.log
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: openplay-windows-installer-UNTESTED
+          path: |
+            dist/*.exe
+            dist/*.sha256
+          if-no-files-found: error
+
+      # Runs even when an earlier step failed, so a failed dry run still
+      # leaves the compiler output to read.
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: openplay-windows-installer-logs
+          path: |
+            logs/
+            dist/install-smoke.log
+          if-no-files-found: warn
