@@ -1,0 +1,77 @@
+name: Test report
+description: Results of a real-device run (one desktop, or two machines)
+labels: ["test-report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For a tier-3 run (one real desktop) or a tier-4 run (two machines). For a
+        two-machine cast, run `scripts/two-machine-test` on both machines first and
+        paste its blocks below. Format: `docs/formats/test-report.md`.
+
+  - type: input
+    id: what
+    attributes:
+      label: What was tested
+      placeholder: "Linux to Linux 10-minute cast, tier 4"
+    validations:
+      required: true
+
+  - type: textarea
+    id: setup
+    attributes:
+      label: Setup
+      description: Machines, OS, desktop (GNOME/KDE), Wayland or X11, GPU, the commit on each machine, same network or VPN.
+    validations:
+      required: true
+
+  - type: textarea
+    id: ran
+    attributes:
+      label: What ran
+      description: The exact commands or steps. For a cast, who pressed Allow.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - Worked
+        - Partly worked
+        - Did not work
+    validations:
+      required: true
+
+  - type: textarea
+    id: result_detail
+    attributes:
+      label: What you saw
+      description: Real picture, green, or nothing? How long did it run, and did it drop by itself?
+    validations:
+      required: true
+
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: The `scripts/two-machine-test` blocks, the last ~40 log lines from each end in a `<details>` block, and a photo if you can.
+    validations:
+      required: true
+
+  - type: textarea
+    id: not_tested
+    attributes:
+      label: Not tested
+      description: What this run did NOT cover, and why.
+    validations:
+      required: true
+
+  - type: textarea
+    id: bugs
+    attributes:
+      label: Bugs found
+      description: Each with how to reproduce it, or "none".
+    validations:
+      required: true
