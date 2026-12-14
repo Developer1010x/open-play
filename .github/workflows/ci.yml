@@ -82,6 +82,12 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --all-targets --all-features -- -D warnings
 
+      # The self-test proves each rule still rejects a bad tree, so the green
+      # line below means something (an earlier link check printed "missing"
+      # and exited 0).
+      - name: Self-test the agent check
+        run: sh scripts/check-agents --self-test
+
       - name: Check agent and skill definitions
         run: sh scripts/check-agents
 
