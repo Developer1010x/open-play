@@ -62,7 +62,7 @@ prefix="$(brew --prefix)"
 # is never linked, and a formula's plugins may or may not be. So every lookup
 # below searches each formula's own keg AND the global prefix, and when nothing
 # is found it prints what brew and find know before failing.
-formulas="gstreamer libnice glib-networking opus x264 srtp libusrsctp"
+formulas="gstreamer libnice libnice-gstreamer glib-networking opus x264 srtp libusrsctp"
 keg_dirs=""
 for fm in $formulas; do
   kp="$(brew --prefix "$fm" 2>/dev/null || true)"
@@ -126,7 +126,14 @@ optional_plugins="libav"
 # dangling symlink counts as "present" here on purpose, so that the failure is a
 # loud cp error with `ls -l` above it rather than a misleading "not found".
 plugin_dirs=""
-for d in "$(brew --prefix gstreamer)/lib/gstreamer-1.0" "$prefix/lib/gstreamer-1.0" $(for k in $keg_dirs; do echo "$k/lib/gstreamer-1.0"; done); do
+# libnice-gstreamer is its own formula: the gstreamer keg's libgstnice.dylib is
+# a symlink into its libexec, and dangles when it is not installed.
+nice_kp="$(brew --prefix libnice-gstreamer 2>/dev/null || true)"
+if [ -n "$nice_kp" ] && [ -d "$nice_kp/libexec/gstreamer-1.0" ]; then
+  echo "libnice-gstreamer libexec:"
+  ls -l "$nice_kp/libexec/gstreamer-1.0" || true
+fi
+for d in "$(brew --prefix gstreamer)/lib/gstreamer-1.0" "$nice_kp/libexec/gstreamer-1.0" "$nice_kp/lib/gstreamer-1.0" "$prefix/lib/gstreamer-1.0" $(for k in $keg_dirs; do echo "$k/lib/gstreamer-1.0"; done); do
   if [ -d "$d" ]; then plugin_dirs="$plugin_dirs $d"; fi
 done
 echo "plugin dirs searched:$plugin_dirs"
@@ -134,10 +141,15 @@ echo "plugin dirs searched:$plugin_dirs"
 missing_list=""
 for p in $required_plugins $optional_plugins; do
   found=""
+  dangling=""
   for d in $plugin_dirs; do
     f="$d/libgst$p.dylib"
-    if [ -f "$f" ] || [ -L "$f" ]; then found="$f"; break; fi
+    if [ -f "$f" ]; then found="$f"; break; fi
+    if [ -L "$f" ] && [ -z "$dangling" ]; then dangling="$f"; fi
   done
+  if [ -z "$found" ] && [ -n "$dangling" ]; then
+    echo "plugin $p: only a dangling symlink found: $dangling -> $(readlink "$dangling")" >&2
+  fi
   if [ -n "$found" ]; then
     echo "plugin $p -> $found"
     ls -l "$found" || true
