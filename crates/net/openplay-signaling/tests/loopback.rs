@@ -13,7 +13,7 @@ use openplay_protocol::{
 use openplay_signaling::{
     ConnectionId, IncomingMessage, SignalingClient, SignalingError, SignalingServer,
 };
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -127,6 +127,43 @@ fn check_provenance(incoming: &IncomingMessage, expected: Option<ConnectionId>) 
         );
     }
     incoming.connection
+}
+
+/// The receiver binds `[::]` and advertises its IPv4 addresses too, so a sender
+/// must get in over both. Windows makes such a socket IPv6-only unless told
+/// otherwise, and then every sender on an ordinary network is refused.
+#[tokio::test]
+async fn a_server_bound_to_all_addresses_accepts_ipv4_and_ipv6() {
+    // A host without IPv6 takes the receiver's IPv4 fallback instead.
+    if std::net::TcpListener::bind("[::1]:0").is_err() {
+        eprintln!("skipped: this host has no IPv6");
+        return;
+    }
+
+    let cert_dir = tempfile::tempdir().expect("create a temporary data dir");
+    let certs =
+        CertificateManager::load_or_generate(cert_dir.path()).expect("generate a certificate");
+    let tls_config = certs.server_config().expect("build the server config");
+
+    let server = SignalingServer::bind(SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0)), tls_config)
+        .await
+        .expect("bind all addresses");
+    let port = server
+        .local_addr()
+        .expect("read back the bound port")
+        .port();
+    let (inbox_tx, inbox) = mpsc::channel::<IncomingMessage>(32);
+    let task = tokio::spawn(async move { server.run(inbox_tx).await });
+
+    for ip in [
+        IpAddr::from(Ipv4Addr::LOCALHOST),
+        IpAddr::from(Ipv6Addr::LOCALHOST),
+    ] {
+        let connected = connect_client(SocketAddr::new(ip, port), certs.fingerprint()).await;
+        assert!(connected.is_ok(), "{ip} was refused: {:?}", connected.err());
+    }
+
+    shutdown(inbox, task).await;
 }
 
 /// Runs one full session over the real transport and checks every hop.
