@@ -154,8 +154,8 @@ How it works, and why this way:
   with `install_name_tool`. A missing required plugin fails the build; `nice` is
   on the list because WebRTC needs it.
 - **Layout:** real executables in `Contents/MacOS/bin/`; `Contents/MacOS/openplay`
-  (and `-sender`, `-receiver`) are launchers that source
-  `Contents/Resources/gst-env.sh`, which points `GST_PLUGIN_SYSTEM_PATH_1_0`,
+  (and `-sender`, `-receiver`) are small compiled launcher stubs (not scripts:
+  codesign rejects an unsigned script in `Contents/MacOS`) that set `GST_PLUGIN_SYSTEM_PATH_1_0`,
   `GST_PLUGIN_SCANNER_1_0`, `GST_REGISTRY_1_0` (under `~/Library/Caches/OpenPlay`)
   and the GIO module path at the bundle. The GIO module (glib-networking) is for
   `wss://` signaling.

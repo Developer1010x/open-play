@@ -180,7 +180,7 @@ else
 fi
 
 # Real executables live in MacOS/bin. MacOS/openplay, openplay-sender and
-# openplay-receiver are launchers (below).
+# openplay-receiver are compiled launcher stubs (below).
 for bin in openplay openplay-sender openplay-receiver; do
   cp "target/release/$bin" "$C/MacOS/bin/$bin"
 done
@@ -238,32 +238,65 @@ for f in "$C"/MacOS/bin/* "$PLUG"/*.dylib "$C/Resources/libexec/gst-plugin-scann
 done
 
 # -- Launchers and environment -------------------------------------------------
-cat > "$C/Resources/gst-env.sh" <<'ENVEOF'
-# Sourced by the launcher and by the build's smoke check. $OPENPLAY_CONTENTS is
-# the app's Contents directory. The bundle is the ONLY place GStreamer is read
-# from, so a Homebrew install on the same Mac cannot mix versions in.
-R="$OPENPLAY_CONTENTS/Resources"
-export GST_PLUGIN_SYSTEM_PATH_1_0="$R/gstreamer-1.0"
-export GST_PLUGIN_PATH_1_0="$R/gstreamer-1.0"
-export GST_PLUGIN_SCANNER_1_0="$R/libexec/gst-plugin-scanner"
-export GST_REGISTRY_1_0="${HOME}/Library/Caches/OpenPlay/gst-registry.bin"
-export GIO_MODULE_DIR="$R/gio/modules"
-export GIO_EXTRA_MODULES="$R/gio/modules"
-export DYLD_FALLBACK_LIBRARY_PATH="$OPENPLAY_CONTENTS/Frameworks"
-mkdir -p "${HOME}/Library/Caches/OpenPlay"
-ENVEOF
+# The launchers are a tiny compiled stub, not shell scripts. codesign treats
+# every file in Contents/MacOS as nested code; a script there is not signed by
+# the Mach-O pass below, and the final bundle signature failed with "code object
+# is not signed at all" on MacOS/openplay-receiver (dry run 4).
+# The bundle is the ONLY place GStreamer is read from, so a Homebrew install on
+# the same Mac cannot mix versions in.
+command -v cc >/dev/null || { echo "error: no C compiler (xcode-select --install)" >&2; exit 1; }
+cat > "$work/launcher.c" <<'CEOF'
+#include <mach-o/dyld.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
-cat > "$C/MacOS/openplay" <<'LEOF'
-#!/bin/bash
-# Launcher. Dispatches on its own name, so openplay-sender and
-# openplay-receiver are copies of this file.
-here="$(cd "$(dirname "$0")" && pwd)"
-OPENPLAY_CONTENTS="$(cd "$here/.." && pwd)"
-export OPENPLAY_CONTENTS
-. "$OPENPLAY_CONTENTS/Resources/gst-env.sh"
-exec "$here/bin/$(basename "$0")" "$@"
-LEOF
-chmod 0755 "$C/MacOS/openplay"
+/* Runs Contents/MacOS/bin/<own name> with GStreamer pointed at the bundle. */
+int main(int argc, char **argv) {
+  char raw[PATH_MAX], exe[PATH_MAX], path[PATH_MAX * 2];
+  uint32_t n = sizeof raw;
+  if (_NSGetExecutablePath(raw, &n) != 0 || !realpath(raw, exe)) {
+    fprintf(stderr, "openplay: cannot locate itself\n");
+    return 127;
+  }
+  char *slash = strrchr(exe, '/');
+  if (!slash) return 127;
+  *slash = 0;                         /* exe = .../Contents/MacOS */
+  const char *name = slash + 1;
+  char up[PATH_MAX * 2], contents[PATH_MAX];
+  snprintf(up, sizeof up, "%s/..", exe);
+  if (!realpath(up, contents)) return 127;
+
+  const char *home = getenv("HOME");
+  char cache[PATH_MAX], reg[PATH_MAX * 2];
+  snprintf(cache, sizeof cache, "%s/Library/Caches/OpenPlay", home ? home : "/tmp");
+  mkdir(cache, 0755);
+  snprintf(reg, sizeof reg, "%s/gst-registry.bin", cache);
+
+  char plug[PATH_MAX * 2], scan[PATH_MAX * 2], gio[PATH_MAX * 2], fw[PATH_MAX * 2];
+  snprintf(plug, sizeof plug, "%s/Resources/gstreamer-1.0", contents);
+  snprintf(scan, sizeof scan, "%s/Resources/libexec/gst-plugin-scanner", contents);
+  snprintf(gio, sizeof gio, "%s/Resources/gio/modules", contents);
+  snprintf(fw, sizeof fw, "%s/Frameworks", contents);
+  setenv("GST_PLUGIN_SYSTEM_PATH_1_0", plug, 1);
+  setenv("GST_PLUGIN_PATH_1_0", plug, 1);
+  setenv("GST_PLUGIN_SCANNER_1_0", scan, 1);
+  setenv("GST_REGISTRY_1_0", reg, 1);
+  setenv("GIO_MODULE_DIR", gio, 1);
+  setenv("GIO_EXTRA_MODULES", gio, 1);
+  setenv("DYLD_FALLBACK_LIBRARY_PATH", fw, 1);
+
+  snprintf(path, sizeof path, "%s/bin/%s", exe, name);
+  argv[0] = path;
+  execv(path, argv);
+  perror(path);
+  return 127;
+}
+CEOF
+cc -O2 -o "$C/MacOS/openplay" "$work/launcher.c"
 cp "$C/MacOS/openplay" "$C/MacOS/openplay-sender"
 cp "$C/MacOS/openplay" "$C/MacOS/openplay-receiver"
 
@@ -307,6 +340,8 @@ while IFS= read -r f; do
   if is_macho "$f"; then codesign --force --sign - "$f"; fi
 done < <(find "$C" -type f)
 codesign --force --sign - "$app"
+# Loud on purpose: a bundle that fails this is killed or refused on a Mac.
+codesign --verify --deep --strict --verbose=2 "$app"
 
 # -- Smoke checks ----------------------------------------------------------------
 fail=0
