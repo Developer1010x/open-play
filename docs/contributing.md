@@ -79,6 +79,7 @@ needs neither.
 | `Check & Lint` | ubuntu-24.04 | `fmt --check`, then `clippy -D warnings` |
 | `Test (ubuntu-24.04)` | ubuntu-24.04 | `cargo test --all` |
 | `Cross-platform check (macos-15 / windows-2022)` | macos-15, windows-2022 | `cargo check --locked --all-targets` on the portable crates; macOS also checks `-pipeline`, `-sender` and `-receiver` |
+| `Windows build and test` | windows-2022 | `clippy -D warnings` and `cargo test --all` on every crate, with the GStreamer version the Windows installer ships |
 | `MSRV (1.88.0)` | ubuntu-24.04 | `cargo check --locked --all-targets` on the same crates, on the oldest toolchain that can build them |
 | `Dependency audit (advisories / bans licenses sources)` | ubuntu-24.04 | `cargo deny check` against [`deny.toml`](../deny.toml) |
 | `Build Release` | ubuntu-24.04 | `cargo build --release`, uploads binaries and the `.deb` |
@@ -120,10 +121,10 @@ trimmed to match each other: this file's list is what CI needs to compile and
 run `cargo test --all`, while `install.md` is what a user needs to *run* the
 app, which is more.
 
-`openplay-pipeline`, `-sender` and `-receiver` need GStreamer. They are built on
-Linux and compile-checked on macOS, but **not built on Windows**. If you change
-platform-gated code in those three, CI will not catch a break on Windows. Say so
-in the PR.
+`openplay-pipeline`, `-sender` and `-receiver` need GStreamer. They are built and
+tested on Linux and Windows, and compile-checked on macOS. The Windows job gets
+GStreamer from `.github/actions/windows-deps`. No job can capture a real screen
+or cast between two machines, so say in the PR what you tried by hand.
 
 You cannot substitute `cargo check --target` from Linux for those runners:
 `ring` and `aws-lc-sys` compile C that a Linux `cc` will not build for macOS or

@@ -109,7 +109,17 @@ async fn fake_tv(listener: TcpListener, seen: Arc<Mutex<Seen>>) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn plays_a_file_until_the_tv_stops() {
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("Holiday & <friends>.mp4");
+    // Windows allows no `<` or `>` in a file name. The `&` still shows the
+    // double escaping there.
+    let (file_name, escaped_title) = if cfg!(windows) {
+        ("Holiday & friends.mp4", "Holiday &amp;amp; friends")
+    } else {
+        (
+            "Holiday & <friends>.mp4",
+            "Holiday &amp;amp; &amp;lt;friends&amp;gt;",
+        )
+    };
+    let file = dir.path().join(file_name);
     std::fs::write(&file, b"0123456789").unwrap();
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -150,8 +160,7 @@ async fn plays_a_file_until_the_tv_stops() {
     assert!(seen.actions[3..].iter().all(|a| a == "GetTransportInfo"));
     // InstanceID 0, Speed 1, and the title escaped inside escaped DIDL-Lite.
     assert!(seen.bodies[1].contains("<InstanceID>0</InstanceID>"));
-    assert!(seen.bodies[1]
-        .contains("&lt;dc:title&gt;Holiday &amp;amp; &amp;lt;friends&amp;gt;&lt;/dc:title&gt;"));
+    assert!(seen.bodies[1].contains(&format!("&lt;dc:title&gt;{escaped_title}&lt;/dc:title&gt;")));
     assert!(seen.bodies[2].contains("<Speed>1</Speed>"));
     assert_eq!(seen.fetched, b"23456789");
 }

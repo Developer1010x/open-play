@@ -40,6 +40,11 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
   network transport, no window, never tried between two machines, no large-file run.
 - Shared Clipboard, first slice (#97): the rules only, in `openplay-abilities`. Off by default; text only with a size limit; copies marked secret by a password manager are never sent; text from the other device is not sent back; rate limited; asked for once per session. Built, not tried: it reads no real clipboard, has no screen and sends nothing over the network yet.
 
+### Changed
+- **CI now builds and tests every crate on Windows**, with the same GStreamer
+  version the Windows installer ships. Before, it only compiled the crates that
+  need no GStreamer there, and ran no test.
+
 ## [0.2.0] - 2026-12-20
 
 ### Added
