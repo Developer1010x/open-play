@@ -22,7 +22,7 @@
 # Usage: packaging/build-dmg.sh [output-dir]
 #
 # Expects `cargo build --locked --release` to have run first, and
-# `brew install gstreamer glib-networking librsvg` (the workflow does this).
+# `brew install gstreamer libnice glib-networking opus x264 srtp librsvg` (the workflow does this).
 
 set -euo pipefail
 
@@ -57,10 +57,51 @@ for bin in openplay openplay-sender openplay-receiver; do
 done
 
 prefix="$(brew --prefix)"
-gst_plugins_src="$prefix/lib/gstreamer-1.0"
-scanner_src="$prefix/libexec/gstreamer-1.0/gst-plugin-scanner"
-[ -d "$gst_plugins_src" ] || { echo "error: $gst_plugins_src not found; brew install gstreamer" >&2; exit 1; }
-[ -x "$scanner_src" ] || { echo "error: $scanner_src not found" >&2; exit 1; }
+
+# Homebrew only links some of a formula's files into the global prefix: libexec
+# is never linked, and a formula's plugins may or may not be. So every lookup
+# below searches each formula's own keg AND the global prefix, and when nothing
+# is found it prints what brew and find know before failing.
+formulas="gstreamer libnice glib-networking opus x264 srtp libusrsctp"
+keg_dirs=""
+for fm in $formulas; do
+  kp="$(brew --prefix "$fm" 2>/dev/null || true)"
+  echo "brew --prefix $fm = ${kp:-<not installed>}"
+  if [ -n "$kp" ] && [ -d "$kp" ]; then keg_dirs="$keg_dirs $kp"; fi
+done
+
+diagnose() {  # pattern
+  echo "---- diagnostics for '$1' ----" >&2
+  for d in "$prefix" $keg_dirs; do
+    find -L "$d" -maxdepth 6 -name "$1" 2>/dev/null | head -20 >&2 || true
+  done
+  echo "---- plugin dirs ----" >&2
+  for d in "$prefix/lib/gstreamer-1.0" $(for k in $keg_dirs; do echo "$k/lib/gstreamer-1.0"; done); do
+    echo "$d:" >&2
+    ls "$d" 2>&1 | head -80 >&2 || true
+  done
+  echo "---- brew list gstreamer (libexec) ----" >&2
+  brew list gstreamer 2>&1 | grep -E 'libexec|libgst(nice|webrtc|x264|applemedia)' | head -20 >&2 || true
+}
+
+# find_file <path or glob relative to a prefix>: echoes the first hit.
+find_file() {
+  local rel="$1" d f
+  for d in $keg_dirs "$prefix"; do
+    for f in "$d"/$rel; do
+      if [ -e "$f" ]; then echo "$f"; return 0; fi
+    done
+  done
+  return 1
+}
+
+scanner_src="$(find_file 'libexec/gstreamer-1.0/gst-plugin-scanner' || true)"
+if [ -z "$scanner_src" ]; then
+  echo "error: gst-plugin-scanner not found" >&2
+  diagnose 'gst-plugin-scanner'
+  exit 1
+fi
+echo "gst-plugin-scanner: $scanner_src"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -80,31 +121,32 @@ required_plugins="nice webrtc opus x264 applemedia videoconvertscale audioconver
 optional_plugins="libav"
 
 missing=""
-for p in $required_plugins; do
-  if [ -f "$gst_plugins_src/libgst$p.dylib" ]; then
-    cp -L "$gst_plugins_src/libgst$p.dylib" "$PLUG/"
+for p in $required_plugins $optional_plugins; do
+  src="$(find_file "lib/gstreamer-1.0/libgst$p.dylib" || true)"
+  if [ -n "$src" ]; then
+    cp -L "$src" "$PLUG/"
   else
-    echo "error: required GStreamer plugin '$p' not found in $gst_plugins_src" >&2
-    missing=1
+    case " $required_plugins " in
+      *" $p "*)
+        echo "error: required GStreamer plugin '$p' not found" >&2
+        diagnose "libgst$p.dylib"
+        missing=1
+        ;;
+      *) echo "warning: optional plugin '$p' not found, skipping" >&2 ;;
+    esac
   fi
 done
 [ -z "$missing" ] || exit 1
-for p in $optional_plugins; do
-  if [ -f "$gst_plugins_src/libgst$p.dylib" ]; then
-    cp -L "$gst_plugins_src/libgst$p.dylib" "$PLUG/"
-  else
-    echo "warning: optional plugin '$p' not found, skipping" >&2
-  fi
-done
 
 cp -L "$scanner_src" "$C/Resources/libexec/gst-plugin-scanner"
 
 # GIO TLS backend: wss:// signaling needs glib-networking's module.
-gio_src="$(brew --prefix glib-networking 2>/dev/null || true)/lib/gio/modules"
-if ls "$gio_src"/libgio*.so >/dev/null 2>&1; then
-  cp -L "$gio_src"/libgio*.so "$C/Resources/gio/modules/"
+gio_first="$(find_file 'lib/gio/modules/libgio*.so' || true)"
+if [ -n "$gio_first" ]; then
+  cp -L "$(dirname "$gio_first")"/libgio*.so "$C/Resources/gio/modules/"
 else
-  echo "error: glib-networking GIO modules not found ($gio_src); brew install glib-networking" >&2
+  echo "error: glib-networking GIO modules not found" >&2
+  diagnose 'libgiognutls.so'
   exit 1
 fi
 
@@ -118,7 +160,7 @@ done
 # Where a dependency given as @rpath/<name> may live on the build machine.
 find_rpath_dep() {
   local name="$1" d
-  for d in "$prefix/lib" "$prefix"/opt/*/lib; do
+  for d in "$prefix/lib" "$prefix"/opt/*/lib $(for k in $keg_dirs; do echo "$k/lib"; done); do
     if [ -f "$d/$name" ]; then echo "$d/$name"; return 0; fi
   done
   return 1

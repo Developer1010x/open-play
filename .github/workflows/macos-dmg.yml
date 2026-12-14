@@ -31,7 +31,7 @@ jobs:
       # glib-networking: the TLS backend for wss:// signaling. librsvg: makes
       # the .icns. gstreamer pulls in libnice and the rest.
       - name: Install build dependencies
-        run: brew install gstreamer glib-networking librsvg pkg-config
+        run: brew install gstreamer libnice glib-networking opus x264 srtp libusrsctp librsvg pkg-config
 
       - name: Build release binaries
         run: >
