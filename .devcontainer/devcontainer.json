@@ -1,0 +1,16 @@
+{
+  "name": "OpenPlay",
+  "image": "ghcr.io/developer1010x/open-play-ci:latest",
+  "remoteUser": "root",
+  "containerEnv": {
+    "CARGO_TERM_COLOR": "always",
+    "RUST_BACKTRACE": "1"
+  },
+  "postCreateCommand": "cargo fetch --locked",
+  "customizations": {
+    "vscode": {
+      "extensions": ["rust-lang.rust-analyzer", "tamasfe.even-better-toml"],
+      "settings": { "rust-analyzer.check.command": "clippy" }
+    }
+  }
+}

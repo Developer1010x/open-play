@@ -1,0 +1,61 @@
+name: CI image
+
+# Builds the container image the CI jobs can run in (docker/ci/). Nothing in
+# ci.yml uses it yet: see docs/ci-image-switch.md for the switch, which is only
+# safe once this has run and the package is public.
+#
+#   gh workflow run ci-image.yml
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "docker/ci/**"
+      - ".github/workflows/ci-image.yml"
+  workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * 1" # weekly, to pick up Ubuntu security updates
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-image
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and push image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/developer1010x/open-play-ci
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Tag
+        id: tag
+        run: echo "tag=$(date -u +%Y%m%d)-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/ci/Dockerfile
+          pull: true
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.tag.outputs.tag }}
+            ${{ env.IMAGE }}:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/Developer1010x/open-play

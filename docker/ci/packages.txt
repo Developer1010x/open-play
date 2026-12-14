@@ -1,0 +1,20 @@
+# ONE source of truth for the Linux packages CI needs. One apt package per line;
+# blank lines and "#" comments are ignored. docker/ci/Dockerfile reads this file.
+# .github/actions/linux-deps/action.yml still carries its own copy of this list
+# (with the long per-package explanations) and must be switched to read this file
+# by whoever owns that action: until then, change both together.
+#
+# -dev packages: headers + pkg-config files, decide whether the workspace compiles.
+libgstreamer1.0-dev
+libgstreamer-plugins-base1.0-dev
+# gstreamer-webrtc-1.0.pc. Hard-depends on libopencv-dev: the expensive one.
+libgstreamer-plugins-bad1.0-dev
+libpipewire-0.3-dev
+# Runtime plugins, dlopen'd by the tests (a missing one is a MissingElement error).
+gstreamer1.0-plugins-base
+gstreamer1.0-plugins-good
+gstreamer1.0-plugins-bad
+gstreamer1.0-plugins-ugly
+gstreamer1.0-libav
+# nicesrc/nicesink: without it webrtcbin refuses every sink pad request.
+gstreamer1.0-nice

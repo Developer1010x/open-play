@@ -1,0 +1,17 @@
+# Packages the CI IMAGE needs on top of docker/ci/packages.txt. A GitHub-hosted
+# runner already has them, which is why linux-deps does not list them.
+ca-certificates
+curl
+git
+build-essential
+pkg-config
+sudo
+# .deb packaging (packaging/build-deb.sh uses dpkg-deb and dpkg-shlibdeps)
+dpkg-dev
+# UxPlay (scripts/build-uxplay), per docs/install.md
+cmake
+libssl-dev
+libplist-dev
+libavahi-compat-libdnssd-dev
+# gst-inspect-1.0, for the image's own smoke test
+gstreamer1.0-tools

@@ -1,0 +1,45 @@
+name: UxPlay
+
+# Builds the vendored UxPlay (third_party/uxplay, GPL-3.0, unmodified) with
+# scripts/build-uxplay and keeps the binary as an artifact. Nothing in OpenPlay
+# runs it yet.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "third_party/uxplay/**"
+      - "scripts/build-uxplay"
+      - ".github/workflows/uxplay.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build UxPlay (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      # Package names are from docs/install.md. The GStreamer dev packages are
+      # needed at configure time; no plugin is run here.
+      - name: Install build dependencies
+        run: |
+          set -eu
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y --no-install-recommends \
+            cmake pkg-config build-essential libssl-dev libplist-dev \
+            libavahi-compat-libdnssd-dev libgstreamer1.0-dev \
+            libgstreamer-plugins-base1.0-dev gstreamer1.0-libav
+
+      - name: Build UxPlay
+        run: scripts/build-uxplay
+
+      - name: Upload the binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: uxplay
+          path: target/uxplay/uxplay
+          if-no-files-found: error
