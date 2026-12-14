@@ -96,6 +96,16 @@ jobs:
       - name: Self-test the unstarted-jobs check
         run: sh scripts/test-only-unstarted-jobs
 
+      # QA sheets (#105). Neither builds anything: one checks the beta label
+      # table follows the go/no-go rules, the other that every regression test
+      # in docs/qa/regression-tests.txt still exists (cargo runs them below).
+      - name: Check beta labels and the regression list
+        run: |
+          sh scripts/check-beta-labels --self-test
+          sh scripts/check-beta-labels
+          sh scripts/regression --self-test
+          sh scripts/regression --list
+
   # Every workspace member except openplay-pipeline, -sender and -receiver builds
   # without GStreamer or PipeWire, so it can be checked on macOS and Windows with
   # no system packages installed. This is what catches Linux-only code leaking

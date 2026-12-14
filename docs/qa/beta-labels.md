@@ -3,7 +3,9 @@
 Cards #105 (N6) and #112 (K7): every feature in the beta gets a label backed by
 evidence. This is the table to fill in; it starts from what the repo can prove
 today. Label meanings and the PROVEN / PERSON TO CONFIRM rule are in
-[go-no-go](../formats/go-no-go.md). Nothing here is signed off.
+[go-no-go](../formats/go-no-go.md). Nothing here is signed off. The runs that
+fill it in are in [v0.3.0-beta-test-plan.md](v0.3.0-beta-test-plan.md);
+`scripts/check-beta-labels` checks the table below in CI.
 
 Runs still owed, all by a person on a real desktop (GNOME and KDE):
 
