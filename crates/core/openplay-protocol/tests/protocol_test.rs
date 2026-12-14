@@ -1,8 +1,9 @@
 use openplay_protocol::{
-    receiver_event_from_message, sender_event_from_message, BitrateHintReason, Capabilities,
-    NegotiatedParams, ReceiverEvent, ReceiverStateMachine, RejectReason, Resolution, SenderEvent,
-    SenderState, SenderStateMachine, SessionEndReason, SignalingMessage, MAX_CANDIDATE_BYTES,
-    MAX_CODECS, MAX_NAME_CHARS, MAX_SDP_BYTES,
+    receiver_event_from_message, sender_event_from_message, AbilityAction, AbilityDenyReason,
+    AbilityMessage, BitrateHintReason, Capabilities, Family, NegotiatedParams, ReceiverEvent,
+    ReceiverStateMachine, RejectReason, Resolution, SenderEvent, SenderState, SenderStateMachine,
+    SessionEndReason, SignalingMessage, MAX_ABILITY_KIND_BYTES, MAX_CANDIDATE_BYTES, MAX_CODECS,
+    MAX_NAME_CHARS, MAX_SDP_BYTES,
 };
 
 // ── Message serialization ──────────────────────────────────────────────────────
@@ -504,4 +505,182 @@ fn validate_passes_messages_that_carry_no_unbounded_fields() {
     ] {
         assert!(msg.validate().is_ok(), "{msg:?} should validate");
     }
+}
+
+// ── Abilities (protocol v3) ────────────────────────────────────────────────────
+
+fn ability(kind: &str, action: AbilityAction) -> SignalingMessage {
+    SignalingMessage::Ability(AbilityMessage::new(kind, action))
+}
+
+fn read(json: &str) -> Result<SignalingMessage, String> {
+    let message: SignalingMessage = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    message.validate().map_err(|e| e.to_string())?;
+    Ok(message)
+}
+
+/// The exact JSON of each ability message. Another implementation writes
+/// these by hand, so the shape is pinned here and not only round-tripped.
+#[test]
+fn ability_messages_have_a_fixed_wire_shape() {
+    let cases = [
+        (
+            ability("files", AbilityAction::Request),
+            r#"{"type":"ability","kind":"files","action":"request"}"#,
+        ),
+        (
+            ability("files", AbilityAction::Grant),
+            r#"{"type":"ability","kind":"files","action":"grant"}"#,
+        ),
+        (
+            ability("clipboard", AbilityAction::Stop),
+            r#"{"type":"ability","kind":"clipboard","action":"stop"}"#,
+        ),
+        (
+            ability(
+                "files",
+                AbilityAction::Deny {
+                    reason: AbilityDenyReason::Denied,
+                },
+            ),
+            r#"{"type":"ability","kind":"files","action":"deny","reason":"denied"}"#,
+        ),
+        (
+            ability(
+                "files",
+                AbilityAction::Deny {
+                    reason: AbilityDenyReason::Busy,
+                },
+            ),
+            r#"{"type":"ability","kind":"files","action":"deny","reason":"busy"}"#,
+        ),
+        (
+            ability(
+                "files",
+                AbilityAction::Deny {
+                    reason: AbilityDenyReason::Unsupported,
+                },
+            ),
+            r#"{"type":"ability","kind":"files","action":"deny","reason":"unsupported"}"#,
+        ),
+    ];
+    for (message, json) in cases {
+        assert_eq!(serde_json::to_string(&message).unwrap(), json);
+        assert_eq!(read(json).unwrap(), message);
+        assert_eq!(message.family(), Family::Ability);
+    }
+}
+
+#[test]
+fn every_other_message_is_in_the_session_family() {
+    for message in [
+        SignalingMessage::IceComplete,
+        SignalingMessage::Ping { timestamp_ms: 1 },
+        SignalingMessage::SessionEnd {
+            reason: SessionEndReason::UserStopped,
+        },
+    ] {
+        assert_eq!(message.family(), Family::Session);
+    }
+}
+
+/// A peer one release ahead may ask for an ability this build does not have.
+/// The request must still be read, so that it can be answered.
+#[test]
+fn an_ability_this_build_does_not_know_is_still_read() {
+    let json = r#"{"type":"ability","kind":"something_new_2","action":"request"}"#;
+    let message = read(json).unwrap();
+    assert_eq!(message, ability("something_new_2", AbilityAction::Request));
+}
+
+#[test]
+fn a_malformed_ability_message_is_refused() {
+    let too_long = format!(
+        r#"{{"type":"ability","kind":"{}","action":"request"}}"#,
+        "a".repeat(MAX_ABILITY_KIND_BYTES + 1)
+    );
+    for json in [
+        r#"{"type":"ability","action":"request"}"#,
+        r#"{"type":"ability","kind":"files"}"#,
+        r#"{"type":"ability","kind":"files","action":"revoke"}"#,
+        r#"{"type":"ability","kind":"files","action":"deny"}"#,
+        r#"{"type":"ability","kind":"files","action":"deny","reason":"later"}"#,
+        r#"{"type":"ability","kind":"","action":"request"}"#,
+        r#"{"type":"ability","kind":"Files","action":"request"}"#,
+        r#"{"type":"ability","kind":"my files","action":"request"}"#,
+        r#"{"type":"ability","kind":"2files","action":"request"}"#,
+        too_long.as_str(),
+    ] {
+        assert!(read(json).is_err(), "should be refused: {json}");
+    }
+}
+
+#[test]
+fn a_name_at_the_length_limit_is_accepted() {
+    let kind = "a".repeat(MAX_ABILITY_KIND_BYTES);
+    assert!(ability(&kind, AbilityAction::Request).validate().is_ok());
+}
+
+/// Only a request is answered. Answering a grant, deny or stop would let two
+/// builds bounce messages off each other.
+#[test]
+fn only_a_request_gets_the_unsupported_answer() {
+    let request = AbilityMessage::new("files", AbilityAction::Request);
+    assert_eq!(
+        request.unsupported_reply(),
+        Some(ability(
+            "files",
+            AbilityAction::Deny {
+                reason: AbilityDenyReason::Unsupported
+            }
+        ))
+    );
+    for action in [
+        AbilityAction::Grant,
+        AbilityAction::Stop,
+        AbilityAction::Deny {
+            reason: AbilityDenyReason::Busy,
+        },
+    ] {
+        assert_eq!(
+            AbilityMessage::new("files", action).unsupported_reply(),
+            None
+        );
+    }
+}
+
+/// What lets an old and a new build refuse each other cleanly: a build that
+/// only knows protocol 2 must still be able to read a newer session request,
+/// see the number, and answer `version_mismatch`. So the request keeps exactly
+/// the fields it had in protocol 2. Never rename or remove one, and add one
+/// only if a reader may ignore it.
+#[test]
+fn a_session_request_keeps_the_fields_a_protocol_2_build_reads() {
+    let request = SignalingMessage::SessionRequest {
+        sender_id: "abc-123".to_string(),
+        display_name: "My Laptop".to_string(),
+        protocol_version: 3,
+        capabilities: Capabilities::default(),
+        paired: false,
+    };
+    let json = serde_json::to_value(&request).unwrap();
+    let mut fields: Vec<&str> = json
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    fields.sort_unstable();
+    assert_eq!(
+        fields,
+        [
+            "capabilities",
+            "display_name",
+            "paired",
+            "protocol_version",
+            "sender_id",
+            "type"
+        ]
+    );
+    assert_eq!(json["type"], "session_request");
 }

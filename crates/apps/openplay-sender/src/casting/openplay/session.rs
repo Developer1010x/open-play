@@ -99,6 +99,7 @@ pub(super) async fn run_openplay_pipeline(
         warn!(%e, "Could not watch the sender pipeline bus");
     }
     let peer = WebRtcPeer::new(pipeline.webrtcbin(), Role::Offerer, webrtc_tx);
+    open_base_data_channel(pipeline.webrtcbin());
 
     // Playing the pipeline makes webrtcbin ask for negotiation, which gives the offer.
     pipeline.start()?;
@@ -139,6 +140,32 @@ pub(super) async fn run_openplay_pipeline(
 enum Media {
     Screen(SenderPipeline),
     Sound(SoundSenderPipeline),
+}
+
+/// Sets the connection up for data, before the offer is made.
+///
+/// The base channel puts a data section in the offer, so that channels for
+/// abilities can be opened later with no new offer. Nothing has been granted,
+/// so every channel the receiver opens is closed.
+///
+/// A failure here is logged and the cast goes on without data channels:
+/// showing the screen must not depend on them.
+fn open_base_data_channel(webrtcbin: &gstreamer::Element) {
+    use gstreamer::prelude::*;
+
+    let (channels_tx, _channels) = mpsc::unbounded_channel();
+    openplay_pipeline::accept_data_channels(webrtcbin, |_label| false, channels_tx);
+
+    // webrtcbin makes no channel while it is in the NULL state.
+    if let Err(e) = webrtcbin.set_state(gstreamer::State::Ready) {
+        warn!(%e, "Could not prepare webrtcbin for data channels; casting without them");
+        return;
+    }
+    if let Err(e) =
+        openplay_pipeline::create_data_channel(webrtcbin, openplay_pipeline::BASE_CHANNEL_LABEL)
+    {
+        warn!(%e, "Could not open the base data channel; casting without data channels");
+    }
 }
 
 impl Media {
@@ -339,6 +366,16 @@ async fn drive_session(
                             Ok(SessionOutcome::Ended)
                         }
                     };
+                }
+                // No ability is wired yet: a request from the receiver gets
+                // "unsupported", so it is not left waiting.
+                Some(SignalingMessage::Ability(ability)) => {
+                    if let Some(answer) = ability.unsupported_reply() {
+                        debug!(kind = %ability.kind, "Ability asked for; not supported yet");
+                        if outgoing.send(answer).await.is_err() {
+                            return lost("Receiver closed the connection");
+                        }
+                    }
                 }
                 Some(other) => {
                     debug!(msg = ?std::mem::discriminant(&other), "Unhandled signaling message");

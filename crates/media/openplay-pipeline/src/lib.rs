@@ -17,6 +17,7 @@ mod airplay_audio_pipeline;
 mod airplay_sender_pipeline;
 mod bitrate;
 mod capture_config;
+mod data_channel;
 mod encoder;
 mod miracast_sender_pipeline;
 mod receiver_pipeline;
@@ -31,6 +32,10 @@ pub use airplay_audio_pipeline::{
 pub use airplay_sender_pipeline::AirPlaySenderPipeline;
 pub use bitrate::{AdaptReason, BitrateController, BitrateTarget, NetworkSample};
 pub use capture_config::{CaptureConfig, Crop};
+pub use data_channel::{
+    accept_data_channels, create_data_channel, DataChannel, DataChannelEvent, OpenedChannel,
+    BASE_CHANNEL_LABEL, MAX_DATA_MESSAGE_BYTES, MAX_LABEL_BYTES,
+};
 pub use encoder::{probe_best_encoder, set_encoder_bitrate, EncoderType};
 pub use miracast_sender_pipeline::MiracastSenderPipeline;
 pub use receiver_pipeline::{AudioControl, FrameHandler, ReceiverPipeline, VideoFrame};
@@ -59,6 +64,9 @@ pub enum PipelineError {
 
     #[error("SDP error: {0}")]
     Sdp(String),
+
+    #[error("Data channel error: {0}")]
+    DataChannel(String),
 }
 
 /// Initializes GStreamer. Call this before doing anything with pipelines.

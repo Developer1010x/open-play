@@ -26,10 +26,11 @@ Shared rules that every row below depends on:
   channel, labelled by ability, on the peer connection that
   `crates/media/openplay-pipeline/src/webrtc.rs` already builds. No second
   socket protocol.
-- **Wire format.** Signaling gains a protocol v3 envelope: `Session` (today's
-  messages in `crates/core/openplay-protocol/src/message.rs`) and
-  `Ability { kind, request | grant | deny | stop }`. `PROTOCOL_VERSION` in
-  `crates/core/openplay-common/src/lib.rs` goes from 2 to 3 in the same change.
+- **Wire format.** Protocol v3 (built, #93) has two families: `Session` (the
+  messages from before, unchanged on the wire) and
+  `Ability { kind, request | grant | deny | stop }`, told apart by the `type`
+  field. `PROTOCOL_VERSION` in `crates/core/openplay-common/src/lib.rs` is 3.
+  See [protocols.md](protocols.md#abilities-and-data-channels).
 - **Consent.** One prompt per ability per session, on the device it affects,
   with the same exclusive rule as the cast prompt in
   `crates/apps/openplay-receiver/src/net/gate.rs`: one prompt at a time, a

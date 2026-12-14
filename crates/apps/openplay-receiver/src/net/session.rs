@@ -3,7 +3,7 @@
 
 use super::*;
 
-use openplay_pipeline::{AdaptReason, BitrateController};
+use openplay_pipeline::{accept_data_channels, AdaptReason, BitrateController, BASE_CHANNEL_LABEL};
 use openplay_protocol::BitrateHintReason;
 
 impl SessionLoop {
@@ -151,6 +151,21 @@ impl SessionLoop {
                 }
             }
 
+            // No ability is wired to the network yet (issue #93 adds only the
+            // messages and the channel). An approved sender that asks gets a
+            // clear "unsupported". Anyone else gets nothing: an ability needs a
+            // session first, and a stranger must not learn what this build does.
+            SignalingMessage::Ability(ability) => {
+                if !self.owns_session(connection) {
+                    debug!(%connection, "Ignoring an ability message with no approved session");
+                    return;
+                }
+                if let Some(answer) = ability.unsupported_reply() {
+                    debug!(%connection, kind = %ability.kind, "Ability asked for; not supported yet");
+                    reply.send(answer);
+                }
+            }
+
             other => {
                 debug!(msg = ?std::mem::discriminant(&other), "Unhandled signaling message");
             }
@@ -204,6 +219,17 @@ impl SessionLoop {
             }
         });
         let peer = WebRtcPeer::new(pipeline.webrtcbin(), Role::Answerer, events_tx);
+
+        // Data channels: keep the sender's base channel, close every other one.
+        // Nothing has been granted, because no ability is wired yet; without
+        // this rule webrtcbin would leave any channel the sender opens open.
+        // The job that wires abilities takes the receiving end of this queue.
+        let (channels_tx, _channels) = mpsc::unbounded_channel();
+        accept_data_channels(
+            pipeline.webrtcbin(),
+            |label| label == BASE_CHANNEL_LABEL,
+            channels_tx,
+        );
 
         // Pipeline must be playing before we create the answer. Else webrtcbin has
         // no clock and gives no ICE candidates.

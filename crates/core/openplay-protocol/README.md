@@ -6,7 +6,10 @@ protocol.
 > **Status:** both programs and `openplay-signaling` use `SignalingMessage`,
 > including the pairing and authentication messages. The two state machines have
 > no callers, and `BitrateHint` is never sent or handled. The protocol version is
-> 2. `SessionRequest` has a `paired` flag and `RejectReason` has `WrongCode`.
+> 3. `SessionRequest` has a `paired` flag and `RejectReason` has `WrongCode`.
+> Version 3 adds the Ability family (`AbilityMessage`): both programs read it and
+> answer a request with `unsupported`, because no ability is wired to the network
+> yet.
 
 ## What it contains
 

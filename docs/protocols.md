@@ -239,8 +239,15 @@ approval code, and two `webrtcbin`s carrying video and sound in one process.
 Nothing in the repository records a cast between two machines. See
 [architecture.md](architecture.md#the-openplaywebrtc-path) for the call path.
 
-The protocol version is **2**. A build with another version is refused with
-`VersionMismatch`.
+The protocol version is **3**. A build with another version is refused with
+`VersionMismatch`. Version 3 added the Ability messages and data channels (see
+[Abilities and data channels](#abilities-and-data-channels)); the session
+messages did not change, and that is deliberate. A `SessionRequest` from a
+protocol-3 build is still readable by a protocol-2 build, and the other way
+round, so each sees the other's number and answers `VersionMismatch`. The
+sender then shows "Receiver runs a different OpenPlay version — update both
+ends". A request the receiver could not parse would get no answer at all, and
+the sender would wait for Allow for ever.
 
 ### Message flow
 
@@ -308,6 +315,56 @@ The `*_pub_ecdh` fields carry SPAKE2 messages.
 - `BitrateHint { target_kbps, reason }` — receiver → sender, see below
 - `Ping { timestamp_ms }` / `Pong { timestamp_ms, receiver_timestamp_ms }`
 - `SessionEnd { reason }`
+
+**Abilities** (protocol 3)
+- `Ability { kind, action }`, where `action` is `request`, `grant`,
+  `deny { reason }` or `stop`
+
+### Abilities and data channels
+
+Protocol 3 splits the messages into two families. The `type` field says which:
+`"ability"` is the Ability family, every other value is the Session family
+above. `SignalingMessage::family()` gives it.
+
+```json
+{ "type": "ability", "kind": "files", "action": "request" }
+{ "type": "ability", "kind": "files", "action": "grant" }
+{ "type": "ability", "kind": "files", "action": "deny", "reason": "busy" }
+{ "type": "ability", "kind": "files", "action": "stop" }
+```
+
+- `kind` is the name of an ability: lowercase letters, digits and `_`, starting
+  with a letter, at most 32 bytes. It is a string on the wire, not a fixed list,
+  so that a request for an ability this build does not know still arrives and is
+  answered `unsupported`. The names this build knows are `Ability` in
+  `openplay-abilities`.
+- `reason` is `denied` (a person said no), `busy` (another prompt is on screen)
+  or `unsupported`.
+- Only a `request` is answered. Either device may send `stop` at any time.
+
+An ability message asks and answers. What the ability then sends (a file, a
+link, clipboard text) does **not** travel over signaling. It travels over a
+WebRTC **data channel** on the peer connection the cast already has
+(`openplay-pipeline/src/data_channel.rs`):
+
+- The sender opens one channel, labelled `openplay`, before it makes the offer.
+  It carries nothing. It puts a data section (`m=application`) in the offer, so
+  that later channels open in-band with no new offer.
+- A channel for an ability is labelled with the ability's `kind`, and is opened
+  only after that ability was granted. Either device may open it.
+- Each device gives `accept_data_channels` a rule. A channel from the peer whose
+  label the rule refuses is closed at once and never handed to the application.
+- Channels are ordered and reliable. One message is at most 16 KiB
+  (`MAX_DATA_MESSAGE_BYTES`); a bigger one from the peer closes the channel.
+- Labels chosen by the peer and message contents are never logged.
+
+**Status.** The messages and the channels exist and are tested in-process
+(`tests/data_channel_loopback.rs`, `tests/protocol_test.rs`, the signaling
+loopback). **No ability uses them yet.** Both programs open or accept the base
+channel only, close every other channel, and answer every ability request with
+`unsupported`. The prompt in each app and the link to `openplay-abilities` are
+separate jobs. A real cast with the base channel has not been run on two
+machines.
 
 The sender lists `opus` in `audio_codecs` only when sound is shared, and the
 receiver then answers `audio_codec: "opus"`.

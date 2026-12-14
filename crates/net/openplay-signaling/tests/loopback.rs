@@ -9,7 +9,8 @@
 use futures_util::{SinkExt, StreamExt};
 use openplay_crypto::{client_config_pinned, CertificateManager};
 use openplay_protocol::{
-    Capabilities, NegotiatedParams, Resolution, SessionEndReason, SignalingMessage, MAX_NAME_CHARS,
+    AbilityAction, AbilityDenyReason, AbilityMessage, Capabilities, NegotiatedParams, Resolution,
+    SessionEndReason, SignalingMessage, MAX_ABILITY_KIND_BYTES, MAX_NAME_CHARS,
 };
 use openplay_signaling::{
     ConnectionHandle, ConnectionId, IncomingMessage, SignalingClient, SignalingError,
@@ -30,7 +31,7 @@ const STEP: Duration = Duration::from_secs(5);
 
 /// Same as `openplay_common::PROTOCOL_VERSION`. Hardcoded so that this test does
 /// not pull `openplay-common` into the signaling crate.
-const PROTOCOL_VERSION: u32 = 2;
+const PROTOCOL_VERSION: u32 = 3;
 
 type ServerInbox = mpsc::Receiver<IncomingMessage>;
 type ServerTask = JoinHandle<anyhow::Result<()>>;
@@ -457,6 +458,72 @@ async fn the_server_drops_messages_that_fail_validation() {
 
     shutdown(inbox, server_task).await;
     drop(cert_dir);
+}
+
+/// Protocol v3: ability messages cross the same TLS WebSocket as session
+/// messages, in both directions, and a malformed one is dropped by validation
+/// before the application sees it.
+#[tokio::test]
+async fn ability_messages_cross_signaling_both_ways() {
+    let certs = CertificateManager::generate().expect("generate a certificate");
+    let (addr, mut inbox, server_task) = start_server(&certs).await;
+    let (to_receiver, mut from_receiver) = connect_client(addr, certs.fingerprint())
+        .await
+        .expect("the pinned TLS WebSocket handshake should succeed");
+
+    send_from_sender(
+        &to_receiver,
+        SignalingMessage::SessionRequest {
+            sender_id: "loopback-sender".to_string(),
+            display_name: "Loopback Sender".to_string(),
+            protocol_version: PROTOCOL_VERSION,
+            capabilities: Capabilities::default(),
+            paired: false,
+        },
+        "SessionRequest",
+    )
+    .await;
+    let reply = recv_at_receiver(&mut inbox, "SessionRequest").await.reply;
+
+    // A name that breaks the rule never reaches the application.
+    let bad_kind = "x".repeat(MAX_ABILITY_KIND_BYTES + 1);
+    for kind in ["Files", "my files", bad_kind.as_str()] {
+        send_from_sender(
+            &to_receiver,
+            SignalingMessage::Ability(AbilityMessage::new(kind, AbilityAction::Request)),
+            "a malformed ability request",
+        )
+        .await;
+    }
+
+    // Sender → receiver.
+    let request = SignalingMessage::Ability(AbilityMessage::new("files", AbilityAction::Request));
+    send_from_sender(&to_receiver, request.clone(), "ability request").await;
+    assert_eq!(
+        recv_at_receiver(&mut inbox, "ability request")
+            .await
+            .message,
+        request,
+        "the malformed requests should have been dropped, and this one delivered unchanged"
+    );
+
+    // Receiver → sender, every kind of answer.
+    for action in [
+        AbilityAction::Grant,
+        AbilityAction::Deny {
+            reason: AbilityDenyReason::Busy,
+        },
+        AbilityAction::Stop,
+    ] {
+        let answer = SignalingMessage::Ability(AbilityMessage::new("files", action));
+        assert!(reply.send(answer.clone()), "could not queue the answer");
+        assert_eq!(
+            recv_at_sender(&mut from_receiver, "ability answer").await,
+            answer
+        );
+    }
+
+    shutdown(inbox, server_task).await;
 }
 
 /// Starts a server with keepalive and idle timers short enough for testing.

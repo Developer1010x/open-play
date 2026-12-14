@@ -780,3 +780,125 @@ fn a_request_from_a_sender_already_on_screen_does_not_rename_it() {
     assert_eq!(status_of(&session), before);
     assert!(reply_rx.try_recv().is_err());
 }
+
+// ── Abilities (protocol v3) ──
+
+use openplay_protocol::{AbilityAction, AbilityDenyReason, AbilityMessage};
+
+fn ability(kind: &str, action: AbilityAction) -> SignalingMessage {
+    SignalingMessage::Ability(AbilityMessage::new(kind, action))
+}
+
+/// Empties the replies queued so far (the pairing confirm and the accept).
+fn drain(rx: &mut mpsc::Receiver<SignalingMessage>) {
+    while rx.try_recv().is_ok() {}
+}
+
+/// Sends `message` on the connection of the session made by `join(.., 1)`.
+fn send_as_owner(session: &mut SessionLoop, message: SignalingMessage) {
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    let reply = session.active[0].reply.clone();
+    session.handle_message(
+        incoming(message, &reply, ConnectionId::for_test(1)),
+        &webrtc_tx,
+    );
+}
+
+/// No ability is wired yet, so an approved sender is told so at once. Without
+/// an answer it would wait for a prompt that never comes.
+#[test]
+fn an_approved_sender_asking_for_an_ability_is_told_it_is_unsupported() {
+    let mut session = loop_under_test();
+    let mut rx = join(&mut session, 1);
+    drain(&mut rx);
+
+    for kind in ["files", "clipboard", "something_from_a_newer_version"] {
+        send_as_owner(&mut session, ability(kind, AbilityAction::Request));
+        assert_eq!(
+            rx.try_recv().ok(),
+            Some(ability(
+                kind,
+                AbilityAction::Deny {
+                    reason: AbilityDenyReason::Unsupported
+                }
+            )),
+            "{kind}"
+        );
+    }
+    assert_eq!(session.active.len(), 1, "asking must not end the cast");
+}
+
+/// Only a request is answered. Answering a grant, deny or stop would let two
+/// builds bounce messages off each other.
+#[test]
+fn ability_messages_other_than_a_request_get_no_answer() {
+    let mut session = loop_under_test();
+    let mut rx = join(&mut session, 1);
+    drain(&mut rx);
+
+    for action in [
+        AbilityAction::Grant,
+        AbilityAction::Stop,
+        AbilityAction::Deny {
+            reason: AbilityDenyReason::Busy,
+        },
+    ] {
+        send_as_owner(&mut session, ability("files", action));
+        assert!(rx.try_recv().is_err());
+    }
+}
+
+/// An ability needs an approved session first. A connection that has none, or
+/// whose prompt is still on screen, gets no answer at all.
+#[test]
+fn an_ability_request_without_an_approved_session_gets_nothing() {
+    let mut session = loop_under_test();
+
+    // A stranger who never asked to cast.
+    let (_reply, mut rx) = request_from(&mut session, 7, ability("files", AbilityAction::Request));
+    assert!(rx.try_recv().is_err());
+
+    // A sender whose Allow prompt is still up.
+    let (reply, mut rx) = request_from(&mut session, 8, request("Alice"));
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    session.handle_message(
+        incoming(
+            ability("input", AbilityAction::Request),
+            &reply,
+            ConnectionId::for_test(8),
+        ),
+        &webrtc_tx,
+    );
+    assert!(rx.try_recv().is_err());
+    assert!(session.active.is_empty());
+    assert!(matches!(status_of(&session), Status::PendingConsent { .. }));
+}
+
+/// A sender built before data channels (protocol 2) sends this exact request.
+/// It must still parse here, and be refused by number, so that sender shows
+/// "update both ends" and does not wait for a prompt.
+#[test]
+fn a_protocol_2_sender_is_refused_by_version_without_a_prompt() {
+    let v2_request = r#"{
+        "type": "session_request",
+        "sender_id": "3f6c2b1e-8a4d-4c57-9e0b-5d2a7c1f9b34",
+        "display_name": "Office laptop",
+        "protocol_version": 2,
+        "capabilities": {
+            "video_codecs": ["h264"],
+            "audio_codecs": ["opus"],
+            "max_resolution": null,
+            "max_framerate": 60,
+            "supports_cursor": true
+        },
+        "paired": false
+    }"#;
+    let message: SignalingMessage = serde_json::from_str(v2_request).expect("still parses");
+    message.validate().expect("still valid");
+
+    let mut session = loop_under_test();
+    let (_reply, mut rx) = request_from(&mut session, 1, message);
+    assert!(is_reject(&mut rx, RejectReason::VersionMismatch));
+    assert!(session.pending.is_empty());
+    assert_eq!(status_of(&session), Status::Waiting);
+}
