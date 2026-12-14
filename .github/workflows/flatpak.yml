@@ -48,7 +48,14 @@ jobs:
         run: |
           set -eu
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils python3-venv curl
+          # No --no-install-recommends: appstreamcli compose (run by flatpak-builder)
+          # needs librsvg2-common to read our SVG-only icon and fails with an
+          # unhelpful file-read-error without it; flatpak-builder only
+          # *recommends* it. The other names are listed so they are not lost if
+          # the recommends change. (Cause confirmed only for other projects, see
+          # actions/runner-images#11359; this repo's run is the test.)
+          sudo apt-get install -y flatpak flatpak-builder elfutils librsvg2-common \
+            desktop-file-utils appstream-compose python3-venv curl
           flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
 
       # Ubuntu 24.04 blocks the unprivileged user namespaces bubblewrap needs, so
@@ -68,6 +75,22 @@ jobs:
           version=$(sed -n '/^\[workspace\.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p;}' Cargo.toml | head -1)
           [ -n "$version" ] || { echo "::error::no version in [workspace.package]"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # Same compose flatpak-builder runs, on the sources, with the full report,
+      # because flatpak-builder prints only "file-read-error" and no file name.
+      # Does not stop the build; read its output if the Build step fails.
+      - name: Diagnose AppStream compose
+        continue-on-error: true
+        run: |
+          set -eu
+          d=$(mktemp -d)
+          mkdir -p "$d/files/share/applications" "$d/files/share/metainfo" "$d/files/share/icons/hicolor/scalable/apps"
+          cp data/*.desktop "$d/files/share/applications/"
+          cp data/org.openplay.OpenPlay.metainfo.xml "$d/files/share/metainfo/"
+          cp data/icons/hicolor/scalable/apps/*.svg "$d/files/share/icons/hicolor/scalable/apps/"
+          /usr/libexec/appstreamcli-compose --prefix=/ --origin=flatpak --no-net \
+            --print-report=full --verbose --result-root="$d/out" \
+            --data-dir="$d/out/d" --icons-dir="$d/out/i" "$d/files"
 
       - name: Build
         run: |
