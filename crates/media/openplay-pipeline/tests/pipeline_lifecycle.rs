@@ -208,6 +208,40 @@ fn miracast_sender_pipeline_sends_rtp_ts_over_udp_and_stops_cleanly() {
 }
 
 #[test]
+fn miracast_sender_pipeline_applies_the_negotiated_size_and_framerate() {
+    if !have(&[
+        "x264enc",
+        "videoscale",
+        "mpegtsmux",
+        "rtpmp2tpay",
+        "udpsink",
+        "pipewiresrc",
+    ]) {
+        return;
+    }
+    let p = MiracastSenderPipeline::new_negotiated(
+        &capture(),
+        EncoderType::X264,
+        1000,
+        "127.0.0.1",
+        9,
+        Some((1280, 720, 30)),
+    )
+    .unwrap();
+    let caps: String = p
+        .pipeline()
+        .iterate_elements()
+        .into_iter()
+        .flatten()
+        .filter(|e| e.factory().is_some_and(|f| f.name() == "capsfilter"))
+        .map(|e| e.property::<gst::Caps>("caps").to_string())
+        .collect();
+    assert!(caps.contains("width=(int)1280"), "{caps}");
+    assert!(caps.contains("height=(int)720"), "{caps}");
+    assert!(caps.contains("framerate=(fraction)30/1"), "{caps}");
+}
+
+#[test]
 fn receiver_pipeline_starts_idle_and_stops_cleanly() {
     require_nice();
     let p = ReceiverPipeline::new().unwrap();

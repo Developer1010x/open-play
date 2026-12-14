@@ -90,7 +90,7 @@ async fn run_miracast_pipeline(
         .await?
         .map_err(|e| anyhow::anyhow!("Miracast session failed: {e}"))?;
 
-    let (_width, _height, _fps, rtp_port, rtp_addr) =
+    let (width, height, fps, rtp_port, rtp_addr) =
         match unless_stopped(&control, session.events().recv()).await? {
             Some(MiracastEvent::Ready {
                 width,
@@ -112,12 +112,13 @@ async fn run_miracast_pipeline(
         };
 
     let sink_ip = rtp_addr.ip().to_string();
-    let pipeline = MiracastSenderPipeline::new(
+    let pipeline = MiracastSenderPipeline::new_negotiated(
         &capture_config,
         encoder_type,
         bitrate_kbps,
         &sink_ip,
         rtp_port,
+        Some((width, height, fps)),
     )?;
 
     pipeline.start()?;
@@ -175,7 +176,7 @@ async fn run_miracast_p2p_pipeline(
         .await?
         .map_err(|e| anyhow::anyhow!("P2P Miracast session failed: {e}"))?;
 
-    let (_w, _h, _fps, rtp_port, rtp_addr) =
+    let (width, height, fps, rtp_port, rtp_addr) =
         match unless_stopped(&control, session.events().recv()).await? {
             Some(MiracastEvent::Ready {
                 width,
@@ -191,12 +192,13 @@ async fn run_miracast_p2p_pipeline(
         };
 
     let sink_ip = rtp_addr.ip().to_string();
-    let pipeline = MiracastSenderPipeline::new(
+    let pipeline = MiracastSenderPipeline::new_negotiated(
         &capture_config,
         encoder_type,
         bitrate_kbps,
         &sink_ip,
         rtp_port,
+        Some((width, height, fps)),
     )?;
     pipeline.start()?;
     control.mark_streaming();
