@@ -1,8 +1,8 @@
 //! Builds GStreamer pipelines and selects the encoder.
 //!
 //! There is one pipeline type for each casting path (`AirPlaySenderPipeline`,
-//! `MiracastSenderPipeline`, `SenderPipeline` for WebRTC, and
-//! `ReceiverPipeline`). All of them take a [`CaptureConfig`] which has the
+//! `MiracastSenderPipeline`, `SenderPipeline` for WebRTC,
+//! `SoundSenderPipeline` for audio-only WebRTC, and `ReceiverPipeline`). All of them take a [`CaptureConfig`] which has the
 //! PipeWire node ID, file descriptor, resolution and framerate.
 //!
 //! [`probe_best_encoder`] looks up the GStreamer registry at runtime and also
@@ -21,6 +21,7 @@ mod encoder;
 mod miracast_sender_pipeline;
 mod receiver_pipeline;
 mod sender_pipeline;
+mod sound_sender_pipeline;
 mod stats;
 mod webrtc;
 
@@ -32,8 +33,9 @@ pub use bitrate::{AdaptReason, BitrateController, BitrateTarget, NetworkSample};
 pub use capture_config::{CaptureConfig, Crop};
 pub use encoder::{probe_best_encoder, set_encoder_bitrate, EncoderType};
 pub use miracast_sender_pipeline::MiracastSenderPipeline;
-pub use receiver_pipeline::{FrameHandler, ReceiverPipeline, VideoFrame};
+pub use receiver_pipeline::{AudioControl, FrameHandler, ReceiverPipeline, VideoFrame};
 pub use sender_pipeline::{attach_audio, system_audio_source, SenderPipeline};
+pub use sound_sender_pipeline::SoundSenderPipeline;
 pub use stats::StreamCounters;
 pub use webrtc::{
     bus_handler_with_events, log_bus_message, Role, SdpKind, WebRtcEvent, WebRtcPeer,

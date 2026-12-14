@@ -70,7 +70,7 @@ elsewhere, or the store pages.
 | Quick Send | AirDrop | `openplay-abilities` (files module) | tier 2, then 4 |
 | Camera Link | Continuity Camera | `openplay-camera-link` | tier 3, then 4 |
 | Pick Up | Handoff | `openplay-abilities` (link module) + `openplay-platform` | tier 2, then 4 |
-| Sound Only | AirPlay audio | to AirPlay: `openplay-airplay/src/raop/` + pipeline + sender (built); to OpenPlay: existing pipeline, sender and receiver crates | tier 2 (fake receiver); tier 4 not done |
+| Sound Only | AirPlay audio | to AirPlay: `openplay-airplay/src/raop/` + pipeline + sender (built); to OpenPlay: `SoundSenderPipeline`, sender and receiver crates (built, never tried between two machines) | tier 2 (fake receiver; in-process loopback); tier 4 not done |
 | Notice Sync | iPhone notifications | `openplay-abilities` (notices module) + `openplay-platform` | tier 2, then 4 |
 | Remote View | Screen Sharing | `openplay-abilities` (remote view module), reusing input | tier 4b |
 | Reach | (none) | `tools/openplay-relay` + ICE config in the pipeline | tier 4b |
@@ -207,13 +207,12 @@ because it exercises the whole Foundation.
 
 ### Sound Only
 
-Cast only the audio, with no screen capture. OpenPlay already sends Opus audio
-next to video on Linux.
+Cast only the audio, with no screen capture.
 
 **To AirPlay TVs and speakers: built, not tested against real AirPlay
 hardware.** Classic AirPlay audio (RAOP), implemented natively, Linux only. A
-**Sound only** checkbox in the sender's options applies when an AirPlay receiver
-is selected (disabled elsewhere, with a hover text).
+**Sound Only** checkbox in the sender's options applies when an AirPlay receiver
+is selected (also OpenPlay, see below; disabled elsewhere, with a hover text).
 
 - **Lives in:** `crates/protocols/openplay-airplay/src/raop/` (RTSP, SDP, RTP,
   uncompressed ALAC, RSA-OAEP/AES key handling, the receiver-TXT policy),
@@ -231,20 +230,40 @@ is selected (disabled elsewhere, with a hover text).
   `auth-setup` for receivers that need it (newer Apple TVs set `sf` bit 9);
   check `Apple-Response`; a volume slider; AirPlay 2 buffered audio.
 
-To OpenPlay receivers (planned, not built):
+**To OpenPlay receivers: built, tier-2 tested, never tried between two
+machines.** Linux sender only. The **Sound Only** checkbox (the same one, now
+named exactly "Sound Only") is enabled for AirPlay and OpenPlay receivers; for
+OpenPlay it forces "Share computer sound" on and ignores Second Screen, crop and
+quality. It is disabled for Miracast and off Linux (the CLI-level start reports
+"Sound Only needs Linux").
 
-- **Touches today:** `crates/media/openplay-pipeline/src/sender_pipeline.rs`
-  (a mode with no video track) and `src/receiver_pipeline.rs`;
-  `crates/apps/openplay-sender` (the mode switch, no capture prompt);
-  `crates/apps/openplay-receiver` (a "playing sound" page with volume instead
-  of video).
-- **Will live in:** those existing crates. It is a cast mode, not a data-channel
-  ability; its grant is `Audio` once `openplay-link` exists.
-- **Must not touch:** `crates/media/openplay-capture` (no screen capture means
-  no capture call). `crates/protocols/` stays out of scope.
-- **Proven by:** tier 2 by extending
-  `crates/media/openplay-pipeline/tests/webrtc_loopback.rs` with an audio-only
-  session; tier 4 for 30 minutes with no audible drift.
+- **How it works, with no wire change:** the sender builds a
+  `SoundSenderPipeline` (audio source, Opus, `webrtcbin`, no screen-share
+  portal, no encoder probe), so its SDP offer has an `m=audio` line and no
+  `m=video` line. The receiver reads that (`offer_has_video` in
+  `net/session.rs`) and shows a "Sound Only" card on the tile: sender name,
+  volume slider, Mute, Disconnect. `PROTOCOL_VERSION` stays 2 and the sender
+  still advertises `video_codecs: ["h264"]` plus `audio_codecs: ["opus"]`, so
+  the receiver's gate is untouched.
+- **Consent is unchanged:** Allow, then the 6-digit code (or the remembered
+  device's proof). The Allow prompt cannot say "Sound Only", because that needs
+  a new wire field; it is deferred to the v3 envelope (#93). The card appears
+  only after approval, once the offer is read.
+- **Lives in:** `crates/media/openplay-pipeline/src/sound_sender_pipeline.rs`,
+  `receiver_pipeline.rs` (`volume` element, `AudioControl`),
+  `crates/apps/openplay-sender/src/casting/openplay/` (`mod.rs`, `session.rs`),
+  `app/options.rs`, `crates/apps/openplay-receiver/src/net/` and
+  `window/video.rs`.
+- **Proven by:** tier 1 (`offer_has_video`, `AudioControl`, settings, the sound
+  card in egui, an audio pad is not taken for video); tier 2
+  `audio_only_arrives_without_video` in
+  `crates/media/openplay-pipeline/tests/webrtc_loopback.rs` (`audiotestsrc`,
+  audio bytes arrive, zero video frames, no `m=video` in the offer). **Not
+  done:** tier 3 by hand and tier 4 between two machines (real sound over
+  Wi-Fi, real volume, reconnect). Do not say it works until then.
+- **Known limits:** default audio output only (no device choice); the receiver's
+  adaptive bitrate sends no hints for an audio-only session (no video stats);
+  volume is not added to a tile that has video; no volume slider for AirPlay.
 
 ### Notice Sync
 

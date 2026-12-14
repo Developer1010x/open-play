@@ -13,12 +13,6 @@ pub(super) async fn run_openplay_pipeline(
     control: CastControl,
     status: mpsc::UnboundedSender<&'static str>,
 ) -> anyhow::Result<SessionOutcome> {
-    let encoder_type = select_encoder(settings.force_sw_encode);
-    info!(
-        encoder = encoder_type.factory_name(),
-        "Using encoder for OpenPlay"
-    );
-
     // Each address may take 5 s to time out, so Stop has to be noticed while dialling.
     let mut connection = match unless_stopped(&control, connect_to_receiver(&target)).await? {
         Ok(connection) => connection,
@@ -81,11 +75,21 @@ pub(super) async fn run_openplay_pipeline(
         return Ok(SessionOutcome::NotStarted(reason));
     }
 
-    // Use the GPU only now, after we are let in.
-    let pipeline = SenderPipeline::new(&capture_config, encoder_type, settings.bitrate_kbps)?;
-    if settings.share_audio {
-        pipeline.add_audio(system_audio_source()?)?;
-    }
+    // Use the GPU only now, after we are let in. Sound Only never does.
+    let pipeline = if settings.sound_only {
+        Media::Sound(SoundSenderPipeline::new(system_audio_source()?)?)
+    } else {
+        let encoder_type = select_encoder(settings.force_sw_encode);
+        info!(
+            encoder = encoder_type.factory_name(),
+            "Using encoder for OpenPlay"
+        );
+        let screen = SenderPipeline::new(&capture_config, encoder_type, settings.bitrate_kbps)?;
+        if settings.share_audio {
+            screen.add_audio(system_audio_source()?)?;
+        }
+        Media::Screen(screen)
+    };
     let (webrtc_tx, mut webrtc_rx) = mpsc::unbounded_channel::<WebRtcEvent>();
     // A pipeline error or end-of-stream (shared window closed, encoder died)
     // arrives as WebRtcEvent::Failed, so the cast ends and can reconnect.
@@ -100,7 +104,7 @@ pub(super) async fn run_openplay_pipeline(
     pipeline.start()?;
     info!("OpenPlay pipeline started — negotiating");
 
-    let mut meter = StatsMeter::new(pipeline.counters(), encoder_type.label());
+    let mut meter = StatsMeter::new(pipeline.counters(), pipeline.label());
     let outcome = drive_session(
         &pipeline,
         &peer,
@@ -131,6 +135,87 @@ pub(super) async fn run_openplay_pipeline(
     outcome
 }
 
+/// What is being sent: the screen (with sound if asked) or only the sound.
+enum Media {
+    Screen(SenderPipeline),
+    Sound(SoundSenderPipeline),
+}
+
+impl Media {
+    fn webrtcbin(&self) -> &gstreamer::Element {
+        match self {
+            Media::Screen(p) => p.webrtcbin(),
+            Media::Sound(p) => p.webrtcbin(),
+        }
+    }
+
+    fn counters(&self) -> Arc<StreamCounters> {
+        match self {
+            Media::Screen(p) => p.counters(),
+            Media::Sound(p) => p.counters(),
+        }
+    }
+
+    /// What the stats line says is encoding.
+    fn label(&self) -> &'static str {
+        match self {
+            Media::Screen(p) => p.encoder_type().label(),
+            Media::Sound(_) => "Sound only",
+        }
+    }
+
+    fn start(&self) -> anyhow::Result<()> {
+        match self {
+            Media::Screen(p) => p.start(),
+            Media::Sound(p) => p.start(),
+        }
+    }
+
+    fn stop(&self) -> anyhow::Result<()> {
+        match self {
+            Media::Screen(p) => p.stop(),
+            Media::Sound(p) => p.stop(),
+        }
+    }
+
+    fn setup_bus_watch<F>(&self, callback: F) -> anyhow::Result<()>
+    where
+        F: Fn(&gstreamer::Bus, &gstreamer::Message) -> gstreamer::BusSyncReply
+            + Send
+            + Sync
+            + 'static,
+    {
+        match self {
+            Media::Screen(p) => p.setup_bus_watch(callback),
+            Media::Sound(p) => p.setup_bus_watch(callback),
+        }
+    }
+
+    fn is_sound(&self) -> bool {
+        matches!(self, Media::Sound(_))
+    }
+
+    /// There is no picture to give a keyframe to in Sound Only.
+    fn request_keyframe(&self) {
+        if let Media::Screen(p) = self {
+            p.request_keyframe();
+        }
+    }
+
+    /// There is no video bitrate to change in Sound Only.
+    fn set_bitrate(&self, kbps: u32) {
+        if let Media::Screen(p) = self {
+            p.set_bitrate(kbps);
+        }
+    }
+}
+
+/// Whether a failure is a Sound Only session lost before any media flowed,
+/// which is counted (see `EarlyFailures`). Video behaviour is not changed.
+fn lost_before_media(is_sound: bool, media_flowed: bool) -> bool {
+    is_sound && !media_flowed
+}
+
 /// How long a dropped media link may take to come back before the cast is given up.
 const LINK_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -141,7 +226,7 @@ const LINK_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 /// earlier is dropped by `wait_for_session_accept`.
 #[allow(clippy::too_many_arguments)]
 async fn drive_session(
-    pipeline: &SenderPipeline,
+    pipeline: &Media,
     peer: &WebRtcPeer,
     ceiling_kbps: u32,
     connection: &mut Connection,
@@ -154,6 +239,8 @@ async fn drive_session(
         outgoing, incoming, ..
     } = connection;
     let lost = |reason: &str| Ok(SessionOutcome::Lost(reason.to_string()));
+    // Whether any media has flowed: the link came up, or sound was counted.
+    let mut connected_once = false;
     // A WebRTC "disconnected" is often a short Wi-Fi blip that recovers by itself,
     // so wait a little before giving up on the session. "Failed" ends it at once.
     let mut dropped_at: Option<std::time::Instant> = None;
@@ -198,6 +285,7 @@ async fn drive_session(
                     }
                     WebRtcEvent::Connected => {
                         info!("Media session connected — streaming");
+                        connected_once = true;
                         dropped_at = None;
                         // Do not make the receiver wait for the next regular keyframe.
                         pipeline.request_keyframe();
@@ -209,7 +297,12 @@ async fn drive_session(
                         dropped_at.get_or_insert_with(std::time::Instant::now);
                     }
                     WebRtcEvent::Failed(reason) => {
-                        return lost(&reason);
+                        let flowed = connected_once || pipeline.counters().audio_bytes() > 0;
+                        return if lost_before_media(pipeline.is_sound(), flowed) {
+                            Ok(SessionOutcome::LostEarly(reason))
+                        } else {
+                            lost(&reason)
+                        };
                     }
                 }
             }
@@ -312,5 +405,18 @@ impl StatsMeter {
         };
         self.last = now;
         stats
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lost_before_media;
+
+    #[test]
+    fn only_a_sound_session_with_no_media_counts_as_an_early_loss() {
+        assert!(lost_before_media(true, false));
+        assert!(!lost_before_media(true, true));
+        assert!(!lost_before_media(false, false), "video is left alone");
+        assert!(!lost_before_media(false, true));
     }
 }

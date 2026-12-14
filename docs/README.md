@@ -31,7 +31,8 @@
   shaped the way they are. Read this before touching `openplay-airplay`
 - **[../AGENTS.md](../AGENTS.md)** — the workflow rules for people and AI tools, and
   the grounding rules; points to `CLAUDE.md` for code quality
-- **[formats/README.md](formats/README.md)** — plan, test-report and PR shapes;
+- **[releasing.md](releasing.md)** — how a version gets out; **[qa/](qa/v0.2.0-go-no-go.md)** — the go/no-go sheet and the beta's feature labels (drafts).
+- **[formats/README.md](formats/README.md)** — plan, test-report, go/no-go and PR shapes;
   **[../.claude/agents/README.md](../.claude/agents/README.md)** — the agent set
 - **[contributing.md](contributing.md)** — the commands CI runs, platform
   gating, and how to test crypto without fooling yourself
@@ -45,7 +46,7 @@
 - **[features-map.md](features-map.md)** — where each planned feature goes, what it must not touch, and how to change one crate without breaking the rest
 - **[reach.md](reach.md)** — casting across networks: over a VPN today (the receiver shows its VPN address), and the planned relay
 
-"Sound Only" casting is planned and not built. "Second Screen" (extend the
+"Sound Only" casting to OpenPlay receivers is built and tested in-process on one machine (Linux sender), never tried between two machines; to AirPlay it is built and not tried on real hardware. "Second Screen" (extend the
 desktop) has capture and a sender option on Linux (GNOME) and has never been
 tried with a real cast. See [roadmap.md](roadmap.md).
 

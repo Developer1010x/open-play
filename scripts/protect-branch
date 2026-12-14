@@ -1,0 +1,74 @@
+#!/bin/sh
+# Show (and, only with --apply, set) branch protection for master.
+#
+#   scripts/protect-branch            print what would be set; changes nothing
+#   scripts/protect-branch --apply    set it (needs admin rights; asks to confirm)
+#
+# This is a repository setting that affects everyone who pushes. It is a person's
+# decision, never run unasked. Read the warning below first.
+#
+# WARNING: requiring a review means a PR cannot be merged until someone OTHER THAN
+# its author approves it (GitHub never lets an author approve their own PR). With
+# one active maintainer that would block every merge. So by default this script
+# requires only the status checks and no force-push; add --require-review (and
+# --require-code-owner) when the team is large enough to review each other.
+#
+# Required checks are the ones CI reports today (see docs/contributing.md).
+set -eu
+
+APPLY=no
+CODEOWNER=false
+REVIEW=no
+for a in "$@"; do
+    case "$a" in
+        --apply) APPLY=yes ;;
+        --require-review) REVIEW=yes ;;
+        --require-code-owner) REVIEW=yes; CODEOWNER=true ;;
+        -h | --help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) echo "unknown option: $a" >&2; exit 2 ;;
+    esac
+done
+
+command -v gh >/dev/null 2>&1 || { echo "error: gh CLI not found" >&2; exit 1; }
+repo=$(gh repo view --json nameWithOwner -q .nameWithOwner)
+
+if [ "$REVIEW" = yes ]; then
+    reviews='{ "required_approving_review_count": 1, "require_code_owner_reviews": '$CODEOWNER', "dismiss_stale_reviews": true }'
+else
+    reviews=null
+fi
+
+payload=$(cat <<JSON
+{
+  "required_status_checks": {
+    "strict": false,
+    "contexts": [
+      "Check & Lint",
+      "Test (ubuntu-24.04)",
+      "Cross-platform check (windows-2022)",
+      "Cross-platform check (macos-15)",
+      "MSRV (1.88.0)",
+      "PR body headings"
+    ]
+  },
+  "enforce_admins": false,
+  "required_pull_request_reviews": $reviews,
+  "restrictions": null,
+  "required_linear_history": true,
+  "allow_force_pushes": false,
+  "allow_deletions": false
+}
+JSON
+)
+
+printf 'Repository: %s\nBranch: master\n\nWould set:\n%s\n\n' "$repo" "$payload"
+if [ "$APPLY" != yes ]; then
+    echo "Nothing changed. Re-run with --apply to set it."
+    exit 0
+fi
+
+printf 'Apply this protection to %s master now? [type yes] ' "$repo"
+read -r answer
+[ "$answer" = yes ] || { echo "Cancelled."; exit 1; }
+printf '%s' "$payload" | gh api -X PUT "repos/$repo/branches/master/protection" --input - >/dev/null
+echo "Branch protection set."

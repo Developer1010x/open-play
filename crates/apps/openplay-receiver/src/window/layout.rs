@@ -106,9 +106,54 @@ pub(super) fn tile_buttons(tile: Rect) -> (Option<Rect>, Option<Rect>) {
     (first, second)
 }
 
+/// Width of the Mute button and of the volume slider in a video tile.
+const MUTE_W: f32 = 84.0;
+const VOLUME_W: f32 = 150.0;
+
+/// Where the volume controls of a video tile go: the Mute button and the
+/// slider to its right, at the top right of `tile`, below the tile's own
+/// buttons when `below_buttons`. `None` if they do not fit inside the tile, so
+/// they can never reach into a neighbour. Returns `(mute, slider)`.
+pub(super) fn audio_controls(tile: Rect, below_buttons: bool) -> Option<(Rect, Rect)> {
+    let top = if below_buttons {
+        2.0 * EDGE + theme::TOUCH_TARGET
+    } else {
+        EDGE
+    };
+    let size = |w: f32| vec2(w, theme::TOUCH_TARGET);
+    let slider = Rect::from_min_size(
+        pos2(tile.right() - EDGE - VOLUME_W, tile.top() + top),
+        size(VOLUME_W),
+    );
+    let mute = Rect::from_min_size(
+        pos2(slider.left() - EDGE - MUTE_W, slider.top()),
+        size(MUTE_W),
+    );
+    let fits = mute.min.x >= tile.min.x + EDGE && slider.max.y <= tile.max.y - EDGE;
+    fits.then_some((mute, slider))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn video_volume_controls_stay_inside_their_tile_or_are_left_out() {
+        let big = Rect::from_min_size(pos2(100.0, 50.0), vec2(600.0, 300.0));
+        for below in [false, true] {
+            let (mute, slider) = audio_controls(big, below).expect("fits");
+            assert!(big.contains_rect(mute) && big.contains_rect(slider));
+            assert!(!mute.intersects(slider));
+        }
+        // Below the tile's buttons, so no overlap with Disconnect.
+        let (buttons, _) = tile_buttons(big);
+        let (mute, _) = audio_controls(big, true).unwrap();
+        assert!(!buttons.unwrap().intersects(mute));
+        let narrow = Rect::from_min_size(pos2(100.0, 50.0), vec2(200.0, 300.0));
+        assert_eq!(audio_controls(narrow, false), None);
+        let short = Rect::from_min_size(pos2(100.0, 50.0), vec2(600.0, 60.0));
+        assert_eq!(audio_controls(short, false), None);
+    }
 
     fn assert_fits(area: Rect, tiles: &[Rect], what: &str) {
         for (i, a) in tiles.iter().enumerate() {

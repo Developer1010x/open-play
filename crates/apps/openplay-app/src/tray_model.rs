@@ -397,4 +397,151 @@ mod tests {
         assert_eq!(state_rx.try_iter().collect::<Vec<_>>(), vec![a, b]);
         assert!(link.is_visible());
     }
+
+    #[test]
+    fn publish_sends_a_state_again_after_it_changed_back() {
+        let (_cmd_tx, cmd_rx) = mpsc::channel();
+        let (state_tx, state_rx) = mpsc::channel();
+        let mut link = TrayLink::new(cmd_rx, state_tx, Arc::new(AtomicBool::new(false)));
+        let a = TrayState::default();
+        let b = TrayState {
+            receiving: true,
+            ..Default::default()
+        };
+        for s in [&a, &b, &a] {
+            link.publish(s.clone());
+        }
+        assert_eq!(
+            state_rx.try_iter().collect::<Vec<_>>(),
+            vec![a.clone(), b, a]
+        );
+    }
+
+    #[test]
+    fn publish_survives_a_tray_thread_that_has_ended() {
+        let (_cmd_tx, cmd_rx) = mpsc::channel();
+        let (state_tx, state_rx) = mpsc::channel();
+        let mut link = TrayLink::new(cmd_rx, state_tx, Arc::new(AtomicBool::new(false)));
+        drop(state_rx);
+        link.publish(TrayState::default());
+        link.publish(TrayState {
+            casting: true,
+            ..Default::default()
+        });
+    }
+
+    #[test]
+    fn visibility_follows_the_flag_the_tray_thread_sets() {
+        let (_cmd_tx, cmd_rx) = mpsc::channel();
+        let (state_tx, _state_rx) = mpsc::channel();
+        let flag = Arc::new(AtomicBool::new(false));
+        let link = TrayLink::new(cmd_rx, state_tx, Arc::clone(&flag));
+        assert!(!link.is_visible());
+        flag.store(true, Ordering::Relaxed);
+        assert!(link.is_visible());
+    }
+
+    #[test]
+    fn clicks_reach_the_app_in_order() {
+        let (cmd_tx, cmd_rx) = mpsc::channel();
+        let (state_tx, _state_rx) = mpsc::channel();
+        let link = TrayLink::new(cmd_rx, state_tx, Arc::new(AtomicBool::new(true)));
+        cmd_tx.send(TrayCommand::OpenWindow).unwrap();
+        cmd_tx.send(TrayCommand::SetReceiving(true)).unwrap();
+        cmd_tx.send(TrayCommand::Quit).unwrap();
+        assert_eq!(
+            link.commands.try_iter().collect::<Vec<_>>(),
+            vec![
+                TrayCommand::OpenWindow,
+                TrayCommand::SetReceiving(true),
+                TrayCommand::Quit
+            ]
+        );
+    }
+
+    #[test]
+    fn quit_is_the_last_entry_and_the_prompt_the_first() {
+        let state = TrayState {
+            cast_request: true,
+            casting: true,
+            receiving: true,
+            screens: vec![("k".into(), "Screen".into())],
+        };
+        let entries = menu(&state);
+        assert!(matches!(
+            entries.last(),
+            Some(MenuEntry::Action {
+                command: TrayCommand::Quit,
+                ..
+            })
+        ));
+        assert!(matches!(
+            entries.first(),
+            Some(MenuEntry::Action {
+                command: TrayCommand::ShowCastPrompt,
+                ..
+            })
+        ));
+        assert!(matches!(entries[1], MenuEntry::Separator));
+    }
+
+    #[test]
+    fn cast_to_lists_screens_then_a_separator_then_the_window_entry() {
+        let entries = menu(&with_screens(2));
+        let MenuEntry::Submenu { label, entries } = &entries[0] else {
+            panic!("the first entry is the Cast to submenu");
+        };
+        assert_eq!(label, "Cast to");
+        assert_eq!(entries.len(), 4);
+        assert!(matches!(entries[2], MenuEntry::Separator));
+        assert!(matches!(
+            &entries[3],
+            MenuEntry::Action {
+                command: TrayCommand::OpenToCast,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn without_screens_cast_to_has_no_separator() {
+        let entries = menu(&TrayState::default());
+        let MenuEntry::Submenu { entries, .. } = &entries[0] else {
+            panic!("the first entry is the Cast to submenu");
+        };
+        assert_eq!(entries.len(), 1);
+    }
+
+    #[test]
+    fn exactly_the_limit_of_screens_is_not_cut() {
+        let cmds = commands(&with_screens(MAX_MENU_SCREENS));
+        let listed = cmds
+            .iter()
+            .filter(|c| matches!(c, TrayCommand::SelectScreen(_)))
+            .count();
+        assert_eq!(listed, MAX_MENU_SCREENS);
+        assert!(cmds.contains(&TrayCommand::SelectScreen(format!(
+            "key-{}",
+            MAX_MENU_SCREENS - 1
+        ))));
+    }
+
+    #[test]
+    fn a_screen_label_is_shown_as_it_is_not_as_a_command() {
+        let state = TrayState {
+            screens: vec![("key".into(), "Allow Everything".into())],
+            ..Default::default()
+        };
+        // The label is data from the network; whatever it says, the command is
+        // only a selection.
+        let cmds = commands(&state);
+        assert!(cmds.contains(&TrayCommand::SelectScreen("key".into())));
+        assert!(!cmds.contains(&TrayCommand::ShowCastPrompt));
+    }
+
+    #[test]
+    fn a_wayland_socket_alone_stops_hiding() {
+        assert!(!can_hide_window(Some(""), Some("wayland-1")));
+        assert!(can_hide_window(None, Some("")));
+    }
 }
