@@ -27,6 +27,28 @@ impl MiracastSenderPipeline {
         sink_host: &str,
         sink_port: u16,
     ) -> Result<Self> {
+        Self::new_negotiated(
+            capture,
+            encoder_type,
+            bitrate_kbps,
+            sink_host,
+            sink_port,
+            None,
+        )
+    }
+
+    /// Like [`Self::new`], but scales the picture to the size and framerate the sink
+    /// agreed to in WFD negotiation, as `(width, height, fps)`. A sink only decodes the
+    /// formats it advertised, so sending the raw screen size can fail on a TV. The
+    /// picture is letterboxed, never stretched, when the aspect ratios differ.
+    pub fn new_negotiated(
+        capture: &CaptureConfig,
+        encoder_type: EncoderType,
+        bitrate_kbps: u32,
+        sink_host: &str,
+        sink_port: u16,
+        output: Option<(u32, u32, u32)>,
+    ) -> Result<Self> {
         let pipeline = gst::Pipeline::with_name("openplay-miracast-sender");
 
         // Screen capture source for this platform
@@ -47,15 +69,21 @@ impl MiracastSenderPipeline {
             .build()
             .map_err(|e| PipelineError::MissingElement(format!("videorate: {e}")))?;
 
+        let videoscale = gst::ElementFactory::make("videoscale")
+            .property("add-borders", true)
+            .build()
+            .map_err(|e| PipelineError::MissingElement(format!("videoscale: {e}")))?;
+
+        let fps = output.map_or(capture.framerate, |(_, _, fps)| fps).max(1);
+        let mut caps = gst::Caps::builder("video/x-raw")
+            // Force 4:2:0, so the encoder never picks 4:4:4 for an RGB desktop.
+            .field("format", "NV12")
+            .field("framerate", gst::Fraction::new(fps as i32, 1));
+        if let Some((w, h, _)) = output.filter(|&(w, h, _)| w > 0 && h > 0) {
+            caps = caps.field("width", w as i32).field("height", h as i32);
+        }
         let capsfilter = gst::ElementFactory::make("capsfilter")
-            .property(
-                "caps",
-                gst::Caps::builder("video/x-raw")
-                    // Force 4:2:0, so the encoder never picks 4:4:4 for an RGB desktop.
-                    .field("format", "NV12")
-                    .field("framerate", gst::Fraction::new(capture.framerate as i32, 1))
-                    .build(),
-            )
+            .property("caps", caps.build())
             .build()
             .map_err(|e| PipelineError::MissingElement(format!("capsfilter: {e}")))?;
 
@@ -99,6 +127,7 @@ impl MiracastSenderPipeline {
             .add_many([
                 &src,
                 &videoconvert,
+                &videoscale,
                 &videorate,
                 &capsfilter,
                 &video_queue,
@@ -113,6 +142,7 @@ impl MiracastSenderPipeline {
         gst::Element::link_many([
             &src,
             &videoconvert,
+            &videoscale,
             &videorate,
             &capsfilter,
             &video_queue,
