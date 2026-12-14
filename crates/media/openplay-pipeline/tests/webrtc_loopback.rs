@@ -22,7 +22,8 @@ use std::time::{Duration, Instant};
 use gstreamer as gst;
 use gstreamer::prelude::*;
 use openplay_pipeline::{
-    attach_audio, ReceiverPipeline, Role, SdpKind, StreamCounters, WebRtcEvent, WebRtcPeer,
+    attach_audio, ReceiverPipeline, Role, SdpKind, SoundSenderPipeline, StreamCounters,
+    WebRtcEvent, WebRtcPeer,
 };
 use tokio::sync::mpsc;
 
@@ -139,6 +140,119 @@ async fn two_peers_negotiate_and_carry_video() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn audio_and_video_arrive_together() {
     run_loopback(true).await;
+}
+
+/// "Sound Only": the sender has no video pad at all. The offer must have an
+/// audio line and no video line, sound must arrive, and the receiver must
+/// not decode a single frame (an audio pad taken for video would show here).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn audio_only_arrives_without_video() {
+    gst::init().expect("GStreamer init");
+    assert!(
+        nice_plugin_present(),
+        "the `nice` GStreamer plugin is missing; install `gstreamer1.0-nice`."
+    );
+
+    let frames = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&frames);
+    let receiver = ReceiverPipeline::with_frame_handler(Arc::new(move |_| {
+        counter.fetch_add(1, Ordering::Relaxed);
+    }))
+    .expect("build the receiver pipeline");
+    let control = receiver.audio_control();
+    let (rx_events_tx, mut rx_events) = mpsc::unbounded_channel::<WebRtcEvent>();
+    let receiver_peer = WebRtcPeer::new(receiver.webrtcbin(), Role::Answerer, rx_events_tx);
+
+    let tone = gst::ElementFactory::make("audiotestsrc")
+        .property("is-live", true)
+        // Silent, so that tests make no noise.
+        .property("volume", 0.0f64)
+        .build()
+        .expect("audiotestsrc");
+    let sender = SoundSenderPipeline::new(tone).expect("build the sound sender");
+    let sent = sender.counters();
+    let (tx_events_tx, mut tx_events) = mpsc::unbounded_channel::<WebRtcEvent>();
+    let sender_peer = WebRtcPeer::new(sender.webrtcbin(), Role::Offerer, tx_events_tx);
+
+    receiver.start().expect("start the receiver pipeline");
+    sender.start().expect("start the sound sender");
+
+    let received = receiver.counters();
+    let connected = Arc::new(AtomicBool::new(false));
+    let saw_offer = Arc::new(AtomicBool::new(false));
+    let deadline = Instant::now() + DEADLINE;
+    while Instant::now() < deadline {
+        if connected.load(Ordering::Relaxed) && received.audio_bytes() > 2000 {
+            break;
+        }
+        tokio::select! {
+            Some(event) = tx_events.recv() => match event {
+                WebRtcEvent::LocalDescription { kind, sdp } => {
+                    assert_eq!(kind, SdpKind::Offer);
+                    assert!(
+                        sdp.lines().any(|l| l.starts_with("m=audio")),
+                        "offer has no audio line:\n{sdp}"
+                    );
+                    assert!(
+                        !sdp.lines().any(|l| l.starts_with("m=video")),
+                        "a sound-only offer must have no video line:\n{sdp}"
+                    );
+                    saw_offer.store(true, Ordering::Relaxed);
+                    receiver_peer
+                        .set_remote_description(SdpKind::Offer, &sdp)
+                        .expect("receiver accepts the offer");
+                }
+                WebRtcEvent::IceCandidate { sdp_mline_index, candidate } => {
+                    receiver_peer.add_ice_candidate(sdp_mline_index, &candidate);
+                }
+                WebRtcEvent::Failed(reason) => panic!("sender failed: {reason}"),
+                _ => {}
+            },
+            Some(event) = rx_events.recv() => match event {
+                WebRtcEvent::LocalDescription { kind, sdp } => {
+                    assert_eq!(kind, SdpKind::Answer);
+                    sender_peer
+                        .set_remote_description(SdpKind::Answer, &sdp)
+                        .expect("sender accepts the answer");
+                }
+                WebRtcEvent::IceCandidate { sdp_mline_index, candidate } => {
+                    sender_peer.add_ice_candidate(sdp_mline_index, &candidate);
+                }
+                WebRtcEvent::Connected => connected.store(true, Ordering::Relaxed),
+                WebRtcEvent::Failed(reason) => panic!("receiver failed: {reason}"),
+                _ => {}
+            },
+            _ = tokio::time::sleep(Duration::from_millis(50)) => {}
+        }
+    }
+
+    // Volume and mute can be changed while sound plays.
+    control.set_volume_percent(30);
+    control.set_muted(true);
+
+    let _ = sender.stop();
+    let _ = receiver.stop();
+
+    assert!(
+        saw_offer.load(Ordering::Relaxed),
+        "no offer within {DEADLINE:?}"
+    );
+    assert!(
+        connected.load(Ordering::Relaxed),
+        "never Connected within {DEADLINE:?}"
+    );
+    assert!(sent.audio_bytes() > 0, "the sender encoded no audio");
+    assert!(
+        received.audio_bytes() > 0,
+        "no audio arrived within {DEADLINE:?}"
+    );
+    assert_eq!(sent.frames(), 0, "a sound-only sender must send no video");
+    assert_eq!(received.frames(), 0, "the receiver counted video frames");
+    assert_eq!(
+        frames.load(Ordering::Relaxed),
+        0,
+        "an audio pad was decoded as video"
+    );
 }
 
 async fn run_loopback(with_audio: bool) {

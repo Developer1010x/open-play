@@ -1,4 +1,5 @@
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use gstreamer as gst;
@@ -35,6 +36,82 @@ pub type FrameHandler = Arc<dyn Fn(VideoFrame) + Send + Sync>;
 /// middle value which still absorbs normal Wi-Fi jitter.
 const RECEIVER_LATENCY_MS: u32 = 100;
 
+/// Volume and mute of one receiver's sound.
+///
+/// The window changes it and the pipeline's `volume` element follows. It is
+/// cheap to clone and every clone is the same control. Values set before the
+/// audio pad exists are kept and applied when the element is made, so a video
+/// cast with no audio is not affected.
+#[derive(Clone, Default)]
+pub struct AudioControl {
+    inner: Arc<AudioControlInner>,
+}
+
+struct AudioControlInner {
+    /// 0 to 100.
+    volume_percent: AtomicU32,
+    muted: AtomicBool,
+    element: Mutex<Option<gst::Element>>,
+}
+
+impl Default for AudioControlInner {
+    fn default() -> Self {
+        Self {
+            volume_percent: AtomicU32::new(100),
+            muted: AtomicBool::new(false),
+            element: Mutex::new(None),
+        }
+    }
+}
+
+impl std::fmt::Debug for AudioControl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AudioControl")
+            .field("volume_percent", &self.volume_percent())
+            .field("muted", &self.muted())
+            .finish()
+    }
+}
+
+impl AudioControl {
+    /// Level from 0 to 100. Default is 100.
+    pub fn volume_percent(&self) -> u32 {
+        self.inner.volume_percent.load(Ordering::Relaxed)
+    }
+
+    /// Sets the level. A value above 100 is taken as 100.
+    pub fn set_volume_percent(&self, percent: u32) {
+        self.inner
+            .volume_percent
+            .store(percent.min(100), Ordering::Relaxed);
+        self.apply();
+    }
+
+    pub fn muted(&self) -> bool {
+        self.inner.muted.load(Ordering::Relaxed)
+    }
+
+    /// Mutes or unmutes. The level is kept, so unmuting gives back the same sound.
+    pub fn set_muted(&self, muted: bool) {
+        self.inner.muted.store(muted, Ordering::Relaxed);
+        self.apply();
+    }
+
+    /// Takes the `volume` element of the audio chain and gives it the stored values.
+    fn attach(&self, element: gst::Element) {
+        *self.inner.element.lock().unwrap_or_else(|e| e.into_inner()) = Some(element);
+        self.apply();
+    }
+
+    fn apply(&self) {
+        let guard = self.inner.element.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(element) = guard.as_ref() {
+            element.set_property("volume", f64::from(self.volume_percent()) / 100.0);
+            element.set_property("mute", self.muted());
+        }
+    }
+}
+
 /// Receiver pipeline: WebRTC, decode, then appsink.
 ///
 /// `appsink` gives RGBA output, so video display works on all platforms. The
@@ -44,6 +121,7 @@ pub struct ReceiverPipeline {
     pipeline: gst::Pipeline,
     webrtcbin: gst::Element,
     counters: Arc<StreamCounters>,
+    audio: AudioControl,
 }
 
 impl ReceiverPipeline {
@@ -81,35 +159,18 @@ impl ReceiverPipeline {
 
         let counters = Arc::new(StreamCounters::default());
         let pad_counters = Arc::clone(&counters);
+        let audio = AudioControl::default();
+        let pad_audio = audio.clone();
         let pipeline_weak = pipeline.downgrade();
         webrtcbin.connect_pad_added(move |_webrtcbin, pad| {
             let Some(pipeline) = pipeline_weak.upgrade() else {
                 return;
             };
 
-            // Only `current_caps` can be trusted here. A query on a webrtcbin
-            // src pad gives the generic `application/x-rtp` template, which has
-            // no media field. So a pad without caps must be treated as video and
-            // not discarded, else the session connects but the screen stays
-            // black forever. Also match the `media` field, do not search the
-            // whole caps string: "video" can come inside the base64 of
-            // sprop-parameter-sets too. A substring test gives false positives,
-            // and when caps are missing it gives a false negative and black
-            // screen.
-            let media = match pad
-                .current_caps()
-                .and_then(|c| c.structure(0).map(|s| s.to_owned()))
-            {
-                Some(structure) => {
-                    debug!(caps = %structure, "WebRTC pad added");
-                    structure.get::<String>("media").ok()
-                }
-                // No caps, so ask the transceiver of this pad.
-                None => Self::transceiver_media(pad),
-            };
+            let media = Self::pad_media(pad);
 
             let linked = match media.as_deref() {
-                Some("audio") => Self::link_audio_chain(&pipeline, pad, &pad_counters),
+                Some("audio") => Self::link_audio_chain(&pipeline, pad, &pad_counters, &pad_audio),
                 Some("video") | None => {
                     Self::link_video_chain(&pipeline, pad, on_frame.clone(), &pad_counters)
                 }
@@ -129,12 +190,42 @@ impl ReceiverPipeline {
             pipeline,
             webrtcbin,
             counters,
+            audio,
         })
     }
 
     /// Totals of encoded media coming into this pipeline.
     pub fn counters(&self) -> Arc<StreamCounters> {
         Arc::clone(&self.counters)
+    }
+
+    /// Volume and mute of this pipeline's sound. It can be used before any
+    /// audio pad exists: the values are applied when the pad appears.
+    pub fn audio_control(&self) -> AudioControl {
+        self.audio.clone()
+    }
+
+    /// Which media (`"audio"` or `"video"`) a new `webrtcbin` pad carries, or
+    /// `None` if that cannot be told.
+    ///
+    /// Only `current_caps` can be trusted here. A query on a webrtcbin src pad
+    /// gives the generic `application/x-rtp` template, which has no media
+    /// field. So a pad without caps is asked of its transceiver, and when even
+    /// that does not tell, the caller treats it as video and does not discard
+    /// it, else the session connects but the screen stays black forever. Also
+    /// match the `media` field, do not search the whole caps string: "video"
+    /// can come inside the base64 of sprop-parameter-sets too.
+    fn pad_media(pad: &gst::Pad) -> Option<String> {
+        match pad
+            .current_caps()
+            .and_then(|c| c.structure(0).map(|s| s.to_owned()))
+        {
+            Some(structure) => {
+                debug!(caps = %structure, "WebRTC pad added");
+                structure.get::<String>("media").ok()
+            }
+            None => Self::transceiver_media(pad),
+        }
     }
 
     fn transceiver_media(pad: &gst::Pad) -> Option<String> {
@@ -149,11 +240,12 @@ impl ReceiverPipeline {
     }
 
     /// Chain: webrtcbin → rtpopusdepay → opusdec → audioconvert →
-    /// audioresample → default audio output.
+    /// audioresample → volume → default audio output.
     fn link_audio_chain(
         pipeline: &gst::Pipeline,
         src_pad: &gst::Pad,
         counters: &Arc<StreamCounters>,
+        audio: &AudioControl,
     ) -> Result<()> {
         let chain = [
             "queue",
@@ -161,6 +253,7 @@ impl ReceiverPipeline {
             "opusdec",
             "audioconvert",
             "audioresample",
+            "volume",
             "autoaudiosink",
         ]
         .map(|factory| {
@@ -176,6 +269,7 @@ impl ReceiverPipeline {
             .map_err(|e| PipelineError::Gstreamer(format!("Failed to add audio chain: {e}")))?;
         gst::Element::link_many(&chain)
             .map_err(|e| PipelineError::Gstreamer(format!("Failed to link audio chain: {e}")))?;
+        audio.attach(chain[5].clone());
         counters.watch_audio(
             &chain[1]
                 .static_pad("src")
@@ -452,5 +546,89 @@ impl Drop for ReceiverPipeline {
         if let Err(e) = self.pipeline.set_state(gst::State::Null) {
             error!("Failed to stop pipeline on drop: {e}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A src pad that has been given `caps`, like a webrtcbin pad once negotiated.
+    fn pad_with_caps(caps: Option<gst::Caps>) -> gst::Pad {
+        let pad = gst::Pad::builder(gst::PadDirection::Src)
+            .name("src_0")
+            .build();
+        pad.set_active(true).unwrap();
+        if let Some(caps) = caps {
+            // Sticky events are stored on the pad even with nothing linked.
+            pad.push_event(gst::event::StreamStart::new("test"));
+            pad.push_event(gst::event::Caps::new(&caps));
+        }
+        pad
+    }
+
+    fn rtp_caps(media: &str, encoding: &str, pt: i32, rate: i32) -> gst::Caps {
+        gst::Caps::builder("application/x-rtp")
+            .field("media", media)
+            .field("encoding-name", encoding)
+            .field("payload", pt)
+            .field("clock-rate", rate)
+            .build()
+    }
+
+    #[test]
+    fn an_audio_pad_is_not_mistaken_for_video() {
+        gst::init().unwrap();
+        let pad = pad_with_caps(Some(rtp_caps("audio", "OPUS", 97, 48000)));
+        assert_eq!(
+            ReceiverPipeline::pad_media(&pad).as_deref(),
+            Some("audio"),
+            "an Opus pad must go to the audio chain, not the decoder chain"
+        );
+        let pad = pad_with_caps(Some(rtp_caps("video", "H264", 96, 90000)));
+        assert_eq!(ReceiverPipeline::pad_media(&pad).as_deref(), Some("video"));
+    }
+
+    #[test]
+    fn a_pad_with_no_caps_and_no_transceiver_stays_unknown_and_so_video() {
+        // Documents the fallback: `None` goes to the video chain (see
+        // `with_frame_handler`). Audio must therefore never reach this branch,
+        // which the audio-only loopback test checks end to end.
+        gst::init().unwrap();
+        let pad = pad_with_caps(None);
+        assert_eq!(ReceiverPipeline::pad_media(&pad), None);
+    }
+
+    #[test]
+    fn volume_is_clamped_and_mute_keeps_the_level() {
+        gst::init().unwrap();
+        let control = AudioControl::default();
+        assert_eq!((control.volume_percent(), control.muted()), (100, false));
+
+        // Set before the element exists: kept, then applied on attach.
+        control.set_volume_percent(40);
+        control.set_muted(true);
+        let element = gst::ElementFactory::make("volume").build().unwrap();
+        control.attach(element.clone());
+        assert!(
+            (element.property::<f64>("volume") - 0.4).abs() < 1e-6,
+            "volume is {}",
+            element.property::<f64>("volume")
+        );
+        assert!(element.property::<bool>("mute"));
+
+        // Unmuting gives back the same level.
+        control.set_muted(false);
+        assert!(!element.property::<bool>("mute"));
+        assert_eq!(control.volume_percent(), 40);
+        assert!((element.property::<f64>("volume") - 0.4).abs() < 1e-6);
+
+        control.set_volume_percent(500);
+        assert_eq!(control.volume_percent(), 100);
+        assert!((element.property::<f64>("volume") - 1.0).abs() < 1e-6);
+
+        // A clone is the same control.
+        control.clone().set_volume_percent(0);
+        assert_eq!(control.volume_percent(), 0);
     }
 }

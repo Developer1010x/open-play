@@ -229,6 +229,7 @@ impl SessionLoop {
             pipeline,
             peer,
             bitrate,
+            audio_only: !offer_has_video(sdp),
         });
         self.publish();
     }
@@ -432,6 +433,8 @@ impl SessionLoop {
                 connected: a.connected,
                 frame: Arc::clone(&a.frame),
                 counters: a.media.as_ref().map(|m| m.pipeline.counters()),
+                audio_only: a.media.as_ref().is_some_and(|m| m.audio_only),
+                audio: a.media.as_ref().map(|m| m.pipeline.audio_control()),
             })
             .collect();
         if let Ok(mut shared) = self.tiles.lock() {
@@ -447,5 +450,43 @@ impl SessionLoop {
         if self.pending.is_empty() {
             set_status(&self.status, idle_status(self.undiscoverable.as_deref()));
         }
+    }
+}
+
+/// Whether an SDP offer has a video media line. A Sound Only sender offers
+/// only audio, and the window then shows a sound card, not a picture.
+///
+/// This does not change who may connect: it is read after Allow and the code,
+/// from the offer of a sender which is already let in.
+pub(super) fn offer_has_video(sdp: &str) -> bool {
+    sdp.lines().any(|l| l.trim_start().starts_with("m=video"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::offer_has_video;
+
+    const AUDIO: &str = "v=0\r\no=- 1 0 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\n\
+        m=audio 9 UDP/TLS/RTP/SAVPF 97\r\na=rtpmap:97 OPUS/48000/2\r\n";
+    const VIDEO: &str = "v=0\r\ns=-\r\nt=0 0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n\
+        a=rtpmap:96 H264/90000\r\n";
+
+    #[test]
+    fn an_offer_with_only_audio_has_no_video() {
+        assert!(!offer_has_video(AUDIO));
+        assert!(!offer_has_video(""));
+    }
+
+    #[test]
+    fn video_and_audio_plus_video_offers_have_video() {
+        assert!(offer_has_video(VIDEO));
+        assert!(offer_has_video(&format!("{VIDEO}{AUDIO}")));
+        assert!(offer_has_video(&format!("{AUDIO}{VIDEO}")));
+    }
+
+    #[test]
+    fn the_word_video_elsewhere_is_not_a_video_line() {
+        let sdp = format!("{AUDIO}a=fmtp:97 note=m=video\r\n");
+        assert!(!offer_has_video(&sdp));
     }
 }

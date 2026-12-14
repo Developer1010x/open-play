@@ -129,11 +129,18 @@ impl SenderApp {
             );
             ui.separator();
 
+            // Sound Only to an OpenPlay receiver always sends the sound, so the
+            // box is shown ticked and cannot be changed while it is on.
+            let sound_only_openplay = self.sound_only && openplay && cfg!(target_os = "linux");
+            let mut share_audio = self.share_audio || sound_only_openplay;
             ui.add_enabled(
-                openplay,
-                egui::Checkbox::new(&mut self.share_audio, "Share computer sound"),
+                openplay && !sound_only_openplay,
+                egui::Checkbox::new(&mut share_audio, "Share computer sound"),
             )
             .on_disabled_hover_text("Only OpenPlay receivers can play sound");
+            if !sound_only_openplay {
+                self.share_audio = share_audio;
+            }
 
             let airplay = self
                 .selected_key
@@ -141,23 +148,26 @@ impl SenderApp {
                 .and_then(|key| self.receivers.get(key))
                 .is_some_and(|r| r.protocol() == Protocol::AirPlay);
             ui.add_enabled(
-                airplay && cfg!(target_os = "linux"),
-                egui::Checkbox::new(&mut self.sound_only, "Sound only"),
+                (airplay || openplay) && cfg!(target_os = "linux"),
+                egui::Checkbox::new(&mut self.sound_only, "Sound Only"),
             )
             .on_hover_text(
-                "Send this computer's sound, not the screen, to an AirPlay TV or speaker",
+                "Send this computer's sound, not the screen, to an OpenPlay receiver, \
+                 or to an AirPlay TV or speaker",
             )
-            .on_disabled_hover_text("Only for AirPlay receivers, and only on Linux");
+            .on_disabled_hover_text("Only on Linux, for AirPlay and OpenPlay receivers");
 
             ui.add_enabled(
-                openplay && cfg!(target_os = "linux"),
+                openplay && cfg!(target_os = "linux") && !self.sound_only,
                 egui::Checkbox::new(&mut self.second_screen, "Second Screen"),
             )
             .on_hover_text(
                 "Show an extra screen on the receiver instead of a copy of this one. \
                  Works on desktops that can make a virtual monitor, such as GNOME.",
             )
-            .on_disabled_hover_text("Only OpenPlay receivers on Linux can be a second screen");
+            .on_disabled_hover_text(
+                "Only OpenPlay receivers on Linux can be a second screen, and not with Sound Only",
+            );
             if self.second_screen && openplay && cfg!(target_os = "linux") {
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Screen size");

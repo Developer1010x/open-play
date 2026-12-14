@@ -90,19 +90,30 @@ pub async fn start_openplay_cast(
     control: CastControl,
     status_callback: impl Fn(&str) + 'static,
 ) {
-    status_callback("Starting screen capture...");
+    let settings = settings.effective();
+    // Sound Only reads the sound from PulseAudio or PipeWire, which is Linux only.
+    if settings.sound_only && !cfg!(target_os = "linux") {
+        status_callback("Casting failed: Sound Only needs Linux");
+        return;
+    }
 
-    // The screen-sharing dialog can stay open for ever, so Stop must work there too.
-    let mut capture = match unless_stopped(&control, start_capture(settings.second_screen)).await {
-        Ok(Ok(c)) => c,
-        Ok(Err(e)) => {
-            error!(%e, "Screen capture failed");
-            status_callback(&format!("Capture failed: {e}"));
-            return;
-        }
-        Err(_) => {
-            status_callback("Casting stopped");
-            return;
+    // Sound Only has no screen, so no screen-sharing dialog and no capture.
+    let mut capture = if settings.sound_only {
+        None
+    } else {
+        status_callback("Starting screen capture...");
+        // The dialog can stay open for ever, so Stop must work there too.
+        match unless_stopped(&control, start_capture(settings.second_screen)).await {
+            Ok(Ok(c)) => Some(c),
+            Ok(Err(e)) => {
+                error!(%e, "Screen capture failed");
+                status_callback(&format!("Capture failed: {e}"));
+                return;
+            }
+            Err(_) => {
+                status_callback("Casting stopped");
+                return;
+            }
         }
     };
     status_callback(STATUS_CONNECTING);
@@ -111,7 +122,10 @@ pub async fn start_openplay_cast(
     let mut failures: u32 = 0;
 
     let result: anyhow::Result<()> = loop {
-        let mut capture_config = make_capture_config(&capture, settings.framerate);
+        let mut capture_config = match &capture {
+            Some(capture) => make_capture_config(capture, settings.framerate),
+            None => sound_only_capture_config(settings.framerate),
+        };
         capture_config.crop = settings.crop;
         capture_config.max_height = settings.max_height;
         capture_config.virtual_size = settings.virtual_size();
@@ -165,9 +179,9 @@ pub async fn start_openplay_cast(
         // One PipeWire connection of the portal serves only one pipeline, so take
         // a new one if it was used. The portal remembers the chosen screen, so
         // normally it does not ask again.
-        if capture_used {
+        if capture_used && capture.is_some() {
             capture = match unless_stopped(&control, start_capture(settings.second_screen)).await {
-                Ok(Ok(c)) => c,
+                Ok(Ok(c)) => Some(c),
                 Ok(Err(e)) => break Err(anyhow::anyhow!("Screen capture: {e}")),
                 Err(stopped) => break Err(stopped),
             };
@@ -177,7 +191,9 @@ pub async fn start_openplay_cast(
     // Close the portal session before saying the cast is over, so that a
     // Second Screen's virtual monitor is gone, and its windows are back, by the
     // time the UI shows the cast as ended.
-    capture.close().await;
+    if let Some(capture) = capture {
+        capture.close().await;
+    }
 
     // Every branch must end with a message having "ended", "failed", "stopped" or
     // "error". The UI uses that to know the cast is over. Without it the Stop

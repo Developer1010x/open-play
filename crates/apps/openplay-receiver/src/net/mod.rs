@@ -36,8 +36,8 @@ use openplay_crypto::pairing::{self, CodeExchange, PairedStore, Side};
 use openplay_crypto::CertificateManager;
 use openplay_discovery::{ReceiverAdvertiser, TxtRecord};
 use openplay_pipeline::{
-    bus_handler_with_events, ReceiverPipeline, Role, SdpKind, StreamCounters, VideoFrame,
-    WebRtcEvent, WebRtcPeer,
+    bus_handler_with_events, AudioControl, ReceiverPipeline, Role, SdpKind, StreamCounters,
+    VideoFrame, WebRtcEvent, WebRtcPeer,
 };
 use openplay_protocol::{
     Capabilities, NegotiatedParams, RejectReason, SessionEndReason, SignalingMessage,
@@ -89,6 +89,11 @@ pub struct Tile {
     pub connected: bool,
     pub frame: SharedFrame,
     pub counters: Option<Arc<StreamCounters>>,
+    /// The sender's offer had no video line (Sound Only), so no picture will
+    /// come. False until the offer has been read.
+    pub audio_only: bool,
+    /// Volume and mute of this sender's sound. `None` until the pipeline exists.
+    pub audio: Option<AudioControl>,
 }
 
 /// All the senders on screen now, in the order they joined.
@@ -364,6 +369,8 @@ struct Media {
     peer: WebRtcPeer,
     /// Decides the `BitrateHint`s sent to this sender.
     bitrate: openplay_pipeline::BitrateController,
+    /// The offer had no video line. See [`Tile::audio_only`].
+    audio_only: bool,
 }
 
 /// A WebRTC event, tagged with the session it belongs to.
