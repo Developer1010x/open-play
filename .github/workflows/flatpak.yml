@@ -48,7 +48,7 @@ jobs:
         run: |
           set -eu
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder python3-venv curl
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils python3-venv curl
           flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
 
       # Ubuntu 24.04 blocks the unprivileged user namespaces bubblewrap needs, so

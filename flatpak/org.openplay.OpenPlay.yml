@@ -34,7 +34,9 @@ build-options:
 modules:
   # H.264 encoding. The GNOME runtime ships no x264 (patents/GPL), and without an
   # encoder the sender falls back to nothing on a machine with no VA-API/NVENC.
-  # Built here from the same stable branch Pitivi's Flatpak uses. UNTESTED.
+  # Built here from the same stable branch Pitivi's Flatpak uses.
+  # CI run 1: configure and compile succeeded (asm: yes, so nasm is in the SDK);
+  # the install step then failed only because the runner lacked elfutils.
   - name: x264
     config-opts:
       - --enable-shared
@@ -87,3 +89,6 @@ modules:
           - target
           - dist
           - .git
+          - .flatpak-builder
+          - build
+          - repo
