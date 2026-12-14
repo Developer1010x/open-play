@@ -16,6 +16,12 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 `docs/releasing.md`).
 
 ### Added
+- **CI image, dev container, UxPlay build.** A Docker image with GStreamer
+  and Rust preinstalled (`docker/ci/`, built by a new workflow, not used by CI
+  yet), a `.devcontainer/` for contributors, a workflow that builds the bundled
+  UxPlay and keeps the program as a download, and the `.deb` now includes UxPlay
+  when it was built. Nothing in OpenPlay starts UxPlay yet, so it does nothing
+  at run time.
 - **Pick Up, first part.** The check that a link is safe to show, and the
   one-at-a-time prompt that opens it only after a person presses Allow. Nothing
   calls it yet: no transport and no window prompt, so you cannot use it.
