@@ -222,10 +222,12 @@ fn the_right_code_starts_the_session() {
         rx.try_recv(),
         Ok(SignalingMessage::PairingConfirm { .. })
     ));
-    assert!(matches!(
-        rx.try_recv(),
-        Ok(SignalingMessage::SessionAccept { .. })
-    ));
+    // The accept says whether this machine can carry data channels, so that
+    // the sender never offers a data section to a receiver that cannot.
+    let Ok(SignalingMessage::SessionAccept { data_channels, .. }) = rx.try_recv() else {
+        panic!("expected a session accept");
+    };
+    assert_eq!(data_channels, openplay_pipeline::data_channels_available());
     assert!(!session.active.is_empty());
     assert_eq!(session.security.paired.secret("sender-1"), Some(secret));
 }

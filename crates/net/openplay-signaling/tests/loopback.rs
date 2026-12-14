@@ -246,6 +246,7 @@ async fn full_session_exchange_over_loopback_tls() {
                 max_bitrate_kbps: 8000,
                 framerate: 60,
             },
+            data_channels: true,
         }),
         "the receiver could not queue SessionAccept"
     );
@@ -254,7 +255,9 @@ async fn full_session_exchange_over_loopback_tls() {
         SignalingMessage::SessionAccept {
             receiver_id,
             negotiated,
+            data_channels,
         } => {
+            assert!(data_channels);
             assert_eq!(receiver_id, "loopback-receiver");
             assert_eq!(negotiated.video_codec, "h264");
             assert_eq!(negotiated.audio_codec, None);

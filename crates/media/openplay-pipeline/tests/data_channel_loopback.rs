@@ -22,11 +22,15 @@ use std::time::Duration;
 use gstreamer as gst;
 use gstreamer::prelude::*;
 use openplay_pipeline::{
-    accept_data_channels, create_data_channel, DataChannel, DataChannelEvent, OpenedChannel,
-    ReceiverPipeline, Role, SdpKind, SoundSenderPipeline, WebRtcEvent, WebRtcPeer,
-    BASE_CHANNEL_LABEL, MAX_DATA_MESSAGE_BYTES,
+    accept_data_channels, create_data_channel, valid_label, DataChannel, DataChannelEvent,
+    DataChannelEvents, OpenedChannel, PipelineError, ReceiverPipeline, Role, SdpKind,
+    SoundSenderPipeline, WebRtcEvent, WebRtcPeer, BASE_CHANNEL_LABEL, MAX_DATA_MESSAGE_BYTES,
+    MAX_LABEL_BYTES, MAX_QUEUED_BYTES,
 };
-use openplay_protocol::{AbilityAction, AbilityDenyReason, AbilityMessage, SignalingMessage};
+use openplay_protocol::{
+    check_ability_kind, AbilityAction, AbilityDenyReason, AbilityMessage, SignalingMessage,
+    MAX_ABILITY_KIND_BYTES, RESERVED_ABILITY_KIND,
+};
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 
@@ -52,17 +56,14 @@ fn accept(webrtcbin: &gst::Element, allowed: &Allowed) -> mpsc::UnboundedReceive
 }
 
 /// Waits for the next event on a channel, failing the test on a timeout.
-async fn next_event(
-    events: &mut mpsc::UnboundedReceiver<DataChannelEvent>,
-    waiting_for: &str,
-) -> DataChannelEvent {
+async fn next_event(events: &mut DataChannelEvents, waiting_for: &str) -> DataChannelEvent {
     timeout(DEADLINE, events.recv())
         .await
         .unwrap_or_else(|_| panic!("timed out waiting for {waiting_for}"))
         .unwrap_or_else(|| panic!("event stream ended while waiting for {waiting_for}"))
 }
 
-async fn wait_open(events: &mut mpsc::UnboundedReceiver<DataChannelEvent>, which: &str) {
+async fn wait_open(events: &mut DataChannelEvents, which: &str) {
     assert_eq!(
         next_event(events, &format!("{which} to open")).await,
         DataChannelEvent::Open,
@@ -88,7 +89,7 @@ async fn next_incoming(
 /// same message back.
 async fn send_and_expect(
     from: &DataChannel,
-    to_events: &mut mpsc::UnboundedReceiver<DataChannelEvent>,
+    to_events: &mut DataChannelEvents,
     message: &SignalingMessage,
 ) {
     let bytes = serde_json::to_vec(message).unwrap();
@@ -252,6 +253,81 @@ async fn data_channels_open_and_carry_ability_messages_both_ways() {
     }
     assert!(files.send(&vec![0_u8; MAX_DATA_MESSAGE_BYTES + 1]).is_err());
 
+    // ── One label, one channel: a second `files` while the first is open is
+    //    closed, although `files` is allowed.
+    let (second, mut second_events) =
+        create_data_channel(sender.webrtcbin(), "files").expect("create a second `files`");
+    loop {
+        match next_event(&mut second_events, "the duplicate channel to close").await {
+            DataChannelEvent::Closed => break,
+            DataChannelEvent::Message(_) => panic!("a duplicate channel carried a message"),
+            DataChannelEvent::Open | DataChannelEvent::Error(_) => {}
+        }
+    }
+    assert!(!second.is_open());
+    assert!(
+        files.is_open(),
+        "the first `files` channel must be untouched"
+    );
+    assert!(
+        timeout(Duration::from_millis(300), receiver_incoming.recv())
+            .await
+            .is_err(),
+        "the duplicate must never be handed to the application"
+    );
+
+    // ── A receiver that does not read is not filled without limit: once
+    //    MAX_QUEUED_BYTES are waiting unread, the channel is closed.
+    receiver_allows.lock().unwrap().insert("camera");
+    let (flood, mut flood_events) =
+        create_data_channel(sender.webrtcbin(), "camera").expect("create `camera`");
+    wait_open(&mut flood_events, "`camera` at the sender").await;
+    let (_slow, mut slow_events) = next_incoming(&mut receiver_incoming, "camera").await;
+    let piece = vec![0x33_u8; MAX_DATA_MESSAGE_BYTES];
+    let mut accepted = 0_usize;
+    let closed_by_peer = async {
+        loop {
+            match flood.send(&piece) {
+                Ok(()) => accepted += piece.len(),
+                // The send buffer is full: let it drain, then go on.
+                Err(PipelineError::DataChannelBusy) => {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                // The receiver closed the channel on us.
+                Err(_) => break,
+            }
+            tokio::task::yield_now().await;
+        }
+    };
+    timeout(DEADLINE, closed_by_peer)
+        .await
+        .expect("a receiver that never reads must close the channel");
+    assert!(
+        accepted > MAX_QUEUED_BYTES,
+        "the channel closed after only {accepted} bytes"
+    );
+    // What the slow reader finds: at most the limit in messages, then the
+    // reason, then the close.
+    let mut unread = 0_usize;
+    let mut told_why = false;
+    loop {
+        match next_event(&mut slow_events, "the flooded channel to close").await {
+            DataChannelEvent::Message(data) => unread += data.len(),
+            DataChannelEvent::Error(_) => told_why = true,
+            DataChannelEvent::Closed => break,
+            DataChannelEvent::Open => {}
+        }
+    }
+    assert!(told_why, "the reader must be told why the channel closed");
+    assert!(
+        unread <= MAX_QUEUED_BYTES,
+        "{unread} unread bytes were kept, over the limit"
+    );
+    assert!(
+        files.is_open(),
+        "flooding one channel must not close another"
+    );
+
     // ── Closing one side closes the other.
     files.close();
     loop {
@@ -281,4 +357,44 @@ fn a_bad_label_is_refused_before_anything_is_created() {
         assert!(create_data_channel(&webrtcbin, bad).is_err(), "{bad:?}");
     }
     let _ = webrtcbin.set_state(gst::State::Null);
+}
+
+/// The rule for a data channel label lives here; the rule for an ability name
+/// lives in `openplay-protocol`. An ability's channel is labelled with its
+/// name, so the two must agree on every name, apart from the base channel's
+/// own label, which is a label and not an ability.
+#[test]
+fn a_label_and_an_ability_name_follow_the_same_rule() {
+    assert_eq!(MAX_LABEL_BYTES, MAX_ABILITY_KIND_BYTES);
+    assert_eq!(BASE_CHANNEL_LABEL, RESERVED_ABILITY_KIND);
+    assert!(valid_label(BASE_CHANNEL_LABEL));
+    assert!(check_ability_kind(BASE_CHANNEL_LABEL).is_err());
+
+    let at_limit = "a".repeat(MAX_LABEL_BYTES);
+    let over_limit = "a".repeat(MAX_LABEL_BYTES + 1);
+    for name in [
+        "files",
+        "clipboard",
+        "second_screen",
+        "a",
+        "a1",
+        "something_new_2",
+        at_limit.as_str(),
+        over_limit.as_str(),
+        "",
+        "Files",
+        "my files",
+        "second-screen",
+        "1files",
+        "_files",
+        "files\n",
+        "fïles",
+        "../x",
+    ] {
+        assert_eq!(
+            valid_label(name),
+            check_ability_kind(name).is_ok(),
+            "the two rules disagree on {name:?}"
+        );
+    }
 }

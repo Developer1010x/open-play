@@ -71,9 +71,10 @@ pub(super) async fn run_openplay_pipeline(
     let admission =
         wait_for_session_accept(&connection.outgoing, &mut connection.incoming, handshake).await;
     control.clear_code();
-    if let Admission::NotNow(reason) = admission? {
-        return Ok(SessionOutcome::NotStarted(reason));
-    }
+    let receiver_takes_data = match admission? {
+        Admission::NotNow(reason) => return Ok(SessionOutcome::NotStarted(reason)),
+        Admission::Accepted { data_channels } => data_channels,
+    };
 
     // Use the GPU only now, after we are let in. Sound Only never does.
     let pipeline = if settings.sound_only {
@@ -99,7 +100,7 @@ pub(super) async fn run_openplay_pipeline(
         warn!(%e, "Could not watch the sender pipeline bus");
     }
     let peer = WebRtcPeer::new(pipeline.webrtcbin(), Role::Offerer, webrtc_tx);
-    open_base_data_channel(pipeline.webrtcbin());
+    open_base_data_channel(pipeline.webrtcbin(), receiver_takes_data);
 
     // Playing the pipeline makes webrtcbin ask for negotiation, which gives the offer.
     pipeline.start()?;
@@ -148,13 +149,27 @@ enum Media {
 /// abilities can be opened later with no new offer. Nothing has been granted,
 /// so every channel the receiver opens is closed.
 ///
+/// Only when both ends can carry data. A receiver without the SCTP elements
+/// that is offered a data section connects and then gets no media at all, so
+/// it says in `SessionAccept` whether it has them. Without data channels the
+/// cast goes on as before, and abilities are not available.
+///
 /// A failure here is logged and the cast goes on without data channels:
 /// showing the screen must not depend on them.
-fn open_base_data_channel(webrtcbin: &gstreamer::Element) {
+fn open_base_data_channel(webrtcbin: &gstreamer::Element, receiver_takes_data: bool) {
     use gstreamer::prelude::*;
 
     let (channels_tx, _channels) = mpsc::unbounded_channel();
     openplay_pipeline::accept_data_channels(webrtcbin, |_label| false, channels_tx);
+
+    if !receiver_takes_data {
+        info!("The receiver cannot carry data channels; casting without them");
+        return;
+    }
+    if !openplay_pipeline::data_channels_available() {
+        warn!("The GStreamer SCTP plugin is missing; casting without data channels");
+        return;
+    }
 
     // webrtcbin makes no channel while it is in the NULL state.
     if let Err(e) = webrtcbin.set_state(gstreamer::State::Ready) {

@@ -8,7 +8,10 @@ use super::*;
 /// Receiver's reply to a session request, when it is not a refusal.
 #[derive(Debug)]
 pub(super) enum Admission {
-    Accepted,
+    Accepted {
+        /// The receiver said it can carry data channels.
+        data_channels: bool,
+    },
     /// Not let in for a temporary reason: receiver is busy (it is busy for a short
     /// while with the session we just lost) or the link dropped.
     NotNow(String),
@@ -161,6 +164,7 @@ pub(super) async fn wait_for_session_accept(
             SignalingMessage::SessionAccept {
                 receiver_id,
                 negotiated,
+                data_channels,
             } => {
                 if !matches!(proof, Proof::Verified) {
                     anyhow::bail!(
@@ -168,7 +172,7 @@ pub(super) async fn wait_for_session_accept(
                     );
                 }
                 info!(%receiver_id, codec = %negotiated.video_codec, "Session accepted");
-                return Ok(Admission::Accepted);
+                return Ok(Admission::Accepted { data_channels });
             }
             SignalingMessage::SessionReject {
                 reason: RejectReason::Busy,
@@ -266,6 +270,7 @@ mod tests {
                 max_bitrate_kbps: 1000,
                 framerate: 30,
             },
+            data_channels: true,
         };
         assert!(admission_for(vec![accept]).await.is_err());
     }
@@ -279,6 +284,7 @@ mod tests {
                 max_bitrate_kbps: 1000,
                 framerate: 30,
             },
+            data_channels: true,
         }
     }
 
@@ -336,7 +342,7 @@ mod tests {
             wait_for_session_accept(&outgoing, &mut incoming, handshake(None)),
             receiver
         );
-        assert!(matches!(admission, Ok(Admission::Accepted)));
+        assert!(matches!(admission, Ok(Admission::Accepted { .. })));
         assert_eq!(store.secret("aabb").as_deref(), Some(secret.as_str()));
 
         let receiver = async {
@@ -368,7 +374,7 @@ mod tests {
             wait_for_session_accept(&outgoing, &mut incoming, handshake(Some(secret.clone()))),
             receiver
         );
-        assert!(matches!(admission, Ok(Admission::Accepted)));
+        assert!(matches!(admission, Ok(Admission::Accepted { .. })));
         assert!(!control.wants_code());
     }
 }

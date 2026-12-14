@@ -18,6 +18,7 @@ fn session_accept_roundtrip() {
             max_bitrate_kbps: 6000,
             framerate: 30,
         },
+        data_channels: true,
     };
     let json = serde_json::to_string(&msg).unwrap();
     assert!(json.contains("\"type\":\"session_accept\""));
@@ -308,6 +309,7 @@ fn sender_event_from_session_accept() {
             max_bitrate_kbps: 4000,
             framerate: 30,
         },
+        data_channels: false,
     };
     assert_eq!(
         sender_event_from_message(&msg),
@@ -602,9 +604,8 @@ fn a_malformed_ability_message_is_refused() {
     for json in [
         r#"{"type":"ability","action":"request"}"#,
         r#"{"type":"ability","kind":"files"}"#,
-        r#"{"type":"ability","kind":"files","action":"revoke"}"#,
-        r#"{"type":"ability","kind":"files","action":"deny"}"#,
-        r#"{"type":"ability","kind":"files","action":"deny","reason":"later"}"#,
+        r#"{"type":"ability","kind":"openplay","action":"request"}"#,
+        r#"{"type":"ability","kind":"second-screen","action":"request"}"#,
         r#"{"type":"ability","kind":"","action":"request"}"#,
         r#"{"type":"ability","kind":"Files","action":"request"}"#,
         r#"{"type":"ability","kind":"my files","action":"request"}"#,
@@ -613,6 +614,38 @@ fn a_malformed_ability_message_is_refused() {
     ] {
         assert!(read(json).is_err(), "should be refused: {json}");
     }
+}
+
+/// A newer peer may send an action or a deny reason this build has never
+/// heard of. Both must be read. A message that fails to parse is dropped with
+/// no answer, and a dropped deny leaves the asker waiting for ever.
+#[test]
+fn an_action_or_reason_from_a_newer_version_is_read_not_dropped() {
+    assert_eq!(
+        read(r#"{"type":"ability","kind":"files","action":"deny","reason":"timeout"}"#).unwrap(),
+        ability(
+            "files",
+            AbilityAction::Deny {
+                reason: AbilityDenyReason::Other
+            }
+        )
+    );
+    assert_eq!(
+        read(r#"{"type":"ability","kind":"files","action":"deny"}"#).unwrap(),
+        ability(
+            "files",
+            AbilityAction::Deny {
+                reason: AbilityDenyReason::Other
+            }
+        )
+    );
+    let unknown = read(r#"{"type":"ability","kind":"files","action":"pause","until":5}"#).unwrap();
+    assert_eq!(unknown, ability("files", AbilityAction::Unknown));
+    // Read, then ignored: it is never answered.
+    let SignalingMessage::Ability(message) = unknown else {
+        unreachable!()
+    };
+    assert_eq!(message.unsupported_reply(), None);
 }
 
 #[test]
@@ -683,4 +716,26 @@ fn a_session_request_keeps_the_fields_a_protocol_2_build_reads() {
         ]
     );
     assert_eq!(json["type"], "session_request");
+}
+
+/// A receiver says whether it can carry data channels. If it does not say,
+/// the answer is no: a sender that offered a data section to a receiver
+/// without the SCTP elements would get a cast that connects and shows nothing.
+#[test]
+fn an_accept_that_does_not_mention_data_channels_means_no() {
+    let json = r#"{"type":"session_accept","receiver_id":"rx","negotiated":
+        {"video_codec":"h264","audio_codec":null,"max_bitrate_kbps":6000,"framerate":30}}"#;
+    let SignalingMessage::SessionAccept { data_channels, .. } = read(json).unwrap() else {
+        panic!("expected a session accept");
+    };
+    assert!(!data_channels);
+
+    let json = json.replace(
+        r#""receiver_id":"rx""#,
+        r#""receiver_id":"rx","data_channels":true"#,
+    );
+    let SignalingMessage::SessionAccept { data_channels, .. } = read(&json).unwrap() else {
+        panic!("expected a session accept");
+    };
+    assert!(data_channels);
 }

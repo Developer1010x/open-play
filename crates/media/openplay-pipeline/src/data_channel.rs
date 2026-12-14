@@ -14,6 +14,10 @@
 //! it in place either peer can open more channels later, in-band, without a new
 //! offer.
 //!
+//! Both peers need the `sctpenc` and `sctpdec` elements (`gst-plugins-bad`).
+//! [`data_channels_available`] says whether this machine has them. An offer
+//! with a data section must only go to a peer that has them too.
+//!
 //! # Who may open one
 //!
 //! This module does not know what has been allowed. The caller passes a rule to
@@ -21,14 +25,29 @@
 //! refuses is closed at once and never handed over. The peer chooses the label,
 //! so it is treated as hostile text: it is checked, and it is not logged.
 //!
+//! One label, one channel. While a channel with some label is open, a second
+//! one from the peer with the same label is closed, whatever the rule says. So
+//! a peer cannot pile up channels under a label that was allowed once.
+//!
 //! # Limits
 //!
-//! One message is at most [`MAX_DATA_MESSAGE_BYTES`], in both directions. A
-//! bigger message from the peer closes the channel. Message contents are never
-//! logged, at any level.
+//! - One message is at most [`MAX_DATA_MESSAGE_BYTES`], in both directions. A
+//!   bigger message from the peer closes the channel. This check runs **after**
+//!   `webrtcbin` has received the whole message, so it bounds what reaches the
+//!   application, not what the SCTP stack holds for a moment; that is bounded
+//!   by the stack's own maximum message size, which this module does not set.
+//! - Messages the application has not read yet are held up to
+//!   [`MAX_QUEUED_BYTES`] per channel. A peer that sends faster than the
+//!   application reads has its channel closed.
+//! - [`DataChannel::send`] refuses with [`PipelineError::DataChannelBusy`] while
+//!   more than [`MAX_BUFFERED_BYTES`] wait to go out. The caller waits and tries
+//!   again; nothing is dropped.
+//!
+//! Message contents are never logged, at any level.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use gstreamer as gst;
 use gstreamer::glib;
@@ -45,12 +64,36 @@ type Result<T> = std::result::Result<T, PipelineError>;
 /// SCTP stack to pass whole; anything bigger is sent as several messages.
 pub const MAX_DATA_MESSAGE_BYTES: usize = 16 * 1024;
 
+/// Most bytes of unread messages kept for one channel. Past this the peer is
+/// sending faster than the application reads, and the channel is closed.
+pub const MAX_QUEUED_BYTES: usize = 1024 * 1024;
+
+/// Most bytes allowed to wait in the send buffer of one channel.
+pub const MAX_BUFFERED_BYTES: u64 = 1024 * 1024;
+
 /// Label of the channel the offerer opens before the offer, so that the
-/// connection is set up for data from the start.
+/// connection is set up for data from the start. Not an ability:
+/// `openplay-protocol` refuses it as an ability name.
 pub const BASE_CHANNEL_LABEL: &str = "openplay";
 
-/// Longest label accepted from the peer, in bytes.
+/// Longest label, in bytes. Same number as `MAX_ABILITY_KIND_BYTES` in
+/// `openplay-protocol`; a test holds the two together.
 pub const MAX_LABEL_BYTES: usize = 32;
+
+/// How many refused channels are reported at `warn`. After that they are
+/// reported at `debug`, so a peer cannot fill the log.
+const REFUSALS_LOGGED_LOUDLY: u32 = 3;
+
+/// Whether this machine can carry data channels at all: `webrtcbin` builds the
+/// SCTP transport from these two elements. Without them it still answers an
+/// offer that has a data section, reports `Connected`, and then carries no
+/// media at all, so this must be asked before such an offer is made or taken.
+pub fn data_channels_available() -> bool {
+    // Looking up a factory needs GStreamer initialised; doing it again is free.
+    gst::init().is_ok()
+        && gst::ElementFactory::find("sctpenc").is_some()
+        && gst::ElementFactory::find("sctpdec").is_some()
+}
 
 /// What happens on one data channel.
 #[derive(Clone, PartialEq, Eq)]
@@ -73,6 +116,38 @@ impl std::fmt::Debug for DataChannelEvent {
             Self::Message(data) => write!(f, "Message({} bytes)", data.len()),
             Self::Closed => f.write_str("Closed"),
             Self::Error(_) => f.write_str("Error"),
+        }
+    }
+}
+
+/// The stream of what happens on one data channel.
+///
+/// Reading a message here is what makes room for the next one: see
+/// [`MAX_QUEUED_BYTES`]. `Open`, `Closed` and `Error` always get through.
+#[derive(Debug)]
+pub struct DataChannelEvents {
+    stream: mpsc::UnboundedReceiver<DataChannelEvent>,
+    queued_bytes: Arc<AtomicUsize>,
+}
+
+impl DataChannelEvents {
+    /// The next event, or `None` once the channel is gone for good.
+    pub async fn recv(&mut self) -> Option<DataChannelEvent> {
+        let event = self.stream.recv().await;
+        self.count_out(&event);
+        event
+    }
+
+    /// The next event if one is waiting, without waiting for one.
+    pub fn try_recv(&mut self) -> Option<DataChannelEvent> {
+        let event = self.stream.try_recv().ok();
+        self.count_out(&event);
+        event
+    }
+
+    fn count_out(&self, event: &Option<DataChannelEvent>) {
+        if let Some(DataChannelEvent::Message(data)) = event {
+            self.queued_bytes.fetch_sub(data.len(), Ordering::SeqCst);
         }
     }
 }
@@ -103,12 +178,23 @@ impl DataChannel {
         self.inner.ready_state() == gst_webrtc::WebRTCDataChannelState::Open
     }
 
+    /// Bytes handed to [`Self::send`] that have not left this machine yet.
+    pub fn buffered_bytes(&self) -> u64 {
+        self.inner.buffered_amount()
+    }
+
     /// Sends one message.
     ///
-    /// Fails if the message is bigger than [`MAX_DATA_MESSAGE_BYTES`] or the
-    /// channel is not open. The channel is ordered and reliable: a message
-    /// that is accepted here arrives, whole and in order, or the channel
-    /// closes.
+    /// Fails if the message is bigger than [`MAX_DATA_MESSAGE_BYTES`], if the
+    /// channel is not open, or if `webrtcbin` refuses it. Fails with
+    /// [`PipelineError::DataChannelBusy`] while more than
+    /// [`MAX_BUFFERED_BYTES`] already wait to go out: wait, then send again.
+    ///
+    /// `Ok` means the message was accepted for sending on an ordered, reliable
+    /// channel. It does not mean the peer has it: if the channel closes first,
+    /// the message is lost, and [`DataChannelEvent::Closed`] is how the caller
+    /// learns that. An ability that must know a message arrived has the peer
+    /// confirm it.
     pub fn send(&self, data: &[u8]) -> Result<()> {
         if data.len() > MAX_DATA_MESSAGE_BYTES {
             return Err(PipelineError::DataChannel(format!(
@@ -121,8 +207,12 @@ impl DataChannel {
                 "channel is not open".to_string(),
             ));
         }
-        self.inner.send_data(Some(&glib::Bytes::from(data)));
-        Ok(())
+        if over_buffer_limit(self.buffered_bytes(), data.len()) {
+            return Err(PipelineError::DataChannelBusy);
+        }
+        self.inner
+            .send_data_full(Some(&glib::Bytes::from(data)))
+            .map_err(|e| PipelineError::DataChannel(e.message().to_string()))
     }
 
     /// Closes the channel. The peer sees it close too.
@@ -131,8 +221,14 @@ impl DataChannel {
     }
 }
 
+/// Whether one more message of `len` bytes would put the send buffer over
+/// [`MAX_BUFFERED_BYTES`].
+fn over_buffer_limit(buffered: u64, len: usize) -> bool {
+    buffered.saturating_add(len as u64) > MAX_BUFFERED_BYTES
+}
+
 /// A data channel together with the stream of what happens on it.
-pub type OpenedChannel = (DataChannel, mpsc::UnboundedReceiver<DataChannelEvent>);
+pub type OpenedChannel = (DataChannel, DataChannelEvents);
 
 /// Opens a data channel to the peer.
 ///
@@ -144,7 +240,11 @@ pub type OpenedChannel = (DataChannel, mpsc::UnboundedReceiver<DataChannelEvent>
 /// before the pipeline is started bring the element to `READY` first:
 /// `webrtcbin.set_state(gst::State::Ready)`.
 pub fn create_data_channel(webrtcbin: &gst::Element, label: &str) -> Result<OpenedChannel> {
-    check_label(label).map_err(PipelineError::DataChannel)?;
+    if !valid_label(label) {
+        return Err(PipelineError::DataChannel(
+            "data channel label is not a valid name".to_string(),
+        ));
+    }
     if webrtcbin.current_state() == gst::State::Null {
         return Err(PipelineError::DataChannel(
             "webrtcbin is in the NULL state; set it to READY before opening a data channel"
@@ -170,7 +270,9 @@ pub fn create_data_channel(webrtcbin: &gst::Element, label: &str) -> Result<Open
 ///
 /// `allow` gets the label of each incoming channel and says whether to keep
 /// it. A refused channel is closed and dropped. An accepted one is sent on
-/// `incoming`. Call this once per `webrtcbin`, before negotiation.
+/// `incoming`. A second channel with the label of one that is still open is
+/// closed without asking `allow`. Call this once per `webrtcbin`, before
+/// negotiation.
 pub fn accept_data_channels<F>(
     webrtcbin: &gst::Element,
     allow: F,
@@ -178,45 +280,70 @@ pub fn accept_data_channels<F>(
 ) where
     F: Fn(&str) -> bool + Send + Sync + 'static,
 {
+    // Labels of the peer's channels that are open right now.
+    let held: Arc<Mutex<HashSet<String>>> = Arc::default();
+    let refused = AtomicU32::new(0);
+
     webrtcbin.connect("on-data-channel", false, move |values| {
         let Ok(channel) = values[1].get::<gst_webrtc::WebRTCDataChannel>() else {
             warn!("on-data-channel gave no channel");
             return None;
         };
         let label = channel.label().map(|l| l.to_string()).unwrap_or_default();
-        if check_label(&label).is_err() || !allow(&label) {
-            // The label is the peer's text. Say only how long it was.
-            warn!(
-                label_bytes = label.len(),
-                "Closing a data channel that was not allowed"
-            );
+
+        let keep =
+            valid_label(&label) && allow(&label) && held.lock().unwrap().insert(label.clone());
+        if !keep {
+            // The label is the peer's text. Say only how long it was. And say
+            // it loudly only a few times: the peer decides how often this runs.
+            let count = refused.fetch_add(1, Ordering::Relaxed).saturating_add(1);
+            if count <= REFUSALS_LOGGED_LOUDLY {
+                warn!(
+                    label_bytes = label.len(),
+                    count, "Closing a data channel that was not allowed"
+                );
+            } else {
+                debug!(
+                    label_bytes = label.len(),
+                    count, "Closing a data channel that was not allowed"
+                );
+            }
             channel.close();
             return None;
         }
+
+        // The label is free again once this channel is closed.
+        let held_labels = Arc::clone(&held);
+        let closed_label = label.clone();
+        channel.connect_on_close(move |_| {
+            held_labels.lock().unwrap().remove(&closed_label);
+        });
+
         debug!(label, "Peer opened a data channel");
         let _ = incoming.send(wire(channel, label));
         None
     });
 }
 
-/// A label is `a-z`, `0-9` and `_`, starting with a letter, at most
-/// [`MAX_LABEL_BYTES`] long: the same rule as an ability name in
-/// `openplay-protocol`.
-fn check_label(label: &str) -> std::result::Result<(), String> {
+/// Whether `label` may name a data channel: `a-z`, `0-9` and `_`, starting
+/// with a letter, at most [`MAX_LABEL_BYTES`] long.
+///
+/// This is the rule for an ability name in `openplay-protocol`
+/// (`check_ability_kind`), plus [`BASE_CHANNEL_LABEL`], which is a label and
+/// not an ability. `tests/data_channel_loopback.rs` runs the same names
+/// through both, so the two cannot drift apart.
+pub fn valid_label(label: &str) -> bool {
     let mut bytes = label.bytes();
     let starts_with_letter = bytes.next().is_some_and(|b| b.is_ascii_lowercase());
-    if label.len() > MAX_LABEL_BYTES
-        || !starts_with_letter
-        || !bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-    {
-        return Err("data channel label is not a valid name".to_string());
-    }
-    Ok(())
+    label.len() <= MAX_LABEL_BYTES
+        && starts_with_letter
+        && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
 /// Connects a channel's signals to a fresh event stream.
 fn wire(channel: gst_webrtc::WebRTCDataChannel, label: String) -> OpenedChannel {
     let (events, stream) = mpsc::unbounded_channel();
+    let queued_bytes = Arc::new(AtomicUsize::new(0));
 
     // A channel made by the peer can be open already when it is handed over,
     // and `on-open` may or may not still fire for it. Report `Open` once.
@@ -234,13 +361,20 @@ fn wire(channel: gst_webrtc::WebRTCDataChannel, label: String) -> OpenedChannel 
         let _ = events.send(DataChannelEvent::Open);
     }
 
-    let tx = events.clone();
+    // Set once the channel is closed for breaking a limit. Closing takes a
+    // moment, and messages already on their way still arrive; they are dropped.
+    let cut_off = Arc::new(AtomicBool::new(false));
+    let incoming = Incoming {
+        events: events.clone(),
+        queued_bytes: Arc::clone(&queued_bytes),
+        cut_off,
+    };
+    let handler = incoming.clone();
     channel.connect_on_message_data(move |channel, data| {
-        deliver(channel, data.map(|bytes| bytes.as_ref()), &tx);
+        handler.deliver(channel, data.map(|bytes| bytes.as_ref()));
     });
-    let tx = events.clone();
     channel.connect_on_message_string(move |channel, text| {
-        deliver(channel, text.map(str::as_bytes), &tx);
+        incoming.deliver(channel, text.map(str::as_bytes));
     });
 
     let tx = events.clone();
@@ -256,29 +390,65 @@ fn wire(channel: gst_webrtc::WebRTCDataChannel, label: String) -> OpenedChannel 
             inner: channel,
             label,
         },
-        stream,
+        DataChannelEvents {
+            stream,
+            queued_bytes,
+        },
     )
 }
 
-/// Passes one message on, or closes the channel if it is over the limit.
-fn deliver(
-    channel: &gst_webrtc::WebRTCDataChannel,
-    data: Option<&[u8]>,
-    events: &mpsc::UnboundedSender<DataChannelEvent>,
-) {
-    let data = data.unwrap_or_default();
-    if data.len() > MAX_DATA_MESSAGE_BYTES {
-        warn!(
-            bytes = data.len(),
-            "Peer sent a data channel message over the limit; closing the channel"
-        );
-        let _ = events.send(DataChannelEvent::Error(
-            "message over the size limit".to_string(),
-        ));
-        channel.close();
-        return;
+/// Where the messages of one channel go, and how much room is left for them.
+#[derive(Clone)]
+struct Incoming {
+    events: mpsc::UnboundedSender<DataChannelEvent>,
+    queued_bytes: Arc<AtomicUsize>,
+    cut_off: Arc<AtomicBool>,
+}
+
+impl Incoming {
+    /// Passes one message on. Closes the channel if the message is over the
+    /// size limit, or if the application has fallen too far behind in reading.
+    /// After that nothing more is passed on from this channel.
+    fn deliver(&self, channel: &gst_webrtc::WebRTCDataChannel, data: Option<&[u8]>) {
+        if self.cut_off.load(Ordering::SeqCst) {
+            return;
+        }
+        let data = data.unwrap_or_default();
+        let problem = if data.len() > MAX_DATA_MESSAGE_BYTES {
+            "message over the size limit"
+        } else if !reserve(&self.queued_bytes, data.len()) {
+            "messages arrived faster than they were read"
+        } else {
+            let _ = self.events.send(DataChannelEvent::Message(data.to_vec()));
+            return;
+        };
+        if !self.cut_off.swap(true, Ordering::SeqCst) {
+            warn!(bytes = data.len(), "Closing a data channel: {problem}");
+            let _ = self
+                .events
+                .send(DataChannelEvent::Error(problem.to_string()));
+            channel.close();
+        }
     }
-    let _ = events.send(DataChannelEvent::Message(data.to_vec()));
+}
+
+/// Counts `len` more unread bytes, unless that would pass
+/// [`MAX_QUEUED_BYTES`]. Says whether it did.
+fn reserve(queued_bytes: &AtomicUsize, len: usize) -> bool {
+    // A plain compare-and-swap loop: `fetch_update` is deprecated on new
+    // toolchains and its replacement does not exist on the oldest one we build
+    // with.
+    let mut queued = queued_bytes.load(Ordering::SeqCst);
+    loop {
+        let Some(total) = queued.checked_add(len).filter(|t| *t <= MAX_QUEUED_BYTES) else {
+            return false;
+        };
+        match queued_bytes.compare_exchange_weak(queued, total, Ordering::SeqCst, Ordering::SeqCst)
+        {
+            Ok(_) => return true,
+            Err(now) => queued = now,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -288,13 +458,13 @@ mod tests {
     #[test]
     fn labels_follow_the_ability_name_rule() {
         for good in ["openplay", "files", "second_screen", "a1"] {
-            assert!(check_label(good).is_ok(), "{good}");
+            assert!(valid_label(good), "{good}");
         }
         let too_long = "a".repeat(MAX_LABEL_BYTES + 1);
         for bad in [
             "", "Files", "my files", "1files", "files\n", "fïles", &too_long,
         ] {
-            assert!(check_label(bad).is_err(), "{bad:?}");
+            assert!(!valid_label(bad), "{bad:?}");
         }
     }
 
@@ -305,5 +475,53 @@ mod tests {
         assert_eq!(shown, "Message(21 bytes)");
         let shown = format!("{:?}", DataChannelEvent::Error("secret".to_string()));
         assert!(!shown.contains("secret"));
+    }
+
+    #[test]
+    fn unread_messages_are_counted_up_to_the_limit_and_no_further() {
+        let queued = AtomicUsize::new(0);
+        assert!(reserve(&queued, MAX_QUEUED_BYTES - 1));
+        assert!(reserve(&queued, 1), "exactly at the limit is allowed");
+        assert!(!reserve(&queued, 1), "one byte over is refused");
+        assert_eq!(
+            queued.load(Ordering::SeqCst),
+            MAX_QUEUED_BYTES,
+            "a refused message must not be counted"
+        );
+        assert!(!reserve(&AtomicUsize::new(usize::MAX), 1), "no overflow");
+    }
+
+    #[tokio::test]
+    async fn reading_a_message_makes_room_for_the_next() {
+        let (tx, stream) = mpsc::unbounded_channel();
+        let queued_bytes = Arc::new(AtomicUsize::new(0));
+        let mut events = DataChannelEvents {
+            stream,
+            queued_bytes: Arc::clone(&queued_bytes),
+        };
+
+        assert!(reserve(&queued_bytes, MAX_QUEUED_BYTES));
+        tx.send(DataChannelEvent::Message(vec![0; MAX_QUEUED_BYTES]))
+            .unwrap();
+        tx.send(DataChannelEvent::Closed).unwrap();
+        assert!(!reserve(&queued_bytes, 1), "full until something is read");
+
+        assert!(matches!(
+            events.recv().await,
+            Some(DataChannelEvent::Message(_))
+        ));
+        assert_eq!(queued_bytes.load(Ordering::SeqCst), 0);
+        assert!(reserve(&queued_bytes, 1));
+        // Events that are not messages do not change the count.
+        assert_eq!(events.try_recv(), Some(DataChannelEvent::Closed));
+        assert_eq!(queued_bytes.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn the_send_buffer_limit_counts_the_message_about_to_be_sent() {
+        assert!(!over_buffer_limit(0, MAX_DATA_MESSAGE_BYTES));
+        assert!(!over_buffer_limit(MAX_BUFFERED_BYTES - 10, 10));
+        assert!(over_buffer_limit(MAX_BUFFERED_BYTES - 10, 11));
+        assert!(over_buffer_limit(u64::MAX, 1), "no overflow");
     }
 }

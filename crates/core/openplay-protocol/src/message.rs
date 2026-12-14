@@ -17,6 +17,12 @@ pub enum SignalingMessage {
     SessionAccept {
         receiver_id: String,
         negotiated: NegotiatedParams,
+        /// The receiver can carry data channels. The sender puts a data
+        /// section in its offer only if this is true: a receiver without the
+        /// SCTP elements that is offered one connects and then gets no media
+        /// at all. Absent means no.
+        #[serde(default)]
+        data_channels: bool,
     },
     SessionReject {
         reason: RejectReason,
@@ -303,13 +309,22 @@ pub enum AbilityAction {
     Request,
     /// "Allowed." Only now may the data channel for this ability open.
     Grant,
-    /// "Not allowed", with the reason.
-    Deny { reason: AbilityDenyReason },
+    /// "Not allowed", with the reason. A deny with no reason is read as
+    /// [`AbilityDenyReason::Other`].
+    Deny {
+        #[serde(default)]
+        reason: AbilityDenyReason,
+    },
     /// "Stop this ability now." Either device may send it, at any time.
     Stop,
+    /// An action this build does not know, from a newer peer. It is read, so
+    /// that it is not mistaken for a broken message, and then ignored. Never
+    /// sent by this build.
+    #[serde(other)]
+    Unknown,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum AbilityDenyReason {
     /// A person said no.
@@ -318,16 +333,36 @@ pub enum AbilityDenyReason {
     Busy,
     /// This build does not have the ability, or has it switched off.
     Unsupported,
+    /// A reason this build does not know, from a newer peer, or none given.
+    /// Whatever it was, the answer is still "no", and the asker stops waiting.
+    #[default]
+    #[serde(other)]
+    Other,
 }
 
+/// The data channel label a cast opens before any ability is asked for. It is
+/// not an ability, so it is refused as a `kind`. `openplay-pipeline` has the
+/// same value as `BASE_CHANNEL_LABEL`; a test there holds the two together.
+pub const RESERVED_ABILITY_KIND: &str = "openplay";
+
 /// Checks an ability name: `a-z`, `0-9` and `_`, starting with a letter, at
-/// most [`MAX_ABILITY_KIND_BYTES`] long.
+/// most [`MAX_ABILITY_KIND_BYTES`] long, and not [`RESERVED_ABILITY_KIND`].
 ///
 /// The name is used as a data channel label and may be shown in a prompt, so
 /// it gets the same care as a display name: nothing that can hide, wrap or
 /// imitate other text.
+///
+/// **This rule is part of protocol 3.** A message that breaks it is dropped
+/// like any other malformed message, with no answer. So the rule can never be
+/// loosened without raising `PROTOCOL_VERSION`: an older build would drop the
+/// new names in silence and leave the asker waiting.
 pub fn check_ability_kind(kind: &str) -> Result<(), ValidationError> {
     check_len("kind", kind.len(), MAX_ABILITY_KIND_BYTES)?;
+    if kind == RESERVED_ABILITY_KIND {
+        return Err(ValidationError(format!(
+            "kind must not be \"{RESERVED_ABILITY_KIND}\", the base channel's name"
+        )));
+    }
     let mut bytes = kind.bytes();
     let starts_with_letter = bytes.next().is_some_and(|b| b.is_ascii_lowercase());
     if !starts_with_letter

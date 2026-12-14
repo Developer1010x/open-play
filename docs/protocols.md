@@ -294,7 +294,7 @@ WebSocket.
 
 **Session negotiation**
 - `SessionRequest { sender_id, display_name, protocol_version, capabilities, paired }`
-- `SessionAccept { receiver_id, negotiated }`
+- `SessionAccept { receiver_id, negotiated, data_channels }`
 - `SessionReject { reason }`
 
 **Approval code** (new device)
@@ -339,14 +339,29 @@ above. `SignalingMessage::family()` gives it.
   answered `unsupported`. The names this build knows are `Ability` in
   `openplay-abilities`.
 - `reason` is `denied` (a person said no), `busy` (another prompt is on screen)
-  or `unsupported`.
+  or `unsupported`. A reason this build does not know, or a `deny` with no
+  reason, is read as `other`: it is still a "no".
+- An `action` this build does not know is read and ignored, never answered.
 - Only a `request` is answered. Either device may send `stop` at any time.
+- `openplay` is not an ability name: it is the label of the base data channel.
+- The name rule is part of protocol 3. A message that breaks it is dropped
+  with no answer, like every malformed message, so the rule cannot be loosened
+  without raising `PROTOCOL_VERSION`.
 
 An ability message asks and answers. What the ability then sends (a file, a
 link, clipboard text) does **not** travel over signaling. It travels over a
 WebRTC **data channel** on the peer connection the cast already has
 (`openplay-pipeline/src/data_channel.rs`):
 
+- Both devices need the GStreamer SCTP elements (`sctpenc`, `sctpdec`, in
+  `gst-plugins-bad`). A receiver without them that is offered a data section
+  answers, reports `Connected`, and then gets **no media at all** (measured:
+  the same test carries sound with them and zero bytes without). So the
+  receiver says in `SessionAccept { data_channels }` whether it has them, and
+  the sender adds the data section only if that is `true` and it has them too.
+  Without it the cast runs as before and abilities are not available. A
+  receiver that is offered a data section it cannot carry ends the session with
+  that reason.
 - The sender opens one channel, labelled `openplay`, before it makes the offer.
   It carries nothing. It puts a data section (`m=application`) in the offer, so
   that later channels open in-band with no new offer.
@@ -354,8 +369,19 @@ WebRTC **data channel** on the peer connection the cast already has
   only after that ability was granted. Either device may open it.
 - Each device gives `accept_data_channels` a rule. A channel from the peer whose
   label the rule refuses is closed at once and never handed to the application.
+- One label, one channel: while a channel is open, a second one from the peer
+  with the same label is closed. Refusals are logged loudly only a few times.
 - Channels are ordered and reliable. One message is at most 16 KiB
   (`MAX_DATA_MESSAGE_BYTES`); a bigger one from the peer closes the channel.
+  That check runs after `webrtcbin` has received the whole message, so it
+  limits what reaches the application; the SCTP stack's own maximum message
+  size, which OpenPlay does not set, limits what is held before that.
+- Unread messages are kept up to 1 MiB per channel (`MAX_QUEUED_BYTES`). A peer
+  that sends faster than the application reads has its channel closed.
+- `DataChannel::send` refuses with `DataChannelBusy` while more than 1 MiB
+  waits to go out (`MAX_BUFFERED_BYTES`); the caller waits and sends again.
+  `Ok` means accepted for sending, not received: an ability that must know has
+  the peer confirm.
 - Labels chosen by the peer and message contents are never logged.
 
 **Status.** The messages and the channels exist and are tested in-process

@@ -3,7 +3,10 @@
 
 use super::*;
 
-use openplay_pipeline::{accept_data_channels, AdaptReason, BitrateController, BASE_CHANNEL_LABEL};
+use openplay_pipeline::{
+    accept_data_channels, data_channels_available, AdaptReason, BitrateController,
+    BASE_CHANNEL_LABEL,
+};
 use openplay_protocol::BitrateHintReason;
 
 impl SessionLoop {
@@ -186,6 +189,17 @@ impl SessionLoop {
         let active = &self.active[index];
         if active.media.is_some() {
             warn!(%connection, "Ignoring a second SDP offer — renegotiation is not supported");
+            return;
+        }
+        // We said so in SessionAccept. A sender that offers data anyway would
+        // get a session that connects and shows nothing; end it with a reason.
+        if offer_has_data(sdp) && !data_channels_available() {
+            error!(%connection, "The offer has a data section, and this machine has no SCTP elements");
+            self.fail(
+                connection,
+                "The sender needs data channels, which this receiver cannot carry \
+                 (the GStreamer SCTP plugin is missing)",
+            );
             return;
         }
 
@@ -484,6 +498,14 @@ impl SessionLoop {
 ///
 /// This does not change who may connect: it is read after Allow and the code,
 /// from the offer of a sender which is already let in.
+/// Whether the offer has a live data channel section.
+pub(super) fn offer_has_data(sdp: &str) -> bool {
+    sdp.lines().any(|line| {
+        let mut parts = line.split_whitespace();
+        parts.next() == Some("m=application") && parts.next().is_some_and(|port| port != "0")
+    })
+}
+
 pub(super) fn offer_has_video(sdp: &str) -> bool {
     sdp.lines().any(|line| {
         let mut parts = line.split_whitespace();
@@ -494,12 +516,29 @@ pub(super) fn offer_has_video(sdp: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::offer_has_video;
+    use super::{offer_has_data, offer_has_video};
 
     const AUDIO: &str = "v=0\r\no=- 1 0 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\n\
         m=audio 9 UDP/TLS/RTP/SAVPF 97\r\na=rtpmap:97 OPUS/48000/2\r\n";
     const VIDEO: &str = "v=0\r\ns=-\r\nt=0 0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n\
         a=rtpmap:96 H264/90000\r\n";
+
+    const DATA: &str = "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=sctp-port:5000\r\n";
+
+    #[test]
+    fn a_data_section_is_seen_and_a_rejected_one_is_not() {
+        assert!(!offer_has_data(AUDIO));
+        assert!(!offer_has_data(VIDEO));
+        assert!(!offer_has_data(""));
+        assert!(offer_has_data(&format!("{VIDEO}{DATA}")));
+        assert!(offer_has_data(&format!("{AUDIO}{DATA}")));
+        assert!(!offer_has_data(&format!(
+            "{VIDEO}m=application 0 UDP/DTLS/SCTP webrtc-datachannel\r\n"
+        )));
+        for junk in ["m=application", "m=applicationX 9", "a=m=application 9"] {
+            assert!(!offer_has_data(junk), "{junk:?}");
+        }
+    }
 
     #[test]
     fn an_offer_with_only_audio_has_no_video() {
