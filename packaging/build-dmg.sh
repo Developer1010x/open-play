@@ -215,6 +215,9 @@ bundle_deps() {
       /usr/lib/*|/System/*|@loader_path/*|@executable_path/*) continue ;;
     esac
     base="$(basename "$dep")"
+    # A library's own install name is listed by otool -L too; it is not a
+    # dependency (and for a plugin it would be searched for in Frameworks).
+    if [ "$dep" = "@rpath/$(basename "$target")" ]; then continue; fi
     if [ ! -f "$FW/$base" ]; then
       case "$dep" in
         @rpath/*) src="$(find_rpath_dep "$base" || true)" ;;
@@ -233,6 +236,14 @@ bundle_deps() {
   done
 }
 
+# Plugins and GIO modules are libraries too: their own install name (LC_ID_DYLIB)
+# still names the build machine until it is reset here, before signing.
+for f in "$PLUG"/*.dylib "$C"/Resources/gio/modules/*.so; do
+  if is_macho "$f"; then
+    chmod u+w "$f"
+    install_name_tool -id "@rpath/$(basename "$f")" "$f"
+  fi
+done
 for f in "$C"/MacOS/bin/* "$PLUG"/*.dylib "$C/Resources/libexec/gst-plugin-scanner" "$C"/Resources/gio/modules/*.so; do
   if is_macho "$f"; then bundle_deps "$f"; fi
 done
@@ -347,7 +358,12 @@ codesign --verify --deep --strict --verbose=2 "$app"
 fail=0
 while IFS= read -r f; do
   is_macho "$f" || continue
-  deps="$(otool -L "$f" | tail -n +2 | awk '{print $1}')"
+  # `otool -L` prints the file name, then (for a library) its own install name as
+  # the first entry. That entry is not a dependency, so drop it when `otool -D`
+  # says there is one.
+  skip=2
+  if [ -n "$(otool -D "$f" | tail -n +2)" ]; then skip=3; fi
+  deps="$(otool -L "$f" | tail -n +"$skip" | awk '{print $1}')"
   if printf '%s\n' "$deps" | grep -E '^(/opt/homebrew|/usr/local)' >&2; then
     echo "error: $f still links to the build machine (above)" >&2
     fail=1
