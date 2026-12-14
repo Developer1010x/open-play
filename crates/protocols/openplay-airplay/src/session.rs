@@ -456,13 +456,19 @@ mod auth_fallback_tests {
     /// This is why the code is kept as a number: what an error *says* does not
     /// decide anything now. Even if a message happens to quote a retryable status
     /// line, it is still not retried.
+    ///
+    /// The `Negotiation` input is a bare status line on purpose. It is the one
+    /// shape `status_code` *can* read a 404 out of, so this check only holds
+    /// while the guard ignores message text. A prefixed message such as
+    /// `POST /stream failed: HTTP/1.1 404 ...` cannot be read by the parser, so
+    /// it would pass whatever the guard did.
     #[test]
     fn does_not_retry_on_untyped_or_unrelated_failures() {
         assert!(!should_retry_with_pairing(&AirPlayError::Connection(
             "Connection refused (os error 61)".to_string()
         )));
         assert!(!should_retry_with_pairing(&AirPlayError::Negotiation(
-            "POST /stream failed: HTTP/1.1 404 Not Found".to_string()
+            "HTTP/1.1 404 Not Found".to_string()
         )));
         assert!(!should_retry_with_pairing(&failure(
             "garbage without a code",
