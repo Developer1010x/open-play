@@ -331,3 +331,95 @@ fn main() -> anyhow::Result<()> {
     )
     .map_err(|e| anyhow::anyhow!("GUI error: {e}"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<Args, clap::Error> {
+        Args::try_parse_from(std::iter::once("openplay").chain(args.iter().copied()))
+    }
+
+    /// A config path in a fresh directory of its own.
+    fn scratch_config(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "openplay-app-test-{tag}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("config.toml")
+    }
+
+    #[test]
+    fn no_arguments_open_the_window_with_no_overrides() {
+        let args = parse(&[]).unwrap();
+        assert!(args.command.is_none());
+        assert!(args.config.is_none() && args.name.is_none() && !args.pick_screen);
+    }
+
+    #[test]
+    fn global_flags_work_before_and_after_the_subcommand() {
+        let before = parse(&["--name", "Desk", "list"]).unwrap();
+        let after = parse(&["list", "--name", "Desk"]).unwrap();
+        assert_eq!(before.name.as_deref(), Some("Desk"));
+        assert_eq!(after.name.as_deref(), Some("Desk"));
+        assert!(before.command.is_some() && after.command.is_some());
+
+        let a = parse(&[
+            "cast",
+            "--to",
+            "tv",
+            "--config",
+            "/x/c.toml",
+            "--pick-screen",
+        ])
+        .unwrap();
+        assert_eq!(a.config.as_deref(), Some(std::path::Path::new("/x/c.toml")));
+        assert!(a.pick_screen);
+    }
+
+    #[test]
+    fn an_empty_name_parses_and_is_caught_by_the_second_validation() {
+        // `--name ""` is legal to clap, which is why `main` validates again.
+        let args = parse(&["--name", ""]).unwrap();
+        assert_eq!(args.name.as_deref(), Some(""));
+        let config = AppConfig {
+            display_name: args.name.unwrap(),
+            ..AppConfig::default()
+        };
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn a_first_run_writes_defaults_and_a_later_run_reads_them_back() {
+        let path = scratch_config("first-run");
+        let _ = std::fs::remove_file(&path);
+        let first = AppConfig::load_or_create_at(&path).unwrap();
+        assert!(path.exists(), "defaults are written");
+        let second = AppConfig::load_or_create_at(&path).unwrap();
+        assert_eq!(first.display_name, second.display_name);
+        assert_eq!(first.port, second.port);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_hand_edited_bad_config_is_an_error_not_a_silent_default() {
+        let path = scratch_config("bad");
+        std::fs::write(&path, "display_name = \"\"\n").unwrap();
+        assert!(AppConfig::load_or_create_at(&path).is_err());
+        std::fs::write(&path, "this is not toml = = =").unwrap();
+        assert!(AppConfig::load_or_create_at(&path).is_err());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_name_override_is_kept_after_validation() {
+        let path = scratch_config("override");
+        let mut config = AppConfig::load_or_create_at(&path).unwrap();
+        config.display_name = "Studio".to_string();
+        config.validate().unwrap();
+        assert_eq!(config.display_name, "Studio");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+}

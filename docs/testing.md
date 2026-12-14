@@ -33,7 +33,35 @@ cargo test -p openplay-signaling --test loopback
 cargo test -p openplay-pipeline --test webrtc_loopback
 ```
 
+- `crates/media/openplay-pipeline/tests/pipeline_lifecycle.rs` (Linux only):
+  each pipeline builds, runs on `videotestsrc`, stops to Null with nothing on
+  the bus, and is freed after drop (checked with a weak reference, 10 s limit).
+  Covered: `SenderPipeline`, `AirPlaySenderPipeline`, `MiracastSenderPipeline`
+  (real UDP packets read on loopback), `ReceiverPipeline` (idle, no sender).
+  The tests skip with a message when `x264enc` or another required element is
+  missing, but fail without `nice`. Tests: `sender_pipeline_runs_on_test_source_and_stops_cleanly`,
+  `sender_pipeline_builds_and_drops_without_starting`,
+  `airplay_sender_pipeline_delivers_byte_stream_and_stops_cleanly`,
+  `miracast_sender_pipeline_sends_rtp_ts_over_udp_and_stops_cleanly`,
+  `receiver_pipeline_starts_idle_and_stops_cleanly`,
+  `receiver_pipeline_start_and_drop_without_stop_frees_it`.
+  The three sender constructors always build `pipewiresrc` (no seam), so the
+  tests swap that one element for `videotestsrc` in the built graph; everything
+  after it is production code. A `SoundSenderPipeline` is not on master.
+- `openplay-ui` has headless egui tests (`egui::Context::run`, no window) in
+  `crates/ui/openplay-ui/src/lib.rs`; `openplay-app` has command line, tray menu
+  and config tests in `cli.rs`, `tray_model.rs` and `main.rs`.
+
 `cargo test --all` runs tiers 1 and 2 together.
+
+### Coverage report
+
+`.github/workflows/coverage.yml` runs `cargo llvm-cov --workspace --locked` by
+hand (`workflow_dispatch`), weekly, and on a change to the workflow itself. It
+uploads `lcov.info` and puts the text summary in the job summary. It is a
+report, not a gate: the step has `continue-on-error`, nothing requires it, and
+no threshold is enforced. To run it locally: `cargo install cargo-llvm-cov`,
+then `cargo llvm-cov --workspace --locked --summary-only`.
 
 ## 3. Real desktop, one machine, by hand
 
