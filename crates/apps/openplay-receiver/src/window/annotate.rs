@@ -271,6 +271,8 @@ mod tests {
             connected: true,
             frame: Arc::new(Mutex::new(Default::default())),
             counters: None,
+            audio_only: false,
+            audio: None,
         }
     }
 

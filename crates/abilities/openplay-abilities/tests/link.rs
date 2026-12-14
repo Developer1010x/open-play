@@ -3,38 +3,23 @@
 use openplay_abilities::platform::fake::FakeUrlOpener;
 use openplay_abilities::platform::{ServiceError, UrlOpener};
 use openplay_abilities::{
-    validate_link, Abilities, Ability, LinkError, LinkOutcome, LinkPrompt, OfferError, Scope,
-    MAX_LINK_CHARS,
+    validate_link, Ability, LinkError, LinkOutcome, LinkPrompt, OfferError, Scope, MAX_LINK_CHARS,
 };
-use openplay_crypto::pairing::PairedStore;
 use url::Url;
 
-const LAPTOP: &str = "openplay-0123456789abcdef0123456789abcdef";
-const PHONE: &str = "openplay-fedcba9876543210fedcba9876543210";
+mod common;
+use common::{Rig, LAPTOP, PHONE};
+
 const GOOD: &str = "https://example.org/";
 
-struct Fixture {
-    _dir: tempfile::TempDir,
-    abilities: Abilities,
-}
-
 /// LAPTOP holds a `Link` grant of the given scope.
-fn fixture(scope: Scope) -> Fixture {
-    let dir = tempfile::tempdir().unwrap();
-    let paired = PairedStore::new(dir.path().join("paired.json"));
-    let mut abilities = Abilities::new(paired.clone());
+fn fixture(scope: Scope) -> Rig {
+    let mut rig = Rig::new();
     if scope == Scope::Always {
-        paired.remember(LAPTOP, "secret").unwrap();
+        rig.remember(LAPTOP);
     }
-    let id = abilities
-        .request(LAPTOP, "Laptop", Ability::Link, scope)
-        .unwrap()
-        .id();
-    abilities.decide(id, true);
-    Fixture {
-        _dir: dir,
-        abilities,
-    }
+    rig.allow(LAPTOP, Ability::Link, scope);
+    rig
 }
 
 #[test]

@@ -13,25 +13,17 @@ use openplay_abilities::platform::{
 use openplay_abilities::{
     Abilities, Ability, LinkOutcome, LinkPrompt, OfferError, Outcome, RequestError, Scope,
 };
-use openplay_crypto::pairing::PairedStore;
 use url::Url;
 
-const LAPTOP: &str = "openplay-0123456789abcdef0123456789abcdef";
-const PHONE: &str = "openplay-fedcba9876543210fedcba9876543210";
+mod common;
+use common::{Rig, LAPTOP, PHONE};
 
-struct Fixture {
-    _dir: tempfile::TempDir,
-    paired: PairedStore,
+fn fixture() -> Rig {
+    Rig::new()
 }
 
-fn fixture() -> Fixture {
-    let dir = tempfile::tempdir().unwrap();
-    let paired = PairedStore::new(dir.path().join("paired.json"));
-    Fixture { _dir: dir, paired }
-}
-
-fn abilities(f: &Fixture) -> Abilities {
-    Abilities::new(f.paired.clone())
+fn abilities(f: &Rig) -> Abilities {
+    f.new_abilities()
 }
 
 fn allow(a: &mut Abilities, device: &str, ability: Ability, scope: Scope) -> Outcome {

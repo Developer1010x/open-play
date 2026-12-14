@@ -138,11 +138,12 @@ it on `macos-15`, by hand only (`workflow_dispatch`), and uploads the `.dmg` and
 a log as a workflow artifact. It publishes nothing and `release.yml` does not
 build it.
 
-**Nothing here has been run.** It was written on Linux with no Mac. It is not
-known to work until (1) that workflow has run green and (2) a person has
-installed the `.dmg` on a clean Mac and seen a cast. The script's own smoke
-check only proves that no library still points at `/opt/homebrew` or
-`/usr/local` and that `openplay --help` starts; it is not a cast.
+**Status, plainly:** the workflow has run green on `macos-15`: the Rust build,
+the bundling, the ad-hoc signing and a smoke check that `openplay --help` starts
+with a scrubbed environment all passed. It is not known to work until a person
+has installed the `.dmg` on a clean Mac and seen a cast. The smoke check only
+proves that no library still points at `/opt/homebrew` or `/usr/local`; it is
+not a cast.
 
 How it works, and why this way:
 
@@ -169,16 +170,105 @@ Open risks, none of them answered yet:
   `-app` on macOS has never run; CI only runs `cargo check` there.
 - Screen capture on macOS is untested (CLAUDE.md), and the app needs the Screen
   Recording permission, which macOS asks for on first capture.
-- Plugin file names (`libgst<name>.dylib`) and the Homebrew paths are assumed
-  from the formulae, not observed; the first run may fail on one of them.
+- Homebrew paths are per formula: the `nice` plugin comes from the separate
+  `libnice-gstreamer` formula, and the script resolves every plugin from the
+  keg it lives in.
 - Local-network and Bonjour permission prompts are untried.
 - Only the runner's architecture (arm64 on `macos-15`) is built.
+
+## Windows installer (UNTESTED)
+
+**Status, plainly:** this installer has never been built, never been run, and
+never been installed on a clean Windows 11 machine by a person. It is unsigned.
+Nothing here says a cast works on Windows. The card is only done when it
+installs on a clean Windows 11 machine and shows a cast.
+
+Files: `packaging/windows/openplay.iss` (Inno Setup script),
+`packaging/windows/build-installer.ps1` (stage, compile, smoke test, checksum)
+and `.github/workflows/windows-installer.yml` (manual dry run only, publishes
+nothing). Run the dry run with:
+
+```bash
+gh workflow run windows-installer.yml
+```
+
+It uploads `openplay-windows-installer-UNTESTED` (the `.exe` and a `.sha256`) and
+`openplay-windows-installer-logs`.
+
+### Choice of installer tool: Inno Setup 6
+
+| Tool | Verdict |
+|---|---|
+| **Inno Setup 6** | **Chosen.** One text script, one `ISCC.exe`, already on or one `choco install` away from the runner, no signing needed, silent flags (`/VERYSILENT`) for the CI install smoke test, a simple uninstaller and firewall hooks. GStreamer's own 1.28+ installer is also Inno Setup, so the silent switches are the same ones. |
+| WiX Toolset v4+ | Produces a proper MSI, but needs the .NET tool, XML authoring and component GUID/harvesting for a tree of hundreds of DLLs. More moving parts for the same result at this stage. Worth revisiting only if someone needs MSI for managed deployment. |
+| NSIS | Works and is similar, but its scripting is older and less checked; no advantage over Inno Setup here. |
+| MSIX | Needs a code-signing certificate to install at all, which this project does not have. Rejected. |
+| cargo-wix | WiX with Cargo glue; inherits WiX's cost and cannot bundle the GStreamer tree on its own. Rejected. |
+
+### How GStreamer is included
+
+The official GStreamer MSVC x86_64 installer (pinned version, sha256 verified in
+the workflow) is run on the build machine. `build-installer.ps1` then copies, from
+it, **every DLL in `bin\`**, the plugins on an allowlist from `lib\gstreamer-1.0\`
+and `gst-plugin-scanner.exe`, into the same relative layout GStreamer itself uses
+(`bin\`, `lib\gstreamer-1.0\`, `libexec\gstreamer-1.0\`), with the three
+OpenPlay executables placed in `bin\`.
+
+Why this and not a launcher or `SetDllDirectory`: Windows searches the
+executable's own directory first for DLLs, and GStreamer on Windows is
+relocatable, computing its plugin and scanner paths from the location of its own
+DLL. Mirroring the layout therefore needs no launcher, no environment variables
+and no code change. The build runs `openplay.exe --help` and
+`gst-inspect-1.0.exe nice` from the staged tree **with a clean `PATH` and no
+`GST_*` variables**, and again from a silent install in a temp directory, so a
+wrong guess about relocation fails the build instead of a user. The official
+MSI merge modules and the system runtime were not used: they install
+machine-wide and need the user to have the right version, which is exactly the
+setup this installer exists to avoid.
+
+Plugin allowlist: required (build fails without them) `coreelements app
+videoconvertscale audioconvert audioresample playback typefindfunctions rtp
+rtpmanager webrtc dtls srtp nice opus x264 videoparsersbad udp tcp`; optional
+(warns) `libav d3d11 mediafoundation nvcodec wasapi wasapi2 sctp` and a few
+helpers. Whether the official installer ships `gstnice.dll` is checked by the
+build, not assumed. Every DLL is copied rather than a traced subset, so the
+installer is large; pruning it is a later step.
+
+### What the installer does
+
+Installs to `C:\Program Files\OpenPlay` (or per user if chosen), adds Start menu
+entries for **OpenPlay** and **OpenPlay Receiver**, an uninstaller, an optional
+desktop shortcut, and (admin installs, ticked by default) program-based inbound
+Windows Firewall rules for the two executables on the **Private** profile only,
+removed on uninstall. Receiving needs inbound TCP 7290 and mDNS; without the
+rule Windows asks the first time the receiver starts.
+
+### Open risks (decided by the first dry runs)
+
+- **The three GStreamer-dependent crates may not compile on Windows.** A full
+  Windows release build of `openplay-pipeline`, `-sender`, `-receiver` and `-app`
+  has never been tried; CI excludes them there. `aws-lc-sys` may also want NASM
+  and `gstreamer-rs` needs `pkg-config`; the workflow installs both if missing.
+- **Screen capture on Windows is untested** (`d3d11screencapturesrc`). The
+  installer can succeed and a cast still show nothing.
+- **Linux-only parts are absent**: Miracast Wi-Fi Direct, PipeWire capture, and
+  computer-sound capture. AirPlay and Miracast are video only anyway.
+- **No icon and a console window.** There is no `.ico` in `data/` and the
+  binaries are not built with the Windows GUI subsystem, so a console window may
+  open behind the app. Neither is fixed here.
+- **Unsigned.** SmartScreen warns on download and run; see the README.
+- **Licensing of the bundle.** OpenPlay is GPL-3.0-or-later; the bundle adds
+  GStreamer (LGPL) and GPL plugins (x264). `THIRD-PARTY.txt` and the GStreamer
+  licence texts are included; whether that satisfies the source-offer duty is for
+  the owner to confirm.
+- **Size and time.** The installer carries the whole GStreamer DLL set.
 
 ## Not yet packaged
 
 Homebrew, Winget and AUR are listed as areas where help is useful in
-[contributing.md](contributing.md). Windows packaging is premature while
-capture is untested — see [install.md](install.md).
+[contributing.md](contributing.md). The macOS `.dmg` and the Windows installer above are dry runs that have
+been built in CI but not installed on a clean machine or shown a cast, see
+[install.md](install.md).
 
 Whatever the format, a package must pull in the **`nice` GStreamer plugin**
 alongside the other plugins, or every OpenPlay cast fails on a machine that

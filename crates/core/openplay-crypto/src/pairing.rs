@@ -262,7 +262,10 @@ impl PairedStore {
     /// A missing file is an empty store. A file which exists but cannot be
     /// read or parsed is an error, never an empty map: writing that back
     /// would erase every other remembered device. An unparsable file is moved
-    /// aside to `<name>.corrupt` (one copy kept) so the data can be recovered.
+    /// aside so the data can be recovered: to `<name>.corrupt`, or if that is
+    /// taken by an earlier damaged file, to `<name>.corrupt.1`, `.2`, and so on
+    /// (see [`MAX_DAMAGED_COPIES`]). A second damage must never destroy the first
+    /// backup, which may hold the only copy of the remembered devices.
     fn load(&self) -> io::Result<BTreeMap<String, String>> {
         let bytes = match std::fs::read(&self.path) {
             Ok(bytes) => bytes,
@@ -273,19 +276,43 @@ impl PairedStore {
             }
         };
         serde_json::from_slice(&bytes).map_err(|e| {
-            let mut aside = self.path.clone().into_os_string();
-            aside.push(".corrupt");
+            let aside = self.damaged_copy_path();
             let moved = std::fs::rename(&self.path, &aside);
             warn!(
                 path = %self.path.display(),
                 moved = moved.is_ok(),
                 "Remembered devices file is damaged ({e}); kept as {}",
-                Path::new(&aside).display()
+                aside.display()
             );
             io::Error::new(io::ErrorKind::InvalidData, e)
         })
     }
+
+    /// Where to move a damaged file: the first of `<name>.corrupt`,
+    /// `<name>.corrupt.1`, ... that does not exist yet. With all of them taken
+    /// the LAST slot is reused, so the oldest copies (the likeliest to hold real
+    /// data) are kept and only the newest damage is replaced.
+    fn damaged_copy_path(&self) -> PathBuf {
+        let slot = |n: u32| {
+            let mut name = self.path.clone().into_os_string();
+            if n == 0 {
+                name.push(".corrupt");
+            } else {
+                name.push(format!(".corrupt.{n}"));
+            }
+            PathBuf::from(name)
+        };
+        (0..MAX_DAMAGED_COPIES)
+            .map(slot)
+            .find(|candidate| !candidate.exists())
+            .unwrap_or_else(|| slot(MAX_DAMAGED_COPIES - 1))
+    }
 }
+
+/// How many damaged copies of one pairing file are kept before the newest slot
+/// is reused. Small on purpose: these files hold secrets (mode 0600) and should
+/// not pile up.
+const MAX_DAMAGED_COPIES: u32 = 8;
 
 /// One writer at a time in this process, so that two load-modify-write
 /// sequences cannot lose an update or bring back a forgotten device.

@@ -123,6 +123,16 @@ openplay cast --to "Living Room" --minutes 30
 
 > **The `nice` GStreamer plugin is a must for OpenPlay casts.** Without it `webrtcbin` starts and then refuses every pad request, so a cast fails with no useful error. `gst-inspect-1.0 nice` must print a plugin. See [Prerequisites](#prerequisites).
 
+### Install on Windows (untested)
+
+> **There is no Windows release.** An installer is built by a manual GitHub Actions dry run (`windows-installer.yml`) and **has never been run on a real Windows machine**. It is unsigned, screen capture on Windows is untested, and it may not even build yet. Do not expect a working cast. Details: [docs/packaging.md](docs/packaging.md#windows-installer-untested).
+
+If you have such an installer anyway, Windows SmartScreen will warn because it is unsigned:
+
+1. Download `OpenPlay-<version>-windows-x64-setup.exe` and check it against the `.sha256` file (`Get-FileHash <file> -Algorithm SHA256`).
+2. Run it. On "Windows protected your PC", choose **More info**, then **Run anyway**.
+3. Start **OpenPlay** or **OpenPlay Receiver** from the Start menu. Allow the firewall prompt on a private network if asked.
+
 ## Status: what works and what has been seen working
 
 OpenPlay is under active development. **Wired** means the code path is there. **Verified** means somebody has watched it work on real hardware or on a second machine. These are not the same thing, and this page says which is which.

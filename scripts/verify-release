@@ -1,0 +1,59 @@
+#!/bin/sh
+# Download a GitHub Release's files and check them, so "published and checked"
+# (card #111) has a record.
+#
+#   scripts/verify-release v0.2.0
+#
+# Checks: the release exists (draft or published), SHA256SUMS is attached, every
+# other attached file matches it, and no attached file is missing from it. For a
+# .deb it also prints `dpkg-deb --info`. It downloads into a fresh temporary
+# directory and deletes it afterwards. It cannot install anything: "installs on a
+# clean machine" stays a person's step (docs/releasing.md).
+set -eu
+
+TAG=${1:-}
+[ -n "$TAG" ] || { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+command -v gh >/dev/null 2>&1 || { echo "error: gh CLI not found" >&2; exit 1; }
+command -v sha256sum >/dev/null 2>&1 || { echo "error: sha256sum not found" >&2; exit 1; }
+
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+
+printf 'Release %s\n' "$TAG"
+gh release view "$TAG" --json isDraft,isPrerelease,name,assets \
+    -q '"  name: " + .name + "\n  draft: " + (.isDraft|tostring) + "\n  prerelease: " + (.isPrerelease|tostring) + "\n  files: " + ([.assets[].name] | join(", "))'
+gh release download "$TAG" --dir "$dir" >/dev/null
+
+fail=0
+if [ ! -f "$dir/SHA256SUMS" ]; then
+    echo "  FAIL  SHA256SUMS is not attached"
+    exit 1
+fi
+if (cd "$dir" && sha256sum -c SHA256SUMS >/dev/null 2>&1); then
+    echo "  OK    every file listed in SHA256SUMS matches"
+else
+    echo "  FAIL  a checksum does not match:"
+    (cd "$dir" && sha256sum -c SHA256SUMS 2>&1 | grep -v ': OK$' | sed 's/^/        /') || true
+    fail=1
+fi
+for f in "$dir"/*; do
+    name=$(basename "$f")
+    [ "$name" = SHA256SUMS ] && continue
+    if ! grep -q " \*\{0,1\}$name\$" "$dir/SHA256SUMS"; then
+        echo "  FAIL  $name is attached but not in SHA256SUMS"
+        fail=1
+    fi
+done
+for f in "$dir"/*.deb; do
+    [ -f "$f" ] || continue
+    if command -v dpkg-deb >/dev/null 2>&1; then
+        printf '  .deb: '
+        dpkg-deb --field "$f" Package Version Architecture | tr '\n' ' '
+        printf '\n'
+    fi
+done
+if [ "$fail" -ne 0 ]; then
+    echo "NOT VERIFIED"
+    exit 1
+fi
+echo "Files and checksums verified. Still a person's step: install each file on a clean machine."

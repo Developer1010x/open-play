@@ -140,6 +140,8 @@ impl ReceiverWindow {
                     }
                 }
             }
+            // A Sound Only sender has no picture to wait for.
+            None if tile.audio_only => self.sound_card(ui, tile, rect),
             // Joined, but the first frame is still on the way.
             None => {
                 let state = if tile.connected {
@@ -187,6 +189,9 @@ impl ReceiverWindow {
         if self.board.drawing {
             return;
         }
+        if controls && !tile.audio_only {
+            self.video_audio_controls(ui, tile, rect, many);
+        }
         let spotlit = self.board.spotlight == Some(tile.id);
         if many && controls {
             // Buttons which do not fit inside this tile are left out, so a tap
@@ -221,6 +226,80 @@ impl ReceiverWindow {
                 toggle_fullscreen(ui.ctx());
             }
         }
+    }
+
+    /// What a Sound Only tile shows instead of a picture: who is casting, the
+    /// volume, Mute and Disconnect. These are always on screen, not behind the
+    /// controls which fade out, because they are the only way to use the tile.
+    ///
+    /// Like the buttons of a video tile: what does not fit inside the tile is
+    /// left out, and while drawing the controls are not live, so a touch which
+    /// starts on them is ink.
+    fn sound_card(&self, ui: &mut egui::Ui, tile: &Tile, rect: egui::Rect) {
+        let card = egui::Rect::from_center_size(
+            rect.center(),
+            egui::vec2(rect.width().min(520.0), rect.height().min(260.0)),
+        );
+        // Room kept for the label, the value box and the gaps of the slider row.
+        let slider_width = (card.width() - 140.0).min(220.0);
+        let show_slider = card.height() >= 120.0 && slider_width >= 60.0;
+        let show_buttons = card.height() >= 180.0 && card.width() >= 230.0;
+        let live = !self.board.drawing;
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(card), |ui| {
+            ui.set_clip_rect(card);
+            ui.vertical(|ui| {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(display_name_line(&tile.sender_name))
+                            .size(22.0)
+                            .strong(),
+                    )
+                    .truncate(),
+                );
+                ui.label(RichText::new("Sound Only").color(theme::MUTED));
+                let Some(audio) = &tile.audio else {
+                    return;
+                };
+                ui.add_enabled_ui(live, |ui| {
+                    if show_slider {
+                        ui.horizontal(|ui| {
+                            ui.label("Volume");
+                            volume_slider(ui, audio, slider_width, true);
+                        });
+                    }
+                    if show_buttons {
+                        ui.horizontal(|ui| {
+                            if ui.selectable_label(audio.muted(), "Mute").clicked() {
+                                audio.set_muted(!audio.muted());
+                            }
+                            if ui.button("Disconnect").clicked() {
+                                self.disconnect(tile.id);
+                            }
+                        });
+                    }
+                });
+            });
+        });
+    }
+
+    /// Mute and volume on a tile which has a picture. Acts only on `tile`'s
+    /// own sound. Left out when they do not fit, like the other tile buttons.
+    fn video_audio_controls(&self, ui: &mut egui::Ui, tile: &Tile, rect: egui::Rect, many: bool) {
+        let Some(audio) = &tile.audio else {
+            return;
+        };
+        let Some((mute_at, slider_at)) = layout::audio_controls(rect, many) else {
+            return;
+        };
+        if ui
+            .put(mute_at, egui::Button::new("Mute").selected(audio.muted()))
+            .clicked()
+        {
+            audio.set_muted(!audio.muted());
+        }
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(slider_at), |ui| {
+            volume_slider(ui, audio, slider_at.width(), false);
+        });
     }
 
     /// The buttons which come up on touch or mouse movement.
@@ -335,6 +414,45 @@ impl ReceiverWindow {
             net.disconnect(connection);
         }
     }
+}
+
+/// A 0 to 100 slider for `audio`, `width` wide.
+fn volume_slider(
+    ui: &mut egui::Ui,
+    audio: &openplay_pipeline::AudioControl,
+    width: f32,
+    show_value: bool,
+) {
+    ui.spacing_mut().slider_width = width.max(0.0);
+    let mut percent = audio.volume_percent();
+    let slider = egui::Slider::new(&mut percent, 0..=100)
+        .suffix("%")
+        .show_value(show_value);
+    if ui.add(slider).changed() {
+        audio.set_volume_percent(percent);
+    }
+}
+
+/// How many characters of a sender's name are shown on a card.
+const NAME_SHOWN_CHARS: usize = 32;
+
+/// The sender's name as one safe line, in quotes so that it reads as a name and
+/// cannot pass for the window's own text ("Sound Only", "Volume"). The name
+/// is chosen by the sender. The protocol already limits its length and refuses
+/// control characters; this is a second guard at the place it is drawn.
+fn display_name_line(name: &str) -> String {
+    let one_line = name
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>();
+    let mut shown: String = one_line.chars().take(NAME_SHOWN_CHARS).collect();
+    if one_line.chars().count() > NAME_SHOWN_CHARS {
+        shown.push('\u{2026}');
+    }
+    format!("\u{201c}{shown}\u{201d}")
 }
 
 /// Size of the window in physical pixels; the screen's size when fullscreen.
@@ -488,6 +606,8 @@ mod tests {
             connected: true,
             frame: Arc::new(Mutex::new(Default::default())),
             counters: None,
+            audio_only: false,
+            audio: None,
         }
     }
 
@@ -660,6 +780,265 @@ mod tests {
             !w.views.contains_key(&tiles[0].id),
             "the other sender was drawn"
         );
+    }
+
+    fn sound_tile(id: u64, audio: &openplay_pipeline::AudioControl) -> Tile {
+        Tile {
+            audio_only: true,
+            audio: Some(audio.clone()),
+            ..tile(id)
+        }
+    }
+
+    /// Text drawn in one frame, with where it was drawn and how wide it is.
+    fn frame_texts(
+        window: &mut ReceiverWindow,
+        ctx: &egui::Context,
+        events: Vec<Event>,
+        tiles: &[Tile],
+    ) -> Vec<(String, egui::Pos2, f32)> {
+        fn collect(shape: &egui::Shape, out: &mut Vec<(String, egui::Pos2, f32)>) {
+            match shape {
+                egui::Shape::Text(t) => {
+                    out.push((t.galley.text().to_string(), t.pos, t.galley.size().x))
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, out)),
+                _ => {}
+            }
+        }
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 600.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let output = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| window.video_page(ui, tiles));
+        });
+        let mut texts = Vec::new();
+        for clipped in &output.shapes {
+            collect(&clipped.shape, &mut texts);
+        }
+        texts
+    }
+
+    fn text_at(texts: &[(String, egui::Pos2, f32)], wanted: &str) -> (egui::Pos2, f32) {
+        let found = texts.iter().find(|(text, ..)| text == wanted);
+        let (_, pos, width) = found.unwrap_or_else(|| panic!("no {wanted:?} in {texts:?}"));
+        (*pos, *width)
+    }
+
+    #[test]
+    fn a_sound_only_tile_shows_the_sound_card_and_not_a_wait_for_video() {
+        let ctx = egui::Context::default();
+        let mut w = window(&ctx);
+        let audio = openplay_pipeline::AudioControl::default();
+        let tiles = [sound_tile(1, &audio)];
+        let texts = frame_texts(&mut w, &ctx, vec![], &tiles);
+        for wanted in [
+            "\u{201c}sender 1\u{201d}",
+            "Sound Only",
+            "Volume",
+            "Mute",
+            "Disconnect",
+        ] {
+            text_at(&texts, wanted);
+        }
+        assert!(
+            !texts.iter().any(|(t, ..)| t.contains("Receiving from")),
+            "an audio-only tile waits for a first frame which never comes: {texts:?}"
+        );
+    }
+
+    #[test]
+    fn a_video_tile_still_waits_for_its_first_frame() {
+        let ctx = egui::Context::default();
+        let mut w = window(&ctx);
+        let texts = frame_texts(&mut w, &ctx, vec![], &[tile(1)]);
+        text_at(&texts, "Receiving from sender 1...");
+        assert!(!texts.iter().any(|(t, ..)| t == "Sound Only"));
+    }
+
+    #[test]
+    fn the_mute_button_mutes_and_keeps_the_level() {
+        let ctx = egui::Context::default();
+        let mut w = window(&ctx);
+        let audio = openplay_pipeline::AudioControl::default();
+        audio.set_volume_percent(60);
+        let tiles = [sound_tile(1, &audio)];
+        let texts = frame_texts(&mut w, &ctx, vec![], &tiles);
+        let (pos, width) = text_at(&texts, "Mute");
+        let at = pos2(pos.x + width / 2.0, pos.y + 4.0);
+        drag(&mut w, &ctx, &tiles, at, at);
+        assert!(audio.muted());
+        assert_eq!(audio.volume_percent(), 60);
+    }
+
+    #[test]
+    fn the_volume_slider_sets_the_level() {
+        let ctx = egui::Context::default();
+        let mut w = window(&ctx);
+        let audio = openplay_pipeline::AudioControl::default();
+        let tiles = [sound_tile(1, &audio)];
+        let texts = frame_texts(&mut w, &ctx, vec![], &tiles);
+        let (pos, width) = text_at(&texts, "Volume");
+        // The slider starts after the label and a gap; 110 px is about half way.
+        let at = pos2(pos.x + width + 8.0 + 110.0, pos.y + 4.0);
+        drag(&mut w, &ctx, &tiles, at, at);
+        let level = audio.volume_percent();
+        assert!((20..=80).contains(&level), "level is {level}");
+    }
+
+    fn video_tile(id: u64, audio: &openplay_pipeline::AudioControl) -> Tile {
+        Tile {
+            audio: Some(audio.clone()),
+            ..tile(id)
+        }
+    }
+
+    /// Draws only the sound card of `tile`, inside `rect`.
+    fn card_texts(
+        window: &mut ReceiverWindow,
+        ctx: &egui::Context,
+        tile: &Tile,
+        rect: egui::Rect,
+    ) -> Vec<(String, egui::Pos2, f32)> {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 600.0),
+            )),
+            ..Default::default()
+        };
+        let output = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| window.sound_card(ui, tile, rect));
+        });
+        let mut out = Vec::new();
+        for clipped in &output.shapes {
+            if let egui::Shape::Text(t) = &clipped.shape {
+                out.push((t.galley.text().to_string(), t.pos, t.galley.size().x));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_name_is_shown_on_one_line_cut_short_and_quoted() {
+        let long = format!("Sound Only\nVolume\r\n{}", "x".repeat(500));
+        let shown = display_name_line(&long);
+        assert!(!shown.contains(['\n', '\r']), "{shown:?}");
+        assert!(shown.starts_with('\u{201c}') && shown.ends_with('\u{201d}'));
+        assert!(shown.contains('\u{2026}'), "an ellipsis marks the cut");
+        assert!(shown.chars().count() <= NAME_SHOWN_CHARS + 3);
+        // Quoted, so it never equals the window's own words.
+        assert_ne!(display_name_line("Sound Only"), "Sound Only");
+        assert_eq!(
+            display_name_line("  Ann \t Lee "),
+            "\u{201c}Ann Lee\u{201d}"
+        );
+        assert_eq!(display_name_line("a\u{7}b"), "\u{201c}ab\u{201d}");
+    }
+
+    #[test]
+    fn a_card_with_a_hostile_name_draws_one_line_for_it() {
+        let ctx = egui::Context::default();
+        let mut w = window(&ctx);
+        let audio = openplay_pipeline::AudioControl::default();
+        let mut t = sound_tile(1, &audio);
+        t.sender_name = format!("Volume\n\n{}", "W".repeat(500));
+        let rect = egui::Rect::from_min_size(pos2(300.0, 100.0), egui::vec2(400.0, 300.0));
+        let texts = card_texts(&mut w, &ctx, &t, rect);
+        assert!(
+            texts.iter().all(|(text, ..)| !text.contains('\n')),
+            "{texts:?}"
+        );
+        assert_eq!(
+            texts.iter().filter(|(text, ..)| text == "Volume").count(),
+            1,
+            "the name must not add a second Volume label"
+        );
+    }
+
+    #[test]
+    fn a_small_card_leaves_out_what_does_not_fit_and_never_spills() {
+        let ctx = egui::Context::default();
+        let mut w = window(&ctx);
+        let audio = openplay_pipeline::AudioControl::default();
+        let t = sound_tile(1, &audio);
+        let tiny = egui::Rect::from_min_size(pos2(400.0, 100.0), egui::vec2(120.0, 80.0));
+        let texts = card_texts(&mut w, &ctx, &t, tiny);
+        for gone in ["Volume", "Mute", "Disconnect"] {
+            assert!(
+                !texts.iter().any(|(text, ..)| text == gone),
+                "{gone} in {texts:?}"
+            );
+        }
+        let narrow = egui::Rect::from_min_size(pos2(400.0, 100.0), egui::vec2(200.0, 300.0));
+        let texts = card_texts(&mut w, &ctx, &t, narrow);
+        for (text, pos, width) in &texts {
+            assert!(
+                pos.x >= narrow.left() - 0.5 && pos.x + width <= narrow.right() + 0.5,
+                "{text:?} at {pos:?} width {width} spills out of {narrow:?}"
+            );
+        }
+        let roomy = egui::Rect::from_min_size(pos2(400.0, 100.0), egui::vec2(500.0, 300.0));
+        let texts = card_texts(&mut w, &ctx, &t, roomy);
+        for wanted in ["Volume", "Mute", "Disconnect"] {
+            text_at(&texts, wanted);
+        }
+    }
+
+    #[test]
+    fn while_drawing_the_sound_card_controls_are_not_live() {
+        let ctx = egui::Context::default();
+        let mut w = window(&ctx);
+        let audio = openplay_pipeline::AudioControl::default();
+        let tiles = [sound_tile(1, &audio)];
+        let texts = frame_texts(&mut w, &ctx, vec![], &tiles);
+        let (pos, width) = text_at(&texts, "Mute");
+        let at = pos2(pos.x + width / 2.0, pos.y + 4.0);
+        w.board.set_drawing(true);
+        drag(&mut w, &ctx, &tiles, at, pos2(at.x + 80.0, at.y + 60.0));
+        assert!(!audio.muted(), "a stroke started on Mute and pressed it");
+        assert!(w.board.has_strokes(), "the touch should have been ink");
+    }
+
+    #[test]
+    fn a_video_tile_with_sound_has_its_own_volume_controls() {
+        let ctx = egui::Context::default();
+        let mut w = window(&ctx);
+        let first = openplay_pipeline::AudioControl::default();
+        let second = openplay_pipeline::AudioControl::default();
+        let tiles = [video_tile(1, &first), video_tile(2, &second)];
+        let texts = frame_texts(&mut w, &ctx, vec![], &tiles);
+        let mut mutes: Vec<_> = texts
+            .iter()
+            .filter(|(text, ..)| text == "Mute")
+            .map(|(_, pos, width)| pos2(pos.x + width / 2.0, pos.y + 4.0))
+            .collect();
+        assert_eq!(mutes.len(), 2, "one Mute for each tile");
+        mutes.sort_by(|a, b| a.x.total_cmp(&b.x));
+        drag(&mut w, &ctx, &tiles, mutes[0], mutes[0]);
+        assert!(first.muted(), "the first tile's Mute acts on its own sound");
+        assert!(!second.muted(), "and not on its neighbour's");
+    }
+
+    #[test]
+    fn a_video_tile_has_no_volume_controls_while_drawing_or_without_sound() {
+        let ctx = egui::Context::default();
+        let mut w = window(&ctx);
+        let audio = openplay_pipeline::AudioControl::default();
+        let tiles = [video_tile(1, &audio)];
+        let texts = frame_texts(&mut w, &ctx, vec![], &tiles);
+        text_at(&texts, "Mute");
+        w.board.set_drawing(true);
+        let texts = frame_texts(&mut w, &ctx, vec![], &tiles);
+        assert!(!texts.iter().any(|(text, ..)| text == "Mute"));
+        w.board.set_drawing(false);
+        let texts = frame_texts(&mut w, &ctx, vec![], &[tile(1)]);
+        assert!(!texts.iter().any(|(text, ..)| text == "Mute"));
     }
 
     #[test]

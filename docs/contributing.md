@@ -204,8 +204,8 @@ cast and report what happened.** Every protocol path in this repository is conne
 - Wiring `SenderStateMachine` and `ReceiverStateMachine` into the two session
   loops, which currently enforce ordering by hand
 - Sound on AirPlay and Miracast
-- "Sound Only" casting and "Second Screen" (extend the desktop). Both are planned
-  and not built; see [roadmap.md](roadmap.md)
+- "Second Screen" (extend the desktop) is partly built; "Sound Only" is built but
+  never tried between two machines. See [roadmap.md](roadmap.md)
 - macOS and Windows screen capture backends. GStreamer's capture elements are already used there but have never been verified
 - AirPlay and Miracast receiver support
 - Receiving AirPlay on Linux — see

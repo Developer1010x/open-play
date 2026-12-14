@@ -1,0 +1,42 @@
+# Who is asked to review what. GitHub requests these people automatically on a PR.
+#
+# PROPOSAL: built from the roles on the sprint cards (#82 to #117), not from the
+# plan book's ownership table, which was not available when this was written.
+# Change it freely. It only asks for a review; nothing blocks a merge until branch
+# protection requires "code owner review" (see scripts/protect-branch).
+#
+# Karthik (@KarthikHegde91) is listed on the CI, release and packaging lines.
+
+
+# Default: everything.
+*                                            @Developer1010x
+
+# The Allow gate, pairing, TLS and the abilities: the security model. A second
+# pair of eyes is mandatory here (the cards say "cross-review").
+/crates/core/openplay-crypto/                @Developer1010x @BhavanaG-Hegde
+/crates/abilities/                           @Developer1010x @BhavanaG-Hegde
+/crates/apps/openplay-receiver/src/net/      @Developer1010x @BhavanaG-Hegde
+/crates/net/openplay-signaling/              @Developer1010x @BhavanaG-Hegde
+/crates/core/openplay-protocol/              @Developer1010x @BhavanaG-Hegde
+
+# Reach, discovery and the transport work (B1 to B8).
+/crates/net/openplay-discovery/              @BhavanaG-Hegde @Developer1010x
+/docs/reach.md                               @BhavanaG-Hegde
+
+# Tests, the agents and the guardrails (N1 to N3), QA sheets.
+/.claude/                                    @nikhilshastry2003 @Developer1010x
+/AGENTS.md                                   @nikhilshastry2003 @Developer1010x
+/scripts/check-agents                        @nikhilshastry2003
+/scripts/check-pr-body                       @nikhilshastry2003
+/docs/qa/                                    @nikhilshastry2003
+/docs/formats/                               @nikhilshastry2003
+
+# CI, releases and packaging (K1 to K7, N5).
+/.github/                                    @nikhilshastry2003 @KarthikHegde91 @Developer1010x
+/packaging/                                  @nikhilshastry2003 @KarthikHegde91 @Developer1010x
+/flatpak/                                    @Developer1010x
+/scripts/release-check                       @Developer1010x
+/docs/releasing.md                           @Developer1010x
+
+# Vendored code: never edited in place (CLAUDE.md).
+/third_party/                                @Developer1010x

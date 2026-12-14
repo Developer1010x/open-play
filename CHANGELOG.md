@@ -19,6 +19,7 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 - **macOS `.dmg` build script and a manual dry-run workflow** (`packaging/build-dmg.sh`,
   `macos-dmg.yml`), with GStreamer bundled. Unsigned, not notarised, and never
   run: it has not been built on a Mac or installed by anyone.
+- **Windows installer, dry run only.** An Inno Setup script, a build script and a manual-only workflow that bundle GStreamer. Never built, never installed on a real Windows machine, unsigned; a cast on Windows is not claimed.
 - **Pick Up, first part.** The check that a link is safe to show, and the
   one-at-a-time prompt that opens it only after a person presses Allow. Nothing
   calls it yet: no transport and no window prompt, so you cannot use it.
@@ -43,6 +44,7 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
   nothing wires it into the receiver yet.
 - **Agent and guardrail files** (`AGENTS.md`, agents, skills, `scripts/check-agents`).
 - Release tooling: `scripts/release-check`, the Release workflow, this changelog.
+- Process tooling: a CI check that fails a PR body with a missing or empty heading (`scripts/check-pr-body`), a Test report issue form, a proposed `CODEOWNERS`, `scripts/protect-branch` (prints by default), `scripts/verify-release`, and draft QA sheets in `docs/qa/`.
 
 ### Changed
 - The README was rewritten with window screenshots and a Status table.
