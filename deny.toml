@@ -1,0 +1,78 @@
+# What `cargo deny check` accepts. CI runs it in the `Dependency audit` jobs, and
+# `scripts/check` runs it when cargo-deny is installed.
+#
+# When it fails: upgrade or drop the crate first. Add an exception only with a
+# reason a reviewer can check, and say what would let us remove it.
+
+[graph]
+all-features = true
+
+[advisories]
+# An unmaintained crate we depend on directly is ours to replace, so it fails the
+# build. One that comes in through another crate is not, so it does not. These are
+# notices, not vulnerabilities; a vulnerability in any of them still fails. Known
+# on 2026-12-14 (to list them again, set this to "all"):
+#   RUSTSEC-2024-0436 paste            from gstreamer 0.23, and egui on Windows
+#   RUSTSEC-2026-0192 ttf-parser       from egui 0.29
+#   RUSTSEC-2026-0370 zvariant         from zbus 4 (egui 0.29) and zbus 5
+#   RUSTSEC-2026-0371 zbus_names       the same
+#   RUSTSEC-2026-0372 zvariant_derive  the same
+unmaintained = "workspace"
+# An unsound crate is a problem however deep it is.
+unsound = "all"
+ignore = [
+    { id = "RUSTSEC-2026-0620", reason = """\
+        curve25519-dalek 4.1.3, wrong results from the AVX-512 backend. In 4.1.3 that backend \
+        is compiled only by a nightly compiler, and CI and the release build use stable. The \
+        fix is in 5.1.0, which spake2 0.4 (the pairing code) cannot use. Remove this when a \
+        stable spake2 moves to curve25519-dalek 5.""" },
+    { id = "RUSTSEC-2026-0194", reason = """\
+        quick-xml 0.30.0, slow on a tag with many attributes. Only zbus-lockstep uses this copy, \
+        to read D-Bus definitions that ship inside atspi-common; it never sees data from the \
+        network. Our own XML code (openplay-dlna, and plist) uses 0.42. Remove this when eframe \
+        is upgraded from 0.29.""" },
+    { id = "RUSTSEC-2026-0195", reason = """\
+        quick-xml 0.30.0, unbounded memory in NsReader. Same copy and same reason as \
+        RUSTSEC-2026-0194.""" },
+]
+
+[licenses]
+# Every licence here can be combined into a GPL-3.0-or-later program. Anything
+# else fails until a person has checked it.
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "GPL-3.0-or-later",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+exceptions = [
+    # egui's built-in fonts. These are font licences: they cover the font files
+    # that are embedded, not the program around them.
+    { crate = "epaint_default_fonts", allow = ["OFL-1.1", "LicenseRef-UFL-1.0"] },
+]
+
+[bans]
+# Two versions of one crate is normal in a tree this size, and not a fault.
+multiple-versions = "allow"
+# Our own crates depend on each other by path with no version, which counts as a
+# wildcard.
+wildcards = "allow"
+deny = [
+    { crate = "openssl", use-instead = "rustls" },
+    { crate = "openssl-sys", use-instead = "rustls" },
+    { crate = "native-tls", reason = "certificate pinning is written for rustls (openplay-crypto/src/tls.rs); a second TLS stack would not have it" },
+]
+
+[sources]
+# Only crates.io. A git dependency can change without a version change.
+unknown-registry = "deny"
+unknown-git = "deny"

@@ -1,5 +1,7 @@
 use anyhow::{Context, Result};
 use rcgen::{CertificateParams, KeyPair, PKCS_ECDSA_P256_SHA256};
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::CertificateDer;
 use std::path::{Path, PathBuf};
 use tracing::{debug, info, warn};
 
@@ -110,8 +112,7 @@ impl CertificateManager {
 
         // Parse the PEM and take the DER, for fingerprinting
         let cert_der = {
-            let mut reader = std::io::BufReader::new(cert_pem.as_bytes());
-            let certs = rustls_pemfile::certs(&mut reader)
+            let certs = CertificateDer::pem_slice_iter(cert_pem.as_bytes())
                 .collect::<Result<Vec<_>, _>>()
                 .context("Failed to parse certificate PEM")?;
             certs

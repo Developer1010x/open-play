@@ -9,7 +9,6 @@ description = "TLS/DTLS certificate management and pairing for OpenPlay"
 
 [dependencies]
 rustls = { workspace = true }
-rustls-pemfile = { workspace = true }
 rcgen = { workspace = true }
 sha2 = { workspace = true }
 hmac = { workspace = true }

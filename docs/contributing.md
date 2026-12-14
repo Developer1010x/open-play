@@ -80,7 +80,14 @@ needs neither.
 | `Test (ubuntu-24.04)` | ubuntu-24.04 | `cargo test --all` |
 | `Cross-platform check (macos-15 / windows-2022)` | macos-15, windows-2022 | `cargo check --locked --all-targets` on the portable crates; macOS also checks `-pipeline`, `-sender` and `-receiver` |
 | `MSRV (1.88.0)` | ubuntu-24.04 | `cargo check --locked --all-targets` on the same crates, on the oldest toolchain that can build them |
+| `Dependency audit (advisories / bans licenses sources)` | ubuntu-24.04 | `cargo deny check` against [`deny.toml`](../deny.toml) |
 | `Build Release` | ubuntu-24.04 | `cargo build --release`, uploads binaries and the `.deb` |
+
+CI also runs every Monday, because a new advisory or a new stable Rust can break
+`master` without a commit. If `Dependency audit (advisories)` fails on a pull
+request that changed no dependency, the advisory is new: fix it in its own pull
+request. Every advisory we accept is in `deny.toml` with the reason and what would
+let us remove it.
 
 The cross-platform and MSRV jobs share one crate selection, expressed as
 `--workspace --exclude openplay-pipeline --exclude openplay-sender --exclude
@@ -119,7 +126,7 @@ platform-gated code in those three, CI will not catch a break on Windows. Say so
 in the PR.
 
 You cannot substitute `cargo check --target` from Linux for those runners:
-`ring` and `rusqlite` compile C that a Linux `cc` will not build for macOS or
+`ring` and `aws-lc-sys` compile C that a Linux `cc` will not build for macOS or
 Windows hosts, so the run fails for reasons unrelated to your change. It *is*
 valid for crates with no C dependencies, which is how the `openplay-capture`
 Windows break was reproduced locally.

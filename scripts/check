@@ -21,6 +21,8 @@
 #          -p openplay-pipeline -p openplay-sender -p openplay-receiver -p openplay-app
 #   msrv (toolchain 1.88.0):
 #     run: cargo check --locked --all-targets --workspace (same --exclude list)
+#   audit (two jobs: advisories; bans licenses sources):
+#     run: cargo deny --locked check
 #   build (needs: check, test):
 #     run: cargo build --locked --release
 #     run: packaging/build-deb.sh dist
@@ -164,6 +166,13 @@ if rustup toolchain list 2>/dev/null | grep -q "^$MSRV"; then
     step cargo "+$MSRV" check --locked --all-targets --workspace $PORTABLE_EXCLUDES
 else
     skip "msrv: toolchain $MSRV not installed (rustup toolchain install $MSRV)"
+fi
+
+# audit jobs
+if cargo deny --version >/dev/null 2>&1; then
+    step cargo deny --locked check
+else
+    skip "audit: cargo-deny not installed (cargo install --locked cargo-deny)"
 fi
 
 # build job

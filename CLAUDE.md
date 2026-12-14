@@ -51,6 +51,9 @@ cargo check --all-targets
 # Run what CI runs, in CI's order (or one crate plus its dependents)
 scripts/check            # scripts/check openplay-protocol
 
+# Audit dependencies: advisories, licences, bans, sources (deny.toml)
+cargo deny check
+
 # Build the vendored UxPlay (AirPlay receiving; needs cmake, libplist, openssl)
 scripts/build-uxplay
 
@@ -62,7 +65,7 @@ GStreamer must be installed before building. On Linux, PipeWire and XDG Desktop 
 
 **The `nice` GStreamer plugin is a hard requirement for anything WebRTC**, and it ships separately from `gst-plugins-bad` everywhere (`gstreamer1.0-nice` on Debian/Ubuntu, `libnice-gstreamer1` on Fedora, part of `libnice` on Arch). Without it `webrtcbin` constructs successfully and then refuses every `sink_%u` pad request, so a cast fails with no useful error. `crates/media/openplay-pipeline/tests/webrtc_loopback.rs` asserts the plugin is present up front rather than failing obscurely, which means `cargo test --all` fails on a machine that lacks it. Check with `gst-inspect-1.0 nice`.
 
-CI runs `fmt --check`, then `clippy -D warnings`, then `cargo test --all`, then a release build, plus a `cross-platform-check` on macOS/Windows and an `MSRV` job pinned to 1.88.0. Formatting gates linting — a fmt failure hides every clippy finding behind it.
+CI runs `fmt --check`, then `clippy -D warnings`, then `cargo test --all`, then a release build, plus a `cross-platform-check` on macOS/Windows, an `MSRV` job pinned to 1.88.0, and `cargo deny check`. Formatting gates linting — a fmt failure hides every clippy finding behind it.
 
 ## Project status
 
@@ -131,7 +134,7 @@ AirPlay and Miracast have no part in this approval flow.
 
 **Workspace dependencies**: All internal crate references use `{ workspace = true }`. Path mappings are defined once in the root `Cargo.toml`. When moving or adding a crate, update only the root `Cargo.toml`.
 
-**Platform gating**: Miracast Wi-Fi Direct (`wifi_direct.rs`, and the Wi-Fi Direct paths in `session.rs`) and PipeWire capture are gated with `#[cfg(target_os = "linux")]`. Gating the module is not enough — gate every import it needs and every caller, or the fix trades a hard error for unused-import warnings, which are errors under `-D warnings`. A `cross-platform-check` CI job on macOS and Windows, and an `MSRV` job on 1.88.0, both cover `--workspace` minus `openplay-pipeline`, `-sender` and `-receiver` — so a new crate is covered automatically and only a GStreamer/PipeWire-dependent one belongs in the exclusions. Do not substitute `cargo check --target` from Linux for the cross-platform job on crates with C dependencies (`ring`, `rusqlite`) — those fail for unrelated reasons.
+**Platform gating**: Miracast Wi-Fi Direct (`wifi_direct.rs`, and the Wi-Fi Direct paths in `session.rs`) and PipeWire capture are gated with `#[cfg(target_os = "linux")]`. Gating the module is not enough — gate every import it needs and every caller, or the fix trades a hard error for unused-import warnings, which are errors under `-D warnings`. A `cross-platform-check` CI job on macOS and Windows, and an `MSRV` job on 1.88.0, both cover `--workspace` minus `openplay-pipeline`, `-sender` and `-receiver` — so a new crate is covered automatically and only a GStreamer/PipeWire-dependent one belongs in the exclusions. Do not substitute `cargo check --target` from Linux for the cross-platform job on crates with C dependencies (`ring`, `aws-lc-sys`) — those fail for unrelated reasons.
 
 **The MSRV is 1.88**, in both `Cargo.toml` and CI's `MSRV` job; change them together. Older toolchains fail at dependency resolution.
 

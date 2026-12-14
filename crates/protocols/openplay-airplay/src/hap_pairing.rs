@@ -69,16 +69,19 @@ pub struct PairVerifyResult {
     pub shared_key: [u8; 32],
 }
 
-/// Stored pairing information for one device.
+/// Pairing information for one device, as pair-verify needs it.
+///
+/// Nothing saves it yet: the sender only does transient pairing, which leaves no
+/// long-term keys.
 ///
 /// There are two identifiers and you cannot use one in place of the other.
-/// [`Self::device_id`] names the *accessory*, and we look up a pairing by it
-/// here. [`Self::client_pairing_id`] names *us*, and pair-verify sends it on the
+/// [`Self::device_id`] names the *accessory*.
+/// [`Self::client_pairing_id`] names *us*, and pair-verify sends it on the
 /// wire. If we send the accessory's identifier in M3, the pairing is not found.
 /// It is not a case of the credential being refused.
 #[derive(Debug, Clone)]
 pub struct PairedDevice {
-    /// The accessory's identifier. It is the local storage key.
+    /// The accessory's identifier.
     pub device_id: String,
     /// The `iOSDevicePairingID` under which this pairing was made. It is sent as
     /// `kTLVType_Identifier` in pair-verify M3, and the signature covers it.
@@ -817,93 +820,6 @@ fn hkdf_derive(salt: &[u8], ikm: &[u8], info: &[u8], len: usize) -> anyhow::Resu
     Ok(okm)
 }
 
-// --- Paired device storage ---
-
-/// Sets up the SQLite database for paired devices.
-///
-/// `client_pairing_id` is stored with the keys because pair-verify cannot be
-/// done without it. A row which has the keys but not the identifier is a pairing
-/// which the accessory will not find.
-pub fn init_paired_db(db_path: &std::path::Path) -> anyhow::Result<rusqlite::Connection> {
-    let conn = rusqlite::Connection::open(db_path)?;
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS paired_devices (
-            device_id TEXT PRIMARY KEY,
-            client_pairing_id TEXT NOT NULL,
-            accessory_ltpk BLOB NOT NULL,
-            client_ltsk BLOB NOT NULL,
-            client_ltpk BLOB NOT NULL,
-            created_at TEXT DEFAULT CURRENT_TIMESTAMP
-        );",
-    )?;
-    Ok(conn)
-}
-
-/// Saves a paired device.
-pub fn store_paired_device(
-    conn: &rusqlite::Connection,
-    device: &PairedDevice,
-) -> anyhow::Result<()> {
-    conn.execute(
-        "INSERT OR REPLACE INTO paired_devices
-             (device_id, client_pairing_id, accessory_ltpk, client_ltsk, client_ltpk)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
-        rusqlite::params![
-            device.device_id,
-            device.client_pairing_id,
-            device.accessory_ltpk.as_slice(),
-            device.client_ltsk.as_slice(),
-            device.client_ltpk.as_slice(),
-        ],
-    )?;
-    Ok(())
-}
-
-/// Loads a paired device by ID.
-pub fn load_paired_device(
-    conn: &rusqlite::Connection,
-    device_id: &str,
-) -> anyhow::Result<Option<PairedDevice>> {
-    let mut stmt = conn.prepare(
-        "SELECT device_id, client_pairing_id, accessory_ltpk, client_ltsk, client_ltpk
-         FROM paired_devices WHERE device_id = ?1",
-    )?;
-
-    let mut rows = stmt.query(rusqlite::params![device_id])?;
-    if let Some(row) = rows.next()? {
-        let id: String = row.get(0)?;
-        let client_pairing_id: String = row.get(1)?;
-        let ltpk: Vec<u8> = row.get(2)?;
-        let ltsk: Vec<u8> = row.get(3)?;
-        let ltpk_client: Vec<u8> = row.get(4)?;
-
-        Ok(Some(PairedDevice {
-            device_id: id,
-            client_pairing_id,
-            accessory_ltpk: ltpk
-                .try_into()
-                .map_err(|_| anyhow::anyhow!("Invalid LTPK"))?,
-            client_ltsk: ltsk
-                .try_into()
-                .map_err(|_| anyhow::anyhow!("Invalid LTSK"))?,
-            client_ltpk: ltpk_client
-                .try_into()
-                .map_err(|_| anyhow::anyhow!("Invalid client LTPK"))?,
-        }))
-    } else {
-        Ok(None)
-    }
-}
-
-/// Lists the IDs of all paired devices.
-pub fn list_paired_devices(conn: &rusqlite::Connection) -> anyhow::Result<Vec<String>> {
-    let mut stmt = conn.prepare("SELECT device_id FROM paired_devices")?;
-    let ids = stmt
-        .query_map([], |row| row.get(0))?
-        .collect::<Result<Vec<String>, _>>()?;
-    Ok(ids)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -950,35 +866,6 @@ mod tests {
         // Output should be deterministic
         let key2 = hkdf_derive(b"salt", b"ikm", b"info", 32).unwrap();
         assert_eq!(key, key2);
-    }
-
-    #[test]
-    fn test_paired_db() {
-        let dir = tempfile::tempdir().unwrap();
-        let db_path = dir.path().join("test_paired.db");
-        let conn = init_paired_db(&db_path).unwrap();
-
-        let device = PairedDevice {
-            device_id: "test-device-001".into(),
-            client_pairing_id: "0f1e2d3c-client".into(),
-            accessory_ltpk: [1u8; 32],
-            client_ltsk: [2u8; 32],
-            client_ltpk: [3u8; 32],
-        };
-
-        store_paired_device(&conn, &device).unwrap();
-        let loaded = load_paired_device(&conn, "test-device-001")
-            .unwrap()
-            .unwrap();
-        assert_eq!(loaded.device_id, "test-device-001");
-        assert_eq!(loaded.accessory_ltpk, [1u8; 32]);
-        assert_eq!(loaded.client_ltsk, [2u8; 32]);
-        // Without this, pair-verify has nothing to send as kTLVType_Identifier.
-        // It then falls back to the accessory's own id, which matches no pairing.
-        assert_eq!(loaded.client_pairing_id, "0f1e2d3c-client");
-
-        let ids = list_paired_devices(&conn).unwrap();
-        assert_eq!(ids, vec!["test-device-001"]);
     }
 
     /// The four HAP pairing nonces, byte by byte.
