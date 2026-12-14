@@ -22,6 +22,10 @@ jobs:
     if: github.actor != 'dependabot[bot]'
     steps:
       - uses: actions/checkout@v7
+      # Proves the check still rejects a body without "How it was verified"
+      # (and the other cases in the script), so a green result means something.
+      - name: Self-test the check
+        run: sh scripts/test-check-pr-body
       - name: Check the headings
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
