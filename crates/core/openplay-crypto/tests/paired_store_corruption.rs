@@ -93,10 +93,10 @@ fn the_file_written_after_a_damaged_one_is_private() {
     assert_eq!(mode, 0o600);
 }
 
-/// A second damage event replaces the first `.corrupt` copy. If the first one
-/// held the only copy of the good data, it is gone.
+/// A second damage event must not replace the first `.corrupt` copy: if the
+/// first one held the only copy of the good data, it would be gone. (This test
+/// was written as an ignored bug report; the fix keeps up to eight copies.)
 #[test]
-#[ignore = "BUG: pairing.rs:278 renames over an existing <file>.corrupt, so a second damage event destroys the first backup"]
 fn a_second_damaged_file_does_not_destroy_the_first_backup() {
     let dir = tempfile::tempdir().unwrap();
     let (store, path, good) = two_devices(dir.path());
@@ -121,5 +121,33 @@ fn a_second_damaged_file_does_not_destroy_the_first_backup() {
     assert!(
         backups.contains(&first),
         "the first damaged file was lost; backups: {backups:?}"
+    );
+}
+
+/// Past the cap the newest slot is reused, so the OLDEST copies (the likeliest to
+/// hold real data) survive and the directory does not fill up.
+#[test]
+fn many_damage_events_keep_the_oldest_copies_and_stay_bounded() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, path, _good) = two_devices(dir.path());
+    for round in 0..20u32 {
+        std::fs::write(&path, format!("damage-{round}")).unwrap();
+        assert!(store.remember("x", "y").is_err());
+    }
+    let mut copies: Vec<Vec<u8>> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().contains(".corrupt"))
+        .map(|e| std::fs::read(e.path()).unwrap())
+        .collect();
+    copies.sort();
+    assert!(copies.len() <= 8, "unbounded: {} copies", copies.len());
+    assert!(
+        copies.contains(&b"damage-0".to_vec()),
+        "the oldest damaged file was lost"
+    );
+    assert!(
+        copies.contains(&b"damage-6".to_vec()),
+        "the eighth damaged file was lost"
     );
 }
