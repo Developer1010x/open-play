@@ -709,3 +709,286 @@ async fn closing_the_handle_closes_the_socket_after_the_queued_message() {
     assert_closed_by_server(&mut link, "close() should end the connection").await;
     shutdown(inbox, server_task).await;
 }
+
+// ---------------------------------------------------------------------------
+// Abuse does not hurt the next legitimate connection.
+// ---------------------------------------------------------------------------
+
+/// A connection which gets one ping through to the inbox proves the server is
+/// still serving: TLS, upgrade, framing, validation and delivery all worked.
+async fn assert_serving(addr: SocketAddr, certs: &CertificateManager, inbox: &mut ServerInbox) {
+    let link = connect_client(addr, certs.fingerprint())
+        .await
+        .expect("a legitimate connection must still be accepted");
+    send_from_sender(
+        &link.0,
+        SignalingMessage::Ping {
+            timestamp_ms: 424_242,
+        },
+        "a legitimate Ping",
+    )
+    .await;
+    loop {
+        let got = recv_at_receiver(inbox, "the legitimate Ping").await;
+        if matches!(
+            got.message,
+            SignalingMessage::Ping {
+                timestamp_ms: 424_242
+            }
+        ) {
+            break;
+        }
+        // Anything else is left over from the abuse before it.
+    }
+}
+
+#[tokio::test]
+async fn a_legitimate_connection_works_after_a_flood() {
+    let certs = CertificateManager::generate().expect("generate a certificate");
+    let (addr, inbox, server_task) = start_server(&certs).await;
+    let mut link = connect_client(addr, certs.fingerprint())
+        .await
+        .expect("connect");
+
+    // Drain while flooding, and hand the inbox back to keep using it.
+    let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let drain = tokio::spawn(async move {
+        let mut inbox = inbox;
+        loop {
+            tokio::select! {
+                _ = &mut stop_rx => return inbox,
+                _ = inbox.recv() => {}
+            }
+        }
+    });
+    let tx = link.0.clone();
+    let flood = tokio::spawn(async move {
+        for n in 0..500 {
+            if tx
+                .send(SignalingMessage::Ping { timestamp_ms: n })
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+    assert_closed_by_server(&mut link, "a flood should close the connection").await;
+    flood.abort();
+    let _ = stop_tx.send(());
+    let mut inbox = drain.await.expect("drain task");
+
+    assert_serving(addr, &certs, &mut inbox).await;
+    shutdown(inbox, server_task).await;
+}
+
+/// Exactly the permitted number of messages in a second is not a flood.
+#[tokio::test]
+async fn fifty_messages_in_a_burst_are_all_delivered_and_the_link_stays_open() {
+    let certs = CertificateManager::generate().expect("generate a certificate");
+    let (addr, mut inbox, server_task) = start_server(&certs).await;
+    let link = connect_client(addr, certs.fingerprint())
+        .await
+        .expect("connect");
+    let tx = link.0.clone();
+    tokio::spawn(async move {
+        for n in 0..50 {
+            if tx
+                .send(SignalingMessage::Ping { timestamp_ms: n })
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+    for n in 0..50 {
+        let got = recv_at_receiver(&mut inbox, "a burst message").await;
+        assert!(
+            matches!(got.message, SignalingMessage::Ping { timestamp_ms } if timestamp_ms == n),
+            "messages arrive in order: {:?}",
+            got.message
+        );
+    }
+    assert!(!link.0.is_closed(), "50 messages must not close the link");
+    shutdown(inbox, server_task).await;
+}
+
+#[tokio::test]
+async fn refused_connections_over_the_limit_leave_the_admitted_ones_working() {
+    let certs = CertificateManager::generate().expect("generate a certificate");
+    let (addr, mut inbox, server_task) =
+        start_tuned_server(&certs, |s| s.with_limits_for_test(2, 100)).await;
+    let first = connect_client(addr, certs.fingerprint()).await.unwrap();
+    let second = connect_client(addr, certs.fingerprint()).await.unwrap();
+    for _ in 0..5 {
+        assert!(connect_client(addr, certs.fingerprint()).await.is_err());
+    }
+    // The admitted ones are untouched by the refusals.
+    send_from_sender(
+        &first.0,
+        SignalingMessage::Ping { timestamp_ms: 1 },
+        "a Ping on an admitted connection",
+    )
+    .await;
+    assert!(matches!(
+        recv_at_receiver(&mut inbox, "the Ping").await.message,
+        SignalingMessage::Ping { timestamp_ms: 1 }
+    ));
+    // A freed slot is usable for a real exchange, not only a handshake.
+    drop(second);
+    timeout(STEP, async {
+        loop {
+            if connect_client(addr, certs.fingerprint()).await.is_ok() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("a slot was not given back");
+    // The probe above may still hold the slot for a moment; retry until served.
+    timeout(STEP, async {
+        loop {
+            if let Ok(link) = connect_client(addr, certs.fingerprint()).await {
+                send_from_sender(
+                    &link.0,
+                    SignalingMessage::Ping {
+                        timestamp_ms: 424_242,
+                    },
+                    "a Ping on the reused slot",
+                )
+                .await;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the freed slot could not be used");
+    loop {
+        let got = recv_at_receiver(&mut inbox, "the Ping on the reused slot").await;
+        if matches!(
+            got.message,
+            SignalingMessage::Ping {
+                timestamp_ms: 424_242
+            }
+        ) {
+            break;
+        }
+    }
+    shutdown(inbox, server_task).await;
+}
+
+#[tokio::test]
+async fn an_oversized_message_on_one_connection_does_not_disturb_another() {
+    let certs = CertificateManager::generate().expect("generate a certificate");
+    let (addr, mut inbox, server_task) = start_server(&certs).await;
+    let bystander = connect_client(addr, certs.fingerprint()).await.unwrap();
+    let mut abuser = connect_client(addr, certs.fingerprint()).await.unwrap();
+
+    send_from_sender(
+        &abuser.0,
+        SignalingMessage::SdpOffer {
+            sdp: "a".repeat(70_000),
+        },
+        "an oversized SdpOffer",
+    )
+    .await;
+    assert_closed_by_server(&mut abuser, "the oversized message closes its connection").await;
+
+    send_from_sender(
+        &bystander.0,
+        SignalingMessage::Ping { timestamp_ms: 7 },
+        "a Ping on the bystander",
+    )
+    .await;
+    let got = recv_at_receiver(&mut inbox, "the bystander's Ping").await;
+    assert!(matches!(
+        got.message,
+        SignalingMessage::Ping { timestamp_ms: 7 }
+    ));
+    assert_serving(addr, &certs, &mut inbox).await;
+    shutdown(inbox, server_task).await;
+}
+
+/// The receiver side not draining its inbox backs up one connection only. The
+/// server still accepts others, and nothing is lost or reordered once drained.
+#[tokio::test]
+async fn a_full_inbox_stalls_only_its_own_connection() {
+    let certs = CertificateManager::generate().expect("generate a certificate");
+    let tls_config = certs.server_config().expect("server config");
+    let server = SignalingServer::bind(SocketAddr::from(([127, 0, 0, 1], 0)), tls_config)
+        .await
+        .expect("bind");
+    let addr = server.local_addr().expect("addr");
+    let (inbox_tx, mut inbox) = mpsc::channel::<IncomingMessage>(1);
+    let server_task: ServerTask = tokio::spawn(async move { server.run(inbox_tx).await });
+
+    let stalled = connect_client(addr, certs.fingerprint()).await.unwrap();
+    for n in 0..5 {
+        send_from_sender(
+            &stalled.0,
+            SignalingMessage::Ping { timestamp_ms: n },
+            "a Ping into a full inbox",
+        )
+        .await;
+    }
+    // Nobody is reading the inbox, yet a second connection is still accepted.
+    let other = connect_client(addr, certs.fingerprint())
+        .await
+        .expect("the accept loop must not be blocked by a full inbox");
+    send_from_sender(
+        &other.0,
+        SignalingMessage::Ping { timestamp_ms: 1000 },
+        "the other connection's Ping",
+    )
+    .await;
+
+    // Drain: all six arrive, each connection's messages in order.
+    let mut mine = Vec::new();
+    let mut theirs = Vec::new();
+    for _ in 0..6 {
+        let got = recv_at_receiver(&mut inbox, "a queued Ping").await;
+        let SignalingMessage::Ping { timestamp_ms } = got.message else {
+            panic!("unexpected {:?}", got.message);
+        };
+        if timestamp_ms >= 1000 {
+            theirs.push(timestamp_ms);
+        } else {
+            mine.push(timestamp_ms);
+        }
+    }
+    assert_eq!(mine, vec![0, 1, 2, 3, 4]);
+    assert_eq!(theirs, vec![1000]);
+    shutdown(inbox, server_task).await;
+}
+
+/// The reply queue is bounded: a peer that is too far behind loses messages
+/// instead of growing memory. `send` says so, and works again once drained.
+#[test]
+fn a_full_reply_queue_drops_and_reports_it() {
+    let id = ConnectionId::for_test(1);
+    let (handle, mut rx) = openplay_signaling::ConnectionHandle::for_test(id, 2);
+    let ping = |n| SignalingMessage::Ping { timestamp_ms: n };
+    assert!(handle.send(ping(1)));
+    assert!(handle.send(ping(2)));
+    assert!(!handle.send(ping(3)), "over capacity: dropped, not queued");
+    assert!(handle.is_connected(), "a full queue is not a disconnect");
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(SignalingMessage::Ping { timestamp_ms: 1 })
+    ));
+    assert!(handle.send(ping(4)), "room again after a read");
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(SignalingMessage::Ping { timestamp_ms: 2 })
+    ));
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(SignalingMessage::Ping { timestamp_ms: 4 })
+    ));
+    drop(rx);
+    assert!(!handle.send(ping(5)));
+    assert!(!handle.is_connected());
+}
