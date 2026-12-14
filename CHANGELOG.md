@@ -17,8 +17,9 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 
 ### Added
 - **macOS `.dmg` build script and a manual dry-run workflow** (`packaging/build-dmg.sh`,
-  `macos-dmg.yml`), with GStreamer bundled. Unsigned, not notarised, and never
-  run: it has not been built on a Mac or installed by anyone.
+  `macos-dmg.yml`), with GStreamer bundled. Ad-hoc signed only, not
+  notarised. The workflow has built it on a CI Mac and a smoke check passed;
+  nobody has installed it on a clean Mac or seen a cast.
 - **Windows installer, dry run only.** An Inno Setup script, a build script and a manual-only workflow that bundle GStreamer. Never built, never installed on a real Windows machine, unsigned; a cast on Windows is not claimed.
 - **Pick Up, first part.** The check that a link is safe to show, and the
   one-at-a-time prompt that opens it only after a person presses Allow. Nothing
