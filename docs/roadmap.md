@@ -47,7 +47,7 @@ Control, Continuity); they are trademarks.
 | Quick Send | Send files and folders to a nearby device | AirDrop | Planned |
 | Camera Link | Use a phone as the computer's webcam | Continuity Camera | Planned, needs the Android app |
 | Pick Up | Open the same link or page on the other device | Handoff | Planned, small |
-| Sound Only | Cast just the audio | AirPlay audio | Planned |
+| Sound Only | Cast just the audio | AirPlay audio | Built for OpenPlay and AirPlay (Linux sender); never tried on two machines or real AirPlay hardware |
 | Notice Sync | Show phone notifications and calls on the computer | iPhone notifications and calls | Planned, needs the Android app |
 | Remote View | Look at and control another computer from afar | Screen Sharing | Later |
 

@@ -40,3 +40,14 @@ pub(super) fn make_capture_config(capture: &CaptureSession, framerate: u32) -> C
         CaptureConfig::new(capture.width(), capture.height(), framerate)
     }
 }
+
+/// A config for a cast with no screen (Sound Only). Nothing reads it for
+/// video: the size is marked as a guess, so the request claims none.
+pub(super) fn sound_only_capture_config(framerate: u32) -> CaptureConfig {
+    #[cfg(target_os = "linux")]
+    let mut config = CaptureConfig::new(0, 0, 1920, 1080, framerate);
+    #[cfg(not(target_os = "linux"))]
+    let mut config = CaptureConfig::new(1920, 1080, framerate);
+    config.size_known = false;
+    config
+}

@@ -31,8 +31,8 @@ use openplay_crypto::pairing::{self, CodeExchange, PairedStore, SessionKey, Side
 use openplay_miracast::session::{MiracastSession, SessionEvent as MiracastEvent};
 use openplay_pipeline::{
     probe_best_encoder, system_audio_source, AirPlaySenderPipeline, CaptureConfig, Crop,
-    EncoderType, MiracastSenderPipeline, Role, SdpKind, SenderPipeline, StreamCounters,
-    WebRtcEvent, WebRtcPeer,
+    EncoderType, MiracastSenderPipeline, Role, SdpKind, SenderPipeline, SoundSenderPipeline,
+    StreamCounters, WebRtcEvent, WebRtcPeer,
 };
 use openplay_protocol::{
     Capabilities, RejectReason, Resolution, SessionEndReason, SignalingMessage,
@@ -42,7 +42,7 @@ use url::Url;
 
 use crate::control::{CastControl, CastStats};
 
-use capture::{make_capture_config, select_encoder};
+use capture::{make_capture_config, select_encoder, sound_only_capture_config};
 
 pub use airplay::start_airplay_cast;
 pub use airplay_audio::{start_airplay_audio_cast, AirPlayAudioTarget};
@@ -73,9 +73,26 @@ pub struct CastSettings {
     /// choose. Set it to the receiver's screen size, so the picture is shown
     /// there pixel for pixel instead of being scaled.
     pub second_screen_size: Option<(u32, u32)>,
+    /// Send only the computer's sound: no screen capture, no video. Only for
+    /// OpenPlay, and only on Linux. Use [`Self::effective`] before reading the
+    /// video settings.
+    pub sound_only: bool,
 }
 
 impl CastSettings {
+    /// The settings a cast really runs with. Sound Only needs the sound, and
+    /// has no picture, so the video-only settings are ignored.
+    pub fn effective(mut self) -> Self {
+        if self.sound_only {
+            self.share_audio = true;
+            self.crop = Crop::default();
+            self.max_height = None;
+            self.second_screen = false;
+            self.second_screen_size = None;
+        }
+        self
+    }
+
     /// The size to ask the virtual monitor for: only for a Second Screen, and
     /// only if a size was chosen.
     fn virtual_size(&self) -> Option<(u32, u32)> {
@@ -185,6 +202,7 @@ mod tests {
             max_height: None,
             second_screen: false,
             second_screen_size: Some((2560, 1440)),
+            sound_only: false,
         };
         // A mirror has a real screen, whose size nobody may change.
         assert_eq!(settings.virtual_size(), None);
@@ -192,6 +210,38 @@ mod tests {
         assert_eq!(settings.virtual_size(), Some((2560, 1440)));
         settings.second_screen_size = None;
         assert_eq!(settings.virtual_size(), None);
+    }
+
+    #[test]
+    fn sound_only_sends_sound_and_ignores_the_video_settings() {
+        let settings = CastSettings {
+            bitrate_kbps: 6_000,
+            framerate: 30,
+            force_sw_encode: false,
+            display_name: "test".to_string(),
+            share_audio: false,
+            crop: Crop {
+                left: 10,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            },
+            max_height: Some(720),
+            second_screen: true,
+            second_screen_size: Some((2560, 1440)),
+            sound_only: true,
+        };
+        let effective = settings.clone().effective();
+        assert!(effective.share_audio, "Sound Only must send the sound");
+        assert!(effective.crop.is_none());
+        assert_eq!(effective.max_height, None);
+        assert_eq!(effective.virtual_size(), None);
+        // Without Sound Only nothing changes.
+        let mut plain = settings;
+        plain.sound_only = false;
+        let same = plain.clone().effective();
+        assert!(!same.share_audio);
+        assert_eq!(same.max_height, Some(720));
     }
 
     #[test]

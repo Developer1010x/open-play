@@ -12,9 +12,13 @@ The bracketed parts are added only for cropping or the Light preset.
 `pulsesrc → queue → audioconvert → audioresample → opusenc → rtpopuspay → rtp capsfilter → webrtcbin`.
 `system_audio_source()` gives the Linux source; other platforms return an error.
 
+**`SoundSenderPipeline`** (WebRTC sender, "Sound Only")
+`audio source → queue → audioconvert → audioresample → opusenc → rtpopuspay → rtp capsfilter → webrtcbin`, the same audio chain as `add_audio()` (it calls `attach_audio`). There is no capture, encoder or video pad, so the offer has no `m=video` line. Linux only in practice, because `system_audio_source()` is. Tested with `audiotestsrc` in `tests/webrtc_loopback.rs`.
+
 **`ReceiverPipeline`** (WebRTC receiver)
 Video: `webrtcbin → queue → rtph264depay → h264parse → decoder → videoconvert → rgba capsfilter → appsink`
-Sound: `webrtcbin → queue → rtpopusdepay → opusdec → audioconvert → audioresample → autoaudiosink`
+Sound: `webrtcbin → queue → rtpopusdepay → opusdec → audioconvert → audioresample → volume → autoaudiosink`
+`audio_control()` gives an `AudioControl` (volume 0 to 100, mute) for the `volume` element; values set early are applied when the audio pad appears.
 
 **`AirPlaySenderPipeline`**
 `[capture] → videoconvert → videorate → capsfilter(NV12, fps) → queue → encoder → h264parse → h264 capsfilter → appsink`
