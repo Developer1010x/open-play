@@ -231,7 +231,7 @@ pub fn start(config: &AppConfig) -> Result<NetHandle> {
     // Bind before reporting success. Then a port clash is shown to the user as an
     // error, and not as a log line after the window already says "listening".
     //
-    // `[::]` accepts IPv4 also on dual-stack hosts. This matters because mDNS
+    // `SignalingServer::bind` makes `[::]` accept IPv4 also. This matters because mDNS
     // advertises all interface addresses, IPv6 also. If we bind only IPv4, we
     // publish addresses on which nothing is listening. Hosts with IPv6 disabled
     // fall back to `0.0.0.0`.

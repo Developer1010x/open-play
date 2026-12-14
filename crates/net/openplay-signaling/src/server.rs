@@ -2,6 +2,7 @@ use anyhow::Result;
 use futures_util::{SinkExt, StreamExt};
 use openplay_protocol::SignalingMessage;
 use rustls::ServerConfig;
+use socket2::{Domain, Protocol, Socket, Type};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -14,6 +15,9 @@ use tokio_tungstenite::tungstenite::Message;
 use tracing::{debug, error, info, warn};
 
 use crate::{SignalingError, MAX_MESSAGE_BYTES};
+
+/// Connections the system may hold before we accept them. The same as tokio's.
+const LISTEN_BACKLOG: i32 = 1024;
 
 /// Time allowed for a peer to finish TLS and the WebSocket upgrade.
 ///
@@ -204,8 +208,7 @@ impl SignalingServer {
     /// port clash before telling the user that the receiver has started. It can also
     /// read the real port when it asked for port 0.
     pub async fn bind(addr: SocketAddr, tls_config: Arc<ServerConfig>) -> Result<Self> {
-        let listener = TcpListener::bind(addr)
-            .await
+        let listener = listen(addr)
             .map_err(|e| SignalingError::Bind(format!("Failed to bind {addr}: {e}")))?;
 
         Ok(Self {
@@ -329,6 +332,24 @@ impl SignalingServer {
             });
         }
     }
+}
+
+/// Opens the listening socket. `TcpListener::bind` cannot be used for `[::]`: it
+/// leaves `IPV6_V6ONLY` at the system default, which is off on Linux but on for
+/// Windows, where the receiver then refused every IPv4 sender.
+fn listen(addr: SocketAddr) -> std::io::Result<TcpListener> {
+    let socket = Socket::new(Domain::for_address(addr), Type::STREAM, Some(Protocol::TCP))?;
+    if addr.is_ipv6() {
+        socket.set_only_v6(false)?;
+    }
+    // As tokio does. On Windows this option means something else: it would let
+    // another program take over our port.
+    #[cfg(not(windows))]
+    socket.set_reuse_address(true)?;
+    socket.set_nonblocking(true)?;
+    socket.bind(&addr.into())?;
+    socket.listen(LISTEN_BACKLOG)?;
+    TcpListener::from_std(socket.into())
 }
 
 /// One of the connection slots of a source address, given back on drop.

@@ -63,6 +63,8 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
   `ui`, `apps`, `abilities`). Crate names did not change.
 
 ### Fixed
+- **A Windows receiver refused every sender on an ordinary (IPv4) network**,
+  whether picked by name or added by address. It now listens on IPv4 and IPv6.
 - **A hardening pass** on the Allow prompt, the signalling server, pairing,
   capture and casting (#79).
 - **A receiver advertised a Docker address** (`172.17.0.1`) to the network, so
