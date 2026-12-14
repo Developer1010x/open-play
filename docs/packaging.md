@@ -130,12 +130,55 @@ The `Build Release` job uploads `openplay-sender` and `openplay-receiver` as a
 GitHub Actions artifact named `openplay-binaries`. These are unsigned Linux
 build outputs for convenience, not a release channel.
 
+## macOS `.dmg` (UNTESTED)
+
+`packaging/build-dmg.sh` builds `OpenPlay.app` and
+`dist/OpenPlay-<version>-macos-<arch>.dmg`. `.github/workflows/macos-dmg.yml` runs
+it on `macos-15`, by hand only (`workflow_dispatch`), and uploads the `.dmg` and
+a log as a workflow artifact. It publishes nothing and `release.yml` does not
+build it.
+
+**Nothing here has been run.** It was written on Linux with no Mac. It is not
+known to work until (1) that workflow has run green and (2) a person has
+installed the `.dmg` on a clean Mac and seen a cast. The script's own smoke
+check only proves that no library still points at `/opt/homebrew` or
+`/usr/local` and that `openplay --help` starts; it is not a cast.
+
+How it works, and why this way:
+
+- **Homebrew GStreamer, copied into the bundle**, rather than the official
+  GStreamer `.pkg` (needs a runtime installer and a different layout) or
+  `dylibbundler` (follows linked libraries only; plugins are dlopen'd and must be
+  copied by name anyway). The script copies a fixed plugin list, walks `otool -L`
+  recursively into `Contents/Frameworks` and rewrites install names to `@rpath`
+  with `install_name_tool`. A missing required plugin fails the build; `nice` is
+  on the list because WebRTC needs it.
+- **Layout:** real executables in `Contents/MacOS/bin/`; `Contents/MacOS/openplay`
+  (and `-sender`, `-receiver`) are launchers that source
+  `Contents/Resources/gst-env.sh`, which points `GST_PLUGIN_SYSTEM_PATH_1_0`,
+  `GST_PLUGIN_SCANNER_1_0`, `GST_REGISTRY_1_0` (under `~/Library/Caches/OpenPlay`)
+  and the GIO module path at the bundle. The GIO module (glib-networking) is for
+  `wss://` signaling.
+- **Ad-hoc signed only** (`codesign --sign -`), because Apple Silicon kills a
+  binary whose signature `install_name_tool` broke. It is not Developer ID signed
+  and not notarised, so Gatekeeper blocks it; the user steps are in the README.
+
+Open risks, none of them answered yet:
+
+- `cargo build --release` of `openplay-pipeline`, `-sender`, `-receiver` and
+  `-app` on macOS has never run; CI only runs `cargo check` there.
+- Screen capture on macOS is untested (CLAUDE.md), and the app needs the Screen
+  Recording permission, which macOS asks for on first capture.
+- Plugin file names (`libgst<name>.dylib`) and the Homebrew paths are assumed
+  from the formulae, not observed; the first run may fail on one of them.
+- Local-network and Bonjour permission prompts are untried.
+- Only the runner's architecture (arm64 on `macos-15`) is built.
+
 ## Not yet packaged
 
 Homebrew, Winget and AUR are listed as areas where help is useful in
-[contributing.md](contributing.md). Note that macOS and Windows packaging is
-premature while capture on both platforms is untested — see
-[install.md](install.md).
+[contributing.md](contributing.md). Windows packaging is premature while
+capture is untested — see [install.md](install.md).
 
 Whatever the format, a package must pull in the **`nice` GStreamer plugin**
 alongside the other plugins, or every OpenPlay cast fails on a machine that

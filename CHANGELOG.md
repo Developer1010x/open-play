@@ -16,6 +16,9 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 `docs/releasing.md`).
 
 ### Added
+- **macOS `.dmg` build script and a manual dry-run workflow** (`packaging/build-dmg.sh`,
+  `macos-dmg.yml`), with GStreamer bundled. Unsigned, not notarised, and never
+  run: it has not been built on a Mac or installed by anyone.
 - **Pick Up, first part.** The check that a link is safe to show, and the
   one-at-a-time prompt that opens it only after a person presses Allow. Nothing
   calls it yet: no transport and no window prompt, so you cannot use it.

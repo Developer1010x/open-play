@@ -1,0 +1,272 @@
+#!/usr/bin/env bash
+#
+# Build OpenPlay.app (GStreamer bundled inside) and an unsigned .dmg from an
+# already-compiled release tree. macOS only.
+#
+# UNTESTED: this was written on Linux, with no Mac, hdiutil, codesign or
+# install_name_tool to run it against. Its first run on a macOS runner
+# (.github/workflows/macos-dmg.yml) is the first test, and a person installing
+# the result on a clean Mac is the second. See docs/packaging.md.
+#
+# Approach (and why): the Homebrew GStreamer that CI already installs is copied
+# into the bundle, and every dylib is found by walking `otool -L` recursively
+# and rewritten to @rpath with install_name_tool. Chosen over the official
+# GStreamer .pkg because a runner can `brew install` unattended, and over
+# dylibbundler because dylibbundler follows linked libraries only, while
+# GStreamer plugins are dlopen'd: they must be copied by name and walked by
+# hand anyway, so one small loop does both. A launcher points the plugin,
+# scanner and GIO-module paths at the bundle. Nothing is Developer-ID signed;
+# Apple Silicon kills a Mach-O whose signature install_name_tool invalidated,
+# so every file gets an *ad-hoc* signature at the end.
+#
+# Usage: packaging/build-dmg.sh [output-dir]
+#
+# Expects `cargo build --locked --release` to have run first, and
+# `brew install gstreamer glib-networking librsvg` (the workflow does this).
+
+set -euo pipefail
+
+if [ "$(uname -s)" != "Darwin" ]; then
+  echo "error: build-dmg.sh builds a macOS app and only runs on macOS (this is $(uname -s))" >&2
+  exit 1
+fi
+for tool in otool install_name_tool codesign hdiutil brew file; do
+  command -v "$tool" >/dev/null || { echo "error: '$tool' not found" >&2; exit 1; }
+done
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+out_dir="${1:-$repo_root/dist}"
+mkdir -p "$out_dir"
+out_dir="$(cd "$out_dir" && pwd)"
+cd "$repo_root"
+
+# Same single source of truth as build-deb.sh.
+version="$(sed -n '/^\[workspace\.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p;}' Cargo.toml | head -1)"
+if [ -z "$version" ]; then
+  echo "error: could not read version from [workspace.package] in Cargo.toml" >&2
+  exit 1
+fi
+arch="$(uname -m)"
+dmg="$out_dir/OpenPlay-${version}-macos-${arch}.dmg"
+
+for bin in openplay openplay-sender openplay-receiver; do
+  if [ ! -x "target/release/$bin" ]; then
+    echo "error: target/release/$bin is missing; run 'cargo build --locked --release' first" >&2
+    exit 1
+  fi
+done
+
+prefix="$(brew --prefix)"
+gst_plugins_src="$prefix/lib/gstreamer-1.0"
+scanner_src="$prefix/libexec/gstreamer-1.0/gst-plugin-scanner"
+[ -d "$gst_plugins_src" ] || { echo "error: $gst_plugins_src not found; brew install gstreamer" >&2; exit 1; }
+[ -x "$scanner_src" ] || { echo "error: $scanner_src not found" >&2; exit 1; }
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+app="$work/OpenPlay.app"
+C="$app/Contents"
+FW="$C/Frameworks"
+PLUG="$C/Resources/gstreamer-1.0"
+mkdir -p "$C/MacOS/bin" "$FW" "$PLUG" "$C/Resources/libexec" "$C/Resources/gio/modules"
+
+# -- Plugins -----------------------------------------------------------------
+# Required: the build fails if one is missing, because the app would look fine
+# and fail at cast time. `nice` above all: without it webrtcbin builds and then
+# refuses every pad request (CLAUDE.md). Names are the plugin file names
+# (libgst<name>.dylib), which are not always the element names.
+required_plugins="nice webrtc opus x264 applemedia videoconvertscale audioconvert audioresample playback app rtp rtpmanager dtls srtp sctp tcp udp autodetect osxaudio coreelements videoparsersbad videorate videotestsrc audiotestsrc volume typefindfunctions opusparse"
+# Optional: software H.264 decode fallback.
+optional_plugins="libav"
+
+missing=""
+for p in $required_plugins; do
+  if [ -f "$gst_plugins_src/libgst$p.dylib" ]; then
+    cp -L "$gst_plugins_src/libgst$p.dylib" "$PLUG/"
+  else
+    echo "error: required GStreamer plugin '$p' not found in $gst_plugins_src" >&2
+    missing=1
+  fi
+done
+[ -z "$missing" ] || exit 1
+for p in $optional_plugins; do
+  if [ -f "$gst_plugins_src/libgst$p.dylib" ]; then
+    cp -L "$gst_plugins_src/libgst$p.dylib" "$PLUG/"
+  else
+    echo "warning: optional plugin '$p' not found, skipping" >&2
+  fi
+done
+
+cp -L "$scanner_src" "$C/Resources/libexec/gst-plugin-scanner"
+
+# GIO TLS backend: wss:// signaling needs glib-networking's module.
+gio_src="$(brew --prefix glib-networking 2>/dev/null || true)/lib/gio/modules"
+if ls "$gio_src"/libgio*.so >/dev/null 2>&1; then
+  cp -L "$gio_src"/libgio*.so "$C/Resources/gio/modules/"
+else
+  echo "error: glib-networking GIO modules not found ($gio_src); brew install glib-networking" >&2
+  exit 1
+fi
+
+# Real executables live in MacOS/bin. MacOS/openplay, openplay-sender and
+# openplay-receiver are launchers (below).
+for bin in openplay openplay-sender openplay-receiver; do
+  cp "target/release/$bin" "$C/MacOS/bin/$bin"
+done
+
+# -- Recursive dylib bundling --------------------------------------------------
+# Where a dependency given as @rpath/<name> may live on the build machine.
+find_rpath_dep() {
+  local name="$1" d
+  for d in "$prefix/lib" "$prefix"/opt/*/lib; do
+    if [ -f "$d/$name" ]; then echo "$d/$name"; return 0; fi
+  done
+  return 1
+}
+
+# The @loader_path-relative route from a file up to Contents/Frameworks.
+rpath_for() {
+  local rel="${1#"$C"/}" up="" dir
+  dir="$(dirname "$rel")"
+  while [ "$dir" != "." ]; do up="../$up"; dir="$(dirname "$dir")"; done
+  echo "@loader_path/${up}Frameworks"
+}
+
+is_macho() { file -b "$1" | grep -q 'Mach-O'; }
+
+bundle_deps() {
+  local target="$1" dep base src
+  chmod u+w "$target"
+  install_name_tool -add_rpath "$(rpath_for "$target")" "$target" 2>/dev/null || true
+  # tail skips line 1, the file's own name. Libraries the OS ships stay as they are.
+  for dep in $(otool -L "$target" | tail -n +2 | awk '{print $1}'); do
+    case "$dep" in
+      /usr/lib/*|/System/*|@loader_path/*|@executable_path/*) continue ;;
+    esac
+    base="$(basename "$dep")"
+    if [ ! -f "$FW/$base" ]; then
+      case "$dep" in
+        @rpath/*) src="$(find_rpath_dep "$base" || true)" ;;
+        *) src="$dep" ;;
+      esac
+      if [ -z "$src" ] || [ ! -f "$src" ]; then
+        echo "error: cannot find $dep (needed by $target)" >&2
+        exit 1
+      fi
+      cp -L "$src" "$FW/$base"
+      chmod u+w "$FW/$base"
+      install_name_tool -id "@rpath/$base" "$FW/$base"
+      bundle_deps "$FW/$base"
+    fi
+    install_name_tool -change "$dep" "@rpath/$base" "$target"
+  done
+}
+
+for f in "$C"/MacOS/bin/* "$PLUG"/*.dylib "$C/Resources/libexec/gst-plugin-scanner" "$C"/Resources/gio/modules/*.so; do
+  if is_macho "$f"; then bundle_deps "$f"; fi
+done
+
+# -- Launchers and environment -------------------------------------------------
+cat > "$C/Resources/gst-env.sh" <<'ENVEOF'
+# Sourced by the launcher and by the build's smoke check. $OPENPLAY_CONTENTS is
+# the app's Contents directory. The bundle is the ONLY place GStreamer is read
+# from, so a Homebrew install on the same Mac cannot mix versions in.
+R="$OPENPLAY_CONTENTS/Resources"
+export GST_PLUGIN_SYSTEM_PATH_1_0="$R/gstreamer-1.0"
+export GST_PLUGIN_PATH_1_0="$R/gstreamer-1.0"
+export GST_PLUGIN_SCANNER_1_0="$R/libexec/gst-plugin-scanner"
+export GST_REGISTRY_1_0="${HOME}/Library/Caches/OpenPlay/gst-registry.bin"
+export GIO_MODULE_DIR="$R/gio/modules"
+export GIO_EXTRA_MODULES="$R/gio/modules"
+export DYLD_FALLBACK_LIBRARY_PATH="$OPENPLAY_CONTENTS/Frameworks"
+mkdir -p "${HOME}/Library/Caches/OpenPlay"
+ENVEOF
+
+cat > "$C/MacOS/openplay" <<'LEOF'
+#!/bin/bash
+# Launcher. Dispatches on its own name, so openplay-sender and
+# openplay-receiver are copies of this file.
+here="$(cd "$(dirname "$0")" && pwd)"
+OPENPLAY_CONTENTS="$(cd "$here/.." && pwd)"
+export OPENPLAY_CONTENTS
+. "$OPENPLAY_CONTENTS/Resources/gst-env.sh"
+exec "$here/bin/$(basename "$0")" "$@"
+LEOF
+chmod 0755 "$C/MacOS/openplay"
+cp "$C/MacOS/openplay" "$C/MacOS/openplay-sender"
+cp "$C/MacOS/openplay" "$C/MacOS/openplay-receiver"
+
+cat > "$C/Info.plist" <<PEOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>OpenPlay</string>
+  <key>CFBundleDisplayName</key><string>OpenPlay</string>
+  <key>CFBundleIdentifier</key><string>org.openplay.OpenPlay</string>
+  <key>CFBundleExecutable</key><string>openplay</string>
+  <key>CFBundleIconFile</key><string>OpenPlay</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$version</string>
+  <key>CFBundleVersion</key><string>$version</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSLocalNetworkUsageDescription</key><string>OpenPlay finds screens on your network and sends them your picture.</string>
+  <key>NSBonjourServices</key><array><string>_openplay._tcp</string><string>_airplay._tcp</string></array>
+</dict>
+</plist>
+PEOF
+
+# -- Icon (optional) -------------------------------------------------------------
+svg="data/icons/hicolor/scalable/apps/org.openplay.OpenPlay.svg"
+if command -v rsvg-convert >/dev/null && command -v iconutil >/dev/null; then
+  mkdir -p "$work/OpenPlay.iconset"
+  for s in 16 32 128 256 512; do
+    rsvg-convert -w "$s" -h "$s" "$svg" -o "$work/OpenPlay.iconset/icon_${s}x${s}.png"
+    rsvg-convert -w "$((s * 2))" -h "$((s * 2))" "$svg" -o "$work/OpenPlay.iconset/icon_${s}x${s}@2x.png"
+  done
+  iconutil -c icns "$work/OpenPlay.iconset" -o "$C/Resources/OpenPlay.icns"
+else
+  echo "warning: rsvg-convert or iconutil missing; building WITHOUT an icon (brew install librsvg)" >&2
+  /usr/libexec/PlistBuddy -c "Delete :CFBundleIconFile" "$C/Info.plist"
+fi
+
+# -- Ad-hoc sign (not Developer ID; see header) ----------------------------------
+while IFS= read -r f; do
+  if is_macho "$f"; then codesign --force --sign - "$f"; fi
+done < <(find "$C" -type f)
+codesign --force --sign - "$app"
+
+# -- Smoke checks ----------------------------------------------------------------
+fail=0
+while IFS= read -r f; do
+  is_macho "$f" || continue
+  deps="$(otool -L "$f" | tail -n +2 | awk '{print $1}')"
+  if printf '%s\n' "$deps" | grep -E '^(/opt/homebrew|/usr/local)' >&2; then
+    echo "error: $f still links to the build machine (above)" >&2
+    fail=1
+  fi
+  for dep in $(printf '%s\n' "$deps" | grep '^@rpath/' || true); do
+    if [ ! -f "$FW/${dep#@rpath/}" ]; then
+      echo "error: $f needs $dep, which is not in Frameworks" >&2
+      fail=1
+    fi
+  done
+done < <(find "$C" -type f)
+[ "$fail" = 0 ] || exit 1
+echo "otool check passed"
+
+echo "otool -L openplay:"
+otool -L "$C/MacOS/bin/openplay"
+# Scrubbed environment so a Homebrew GStreamer on this machine cannot satisfy it.
+env -i HOME="$HOME" PATH=/usr/bin:/bin "$C/MacOS/openplay" --help
+echo "smoke checks passed (this is NOT a cast; see docs/packaging.md)"
+
+# -- DMG ---------------------------------------------------------------------------
+stage="$work/dmg"
+mkdir -p "$stage"
+cp -R "$app" "$stage/"
+ln -s /Applications "$stage/Applications"
+rm -f "$dmg"
+hdiutil create -volname "OpenPlay $version" -srcfolder "$stage" -ov -format UDZO "$dmg"
+echo "built $dmg"
