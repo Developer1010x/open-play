@@ -1,0 +1,52 @@
+#!/bin/sh
+# Print draft release notes for a version: the CHANGELOG.md section (same awk as
+# .github/workflows/release.yml) followed by "Merged since <previous tag>", the
+# subjects of the commits since the previous tag. The second part means a draft
+# has notes even when the CHANGELOG section is thin.
+#
+# Usage: scripts/release-notes <version> [previous-tag]
+#   scripts/release-notes 0.2.0              previous tag found with git describe
+#   scripts/release-notes 0.2.0 v0.1.0       or named
+#   scripts/release-notes Unreleased         the [Unreleased] section
+#
+# The output is a draft. The `release-notes` agent can turn it into plain
+# English; a person still reads it before publishing. Prints to stdout only.
+set -eu
+
+[ $# -ge 1 ] || { echo "usage: $0 <version> [previous-tag]" >&2; exit 2; }
+version=${1#v}
+cd "$(dirname "$0")/.."
+
+echo "## OpenPlay $version"
+echo
+
+awk -v v="$version" '
+  $0 ~ "^## \\[" v "\\]" { on = 1; next }
+  /^## \[/ { on = 0 }
+  on
+' CHANGELOG.md > "${TMPDIR:-/tmp}/release-notes.$$"
+trap 'rm -f "${TMPDIR:-/tmp}/release-notes.$$"' EXIT
+if grep -q '[^[:space:]]' "${TMPDIR:-/tmp}/release-notes.$$"; then
+  cat "${TMPDIR:-/tmp}/release-notes.$$"
+else
+  echo "(CHANGELOG.md has no section for $version yet.)"
+  echo
+fi
+
+prev=${2:-}
+if [ -z "$prev" ]; then
+  # With no tag on the current commit, describe finds the latest one behind it.
+  prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)
+fi
+
+if [ -n "$prev" ]; then
+  range="$prev..HEAD"
+  echo "### Merged since $prev"
+else
+  range=HEAD
+  echo "### Merged so far (no earlier tag)"
+fi
+echo
+# Squash-merge subjects look like "feat(x): thing (#123)". Merge commits of the
+# other kind are skipped: their subject is "Merge pull request", with no content.
+git log "$range" --no-merges --format='- %s' | grep -v '^- Merge ' || true

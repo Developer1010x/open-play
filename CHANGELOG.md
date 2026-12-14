@@ -20,6 +20,16 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
   `macos-dmg.yml`), with GStreamer bundled. Ad-hoc signed only, not
   notarised. The workflow has built it on a CI Mac and a smoke check passed;
   nobody has installed it on a clean Mac or seen a cast.
+- **Release pipeline, rest of it:** a daily nightly build of `master` (kept 14 days
+  as a workflow artifact, not a release), a Flatpak bundle workflow, and
+  `scripts/release-notes` for draft notes. The Flatpak workflow has never run;
+  nothing says the Flatpak works.
+- **CI image, dev container, UxPlay build.** A Docker image with GStreamer
+  and Rust preinstalled (`docker/ci/`, built by a new workflow, not used by CI
+  yet), a `.devcontainer/` for contributors, a workflow that builds the bundled
+  UxPlay and keeps the program as a download, and the `.deb` now includes UxPlay
+  when it was built. Nothing in OpenPlay starts UxPlay yet, so it does nothing
+  at run time.
 - **Windows installer, dry run only.** An Inno Setup script, a build script and a manual-only workflow that bundle GStreamer. Never built, never installed on a real Windows machine, unsigned; a cast on Windows is not claimed.
 - **Pick Up, first part.** The check that a link is safe to show, and the
   one-at-a-time prompt that opens it only after a person presses Allow. Nothing
