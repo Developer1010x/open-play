@@ -1,62 +1,255 @@
 #!/bin/sh
 # Validate the agent and skill definitions. Run in CI and before pushing a change
-# to .claude/. Mirrors the guardrails in AGENTS.md. Pure POSIX sh, no deps.
+# to .claude/ or AGENTS.md. Mirrors the guardrails in AGENTS.md and
+# .claude/agents/README.md. Pure POSIX sh, no deps.
 #
-#   scripts/check-agents
+#   scripts/check-agents                # check this repository
+#   scripts/check-agents --root DIR     # check another tree (used by the self-test)
+#   scripts/check-agents --self-test    # prove each rule below still fails a bad tree
 #
-# Fails (exit 1) if: an agent lacks name/description/model; a non-writer agent has
-# Write/Edit; a writer is not on the allowed list; a model is not sonnet/haiku/
-# inherit; the researcher has anything but web tools; a skill that starts agents
-# is not person-only; a linked file is missing.
+# Fails (exit 1) if an agent:
+#   - has no front matter, or no name, description, model or tools line in it
+#     (only the front matter is read: a `model:` in the body does not count);
+#   - has no `tools:` line: Claude Code then gives it EVERY tool, Write and Agent
+#     included, so a missing line is the widest grant, not the narrowest;
+#   - has a name that is not its filename, or a model other than sonnet/haiku/inherit;
+#   - has a write tool (Write, Edit, MultiEdit, NotebookEdit, `*`) and is not an
+#     allowed writer;
+#   - lists Agent or Task (no sub-spawning);
+#   - is the researcher and has anything but WebFetch, WebSearch.
+# Also fails if a skill that starts agents is not person-only, if a markdown link
+# in AGENTS.md, .claude/agents/ or .claude/skills/ points at a missing file, or if
+# a repo path written in `backticks` in AGENTS.md does not exist.
 set -eu
-cd "$(dirname "$0")/.."
+
+# Agents that are allowed to write.
+WRITERS=" rust-dev pipeline-dev protocol-dev debugger test-writer docs-editor "
+
+# ---------------------------------------------------------------- self-test
+# Builds a small good tree, breaks one thing at a time, and checks that the
+# checker rejects each broken tree and accepts the good one. Without this the
+# checker only ever reports green, and a change that made it accept everything
+# would look exactly like success (that is how the link check below spent its
+# first months printing "missing" and exiting 0).
+self_test() {
+  me=$0
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  pass=0
+  bad=0
+
+  good_tree() {
+    rm -rf "$tmp/t"
+    mkdir -p "$tmp/t/.claude/agents" "$tmp/t/.claude/skills/op-x" "$tmp/t/docs"
+    : >"$tmp/t/docs/README.md"
+    cat >"$tmp/t/AGENTS.md" <<'EOF'
+# AGENTS.md
+Read [the docs](docs/README.md) and `docs/README.md`. Branch `feat/<owner>-<desc>`.
+EOF
+    cat >"$tmp/t/.claude/agents/reviewer.md" <<'EOF'
+---
+name: reviewer
+description: Reviews a diff.
+tools: Read, Grep, Glob
+model: inherit
+---
+Follow [AGENTS.md](../../AGENTS.md).
+EOF
+    cat >"$tmp/t/.claude/agents/rust-dev.md" <<'EOF'
+---
+name: rust-dev
+description: Builds one task.
+tools: Bash, Read, Grep, Glob, Edit, Write
+model: inherit
+---
+Body.
+EOF
+    cat >"$tmp/t/.claude/agents/researcher.md" <<'EOF'
+---
+name: researcher
+description: Web only.
+tools: WebFetch, WebSearch
+model: sonnet
+---
+Body.
+EOF
+    cat >"$tmp/t/.claude/skills/op-x/SKILL.md" <<'EOF'
+---
+name: op-x
+description: Starts agents.
+disable-model-invocation: true
+---
+Start `reviewer` on the diff.
+EOF
+  }
+
+  # expect <ok|reject> <name>: runs the checker on the tree as it stands now.
+  expect() {
+    if sh "$me" --root "$tmp/t" >/dev/null 2>&1; then got=ok; else got=reject; fi
+    if [ "$got" = "$1" ]; then
+      pass=$((pass + 1))
+      printf 'ok      %s\n' "$2"
+    else
+      bad=$((bad + 1))
+      printf 'FAILED  %s (wanted %s, got %s)\n' "$2" "$1" "$got"
+    fi
+  }
+
+  # edit <file under the tree> <sed script>
+  edit() { sed "$2" "$tmp/t/$1" >"$tmp/e" && mv "$tmp/e" "$tmp/t/$1"; }
+
+  R=.claude/agents/reviewer.md
+
+  good_tree
+  expect ok "the good tree passes"
+
+  good_tree; edit "$R" '/^tools:/d'
+  expect reject "an agent with no tools line (gets every tool) is rejected"
+
+  good_tree; edit "$R" 's/^tools:.*/tools:/'
+  expect reject "an agent with an empty tools line is rejected"
+
+  good_tree; cat >"$tmp/t/$R" <<'EOF2'
+---
+name: reviewer
+description: Reviews a diff.
+tools:
+  - Write
+model: inherit
+---
+EOF2
+  expect reject "tools written as a YAML list (unread, so unchecked) is rejected"
+
+  good_tree; edit "$R" 's/^tools:.*/tools: Read, Grep, Glob, Edit/'
+  expect reject "a non-writer with Edit is rejected"
+
+  good_tree; edit "$R" 's/^tools:.*/tools: Read, NotebookEdit/'
+  expect reject "a non-writer with NotebookEdit is rejected"
+
+  good_tree; edit "$R" 's/^tools:.*/tools: */'
+  expect reject "a non-writer with every tool (*) is rejected"
+
+  good_tree; edit "$R" 's/^tools:.*/tools: Read, Agent/'
+  expect reject "the Agent tool is rejected"
+
+  good_tree; edit "$R" 's/^tools:.*/tools: Read, Task/'
+  expect reject "the Task tool (Agent's old name) is rejected"
+
+  good_tree; edit "$R" 's/^model:.*/model: opus/'
+  expect reject "a model outside sonnet/haiku/inherit is rejected"
+
+  good_tree; edit "$R" '/^model:/d'; printf 'model: inherit\n' >>"$tmp/t/$R"
+  expect reject "a model line in the body, not the front matter, is rejected"
+
+  good_tree; edit "$R" 's/^name:.*/name: other/'
+  expect reject "a name that is not the filename is rejected"
+
+  good_tree; edit "$R" '/^---$/d'
+  expect reject "an agent with no front matter is rejected"
+
+  good_tree; edit .claude/agents/researcher.md 's/^tools:.*/tools: WebFetch, WebSearch, Bash/'
+  expect reject "a researcher with more than web tools is rejected"
+
+  good_tree; edit .claude/skills/op-x/SKILL.md '/^disable-model-invocation/d'
+  expect reject "a skill that starts agents but is not person-only is rejected"
+
+  good_tree; printf 'See [x](nope.md).\n' >>"$tmp/t/$R"
+  expect reject "a link to a missing file is rejected"
+
+  good_tree; printf 'See [x](nope.md#part).\n' >>"$tmp/t/$R"
+  expect reject "a link with an anchor to a missing file is rejected"
+
+  good_tree; printf 'See [x](docs/README.md).\n' >>"$tmp/t/$R"
+  expect reject "a link that only resolves from the repo root, not the file, is rejected"
+
+  good_tree; printf 'Use `.github/missing_template.md`.\n' >>"$tmp/t/AGENTS.md"
+  expect reject "a missing repo path in backticks in AGENTS.md is rejected"
+
+  printf '%s passed, %s failed\n' "$pass" "$bad"
+  [ "$bad" = 0 ]
+}
+
+case "${1:-}" in
+  --self-test) self_test; exit ;;
+  --root) cd "$2" ;;
+  "") cd "$(dirname "$0")/.." ;;
+  *) printf 'usage: %s [--root DIR | --self-test]\n' "$0" >&2; exit 2 ;;
+esac
+
 fail=0
 say() { printf '%s\n' "$1" >&2; fail=1; }
 
-# Agents that are allowed to write (have Write/Edit/all).
-WRITERS=" rust-dev pipeline-dev protocol-dev debugger test-writer docs-editor "
+# The YAML front matter only: the lines between a first-line `---` and the next.
+frontmatter() {
+  awk 'NR == 1 { if ($0 ~ /^---[ \t\r]*$/) { f = 1; next } else exit }
+       f && /^---[ \t\r]*$/ { exit }
+       f' "$1" | tr -d '\r'
+}
 
 for f in .claude/agents/*.md; do
-  [ "$(basename "$f")" = "README.md" ] && continue
-  name=$(sed -n 's/^name: *//p' "$f" | head -1)
-  desc=$(sed -n 's/^description: *//p' "$f" | head -1)
-  model=$(sed -n 's/^model: *//p' "$f" | head -1)
-  tools=$(sed -n 's/^tools: *//p' "$f" | head -1)
+  [ -f "$f" ] || continue
+  base=$(basename "$f" .md)
+  [ "$base" = "README" ] && continue
+  fm=$(frontmatter "$f")
+  if [ -z "$fm" ]; then say "$f: no front matter"; continue; fi
+  name=$(printf '%s\n' "$fm" | sed -n 's/^name: *//p' | head -1)
+  desc=$(printf '%s\n' "$fm" | sed -n 's/^description: *//p' | head -1)
+  model=$(printf '%s\n' "$fm" | sed -n 's/^model: *//p' | head -1)
+  tools=$(printf '%s\n' "$fm" | sed -n 's/^tools: *//p' | head -1)
   [ -n "$name" ] || say "$f: no name"
   [ -n "$desc" ] || say "$f: no description"
   [ -n "$model" ] || say "$f: no model"
-  [ "$name" = "$(basename "$f" .md)" ] || say "$f: name '$name' != filename"
+  [ -n "$tools" ] || say "$f: no tools on the 'tools:' line (without one an agent gets every tool)"
+  [ "$name" = "$base" ] || say "$f: name '$name' != filename"
   case "$model" in sonnet|haiku|inherit) ;; *) say "$f: model '$model' not sonnet/haiku/inherit" ;; esac
+
   writes=no
-  case "$tools" in *Write*|*Edit*|all) writes=yes ;; esac
-  case " $(basename "$f" .md) " in
-    *" $name "*) ;;
-  esac
+  # One tool per line; drop spaces and any specifier, e.g. Bash(git *) -> Bash.
+  for t in $(printf '%s\n' "$tools" | tr ',' '\n' | sed 's/(.*//; s/[[:space:]]//g'); do
+    case "$t" in
+      Write|Edit|MultiEdit|NotebookEdit|all) writes=yes ;;
+      Agent|Task) say "$f: must not list the $t tool (no sub-spawning)" ;;
+    esac
+  done
+  # `*` on its own would be expanded by the shell in the loop above; test it whole.
+  case "$tools" in *'*'*) writes=yes; say "$f: must not list '*' (every tool)" ;; esac
   if [ "$writes" = yes ]; then
     case "$WRITERS" in *" $name "*) ;; *) say "$f: has write tools but is not an allowed writer" ;; esac
   fi
-  case "$tools" in *Agent*) say "$f: must not list the Agent tool (no sub-spawning)";; esac
   if [ "$name" = "researcher" ]; then
     [ "$tools" = "WebFetch, WebSearch" ] || say "$f: researcher must have exactly 'WebFetch, WebSearch'"
   fi
 done
 
-# Skills that list the Agent tool, or whose body starts agents, should be person-only.
+# Skills whose body starts agents must be person-only.
 for f in .claude/skills/*/SKILL.md; do
   [ -f "$f" ] || continue
   if grep -qiE "start .*agent|start \`[a-z-]+\`" "$f"; then
-    grep -q "disable-model-invocation: true" "$f" || say "$f: starts agents but is not person-only (disable-model-invocation)"
+    frontmatter "$f" | grep -q "^disable-model-invocation: *true" ||
+      say "$f: starts agents but is not person-only (disable-model-invocation)"
   fi
 done
 
-# Every markdown link to a repo file must resolve.
-for f in .claude/agents/*.md .claude/skills/*/SKILL.md AGENTS.md; do
+# Every markdown link to a local file must resolve from the file it is in, as
+# GitHub resolves it. Collected with $(...) rather than piped into a loop: a loop
+# at the end of a pipe runs in a subshell, and its failures would be lost.
+for f in AGENTS.md .claude/agents/*.md .claude/skills/README.md .claude/skills/*/SKILL.md; do
   [ -f "$f" ] || continue
-  # crude: pull (path) targets that look like repo paths, skip urls and anchors
-  grep -oE '\]\([^)#]*\.(md|rs|toml|sh)\)' "$f" 2>/dev/null | sed 's/](//;s/)//' | while read -r t; do
-    case "$t" in http*|/*) continue ;; esac
-    [ -e "$t" ] || [ -e "$(dirname "$f")/$t" ] || printf '%s: link to missing %s\n' "$f" "$t" >&2
+  links=$(grep -oE '\]\([^) ]+\)' "$f" | sed 's/^](//; s/)$//; s/#.*//') || true
+  for t in $links; do
+    case "$t" in http://*|https://*|mailto:*|/*) continue ;; esac
+    [ -e "$(dirname "$f")/$t" ] || say "$f: link to missing $t"
   done
+done
+
+# Repo paths in `backticks` in AGENTS.md must exist: AGENTS.md tells every
+# session where to look, so a stale path sends it to the wrong place. Only spans
+# with a `/` and no placeholder (<>, *, {}, $) or space count, e.g.
+# `crates/core/openplay-protocol/src/message.rs`; a trailing :line is dropped.
+paths=$(grep -oE '`[^` ]*/[^` ]*`' AGENTS.md | tr -d '`' |
+  grep -vE '[*<>{}$]|^[a-z]+://|^/' | sed -E 's/:[0-9]+(-[0-9]+)?$//') || true
+for t in $paths; do
+  [ -e "$t" ] || say "AGENTS.md: path \`$t\` does not exist"
 done
 
 if [ "$fail" = 0 ]; then printf 'check-agents: all good\n'; else printf 'check-agents: failures above\n' >&2; fi

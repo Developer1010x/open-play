@@ -11,6 +11,8 @@
 #   check (Check & Lint):
 #     run: cargo fmt --all -- --check
 #     run: cargo clippy --locked --all-targets --all-features -- -D warnings
+#     run: sh scripts/check-agents --self-test
+#     run: sh scripts/check-agents
 #   test:
 #     run: cargo test --locked --all
 #   cross-platform-check (macos-15, windows-2022 runners only):
@@ -139,6 +141,8 @@ os=$(uname -s)
 # check job
 step cargo fmt --all -- --check
 step cargo clippy --locked --all-targets --all-features -- -D warnings
+step sh scripts/check-agents --self-test
+step sh scripts/check-agents
 
 # test job
 step cargo test --locked --all

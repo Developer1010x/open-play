@@ -44,7 +44,7 @@ success claim without a run) and §"Data and keys" below.
   secret (a signing key, a token, a `.env`).
 - **Leave edits uncommitted** for the author to run, unless the person asks this
   turn to commit, push or merge.
-- The PR body must stand alone: use `.github/pull_request_template.md`. A
+- The PR body must stand alone: use `.github/PULL_REQUEST_TEMPLATE.md`. A
   reviewer who never saw the chat understands the change from the body.
 
 ## Verify — the exit is a pasted check, not a belief
@@ -64,7 +64,8 @@ nothing is called working between two machines without a tier-4 log and a photo
 
 ## Running several AI agents at once
 
-See `CLAUDE.md` and the engineering handbook for the full workflow. The floors:
+See `CLAUDE.md` and [`.claude/agents/README.md`](.claude/agents/README.md) for
+the full workflow. The floors:
 
 - **One writer per set of files at a time.** Give each writing agent a disjoint
   scope and its own git worktree.

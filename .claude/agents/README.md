@@ -2,7 +2,7 @@
 
 A specialist set for OpenPlay, modeled on the Silora handbook's roster and adapted to this project's real risk areas: crypto and pairing, the consent gate, wire-protocol compatibility, GStreamer threading, cross-platform portability, GPL/DRM licensing, and Android (Kotlin/JSON) parity. They run the workflow in [`AGENTS.md`](../../AGENTS.md) under the rules in [`CLAUDE.md`](../../CLAUDE.md).
 
-**Guardrails** ([`scripts/check-agents`](../../scripts/check-agents), run in CI): only the six build agents carry `Edit`/`Write`; reviewers are `Read, Grep, Glob` only; analysts add `Bash` to inspect the tree but cannot write; `researcher` is web-only; no agent may spawn sub-agents (`Agent` tool forbidden); models are `sonnet`, `haiku` or `inherit`. Running several at once: one writer per file scope, each in its own git worktree with its own `CARGO_TARGET_DIR`; the orchestrator verifies each returned branch and lets CI decide.
+**Guardrails** ([`scripts/check-agents`](../../scripts/check-agents), run in CI with a `--self-test` that proves each rule still fails a bad tree): every agent names its `tools:` on one line (with none, Claude Code grants every tool); only the six build agents carry `Edit`/`Write`; reviewers are `Read, Grep, Glob` only; analysts add `Bash` to inspect the tree but cannot write; `researcher` is web-only; no agent may spawn sub-agents (`Agent` tool forbidden); models are `sonnet`, `haiku` or `inherit`. Running several at once: one writer per file scope, each in its own git worktree with its own `CARGO_TARGET_DIR`; the orchestrator verifies each returned branch and lets CI decide.
 
 Skills in [`../skills/`](../skills/README.md) start these agents; shapes in [`docs/formats/`](../../docs/formats/README.md).
 
