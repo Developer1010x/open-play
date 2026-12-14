@@ -45,7 +45,15 @@ impl CertificateManager {
             .context("Failed to parse private key PEM")?
             .ok_or_else(|| anyhow!("Private key PEM contained no key"))?;
 
-        let config = ServerConfig::builder()
+        // The provider is chosen the same way as for the client configs below: the
+        // process default if one is installed, otherwise aws-lc-rs. rustls 0.23.49
+        // deprecated `ServerConfig::builder()` because it picks one implicitly.
+        let provider = CryptoProvider::get_default()
+            .cloned()
+            .unwrap_or_else(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()));
+        let config = ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .context("Failed to set the TLS protocol versions")?
             .with_no_client_auth()
             .with_single_cert(certs, key)
             .context("Failed to build rustls ServerConfig")?;
