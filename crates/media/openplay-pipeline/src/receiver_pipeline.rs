@@ -51,6 +51,8 @@ struct AudioControlInner {
     /// 0 to 100.
     volume_percent: AtomicU32,
     muted: AtomicBool,
+    /// Set once an audio chain is being built, so there is only ever one.
+    claimed: AtomicBool,
     element: Mutex<Option<gst::Element>>,
 }
 
@@ -59,6 +61,7 @@ impl Default for AudioControlInner {
         Self {
             volume_percent: AtomicU32::new(100),
             muted: AtomicBool::new(false),
+            claimed: AtomicBool::new(false),
             element: Mutex::new(None),
         }
     }
@@ -95,6 +98,14 @@ impl AudioControl {
     pub fn set_muted(&self, muted: bool) {
         self.inner.muted.store(muted, Ordering::Relaxed);
         self.apply();
+    }
+
+    /// Claims the one audio chain of this pipeline. Gives `true` the first
+    /// time only. An offer with two audio sections would otherwise make two
+    /// chains while this control governs just one of them, and the other would
+    /// play at full volume whatever Mute says.
+    fn claim(&self) -> bool {
+        !self.inner.claimed.swap(true, Ordering::AcqRel)
     }
 
     /// Takes the `volume` element of the audio chain and gives it the stored values.
@@ -247,6 +258,11 @@ impl ReceiverPipeline {
         counters: &Arc<StreamCounters>,
         audio: &AudioControl,
     ) -> Result<()> {
+        if !audio.claim() {
+            // Not linked: its data goes nowhere. Nothing of it is logged.
+            warn!("Ignoring a second audio stream");
+            return Ok(());
+        }
         let chain = [
             "queue",
             "rtpopusdepay",
@@ -597,6 +613,40 @@ mod tests {
         gst::init().unwrap();
         let pad = pad_with_caps(None);
         assert_eq!(ReceiverPipeline::pad_media(&pad), None);
+    }
+
+    #[test]
+    fn a_second_audio_pad_gets_no_chain_so_mute_cannot_be_bypassed() {
+        gst::init().unwrap();
+        let pipeline = gst::Pipeline::new();
+        let counters = Arc::new(StreamCounters::default());
+        let audio = AudioControl::default();
+        let caps = || Some(rtp_caps("audio", "OPUS", 97, 48000));
+        for _ in 0..2 {
+            let pad = pad_with_caps(caps());
+            ReceiverPipeline::link_audio_chain(&pipeline, &pad, &counters, &audio).unwrap();
+        }
+        let volumes = pipeline
+            .iterate_elements()
+            .into_iter()
+            .flatten()
+            .filter(|e| e.factory().is_some_and(|f| f.name() == "volume"))
+            .count();
+        assert_eq!(volumes, 1, "only one audio chain may exist");
+        audio.set_muted(true);
+        let only = pipeline.by_name(&pipeline_volume_name(&pipeline)).unwrap();
+        assert!(only.property::<bool>("mute"), "the control must govern it");
+    }
+
+    fn pipeline_volume_name(pipeline: &gst::Pipeline) -> String {
+        pipeline
+            .iterate_elements()
+            .into_iter()
+            .flatten()
+            .find(|e| e.factory().is_some_and(|f| f.name() == "volume"))
+            .unwrap()
+            .name()
+            .to_string()
     }
 
     #[test]

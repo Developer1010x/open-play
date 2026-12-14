@@ -168,7 +168,7 @@ impl SenderApp {
             .on_disabled_hover_text(
                 "Only OpenPlay receivers on Linux can be a second screen, and not with Sound Only",
             );
-            if self.second_screen && openplay && cfg!(target_os = "linux") {
+            if self.second_screen && openplay && cfg!(target_os = "linux") && !self.sound_only {
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Screen size");
                     for size in ScreenSize::ALL {

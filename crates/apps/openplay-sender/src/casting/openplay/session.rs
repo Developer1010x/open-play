@@ -191,6 +191,10 @@ impl Media {
         }
     }
 
+    fn is_sound(&self) -> bool {
+        matches!(self, Media::Sound(_))
+    }
+
     /// There is no picture to give a keyframe to in Sound Only.
     fn request_keyframe(&self) {
         if let Media::Screen(p) = self {
@@ -204,6 +208,12 @@ impl Media {
             p.set_bitrate(kbps);
         }
     }
+}
+
+/// Whether a failure is a Sound Only session lost before any media flowed,
+/// which is counted (see `EarlyFailures`). Video behaviour is not changed.
+fn lost_before_media(is_sound: bool, media_flowed: bool) -> bool {
+    is_sound && !media_flowed
 }
 
 /// How long a dropped media link may take to come back before the cast is given up.
@@ -229,6 +239,8 @@ async fn drive_session(
         outgoing, incoming, ..
     } = connection;
     let lost = |reason: &str| Ok(SessionOutcome::Lost(reason.to_string()));
+    // Whether any media has flowed: the link came up, or sound was counted.
+    let mut connected_once = false;
     // A WebRTC "disconnected" is often a short Wi-Fi blip that recovers by itself,
     // so wait a little before giving up on the session. "Failed" ends it at once.
     let mut dropped_at: Option<std::time::Instant> = None;
@@ -273,6 +285,7 @@ async fn drive_session(
                     }
                     WebRtcEvent::Connected => {
                         info!("Media session connected — streaming");
+                        connected_once = true;
                         dropped_at = None;
                         // Do not make the receiver wait for the next regular keyframe.
                         pipeline.request_keyframe();
@@ -284,7 +297,12 @@ async fn drive_session(
                         dropped_at.get_or_insert_with(std::time::Instant::now);
                     }
                     WebRtcEvent::Failed(reason) => {
-                        return lost(&reason);
+                        let flowed = connected_once || pipeline.counters().audio_bytes() > 0;
+                        return if lost_before_media(pipeline.is_sound(), flowed) {
+                            Ok(SessionOutcome::LostEarly(reason))
+                        } else {
+                            lost(&reason)
+                        };
                     }
                 }
             }
@@ -387,5 +405,18 @@ impl StatsMeter {
         };
         self.last = now;
         stats
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lost_before_media;
+
+    #[test]
+    fn only_a_sound_session_with_no_media_counts_as_an_early_loss() {
+        assert!(lost_before_media(true, false));
+        assert!(!lost_before_media(true, true));
+        assert!(!lost_before_media(false, false), "video is left alone");
+        assert!(!lost_before_media(false, true));
     }
 }

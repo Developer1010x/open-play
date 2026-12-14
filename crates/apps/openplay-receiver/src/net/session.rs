@@ -459,7 +459,11 @@ impl SessionLoop {
 /// This does not change who may connect: it is read after Allow and the code,
 /// from the offer of a sender which is already let in.
 pub(super) fn offer_has_video(sdp: &str) -> bool {
-    sdp.lines().any(|l| l.trim_start().starts_with("m=video"))
+    sdp.lines().any(|line| {
+        let mut parts = line.split_whitespace();
+        // `m=video <port> ...`: port 0 is a rejected section, so no video.
+        parts.next() == Some("m=video") && parts.next().is_some_and(|port| port != "0")
+    })
 }
 
 #[cfg(test)]
@@ -482,6 +486,31 @@ mod tests {
         assert!(offer_has_video(VIDEO));
         assert!(offer_has_video(&format!("{VIDEO}{AUDIO}")));
         assert!(offer_has_video(&format!("{AUDIO}{VIDEO}")));
+    }
+
+    #[test]
+    fn a_rejected_video_section_with_port_zero_is_not_video() {
+        let sdp = format!("{AUDIO}m=video 0 UDP/TLS/RTP/SAVPF 96\r\n");
+        assert!(!offer_has_video(&sdp));
+        assert!(offer_has_video(&format!(
+            "{AUDIO}  m=video 9 UDP/TLS/RTP/SAVPF 96\r\n"
+        )));
+    }
+
+    #[test]
+    fn garbage_lines_never_panic_and_are_not_video() {
+        for junk in [
+            "m=video",
+            "m=video ",
+            "m=videoX 9 RTP",
+            "m=",
+            "\u{0}\u{ffff}m=video 9",
+            "\r\n\r\n",
+            "m=video\t0\tRTP",
+        ] {
+            assert!(!offer_has_video(junk), "{junk:?}");
+        }
+        assert!(offer_has_video("m=video\t9\tRTP"));
     }
 
     #[test]

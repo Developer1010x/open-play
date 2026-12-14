@@ -56,6 +56,31 @@ enum SessionOutcome {
     NotStarted(String),
     /// Session was approved and then lost. The capture is already used up.
     Lost(String),
+    /// A Sound Only session was approved and then lost before any sound had
+    /// flowed, such as a missing audio source. See [`EarlyFailures`].
+    LostEarly(String),
+}
+
+/// How many Sound Only sessions in a row may be lost before any sound flowed.
+/// After that the cast ends and the receiver is not asked again: each retry
+/// would put an Allow prompt on its screen for a source which cannot work.
+const MAX_EARLY_FAILURES: u32 = 3;
+
+/// Counts consecutive Sound Only sessions lost before any media flowed.
+#[derive(Debug, Default)]
+struct EarlyFailures(u32);
+
+impl EarlyFailures {
+    /// Records one. Returns `true` when it is time to give up.
+    fn record_early_loss(&mut self) -> bool {
+        self.0 = self.0.saturating_add(1);
+        self.0 >= MAX_EARLY_FAILURES
+    }
+
+    /// Sound did flow, so the source works: start counting again.
+    fn reset(&mut self) {
+        self.0 = 0;
+    }
 }
 
 /// Wait time before the next reconnect, after `failures` failures in a row.
@@ -120,6 +145,7 @@ pub async fn start_openplay_cast(
 
     let mut reconnecting = false;
     let mut failures: u32 = 0;
+    let mut early = EarlyFailures::default();
 
     let result: anyhow::Result<()> = loop {
         let mut capture_config = match &capture {
@@ -160,7 +186,19 @@ pub async fn start_openplay_cast(
                 info!(%reason, failures, "Reconnect did not succeed");
                 false
             }
+            Ok(Ok(SessionOutcome::LostEarly(reason))) => {
+                warn!(%reason, "Sound Only session lost before any sound flowed");
+                if early.record_early_loss() {
+                    break Err(anyhow::anyhow!(
+                        "Sound Only could not start, so it will not retry: {reason}"
+                    ));
+                }
+                reconnecting = true;
+                failures = 0;
+                true
+            }
             Ok(Ok(SessionOutcome::Lost(reason))) => {
+                early.reset();
                 warn!(%reason, "OpenPlay session lost");
                 reconnecting = true;
                 failures = 0;
@@ -216,6 +254,25 @@ mod tests {
     fn reconnecting_backs_off_but_never_gives_up() {
         let delays = [0, 1, 2, 3, 4, 1000, u32::MAX].map(|n| reconnect_delay(n).as_secs());
         assert_eq!(delays, [1, 2, 4, 8, 10, 10, 10]);
+    }
+
+    #[test]
+    fn sound_only_gives_up_after_three_sessions_lost_before_any_sound() {
+        let mut early = EarlyFailures::default();
+        assert!(!early.record_early_loss());
+        assert!(!early.record_early_loss());
+        assert!(early.record_early_loss(), "the third one ends the cast");
+    }
+
+    #[test]
+    fn a_session_with_sound_starts_the_count_again() {
+        let mut early = EarlyFailures::default();
+        early.record_early_loss();
+        early.record_early_loss();
+        early.reset();
+        assert!(!early.record_early_loss());
+        assert!(!early.record_early_loss());
+        assert!(early.record_early_loss());
     }
 
     #[tokio::test]
