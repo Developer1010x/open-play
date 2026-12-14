@@ -148,6 +148,52 @@ The `Build Release` job uploads `openplay-sender` and `openplay-receiver` as a
 GitHub Actions artifact named `openplay-binaries`. These are unsigned Linux
 build outputs for convenience, not a release channel.
 
+## macOS `.dmg` (UNTESTED)
+
+`packaging/build-dmg.sh` builds `OpenPlay.app` and
+`dist/OpenPlay-<version>-macos-<arch>.dmg`. `.github/workflows/macos-dmg.yml` runs
+it on `macos-15`, by hand only (`workflow_dispatch`), and uploads the `.dmg` and
+a log as a workflow artifact. It publishes nothing and `release.yml` does not
+build it.
+
+**Status, plainly:** the workflow has run green on `macos-15`: the Rust build,
+the bundling, the ad-hoc signing and a smoke check that `openplay --help` starts
+with a scrubbed environment all passed. It is not known to work until a person
+has installed the `.dmg` on a clean Mac and seen a cast. The smoke check only
+proves that no library still points at `/opt/homebrew` or `/usr/local`; it is
+not a cast.
+
+How it works, and why this way:
+
+- **Homebrew GStreamer, copied into the bundle**, rather than the official
+  GStreamer `.pkg` (needs a runtime installer and a different layout) or
+  `dylibbundler` (follows linked libraries only; plugins are dlopen'd and must be
+  copied by name anyway). The script copies a fixed plugin list, walks `otool -L`
+  recursively into `Contents/Frameworks` and rewrites install names to `@rpath`
+  with `install_name_tool`. A missing required plugin fails the build; `nice` is
+  on the list because WebRTC needs it.
+- **Layout:** real executables in `Contents/MacOS/bin/`; `Contents/MacOS/openplay`
+  (and `-sender`, `-receiver`) are small compiled launcher stubs (not scripts:
+  codesign rejects an unsigned script in `Contents/MacOS`) that set `GST_PLUGIN_SYSTEM_PATH_1_0`,
+  `GST_PLUGIN_SCANNER_1_0`, `GST_REGISTRY_1_0` (under `~/Library/Caches/OpenPlay`)
+  and the GIO module path at the bundle. The GIO module (glib-networking) is for
+  `wss://` signaling.
+- **Ad-hoc signed only** (`codesign --sign -`), because Apple Silicon kills a
+  binary whose signature `install_name_tool` broke. It is not Developer ID signed
+  and not notarised, so Gatekeeper blocks it; the user steps are in the README.
+
+Open risks, none of them answered yet:
+
+- `cargo build --release` of `openplay-pipeline`, `-sender`, `-receiver` and
+  `-app` on macOS has never run; CI only runs `cargo check` there.
+- Screen capture on macOS is untested (CLAUDE.md), and the app needs the Screen
+  Recording permission, which macOS asks for on first capture.
+- Homebrew paths are per formula: the `nice` plugin comes from the separate
+  `libnice-gstreamer` formula, and the script resolves every plugin from the
+  keg it lives in.
+- Local-network and Bonjour permission prompts are untried.
+- Only the runner's architecture (arm64 on `macos-15`) is built.
+
 ## Windows installer (UNTESTED)
 
 **Status, plainly:** this installer has never been built, never been run, and
@@ -238,8 +284,8 @@ rule Windows asks the first time the receiver starts.
 ## Not yet packaged
 
 Homebrew, Winget and AUR are listed as areas where help is useful in
-[contributing.md](contributing.md). Note that macOS packaging is
-premature while capture is untested, and the Windows installer above is an untested dry run — see
+[contributing.md](contributing.md). The macOS `.dmg` and the Windows installer above are dry runs that have
+been built in CI but not installed on a clean machine or shown a cast, see
 [install.md](install.md).
 
 Whatever the format, a package must pull in the **`nice` GStreamer plugin**

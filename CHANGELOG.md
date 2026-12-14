@@ -16,6 +16,10 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 `docs/releasing.md`).
 
 ### Added
+- **macOS `.dmg` build script and a manual dry-run workflow** (`packaging/build-dmg.sh`,
+  `macos-dmg.yml`), with GStreamer bundled. Ad-hoc signed only, not
+  notarised. The workflow has built it on a CI Mac and a smoke check passed;
+  nobody has installed it on a clean Mac or seen a cast.
 - **Release pipeline, rest of it:** a daily nightly build of `master` (kept 14 days
   as a workflow artifact, not a release), a Flatpak bundle workflow, and
   `scripts/release-notes` for draft notes. The Flatpak workflow has never run;

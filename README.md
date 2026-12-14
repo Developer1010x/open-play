@@ -361,6 +361,24 @@ cargo build --release
 
 The programs are at `target/release/openplay` (PC app), `target/release/openplay-sender` and `target/release/openplay-receiver`.
 
+### Install on macOS
+
+There is **no released macOS build.** A `.dmg` can be produced by the manual
+workflow `macos-dmg.yml` (`packaging/build-dmg.sh`), and it is **unsigned, not
+notarised, and has never been installed on a clean Mac by a person.** Whether it
+launches, finds screens or casts is unknown; screen capture on macOS is untested.
+
+If you build or are handed one, open the `.dmg` and drag OpenPlay to
+Applications. macOS refuses the first launch because the app is unsigned:
+
+1. Open **System Settings > Privacy & Security**, scroll to Security, and click
+   **Open Anyway** next to "OpenPlay was blocked", then confirm with your
+   password. This button appears only after the first blocked launch. (From
+   macOS 15, right-click > Open no longer bypasses the block.)
+2. Or, in Terminal: `xattr -dr com.apple.quarantine /Applications/OpenPlay.app`
+3. To share your screen, allow **Screen Recording** for OpenPlay in Privacy &
+   Security when macOS asks, and Local Network access if prompted.
+
 ### Packaging
 
 `scripts/check` builds a Debian package (`dist/openplay_<version>_amd64.deb`) through `packaging/build-deb.sh`, and `flatpak/org.openplay.OpenPlay.yml` is the Flatpak manifest. **No release has been published yet.** See [docs/packaging.md](docs/packaging.md).
@@ -390,7 +408,7 @@ open-play/
   data/          Desktop entries, icon, AppStream metainfo, D-Bus and polkit files
   docs/          Documentation (and docs/images for the pictures above)
   flatpak/       Flatpak manifest
-  packaging/     .deb build
+  packaging/     .deb build, macOS .dmg build (untested)
   scripts/       check (what CI runs), build-uxplay, two-machine-test
   third_party/   UxPlay, vendored and unmodified (GPL-3.0)
   .github/       CI workflows

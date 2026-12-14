@@ -313,8 +313,8 @@ grep -n 'gst_deps=\|gui_deps=' packaging/build-deb.sh
 CI builds this on every run in the `Build Release` job and attaches it as the
 `openplay-deb` artifact. It is not published to any apt repository.
 
-There is no macOS `.dmg` job in CI — that build is done by hand on a Mac, which
-keeps CI on the free Linux runners.
+There is a manual, untested macOS `.dmg` workflow (`macos-dmg.yml`); see
+[packaging.md](packaging.md#macos-dmg-untested).
 
 ## Flatpak
 

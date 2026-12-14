@@ -1,0 +1,54 @@
+name: macOS DMG (dry run)
+
+# Manual only, and it publishes nothing: the .dmg and the log are uploaded as a
+# workflow artifact. The build is UNTESTED until this has run; see
+# docs/packaging.md.
+on:
+  workflow_dispatch:
+  pull_request:
+    # Runs only when the packaging files themselves change, so the PR that adds or
+    # edits them is its own dry run. Builds and uploads an artifact; publishes nothing.
+    paths:
+      - 'packaging/build-dmg.sh'
+      - '.github/workflows/macos-dmg.yml'
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  dmg:
+    name: Build unsigned .dmg
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      # glib-networking: the TLS backend for wss:// signaling. librsvg: makes
+      # the .icns. gstreamer pulls in libnice and the rest.
+      - name: Install build dependencies
+        run: brew install gstreamer libnice libnice-gstreamer glib-networking opus x264 srtp libusrsctp librsvg pkg-config
+
+      - name: Build release binaries
+        run: >
+          cargo build --locked --release
+          -p openplay-app -p openplay-sender -p openplay-receiver
+
+      - name: Build the .dmg
+        run: |
+          set -o pipefail
+          mkdir -p dist
+          packaging/build-dmg.sh dist 2>&1 | tee dist/build-dmg.log
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: openplay-macos-dmg
+          path: |
+            dist/*.dmg
+            dist/build-dmg.log
+          if-no-files-found: warn
