@@ -15,6 +15,8 @@ Everything below is on `master` and is **not in any release yet**. When the
 version is chosen, move these lines under `## [x.y.z] - date` (see
 `docs/releasing.md`).
 
+## [0.2.0] - 2026-12-20
+
 ### Added
 - **macOS `.dmg` build script and a manual dry-run workflow** (`packaging/build-dmg.sh`,
   `macos-dmg.yml`), with GStreamer bundled. Ad-hoc signed only, not
