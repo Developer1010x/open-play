@@ -1,0 +1,30 @@
+#!/bin/sh
+# Generate flatpak/cargo-sources.json from Cargo.lock, so the Flatpak build has
+# every crate offline. The file is never committed: it is ~320 KB and changes
+# with every dependency bump, so CI (and you, before a local flatpak-builder)
+# regenerate it from the lock file and it cannot drift.
+#
+# Uses flatpak-cargo-generator.py from flatpak/flatpak-builder-tools, pinned to
+# a commit and checked against a SHA-256, in a throwaway virtualenv.
+# Needs: python3 with venv, curl, network.
+#
+# Usage: scripts/flatpak-sources [output-file]
+set -eu
+
+COMMIT=9d86d336a39b9af38b86f114b6ce5820fe260f91
+SHA256=0a2db6be87d75910facef28ab46d4d6460802e8419ab850d0caa6a364d26b380
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+out=${1:-$root/flatpak/cargo-sources.json}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+url="https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/$COMMIT/cargo/flatpak-cargo-generator.py"
+curl -fsSL -o "$tmp/gen.py" "$url"
+echo "$SHA256  $tmp/gen.py" | sha256sum -c - >/dev/null \
+  || { echo "flatpak-sources: generator does not match the pinned checksum" >&2; exit 1; }
+
+python3 -m venv "$tmp/venv"
+"$tmp/venv/bin/pip" install --quiet 'aiohttp>=3.9.5,<4' 'PyYAML>=6,<7' 'tomlkit>=0.13.3,<1'
+"$tmp/venv/bin/python" "$tmp/gen.py" "$root/Cargo.lock" -o "$out"
+echo "wrote $out"

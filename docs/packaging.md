@@ -18,8 +18,7 @@ distribution packages and for making Wi-Fi Direct work on a developer machine.
 The first desktop entry launches `openplay`, the PC app, which can share and
 receive. The second launches `openplay-receiver`, which only receives. It is
 for a receive-only device such as a smart board, where nobody has a terminal to
-start the receiver from. Both use the same icon. The `.deb` installs both; the
-Flatpak manifest installs only the first.
+start the receiver from. Both use the same icon. The `.deb` and the Flatpak manifest install both.
 
 Validate the first three after editing:
 
@@ -69,21 +68,36 @@ Direct that requires D-Bus access.
 `rust-stable` SDK extension and would install both binaries plus the desktop
 entry, metainfo and icon.
 
-**It does not build.** The manifest says so itself, at length, in the comment
-above its `sources:` list — read that before spending time on it. In short: the
-build commands run `cargo --offline`, flatpak-builder gives the build no
-network, and nothing in the manifest supplies the crate sources offline, so the
-first dependency fetch fails, and in a clean sandbox that is every dependency.
-Fixing it means either generating `cargo-sources.json` with
-`flatpak-cargo-generator.py` from flatpak-builder-tools and regenerating it
-whenever `Cargo.lock` changes, or committing a `cargo vendor` tree with the
-matching source replacement. Both are decisions rather than edits, which is why
-neither has been guessed at.
+**It has never been built.** `flatpak-builder` is not installed on the machine
+this was written on, so nothing below has run. What changed: the old blocker
+(`cargo --offline` with no crate sources) is addressed. The manifest now lists
+`cargo-sources.json`, which `scripts/flatpak-sources` generates from
+`Cargo.lock` with `flatpak-cargo-generator.py` (pinned to a commit and a SHA-256).
+The generator was run against the real `Cargo.lock` and produced 580 crate
+archives (~320 KB); it is gitignored and regenerated before every build, so it
+cannot drift. The manifest also builds x264 and the x264 element of
+gst-plugins-ugly 1.24.10, because the GNOME runtime ships no H.264 encoder.
 
-So this is the command that *would* build it, not a command that works today:
+Not known, and the CI step below checks it: whether the GNOME 47 runtime ships
+`webrtcbin` and the `nice` plugin, whether the runtime's GStreamer is 1.24.10-
+compatible with the ugly plugin built here, whether the SDK has `nasm` for x264,
+and whether anything decodes H.264 (`avdec_h264` lives in the separate
+`org.freedesktop.Platform.ffmpeg-full` extension, which is not declared yet; the
+receiver may fall back to VA-API only). GNOME 47 is also past its support
+window; moving to a newer runtime is a one-line change once a build is green.
+
+To build the bundle: `.github/workflows/flatpak.yml` (Actions, *Flatpak*, *Run
+workflow*, or `gh workflow run flatpak.yml --ref <branch>`). It generates the
+sources, runs `flatpak-builder`, writes `OpenPlay-<version>.flatpak` and its
+`.sha256`, installs it, and fails if `webrtcbin`, `nice`, `x264enc`,
+`rtph264pay`, `opusenc` or `pipewiresrc` is missing inside the sandbox. It can
+also be called from `release.yml` with `workflow_call`; that is not wired yet.
+
+Locally:
 
 ```bash
-flatpak-builder --user --install --force-clean build flatpak/org.openplay.OpenPlay.yml
+scripts/flatpak-sources
+flatpak-builder --user --install --force-clean --install-deps-from=flathub build flatpak/org.openplay.OpenPlay.yml
 ```
 
 It is not published to any remote.
@@ -125,6 +139,10 @@ The manifest requests `--socket=pulseaudio`, for sharing and playing computer
 sound. The Flatpak build has not been run with sound.
 
 ## CI artifacts
+
+`.github/workflows/nightly.yml` builds `master` daily (only when it has a new
+commit) and keeps the `.deb`, tarball and `SHA256SUMS` as a workflow artifact for
+14 days. It is not a release. See [releasing.md](releasing.md).
 
 The `Build Release` job uploads `openplay-sender` and `openplay-receiver` as a
 GitHub Actions artifact named `openplay-binaries`. These are unsigned Linux

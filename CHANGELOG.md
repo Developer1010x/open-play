@@ -16,6 +16,10 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 `docs/releasing.md`).
 
 ### Added
+- **Release pipeline, rest of it:** a daily nightly build of `master` (kept 14 days
+  as a workflow artifact, not a release), a Flatpak bundle workflow, and
+  `scripts/release-notes` for draft notes. The Flatpak workflow has never run;
+  nothing says the Flatpak works.
 - **CI image, dev container, UxPlay build.** A Docker image with GStreamer
   and Rust preinstalled (`docker/ci/`, built by a new workflow, not used by CI
   yet), a `.devcontainer/` for contributors, a workflow that builds the bundled

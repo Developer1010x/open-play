@@ -1,0 +1,104 @@
+name: Nightly
+
+# A build of master for testers, once a day, only when master has a new commit
+# since the last nightly. The files are a workflow ARTIFACT kept 14 days: this is
+# not a GitHub Release and nothing is public. Same files as a release dry run
+# (.deb, tarball, SHA256SUMS), named by date and short commit.
+#
+# Run it by hand ("Run workflow") to build any commit now; a manual run always
+# builds, even if master is unchanged.
+on:
+  schedule:
+    # 03:17 UTC: off the top of the hour, when scheduled runs are most delayed.
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  # `gh run list` reads this repository's Actions runs.
+  actions: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  check:
+    name: Is there anything new
+    # Forks inherit schedules; they must not burn their own minutes on this.
+    if: github.repository == 'Developer1010x/open-play'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.new.outputs.build }}
+    steps:
+      - name: Compare with the last successful nightly
+        id: new
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          last=$(gh run list --repo "$REPO" --workflow nightly.yml --branch master \
+            --status success --limit 1 --json headSha --jq '.[0].headSha // ""')
+          echo "this: $SHA  last nightly: ${last:-none}"
+          if [ "$EVENT" = schedule ] && [ "$last" = "$SHA" ]; then
+            echo "master has not changed since the last nightly; skipping"
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: Build nightly files
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install system dependencies
+        uses: ./.github/actions/linux-deps
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release
+        run: cargo build --locked --release
+
+      - name: Build the .deb
+        run: packaging/build-deb.sh dist
+
+      - name: Pack the binaries
+        run: |
+          set -eu
+          arch=$(uname -m)
+          dir="openplay-nightly-linux-${arch}"
+          mkdir -p "stage/$dir"
+          cp target/release/openplay target/release/openplay-sender target/release/openplay-receiver README.md "stage/$dir/"
+          tar -C stage -czf "dist/$dir.tar.gz" "$dir"
+
+      - name: Write SHA256SUMS
+        run: |
+          set -eu
+          cd dist
+          sha256sum -- *.deb *.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Name the artifact
+        id: name
+        run: |
+          set -eu
+          echo "name=openplay-nightly-$(date -u +%Y-%m-%d)-$(echo "$GITHUB_SHA" | cut -c1-7)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.name.outputs.name }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14

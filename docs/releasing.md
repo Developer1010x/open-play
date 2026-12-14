@@ -41,6 +41,26 @@ build and prepare; they never tag and never publish.
 
 A tag with a dash (`v0.3.0-beta`) is marked *pre-release*.
 
+## Release notes
+
+`scripts/release-notes 0.2.0 [v0.1.0]` prints the `CHANGELOG.md` section for the
+version (the same lookup `release.yml` uses) and, under it, "Merged since
+<previous tag>": the subject of every commit since the previous tag. Use it to
+fill in a thin changelog section. It is a draft: the `release-notes` agent can
+turn the list into plain English, and a person still reads it before publishing.
+
+## Nightly builds and the Flatpak
+
+`nightly.yml` builds `master` every day when it has a new commit and keeps the
+files as a workflow artifact for 14 days; it creates no release. `flatpak.yml`
+builds `OpenPlay-<version>.flatpak` as an artifact and is not yet part of the
+release; it is untested (see [packaging.md](packaging.md#flatpak)). Dry runs:
+
+```bash
+gh workflow run nightly.yml
+gh workflow run flatpak.yml --ref <branch>
+```
+
 ## Done when
 
 The GitHub Release exists with the `.deb`, the tarball and `SHA256SUMS`
