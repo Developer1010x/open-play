@@ -120,23 +120,40 @@ required_plugins="nice webrtc opus x264 applemedia videoconvertscale audioconver
 # Optional: software H.264 decode fallback.
 optional_plugins="libav"
 
-missing=""
+# Plugins come from the gstreamer keg first (Homebrew 1.28 ships every gst-*
+# plugin, including nice and webrtc, in that one formula; libnice only provides
+# the library), then the global prefix, then any keg as a last resort. A
+# dangling symlink counts as "present" here on purpose, so that the failure is a
+# loud cp error with `ls -l` above it rather than a misleading "not found".
+plugin_dirs=""
+for d in "$(brew --prefix gstreamer)/lib/gstreamer-1.0" "$prefix/lib/gstreamer-1.0" $(for k in $keg_dirs; do echo "$k/lib/gstreamer-1.0"; done); do
+  if [ -d "$d" ]; then plugin_dirs="$plugin_dirs $d"; fi
+done
+echo "plugin dirs searched:$plugin_dirs"
+
+missing_list=""
 for p in $required_plugins $optional_plugins; do
-  src="$(find_file "lib/gstreamer-1.0/libgst$p.dylib" || true)"
-  if [ -n "$src" ]; then
-    cp -L "$src" "$PLUG/"
+  found=""
+  for d in $plugin_dirs; do
+    f="$d/libgst$p.dylib"
+    if [ -f "$f" ] || [ -L "$f" ]; then found="$f"; break; fi
+  done
+  if [ -n "$found" ]; then
+    echo "plugin $p -> $found"
+    ls -l "$found" || true
+    cp -L "$found" "$PLUG/" || { echo "error: could not copy $found (dangling link?)" >&2; missing_list="$missing_list $p"; }
   else
     case " $required_plugins " in
-      *" $p "*)
-        echo "error: required GStreamer plugin '$p' not found" >&2
-        diagnose "libgst$p.dylib"
-        missing=1
-        ;;
-      *) echo "warning: optional plugin '$p' not found, skipping" >&2 ;;
+      *" $p "*) echo "plugin $p -> MISSING (required)" >&2; missing_list="$missing_list $p" ;;
+      *) echo "plugin $p -> missing (optional, skipped)" >&2 ;;
     esac
   fi
 done
-[ -z "$missing" ] || exit 1
+if [ -n "$missing_list" ]; then
+  echo "error: required GStreamer plugins not found or not copyable:$missing_list" >&2
+  for p in $missing_list; do diagnose "libgst$p.dylib"; done
+  exit 1
+fi
 
 cp -L "$scanner_src" "$C/Resources/libexec/gst-plugin-scanner"
 
