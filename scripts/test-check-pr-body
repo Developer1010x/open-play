@@ -1,0 +1,93 @@
+#!/bin/sh
+# Self-test for scripts/check-pr-body: proves on every run that the PR body check
+# still rejects what it exists to reject (#101, "a PR without the heading fails").
+# Without this, the check only ever reports green on real PRs, and a change that
+# made it accept everything would look exactly like success.
+#
+#   scripts/test-check-pr-body
+#
+# Pure POSIX sh. Run by .github/workflows/pr-body.yml before the real check.
+set -eu
+
+here=$(dirname "$0")
+check="$here/check-pr-body"
+template="$here/../.github/PULL_REQUEST_TEMPLATE.md"
+pass=0
+fail=0
+body=$(mktemp)
+trap 'rm -f "$body"' EXIT
+
+# expect <want: ok|reject> <name>; checks the body in "$body".
+# Each case writes "$body" first, then calls expect with no pipe into it: a
+# function at the end of a pipe runs in a subshell, and its pass/fail counts
+# would be lost (a FAILED case would still exit 0).
+expect() {
+    if sh "$check" <"$body" >/dev/null 2>&1; then got=ok; else got=reject; fi
+    if [ "$got" = "$1" ]; then
+        pass=$((pass + 1))
+        printf 'ok      %s\n' "$2"
+    else
+        fail=$((fail + 1))
+        printf 'FAILED  %s (wanted %s, got %s)\n' "$2" "$1" "$got"
+    fi
+}
+
+# A body with every heading filled in. Each case below changes one thing.
+good() {
+    cat <<'BODY'
+## The issue
+
+Fixes #101.
+
+## Root cause
+
+The check was never seen failing.
+
+## Duplicates
+
+none found
+
+## The fix
+
+Adds a self-test.
+
+## How it was verified
+
+Ran scripts/test-check-pr-body.
+
+## Why it matters
+
+A broken check looks like a green one.
+
+## Anything reviewers should know
+
+none
+BODY
+}
+
+good >"$body"
+expect ok "a filled-in body passes"
+
+good | sed '/^## How it was verified$/d' >"$body"
+expect reject "missing '## How it was verified' is rejected"
+
+good | sed 's/^Ran scripts\/test-check-pr-body\.$//' >"$body"
+expect reject "empty '## How it was verified' is rejected"
+
+good | sed 's/^none found$/<!-- check open PRs -->/' >"$body"
+expect reject "a section holding only a comment is rejected"
+
+good | sed 's/^## The fix$/### The fix/' >"$body"
+expect reject "a heading at the wrong level is rejected"
+
+printf '' >"$body"
+expect reject "an empty body is rejected"
+
+cp "$template" "$body"
+expect reject "the unfilled template is rejected"
+
+good | sed 's/$/\r/' >"$body"
+expect ok "Windows line endings (CRLF) pass"
+
+printf '\n%s passed, %s failed\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]
