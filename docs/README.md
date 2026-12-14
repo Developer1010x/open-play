@@ -31,7 +31,8 @@
   shaped the way they are. Read this before touching `openplay-airplay`
 - **[../AGENTS.md](../AGENTS.md)** — the workflow rules for people and AI tools, and
   the grounding rules; points to `CLAUDE.md` for code quality
-- **[formats/README.md](formats/README.md)** — plan, test-report and PR shapes;
+- **[releasing.md](releasing.md)** — how a version gets out; **[qa/](qa/v0.2.0-go-no-go.md)** — the go/no-go sheet and the beta's feature labels (drafts).
+- **[formats/README.md](formats/README.md)** — plan, test-report, go/no-go and PR shapes;
   **[../.claude/agents/README.md](../.claude/agents/README.md)** — the agent set
 - **[contributing.md](contributing.md)** — the commands CI runs, platform
   gating, and how to test crypto without fooling yourself

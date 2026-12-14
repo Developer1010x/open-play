@@ -156,6 +156,17 @@ if [ "$TAILSCALE" = yes ]; then
     if ! have tailscale; then
         printf 'tailscale: NOT INSTALLED on this machine\n'
     else
+        # Card #103 asks for status, ping and netcheck. Status and netcheck are
+        # trimmed: they are long, and only the lines that explain a bad path matter.
+        printf 'tailscale status (first 15 lines):\n'
+        tailscale status 2>&1 | head -n 15 | sed 's/^/  /' || true
+        printf '\ntailscale netcheck (summary):\n'
+        if have timeout; then
+            timeout 25 tailscale netcheck 2>&1 | grep -E 'UDP|IPv4|IPv6|MappingVariesByDestIP|PortMapping|Nearest DERP|DERP latency' | head -n 8 | sed 's/^/  /' || true
+        else
+            tailscale netcheck 2>&1 | grep -E 'UDP|IPv4|IPv6|MappingVariesByDestIP|PortMapping|Nearest DERP' | head -n 8 | sed 's/^/  /' || true
+        fi
+        printf '\n'
         self_ip=$(tailscale ip -4 2>/dev/null | head -n 1 || true)
         printf 'This machine, on the tailnet: %s\n' "${self_ip:-not connected (is tailscaled running and logged in?)}"
         if [ -z "$PEER" ]; then

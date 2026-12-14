@@ -40,6 +40,7 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
   nothing wires it into the receiver yet.
 - **Agent and guardrail files** (`AGENTS.md`, agents, skills, `scripts/check-agents`).
 - Release tooling: `scripts/release-check`, the Release workflow, this changelog.
+- Process tooling: a CI check that fails a PR body with a missing or empty heading (`scripts/check-pr-body`), a Test report issue form, a proposed `CODEOWNERS`, `scripts/protect-branch` (prints by default), `scripts/verify-release`, and draft QA sheets in `docs/qa/`.
 
 ### Changed
 - The README was rewritten with window screenshots and a Status table.

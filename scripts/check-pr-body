@@ -1,0 +1,80 @@
+#!/bin/sh
+# Check that a pull request body has every required heading, each with real text
+# under it. Run by .github/workflows/pr-body.yml; run it yourself before opening
+# a PR:
+#
+#   scripts/check-pr-body body.md
+#   gh pr view 123 --json body -q .body | scripts/check-pr-body
+#
+# The headings are the ones in .github/PULL_REQUEST_TEMPLATE.md. A heading that is
+# there but empty (or holds only the template's <!-- comments -->) counts as
+# missing: an unfilled template is the thing this check exists to catch.
+# Pure POSIX sh and awk. Reads the file given, or standard input.
+set -eu
+
+REQUIRED='The issue
+Root cause
+Duplicates
+The fix
+How it was verified
+Why it matters
+Anything reviewers should know'
+
+if [ "$#" -ge 1 ]; then
+    body=$(cat -- "$1")
+else
+    body=$(cat)
+fi
+
+# Print "heading<TAB>number of real text characters under it" for each ## heading.
+report=$(printf '%s\n' "$body" | awk '
+    BEGIN { in_comment = 0; heading = "" }
+    {
+        line = $0
+        sub(/\r$/, "", line)
+        # Drop <!-- ... --> comments, including ones that span lines.
+        out = ""
+        while (length(line) > 0) {
+            if (in_comment) {
+                p = index(line, "-->")
+                if (p == 0) { line = ""; break }
+                line = substr(line, p + 3); in_comment = 0
+            } else {
+                p = index(line, "<!--")
+                if (p == 0) { out = out line; line = ""; break }
+                out = out substr(line, 1, p - 1); line = substr(line, p + 4); in_comment = 1
+            }
+        }
+        if (out ~ /^##[ \t]+/) {
+            if (heading != "") print heading "\t" n
+            heading = out; sub(/^##[ \t]+/, "", heading); sub(/[ \t]+$/, "", heading); n = 0
+            next
+        }
+        if (heading != "") { t = out; gsub(/[ \t]/, "", t); n += length(t) }
+    }
+    END { if (heading != "") print heading "\t" n }
+')
+
+fail=0
+printf '%s\n' "$REQUIRED" | while IFS= read -r want; do
+    n=$(printf '%s\n' "$report" | awk -F'\t' -v w="$want" '$1 == w { print $2; found = 1; exit } END { if (!found) print "none" }')
+    if [ "$n" = none ]; then
+        printf 'MISSING heading: ## %s\n' "$want" >&2
+        echo x >> "${TMPDIR:-/tmp}/.check-pr-body.$$"
+    elif [ "$n" -lt 3 ]; then
+        printf 'EMPTY section:   ## %s (write something under it; "none" is fine where it is true)\n' "$want" >&2
+        echo x >> "${TMPDIR:-/tmp}/.check-pr-body.$$"
+    fi
+done
+marker="${TMPDIR:-/tmp}/.check-pr-body.$$"
+if [ -f "$marker" ]; then
+    rm -f "$marker"
+    fail=1
+fi
+if [ "$fail" -ne 0 ]; then
+    printf '\nThe PR body must stand alone. Keep these headings, in this order, each filled in:\n' >&2
+    printf '  %s\n' "The issue" "Root cause" "Duplicates" "The fix" "How it was verified" "Why it matters" "Anything reviewers should know" >&2
+    printf 'See .github/PULL_REQUEST_TEMPLATE.md and AGENTS.md.\n' >&2
+    exit 1
+fi
+printf 'PR body OK: all %s required headings are present and filled in.\n' 7
