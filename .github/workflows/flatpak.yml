@@ -123,6 +123,11 @@ jobs:
             if ! flatpak run --command=gst-inspect-1.0 org.openplay.OpenPlay "$el" >/dev/null 2>&1; then
               echo "::error::GStreamer element or plugin '$el' is missing inside the sandbox"
               missing="$missing $el"
+              if [ "$el" = x264enc ] || [ "$el" = nice ]; then
+                echo "::group::diagnostics for $el"
+                flatpak run --command=sh org.openplay.OpenPlay -c 'echo GST_PLUGIN_SYSTEM_PATH=$GST_PLUGIN_SYSTEM_PATH; ls -la /app/lib/gstreamer-1.0 /app/lib/*/gstreamer-1.0 /app/lib64/gstreamer-1.0 2>&1; GST_DEBUG=2 gst-inspect-1.0 '"$el"' 2>&1 | tail -20' || true
+                echo "::endgroup::"
+              fi
             fi
           done
           [ -z "$missing" ] || { echo "missing:$missing"; exit 1; }

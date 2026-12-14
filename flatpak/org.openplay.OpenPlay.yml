@@ -53,6 +53,9 @@ modules:
   - name: gst-plugins-ugly
     buildsystem: meson
     config-opts:
+      # CI run 5: without this meson installed the plugin to /app/lib64/gstreamer-1.0,
+      # which is not on the runtime's plugin path, so x264enc was never found.
+      - --libdir=lib
       - -Dauto_features=disabled
       - -Dgpl=enabled
       - -Dx264=enabled
