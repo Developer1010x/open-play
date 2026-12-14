@@ -25,7 +25,7 @@ GStreamer and its plugins are extra. Memory during a cast is not measured.
 - Do not queue video without a limit.
 - Do not redraw the UI continuously when a timer is enough.
 - Heavy or optional work (sound, crop, scaling) stays off until asked for.
-- A new dependency needs a reason.
+- A new dependency needs a reason, and must pass `cargo deny check` (`deny.toml`).
 
 ## Security and safety
 

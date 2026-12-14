@@ -184,7 +184,7 @@ automatically. The macOS job then installs GStreamer and runs `cargo check` on
 the other three as well. On Windows those three are not built by CI.
 
 These crates cannot be usefully cross-checked from Linux with
-`cargo check --target`: `ring` and `rusqlite` compile C that a Linux `cc` will
+`cargo check --target`: `ring` and `aws-lc-sys` compile C that a Linux `cc` will
 not build for those hosts, so such a run fails for reasons unrelated to the
 code. Native runners are the only reliable signal.
 

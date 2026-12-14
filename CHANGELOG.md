@@ -45,6 +45,9 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 - The README was rewritten with window screenshots and a Status table.
 - The crates now live in folders by layer (`core`, `net`, `media`, `protocols`,
   `ui`, `apps`, `abilities`). Crate names did not change.
+- Every change is checked for dependencies with known security problems or with
+  licences we cannot use. The ones we accept are listed with reasons in
+  `deny.toml`. SQLite, which had a known problem and which nothing used, is gone.
 
 ### Fixed
 - **A hardening pass** on the Allow prompt, the signalling server, pairing,

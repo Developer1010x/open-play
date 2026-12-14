@@ -20,7 +20,8 @@
 use anyhow::{anyhow, Context, Result};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, WebPkiSupportedAlgorithms};
-use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
 use rustls::{
     ClientConfig, DigitallySignedStruct, Error as TlsError, ServerConfig, SignatureScheme,
 };
@@ -34,16 +35,16 @@ impl CertificateManager {
     /// We do not ask for client certificates. The sender is authenticated by the
     /// pairing exchange, not by TLS.
     pub fn server_config(&self) -> Result<Arc<ServerConfig>> {
-        let certs = rustls_pemfile::certs(&mut self.cert_pem().as_bytes())
+        let certs = CertificateDer::pem_slice_iter(self.cert_pem().as_bytes())
             .collect::<Result<Vec<_>, _>>()
             .context("Failed to parse certificate PEM")?;
         if certs.is_empty() {
             return Err(anyhow!("Certificate PEM contained no certificates"));
         }
 
-        let key = rustls_pemfile::private_key(&mut self.key_pem().as_bytes())
-            .context("Failed to parse private key PEM")?
-            .ok_or_else(|| anyhow!("Private key PEM contained no key"))?;
+        // A PEM with no key in it is an error here too (`NoItemsFound`).
+        let key = PrivateKeyDer::from_pem_slice(self.key_pem().as_bytes())
+            .context("Failed to parse private key PEM")?;
 
         // The provider is chosen the same way as for the client configs below: the
         // process default if one is installed, otherwise aws-lc-rs. rustls 0.23.49
@@ -261,6 +262,26 @@ mod tests {
     fn server_config_builds_from_a_generated_certificate() {
         let mgr = CertificateManager::generate().unwrap();
         assert!(mgr.server_config().is_ok());
+    }
+
+    /// The key is read from a file, so it can be damaged or the wrong file. That
+    /// must fail when the receiver starts, with a message which names the key.
+    #[test]
+    fn server_config_refuses_a_key_file_without_a_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let key_path = CertificateManager::key_path(dir.path());
+        CertificateManager::load_or_generate(dir.path()).unwrap();
+        let saved = CertificateManager::load_or_generate(dir.path()).unwrap();
+        assert!(saved.server_config().is_ok());
+
+        // Valid PEM, but a certificate.
+        std::fs::write(&key_path, saved.cert_pem()).unwrap();
+        let damaged = CertificateManager::load_or_generate(dir.path()).unwrap();
+        let err = damaged.server_config().unwrap_err();
+        assert!(
+            err.to_string().contains("private key"),
+            "expected an error about the key, got {err}"
+        );
     }
 
     #[test]

@@ -36,11 +36,7 @@ cipher = { workspace = true }
 sha1 = { workspace = true }
 base64 = { workspace = true }
 
-# Storage for paired keys
-rusqlite = { workspace = true }
-
 [dev-dependencies]
-tempfile = "3"
 # For the pair_probe example, which talks to real hardware.
 anyhow = { workspace = true }
 tracing-subscriber = { workspace = true }

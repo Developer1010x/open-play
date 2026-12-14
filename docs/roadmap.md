@@ -104,4 +104,3 @@ Do the Android receiver first: it has no screen capture to write.
 - Test between two real machines.
 - AirPlay video over the encrypted channel.
 - Region selection by mouse (today it is by pixel values).
-- Dependency vulnerability scan in CI.

@@ -1,0 +1,17 @@
+version: 2
+updates:
+  # GitHub Actions only. Cargo dependencies are watched by the `Dependency audit`
+  # job and upgraded by hand, because the MSRV limits which versions fit.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]
+    ignore:
+      # Its ref is a Rust toolchain (`@stable`, `@1.88.0`), not a release of the
+      # action. A bump would move the MSRV job off the MSRV.
+      - dependency-name: dtolnay/rust-toolchain
