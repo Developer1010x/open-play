@@ -5,8 +5,8 @@
 # Change it freely. It only asks for a review; nothing blocks a merge until branch
 # protection requires "code owner review" (see scripts/protect-branch).
 #
-# Karthik has no GitHub login on the repo yet, so he is not listed. When he joins,
-# add him on the CI/packaging lines marked "+ Karthik".
+# Karthik (@KarthikHegde91) is listed on the CI, release and packaging lines.
+
 
 # Default: everything.
 *                                            @Developer1010x
@@ -31,9 +31,9 @@
 /docs/qa/                                    @nikhilshastry2003
 /docs/formats/                               @nikhilshastry2003
 
-# CI, releases and packaging (K1 to K7, N5). + Karthik
-/.github/                                    @nikhilshastry2003 @Developer1010x
-/packaging/                                  @nikhilshastry2003 @Developer1010x
+# CI, releases and packaging (K1 to K7, N5).
+/.github/                                    @nikhilshastry2003 @KarthikHegde91 @Developer1010x
+/packaging/                                  @nikhilshastry2003 @KarthikHegde91 @Developer1010x
 /flatpak/                                    @Developer1010x
 /scripts/release-check                       @Developer1010x
 /docs/releasing.md                           @Developer1010x
