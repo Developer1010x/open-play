@@ -1,0 +1,105 @@
+name: Flatpak
+
+# Builds OpenPlay-<version>.flatpak (a single-file bundle) from
+# flatpak/org.openplay.OpenPlay.yml and uploads it, with its checksum, as a
+# workflow artifact. Nothing is published.
+#
+# STATUS: UNTESTED. The manifest has never been built by flatpak-builder. The
+# first run of this workflow is the first real test; read its log before
+# trusting any line of the manifest. Dry run:
+#
+#   gh workflow run flatpak.yml --ref <branch> && gh run watch
+#
+# `workflow_call` lets release.yml pull the bundle in later; the caller then
+# downloads the artifact named by the `artifact` output.
+on:
+  workflow_dispatch:
+  workflow_call:
+    outputs:
+      artifact:
+        description: Name of the artifact holding the .flatpak and its .sha256
+        value: ${{ jobs.bundle.outputs.artifact }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flatpak-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bundle:
+    name: Build the Flatpak bundle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    outputs:
+      artifact: flatpak-bundle
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install flatpak and flatpak-builder
+        run: |
+          set -eu
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder python3-venv curl
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+
+      # Ubuntu 24.04 blocks the unprivileged user namespaces bubblewrap needs, so
+      # flatpak-builder cannot start a build sandbox without this.
+      - name: Allow user namespaces for bubblewrap
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      # Always regenerated from Cargo.lock, so the vendored crates cannot drift
+      # from what `cargo build --locked` expects.
+      - name: Generate cargo-sources.json from Cargo.lock
+        run: scripts/flatpak-sources
+
+      - name: Work out the version
+        id: v
+        run: |
+          set -eu
+          version=$(sed -n '/^\[workspace\.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p;}' Cargo.toml | head -1)
+          [ -n "$version" ] || { echo "::error::no version in [workspace.package]"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        run: |
+          flatpak-builder --user --force-clean --install-deps-from=flathub \
+            --repo=repo --disable-rofiles-fuse build flatpak/org.openplay.OpenPlay.yml
+
+      - name: Make the bundle
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -eu
+          mkdir -p dist
+          f="dist/OpenPlay-${VERSION}.flatpak"
+          flatpak build-bundle repo "$f" org.openplay.OpenPlay \
+            --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo
+          (cd dist && sha256sum "OpenPlay-${VERSION}.flatpak" > "OpenPlay-${VERSION}.flatpak.sha256")
+          cat dist/*.sha256
+
+      # The point of building in CI: prove what the sandbox really contains.
+      # webrtcbin refuses every pad without the `nice` plugin, and the sender
+      # needs an H.264 encoder; neither is known to be in the runtime.
+      - name: Check the GStreamer elements inside the sandbox
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -eu
+          flatpak install --user -y --noninteractive "dist/OpenPlay-${VERSION}.flatpak"
+          missing=
+          for el in webrtcbin nice x264enc rtph264pay opusenc pipewiresrc; do
+            if ! flatpak run --command=gst-inspect-1.0 org.openplay.OpenPlay "$el" >/dev/null 2>&1; then
+              echo "::error::GStreamer element or plugin '$el' is missing inside the sandbox"
+              missing="$missing $el"
+            fi
+          done
+          [ -z "$missing" ] || { echo "missing:$missing"; exit 1; }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: flatpak-bundle
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14

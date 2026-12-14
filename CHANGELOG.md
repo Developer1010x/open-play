@@ -16,6 +16,10 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 `docs/releasing.md`).
 
 ### Added
+- **Release pipeline, rest of it:** a daily nightly build of `master` (kept 14 days
+  as a workflow artifact, not a release), a Flatpak bundle workflow, and
+  `scripts/release-notes` for draft notes. The Flatpak workflow has never run;
+  nothing says the Flatpak works.
 - **Pick Up, first part.** The check that a link is safe to show, and the
   one-at-a-time prompt that opens it only after a person presses Allow. Nothing
   calls it yet: no transport and no window prompt, so you cannot use it.

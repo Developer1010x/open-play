@@ -5,6 +5,10 @@ sdk: org.gnome.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
 
+# STATUS: the offline crate sources are now supplied (`cargo-sources.json`, below)
+# but NO flatpak-builder run has ever succeeded on this manifest. `.github/workflows/
+# flatpak.yml` is what builds it and checks the result; until that has gone green
+# on GitHub, treat everything here as unbuilt.
 command: openplay
 
 finish-args:
@@ -22,13 +26,47 @@ finish-args:
 
 build-options:
   append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    # Where flatpak-builder puts the vendored crates and the `cargo/config` that
+    # points crates.io at them (both come from cargo-sources.json).
+    CARGO_HOME: /run/build/openplay/cargo
 
 modules:
+  # H.264 encoding. The GNOME runtime ships no x264 (patents/GPL), and without an
+  # encoder the sender falls back to nothing on a machine with no VA-API/NVENC.
+  # Built here from the same stable branch Pitivi's Flatpak uses. UNTESTED.
+  - name: x264
+    config-opts:
+      - --enable-shared
+      - --disable-cli
+    sources:
+      - type: git
+        url: https://code.videolan.org/videolan/x264.git
+        branch: stable
+        commit: b35605ace3ddf7c1a5d67a2eb553f034aef41d55
+
+  # Only the x264 element from gst-plugins-ugly. The version must match the
+  # runtime's GStreamer (GNOME 47 -> 1.24.x); a mismatch is refused at load time.
+  # UNTESTED: nothing here has checked the runtime's exact 1.24 point release.
+  - name: gst-plugins-ugly
+    buildsystem: meson
+    config-opts:
+      - -Dauto_features=disabled
+      - -Dgpl=enabled
+      - -Dx264=enabled
+      - -Dtests=disabled
+      - -Dexamples=disabled
+      - -Ddoc=disabled
+    sources:
+      - type: archive
+        url: https://gstreamer.freedesktop.org/src/gst-plugins-ugly/gst-plugins-ugly-1.24.10.tar.xz
+        sha256: 9df6fd85a7256241efbb25f84b337575e3b345266f5dab3849371e4694779f18
+
   - name: openplay
     buildsystem: simple
     build-commands:
-      - cargo --offline fetch --manifest-path Cargo.toml --verbose
-      - cargo --offline build --release --verbose
+      # Offline on purpose: the crates are vendored by cargo-sources.json.
+      - cargo --offline build --release --locked
       - install -Dm755 target/release/openplay /app/bin/openplay
       - install -Dm755 target/release/openplay-sender /app/bin/openplay-sender
       - install -Dm755 target/release/openplay-receiver /app/bin/openplay-receiver
@@ -36,30 +74,15 @@ modules:
       - install -Dm644 data/org.openplay.OpenPlay.metainfo.xml /app/share/metainfo/org.openplay.OpenPlay.metainfo.xml
       - install -Dm644 data/icons/hicolor/scalable/apps/org.openplay.OpenPlay.svg /app/share/icons/hicolor/scalable/apps/org.openplay.OpenPlay.svg
     sources:
-      # KNOWN BROKEN — this manifest does not build yet. Do not treat a green
-      # `flatpak-builder` invocation elsewhere as evidence that it does.
-      #
-      # The build-commands above run `cargo --offline`, but nothing here
-      # supplies the crate sources offline. flatpak-builder gives the build no
-      # network, so `cargo --offline fetch` fails on the first dependency that
-      # is not already in the registry cache — which, in a clean sandbox, is
-      # every one of them.
-      #
-      # Fixing it properly means one of:
-      #   a) run `flatpak-cargo-generator.py Cargo.lock -o cargo-sources.json`
-      #      (from flatpak-builder-tools) and splice the generated entries into
-      #      this `sources:` list, regenerating whenever Cargo.lock changes; or
-      #   b) commit a `cargo vendor` tree and add the matching
-      #      .cargo/config.toml source replacement.
-      #
-      # Neither is set up. That is left as deliberate follow-up rather than
-      # guessed at here, because (a) needs the generator run against the real
-      # Cargo.lock and (b) is a large committed tree — both are decisions, not
-      # edits.
+      # Generated, never committed (it is ~320 KB and is rewritten by any
+      # dependency bump). `scripts/flatpak-sources` makes it from Cargo.lock;
+      # `.github/workflows/flatpak.yml` runs that before every build so it cannot
+      # drift. Run it yourself before a local `flatpak-builder`.
+      - cargo-sources.json
       - type: dir
         path: ..
         # Without these, `type: dir` copies the whole working tree into the
-        # build — including target/, which is ~14 GB on a developer machine.
+        # build, including target/, which is ~14 GB on a developer machine.
         skip:
           - target
           - dist
