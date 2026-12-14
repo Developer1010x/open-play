@@ -6,18 +6,21 @@
 //! both channel pairs) without a second machine, so CI catches regressions in the
 //! OpenPlay signaling path.
 
+use futures_util::{SinkExt, StreamExt};
 use openplay_crypto::{client_config_pinned, CertificateManager};
 use openplay_protocol::{
     Capabilities, NegotiatedParams, Resolution, SessionEndReason, SignalingMessage, MAX_NAME_CHARS,
 };
 use openplay_signaling::{
-    ConnectionId, IncomingMessage, SignalingClient, SignalingError, SignalingServer,
+    ConnectionHandle, ConnectionId, IncomingMessage, SignalingClient, SignalingError,
+    SignalingServer,
 };
 use std::net::SocketAddr;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
+use tokio_tungstenite::tungstenite::Message;
 use url::Url;
 
 /// All awaits in this file are limited by this. Loopback needs only milliseconds.
@@ -707,6 +710,82 @@ async fn closing_the_handle_closes_the_socket_after_the_queued_message() {
         SignalingMessage::SessionEnd { .. }
     ));
     assert_closed_by_server(&mut link, "close() should end the connection").await;
+    shutdown(inbox, server_task).await;
+}
+
+type RawLink =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// Connects without `SignalingClient`, which reads all the time. Here the test
+/// decides when the sender reads.
+async fn connect_raw(addr: SocketAddr, fingerprint: &str) -> RawLink {
+    let tls_config = client_config_pinned(fingerprint).expect("build the pinned TLS config");
+    let connecting = tokio_tungstenite::connect_async_tls_with_config(
+        format!("wss://{addr}"),
+        None,
+        false,
+        Some(tokio_tungstenite::Connector::Rustls(tls_config)),
+    );
+    let (link, _) = timeout(STEP, connecting)
+        .await
+        .expect("timed out during the TLS WebSocket handshake")
+        .expect("connect");
+    link
+}
+
+/// Sends a `Ping` message over a raw link and returns the handle to reply on.
+async fn handle_for(link: &mut RawLink, inbox: &mut ServerInbox) -> ConnectionHandle {
+    let ping = serde_json::to_string(&SignalingMessage::Ping { timestamp_ms: 1 }).expect("encode");
+    link.send(Message::Text(ping)).await.expect("send the Ping");
+    recv_at_receiver(inbox, "Ping").await.reply
+}
+
+/// The sender is busy when the receiver closes: it still sends something, and reads
+/// later. If the server has dropped its socket by then, Windows resets the
+/// connection and the sender loses the message which it had not read.
+#[tokio::test]
+async fn a_busy_sender_still_gets_the_last_message() {
+    let certs = CertificateManager::generate().expect("generate a certificate");
+    let (addr, mut inbox, server_task) = start_server(&certs).await;
+    let mut link = connect_raw(addr, certs.fingerprint()).await;
+    let reply = handle_for(&mut link, &mut inbox).await;
+
+    reply.send(SignalingMessage::SessionEnd {
+        reason: SessionEndReason::UserStopped,
+    });
+    reply.close();
+
+    let pause = Duration::from_millis(100);
+    tokio::time::sleep(pause).await;
+    let _ = link.send(Message::Ping(Vec::new())).await;
+    tokio::time::sleep(pause).await;
+
+    match timeout(STEP, link.next()).await {
+        Ok(Some(Ok(Message::Text(text)))) => assert!(text.contains("session_end"), "{text}"),
+        other => panic!("the last message was lost: {other:?}"),
+    }
+    shutdown(inbox, server_task).await;
+}
+
+/// Waiting for the sender to close must have an end, or a sender which never closes
+/// keeps its connection slot.
+#[tokio::test]
+async fn a_sender_which_never_closes_is_dropped_after_close() {
+    let certs = CertificateManager::generate().expect("generate a certificate");
+    let (addr, mut inbox, server_task) =
+        start_tuned_server(&certs, |s| s.with_limits_for_test(1, 100)).await;
+    let mut link = connect_raw(addr, certs.fingerprint()).await;
+
+    handle_for(&mut link, &mut inbox).await.close();
+
+    timeout(STEP, async {
+        while connect_client(addr, certs.fingerprint()).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the slot was not given back");
+    drop(link);
     shutdown(inbox, server_task).await;
 }
 
