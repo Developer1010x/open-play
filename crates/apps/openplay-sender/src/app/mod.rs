@@ -78,6 +78,8 @@ pub struct SenderApp {
     add_port: String,
     add_p2p: bool,
     add_error: Option<&'static str>,
+    /// Where receivers added by address are remembered.
+    remembered_path: std::path::PathBuf,
 
     // DLNA TVs ("Play a file")
     media: media::MediaState,
@@ -192,12 +194,19 @@ impl SenderApp {
 
         let media = media::MediaState::start(&tokio_rt);
 
+        let remembered_path = crate::remembered::default_path();
+        let mut receivers = HashMap::new();
+        let mut receiver_keys = Vec::new();
+        for r in crate::remembered::load(&remembered_path) {
+            receiver_keys.push(r.key());
+            receivers.insert(r.key(), r);
+        }
         Self {
             config,
             tokio_rt,
             event_rx,
-            receivers: HashMap::new(),
-            receiver_keys: Vec::new(),
+            receivers,
+            receiver_keys,
             selected_key: None,
             status: "Searching for receivers...".to_string(),
             casts: Vec::new(),
@@ -220,6 +229,7 @@ impl SenderApp {
             add_port: DEFAULT_PORT.to_string(),
             add_p2p: false,
             add_error: None,
+            remembered_path,
             media,
         }
     }

@@ -16,6 +16,8 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 `docs/releasing.md`).
 
 ### Added
+
+- Receivers you add by address are now remembered, so they are still in the list after the sender restarts, and each one has a "Remove" button. Only the name, address, port and protocol are saved: never a code or a fingerprint, so a remembered OpenPlay receiver still asks for Allow and then the 6-digit code. Built and unit-tested; not tried through a real restart on a desktop.
 - **Quick Send, first slice (card #96):** the rules for receiving files, in `openplay-abilities`
   (`quick_send`): a strict file-name check, a destination that never overwrites and never
   leaves the chosen folder, and a one-at-a-time transfer that needs a person's Allow each time
