@@ -10,6 +10,7 @@ members = [
     "crates/protocols/openplay-airplay",
     "crates/protocols/openplay-miracast",
     "crates/protocols/openplay-dlna",
+    "crates/protocols/openplay-vnc",
     "crates/ui/openplay-ui",
     "crates/apps/openplay-sender",
     "crates/apps/openplay-receiver",
@@ -42,6 +43,7 @@ openplay-signaling = { path = "crates/net/openplay-signaling" }
 openplay-airplay = { path = "crates/protocols/openplay-airplay" }
 openplay-miracast = { path = "crates/protocols/openplay-miracast" }
 openplay-dlna = { path = "crates/protocols/openplay-dlna" }
+openplay-vnc = { path = "crates/protocols/openplay-vnc" }
 openplay-sender = { path = "crates/apps/openplay-sender" }
 openplay-receiver = { path = "crates/apps/openplay-receiver" }
 openplay-ui = { path = "crates/ui/openplay-ui" }
@@ -121,6 +123,10 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # Config / CLI
 directories = "5"
 clap = { version = "4", features = ["derive"] }
+
+# VNC (RFB) client engine for openplay-vnc. MIT OR Apache-2.0. Builds on 1.88 and
+# takes any AsyncRead + AsyncWrite stream; see docs/vnc-design.md, "Slice 0 result".
+vnc-rs = "0.6.1"
 
 # Error handling
 thiserror = "2"
