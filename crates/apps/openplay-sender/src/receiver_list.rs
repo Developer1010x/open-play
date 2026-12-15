@@ -162,6 +162,51 @@ impl DiscoveredReceiver {
         matches!(self, DiscoveredReceiver::Miracast(r) if matches!(&r.mode, MiracastMode::WifiDirect { .. }))
     }
 
+    /// A receiver added by address (typed in, or remembered from an earlier run).
+    /// OpenPlay becomes `ManualOpenPlay`, which is never pinned.
+    pub fn manual_ip(protocol: Protocol, name: String, ip: IpAddr, port: u16) -> Self {
+        match protocol {
+            Protocol::OpenPlay => DiscoveredReceiver::ManualOpenPlay {
+                display_name: name,
+                addr: SocketAddr::new(ip, port),
+            },
+            Protocol::AirPlay => DiscoveredReceiver::AirPlay(AirPlayReceiverInfo {
+                name: format!("manual-airplay-{ip}"),
+                display_name: name,
+                addresses: vec![ip],
+                port,
+                device_id: String::new(),
+                features: String::new(),
+                model: "Manual".to_string(),
+            }),
+            Protocol::Miracast => DiscoveredReceiver::Miracast(MiracastReceiver {
+                display_name: name,
+                mode: MiracastMode::Infrastructure { addr: ip, port },
+                discovered_name: None,
+            }),
+        }
+    }
+
+    /// A Wi-Fi Direct Miracast sink added by its MAC address.
+    pub fn manual_p2p(name: String, device_address: String) -> Self {
+        DiscoveredReceiver::Miracast(MiracastReceiver {
+            display_name: name,
+            mode: MiracastMode::WifiDirect { device_address },
+            discovered_name: None,
+        })
+    }
+
+    /// Whether the user added this by address, so it is remembered and can be
+    /// removed. Found on the network: never.
+    pub fn is_manual(&self) -> bool {
+        match self {
+            DiscoveredReceiver::ManualOpenPlay { .. } => true,
+            DiscoveredReceiver::OpenPlay(_) => false,
+            DiscoveredReceiver::AirPlay(r) => r.model == "Manual",
+            DiscoveredReceiver::Miracast(r) => r.discovered_name.is_none(),
+        }
+    }
+
     /// Unique key, to avoid duplicates in lists.
     pub fn key(&self) -> String {
         match self {
@@ -207,7 +252,7 @@ pub(crate) fn usable_ip(ip: &IpAddr) -> bool {
     !(ip.is_unspecified() || ip.is_loopback() || ip.is_multicast())
 }
 
-fn clean_name(name: &str) -> String {
+pub(crate) fn clean_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .filter(|c| !is_hidden_char(*c))

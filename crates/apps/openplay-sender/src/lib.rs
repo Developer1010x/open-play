@@ -6,6 +6,7 @@ mod casting;
 mod control;
 mod dnd;
 mod receiver_list;
+mod remembered;
 
 pub use app::SenderApp;
 // For the `openplay` command line, which casts without the window.

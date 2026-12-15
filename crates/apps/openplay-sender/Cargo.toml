@@ -35,6 +35,8 @@ url = { workspace = true }
 clap = { workspace = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 
 # Do Not Disturb while casting talks to the desktop's notification service.
 [target.'cfg(target_os = "linux")'.dependencies]

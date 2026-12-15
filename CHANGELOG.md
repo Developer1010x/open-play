@@ -15,6 +15,10 @@ Everything below is on `master` and is **not in any release yet**. When the
 version is chosen, move these lines under `## [x.y.z] - date` (see
 `docs/releasing.md`).
 
+### Added
+
+- Receivers you add by address are now remembered, so they are still in the list after the sender restarts, and each one has a "Remove" button. Only the name, address, port and protocol are saved: never a code or a fingerprint, so a remembered OpenPlay receiver still asks for Allow and then the 6-digit code. Built and unit-tested; not tried through a real restart on a desktop.
+
 ## [0.2.0] - 2026-12-20
 
 ### Added

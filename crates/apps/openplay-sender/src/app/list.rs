@@ -90,6 +90,17 @@ impl SenderApp {
         self.receivers.insert(key, r);
     }
 
+    /// Writes the receivers added by address, so they survive a restart.
+    pub(super) fn save_remembered(&self) {
+        let list = self
+            .receiver_keys
+            .iter()
+            .filter_map(|key| self.receivers.get(key));
+        if let Err(e) = crate::remembered::save(&self.remembered_path, list) {
+            tracing::warn!("Could not remember the receivers added by address: {e}");
+        }
+    }
+
     fn remove_receiver(&mut self, key: &str) {
         if self.receivers.remove(key).is_some() {
             self.receiver_keys.retain(|k| k != key);
@@ -157,11 +168,29 @@ impl SenderApp {
         let names: Vec<&str> = shown.iter().map(|(_, r)| r.display_name()).collect();
         let labels = display_labels(&names);
         let mut clicked = None;
+        let mut forget = None;
         for ((key, receiver), label) in shown.into_iter().zip(&labels) {
             let selected = self.selected_key.as_deref() == Some(key.as_str());
             if receiver_row(ui, receiver, label, selected) {
                 clicked = Some(key.clone());
             }
+            // Only what the user added by address can be removed; the rest is
+            // found on the network and comes back by itself.
+            if receiver.is_manual() {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .small_button("Remove")
+                        .on_hover_text("Forget this receiver")
+                        .clicked()
+                    {
+                        forget = Some(key.clone());
+                    }
+                });
+            }
+        }
+        if let Some(key) = forget {
+            self.remove_receiver(&key);
+            self.save_remembered();
         }
         if clicked.is_some() {
             self.selected_key = clicked;
