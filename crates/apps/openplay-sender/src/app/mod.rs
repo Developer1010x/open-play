@@ -265,6 +265,8 @@ impl SenderApp {
 impl eframe::App for SenderApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll();
+        // A touch screen gets finger sized controls from its first touch on.
+        theme::adapt_to_touch(ctx);
 
         // Discovery and status come from other threads, so we check again after
         // some time. Redrawing all the time would use up CPU and GPU which the

@@ -178,8 +178,9 @@ impl SenderApp {
             // found on the network and comes back by itself.
             if receiver.is_manual() {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    // A full size button: a small one is too small for a finger.
                     if ui
-                        .small_button("Remove")
+                        .button("Remove")
                         .on_hover_text("Forget this receiver")
                         .clicked()
                     {

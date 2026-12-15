@@ -55,9 +55,8 @@ impl SenderApp {
                 if let Some(error) = self.add_error {
                     ui.label(RichText::new(error).color(theme::DANGER));
                 }
-                if theme::primary_button(ui, "Add", theme::ACCENT, Vec2::new(100.0, 32.0), true)
-                    .clicked()
-                {
+                let add = theme::touch_size(ui, Vec2::new(100.0, 32.0));
+                if theme::primary_button(ui, "Add", theme::ACCENT, add, true).clicked() {
                     self.add_manual();
                 }
             });

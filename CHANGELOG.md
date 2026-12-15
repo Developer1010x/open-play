@@ -16,6 +16,7 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 `docs/releasing.md`).
 
 ### Added
+- **Touch screens, desktop apps (built, not tried on a touch screen):** the sender now switches to finger sized buttons, checkboxes and sliders from the first touch it sees and shows a number pad for the approval code (the code is still typed and sent as before); "Remove" on a receiver is a full size button; the receiver has a "Fill screen" button as the tap way to what a double tap does, and drawing makes no ink while two fingers are down. The Allow, Deny and code steps are unchanged.
 - **Notice Sync, rules only** (`openplay-abilities::notice_sync`): the checks for showing a phone's notifications on the computer. It needs the Notices permission and a per-app allow list (nothing allowed by default), strips hidden and direction-changing characters, limits length and rate, keeps a bounded queue, and handles replace and dismiss. There is no Android app, no connection and no screen for it yet, so nothing shows a notification today. Refs #116
 
 ### Added
