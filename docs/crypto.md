@@ -147,6 +147,22 @@ mirror stream key:
    logs `*** ERROR: Mirroring not initialized at SETUP, playing will fail!` and
    drops the connection.
 
+Source lines for the three points above, read from the vendored tree
+(`third_party/uxplay/`, unmodified) on 15 Dec 2026. Reading only: nothing was
+run, and no receiver was re-tested for this note.
+
+- `ekey` and `eiv` are read from the `SETUP` plist at `lib/raop_handlers.h:624-630`
+  and copied at `:792-795`; `fairplay_decrypt` is called at `:804`.
+- The video AES key and IV are SHA-512 of the `AirPlayStreamKey…` / `AirPlayStreamIV…`
+  strings plus that decrypted key (`lib/mirror_buffer.c:52-62`). The ECDH secret
+  from pairing is only hashed on top of it (`lib/raop_handlers.h:822-826` onward).
+- There is no unencrypted mirror path: every payload goes through
+  `mirror_buffer_decrypt` (`lib/raop_rtp_mirror.c:455`). Without `ekey`, `SETUP`
+  logs "Mirroring not initialized" and disconnects (`lib/raop_handlers.h:967`).
+- Feature bit 48 is cleared at `uxplay.cpp:2056`.
+
+UxPlay is therefore not a receiver to test issue #66 against.
+
 The mirror stream sent after UxPlay's own pairing would not use the HAP control
 channel either. It goes on a separate TCP connection to the `dataPort`, with each
 payload under AES-CTR. So "encrypt `MirrorStream` with the control-channel keys"
