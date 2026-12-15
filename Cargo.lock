@@ -3343,6 +3343,7 @@ dependencies = [
  "openplay-protocol",
  "openplay-signaling",
  "openplay-ui",
+ "tempfile",
  "tokio",
  "tracing",
 ]

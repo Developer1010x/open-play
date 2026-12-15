@@ -7,6 +7,8 @@
 //! - `room` — room mode: the admin PIN lock and the idle dimming.
 
 mod annotate;
+#[cfg(target_os = "linux")]
+mod apple;
 mod layout;
 mod netaddr;
 mod prompt;
@@ -56,6 +58,9 @@ pub struct ReceiverWindow {
     room: Option<RoomLock>,
     /// Why room mode was asked for and not started.
     room_refused: Option<&'static str>,
+    /// Off until the person ticks "Receive from iPhone or Mac".
+    #[cfg(target_os = "linux")]
+    apple: apple::ApplePanel,
 }
 
 impl ReceiverWindow {
@@ -95,6 +100,8 @@ impl ReceiverWindow {
             vpn_address: netaddr::vpn_address(),
             room: None,
             room_refused: None,
+            #[cfg(target_os = "linux")]
+            apple: apple::ApplePanel::new(),
         }
     }
 
