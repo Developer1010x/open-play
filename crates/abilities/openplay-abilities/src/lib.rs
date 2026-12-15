@@ -11,6 +11,7 @@
 //! pair devices (that stays in `openplay_crypto::pairing`).
 
 mod ability;
+pub mod clipboard;
 mod grants;
 pub mod input;
 mod link;

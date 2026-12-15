@@ -21,6 +21,7 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
   leaves the chosen folder, and a one-at-a-time transfer that needs a person's Allow each time
   and checks size and SHA-256 before a file is put in place. Built and unit-tested only: no
   network transport, no window, never tried between two machines, no large-file run.
+- Shared Clipboard, first slice (#97): the rules only, in `openplay-abilities`. Off by default; text only with a size limit; copies marked secret by a password manager are never sent; text from the other device is not sent back; rate limited; asked for once per session. Built, not tried: it reads no real clipboard, has no screen and sends nothing over the network yet.
 
 ## [0.2.0] - 2026-12-20
 
