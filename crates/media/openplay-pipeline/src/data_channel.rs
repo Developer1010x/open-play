@@ -25,9 +25,14 @@
 //! refuses is closed at once and never handed over. The peer chooses the label,
 //! so it is treated as hostile text: it is checked, and it is not logged.
 //!
-//! One label, one channel. While a channel with some label is open, a second
-//! one from the peer with the same label is closed, whatever the rule says. So
-//! a peer cannot pile up channels under a label that was allowed once.
+//! One label, one channel. While a channel with some label is open on a
+//! connection, whoever opened it, a second one with the same label is refused:
+//! [`create_data_channel`] returns an error, and one from the peer is closed,
+//! whatever the rule says. So a peer cannot pile up channels under a label
+//! that was allowed once.
+//!
+//! The device that **asked** for an ability opens its channel, after the
+//! grant. If both opened one at the same moment, each would close the other's.
 //!
 //! # Limits
 //!
@@ -37,8 +42,10 @@
 //!   application, not what the SCTP stack holds for a moment; that is bounded
 //!   by the stack's own maximum message size, which this module does not set.
 //! - Messages the application has not read yet are held up to
-//!   [`MAX_QUEUED_BYTES`] per channel. A peer that sends faster than the
-//!   application reads has its channel closed.
+//!   [`MAX_QUEUED_BYTES`] per channel, each counted as its length plus a small
+//!   fixed amount, so empty messages count too. A peer that sends faster than
+//!   the application reads has its channel closed. If nobody holds the event
+//!   stream of a channel, its messages are dropped and it stays open.
 //! - [`DataChannel::send`] refuses with [`PipelineError::DataChannelBusy`] while
 //!   more than [`MAX_BUFFERED_BYTES`] wait to go out. The caller waits and tries
 //!   again; nothing is dropped.
@@ -67,6 +74,17 @@ pub const MAX_DATA_MESSAGE_BYTES: usize = 16 * 1024;
 /// Most bytes of unread messages kept for one channel. Past this the peer is
 /// sending faster than the application reads, and the channel is closed.
 pub const MAX_QUEUED_BYTES: usize = 1024 * 1024;
+
+/// What one unread message counts for besides its contents. Without it an
+/// endless run of empty messages would count as nothing and never reach
+/// [`MAX_QUEUED_BYTES`], while each still takes memory.
+const QUEUED_MESSAGE_OVERHEAD_BYTES: usize = 64;
+
+/// What one unread message of `len` bytes counts for against
+/// [`MAX_QUEUED_BYTES`].
+fn queue_cost(len: usize) -> usize {
+    len.saturating_add(QUEUED_MESSAGE_OVERHEAD_BYTES)
+}
 
 /// Most bytes allowed to wait in the send buffer of one channel.
 pub const MAX_BUFFERED_BYTES: u64 = 1024 * 1024;
@@ -147,7 +165,8 @@ impl DataChannelEvents {
 
     fn count_out(&self, event: &Option<DataChannelEvent>) {
         if let Some(DataChannelEvent::Message(data)) = event {
-            self.queued_bytes.fetch_sub(data.len(), Ordering::SeqCst);
+            self.queued_bytes
+                .fetch_sub(queue_cost(data.len()), Ordering::SeqCst);
         }
     }
 }
@@ -251,6 +270,12 @@ pub fn create_data_channel(webrtcbin: &gst::Element, label: &str) -> Result<Open
                 .to_string(),
         ));
     }
+    let labels = open_labels(webrtcbin);
+    if labels.lock().unwrap().contains(label) {
+        return Err(PipelineError::DataChannel(
+            "a data channel with this label is already open".to_string(),
+        ));
+    }
     let channel = webrtcbin
         .emit_by_name::<Option<gst_webrtc::WebRTCDataChannel>>(
             "create-data-channel",
@@ -262,17 +287,67 @@ pub fn create_data_channel(webrtcbin: &gst::Element, label: &str) -> Result<Open
                     .to_string(),
             )
         })?;
+    if !hold(&labels, &channel, label) {
+        channel.close();
+        return Err(PipelineError::DataChannel(
+            "a data channel with this label is already open".to_string(),
+        ));
+    }
     debug!(label, "Opening data channel");
     Ok(wire(channel, label.to_string()))
+}
+
+/// Key of the label set kept on a `webrtcbin`. Private to this module.
+const LABELS_KEY: &str = "openplay-data-channel-labels";
+
+/// Labels of the data channels open on one connection, whoever opened them.
+type Labels = Arc<Mutex<HashSet<String>>>;
+
+/// The label set of this `webrtcbin`, made on first use.
+fn open_labels(webrtcbin: &gst::Element) -> Labels {
+    // SAFETY: `LABELS_KEY` is used only here, and only ever with the type
+    // `Labels`, so the pointer read back has the type that was stored. The
+    // value lives as long as the element; we clone the `Arc` out and keep no
+    // reference into the element's data.
+    unsafe {
+        if let Some(labels) = webrtcbin.data::<Labels>(LABELS_KEY) {
+            return labels.as_ref().clone();
+        }
+        let labels = Labels::default();
+        webrtcbin.set_data(LABELS_KEY, labels.clone());
+        labels
+    }
+}
+
+/// Records `label` as open for as long as `channel` is. Returns `false`, and
+/// records nothing, if a channel with that label is open already.
+fn hold(labels: &Labels, channel: &gst_webrtc::WebRTCDataChannel, label: &str) -> bool {
+    if !labels.lock().unwrap().insert(label.to_string()) {
+        return false;
+    }
+    let on_close = Arc::clone(labels);
+    let closed_label = label.to_string();
+    channel.connect_on_close(move |_| {
+        on_close.lock().unwrap().remove(&closed_label);
+    });
+    // The channel may have closed before the handler above was connected. Then
+    // it will never run, and the label would stay taken for the whole session.
+    if matches!(
+        channel.ready_state(),
+        gst_webrtc::WebRTCDataChannelState::Closing | gst_webrtc::WebRTCDataChannelState::Closed
+    ) {
+        labels.lock().unwrap().remove(label);
+    }
+    true
 }
 
 /// Starts accepting data channels the peer opens.
 ///
 /// `allow` gets the label of each incoming channel and says whether to keep
 /// it. A refused channel is closed and dropped. An accepted one is sent on
-/// `incoming`. A second channel with the label of one that is still open is
-/// closed without asking `allow`. Call this once per `webrtcbin`, before
-/// negotiation.
+/// `incoming`. A channel with the label of one that is still open on this
+/// connection, opened by either device, is closed. Call this once per
+/// `webrtcbin`, before negotiation.
 pub fn accept_data_channels<F>(
     webrtcbin: &gst::Element,
     allow: F,
@@ -280,8 +355,9 @@ pub fn accept_data_channels<F>(
 ) where
     F: Fn(&str) -> bool + Send + Sync + 'static,
 {
-    // Labels of the peer's channels that are open right now.
-    let held: Arc<Mutex<HashSet<String>>> = Arc::default();
+    // Shared with `create_data_channel`: a label we opened ourselves is taken
+    // for the peer too.
+    let labels = open_labels(webrtcbin);
     let refused = AtomicU32::new(0);
 
     webrtcbin.connect("on-data-channel", false, move |values| {
@@ -291,8 +367,7 @@ pub fn accept_data_channels<F>(
         };
         let label = channel.label().map(|l| l.to_string()).unwrap_or_default();
 
-        let keep =
-            valid_label(&label) && allow(&label) && held.lock().unwrap().insert(label.clone());
+        let keep = valid_label(&label) && allow(&label) && hold(&labels, &channel, &label);
         if !keep {
             // The label is the peer's text. Say only how long it was. And say
             // it loudly only a few times: the peer decides how often this runs.
@@ -311,13 +386,6 @@ pub fn accept_data_channels<F>(
             channel.close();
             return None;
         }
-
-        // The label is free again once this channel is closed.
-        let held_labels = Arc::clone(&held);
-        let closed_label = label.clone();
-        channel.connect_on_close(move |_| {
-            held_labels.lock().unwrap().remove(&closed_label);
-        });
 
         debug!(label, "Peer opened a data channel");
         let _ = incoming.send(wire(channel, label));
@@ -410,16 +478,27 @@ impl Incoming {
     /// size limit, or if the application has fallen too far behind in reading.
     /// After that nothing more is passed on from this channel.
     fn deliver(&self, channel: &gst_webrtc::WebRTCDataChannel, data: Option<&[u8]>) {
-        if self.cut_off.load(Ordering::SeqCst) {
+        // Nobody holds the event stream (the base channel, or a channel kept
+        // only to send on): there is nothing to deliver to and nothing to
+        // count. The message is dropped and the channel stays open.
+        if self.cut_off.load(Ordering::SeqCst) || self.events.is_closed() {
             return;
         }
         let data = data.unwrap_or_default();
+        let cost = queue_cost(data.len());
         let problem = if data.len() > MAX_DATA_MESSAGE_BYTES {
             "message over the size limit"
-        } else if !reserve(&self.queued_bytes, data.len()) {
+        } else if !reserve(&self.queued_bytes, cost) {
             "messages arrived faster than they were read"
         } else {
-            let _ = self.events.send(DataChannelEvent::Message(data.to_vec()));
+            if self
+                .events
+                .send(DataChannelEvent::Message(data.to_vec()))
+                .is_err()
+            {
+                // The stream was dropped just now. Give the room back.
+                self.queued_bytes.fetch_sub(cost, Ordering::SeqCst);
+            }
             return;
         };
         if !self.cut_off.swap(true, Ordering::SeqCst) {
@@ -500,9 +579,9 @@ mod tests {
             queued_bytes: Arc::clone(&queued_bytes),
         };
 
-        assert!(reserve(&queued_bytes, MAX_QUEUED_BYTES));
-        tx.send(DataChannelEvent::Message(vec![0; MAX_QUEUED_BYTES]))
-            .unwrap();
+        let len = MAX_QUEUED_BYTES - QUEUED_MESSAGE_OVERHEAD_BYTES;
+        assert!(reserve(&queued_bytes, queue_cost(len)));
+        tx.send(DataChannelEvent::Message(vec![0; len])).unwrap();
         tx.send(DataChannelEvent::Closed).unwrap();
         assert!(!reserve(&queued_bytes, 1), "full until something is read");
 
@@ -515,6 +594,23 @@ mod tests {
         // Events that are not messages do not change the count.
         assert_eq!(events.try_recv(), Some(DataChannelEvent::Closed));
         assert_eq!(queued_bytes.load(Ordering::SeqCst), 1);
+    }
+
+    /// An empty message must cost something, or a peer could queue them
+    /// without end.
+    #[test]
+    fn empty_messages_also_use_up_the_unread_limit() {
+        assert!(queue_cost(0) > 0);
+        let queued = AtomicUsize::new(0);
+        let mut accepted = 0_usize;
+        while reserve(&queued, queue_cost(0)) {
+            accepted += 1;
+            assert!(
+                accepted <= MAX_QUEUED_BYTES,
+                "empty messages never fill the queue"
+            );
+        }
+        assert_eq!(accepted, MAX_QUEUED_BYTES / QUEUED_MESSAGE_OVERHEAD_BYTES);
     }
 
     #[test]

@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use gstreamer as gst;
 use gstreamer::prelude::*;
+use gstreamer_webrtc as gst_webrtc;
 use openplay_pipeline::{
     accept_data_channels, create_data_channel, valid_label, DataChannel, DataChannelEvent,
     DataChannelEvents, OpenedChannel, PipelineError, ReceiverPipeline, Role, SdpKind,
@@ -253,18 +254,29 @@ async fn data_channels_open_and_carry_ability_messages_both_ways() {
     }
     assert!(files.send(&vec![0_u8; MAX_DATA_MESSAGE_BYTES + 1]).is_err());
 
-    // ── One label, one channel: a second `files` while the first is open is
-    //    closed, although `files` is allowed.
-    let (second, mut second_events) =
-        create_data_channel(sender.webrtcbin(), "files").expect("create a second `files`");
-    loop {
-        match next_event(&mut second_events, "the duplicate channel to close").await {
-            DataChannelEvent::Closed => break,
-            DataChannelEvent::Message(_) => panic!("a duplicate channel carried a message"),
-            DataChannelEvent::Open | DataChannelEvent::Error(_) => {}
-        }
-    }
-    assert!(!second.is_open());
+    // ── One label, one channel. Our own second `files` is refused before
+    //    anything is made.
+    assert!(
+        create_data_channel(sender.webrtcbin(), "files").is_err(),
+        "a second channel with an open label must be refused"
+    );
+    // A peer that does not follow the rule goes around `create_data_channel`
+    // and asks webrtcbin directly. The receiver closes that duplicate, although
+    // `files` is allowed, and never hands it to the application.
+    let duplicate = sender
+        .webrtcbin()
+        .emit_by_name::<Option<gst_webrtc::WebRTCDataChannel>>(
+            "create-data-channel",
+            &[&"files", &None::<gst::Structure>],
+        )
+        .expect("webrtcbin makes the raw duplicate");
+    let (closed_tx, mut closed_rx) = mpsc::unbounded_channel();
+    duplicate.connect_on_close(move |_| {
+        let _ = closed_tx.send(());
+    });
+    timeout(DEADLINE, closed_rx.recv())
+        .await
+        .expect("the receiver must close a duplicate `files` channel");
     assert!(
         files.is_open(),
         "the first `files` channel must be untouched"
@@ -337,6 +349,26 @@ async fn data_channels_open_and_carry_ability_messages_both_ways() {
             _ => {}
         }
     }
+
+    // ── A closed label is free again: `files` can be opened a second time.
+    let (files_again, mut files_again_events) = {
+        let reopen = async {
+            loop {
+                // Closing takes a moment to reach both ends.
+                match create_data_channel(sender.webrtcbin(), "files") {
+                    Ok(opened) => break opened,
+                    Err(_) => tokio::time::sleep(Duration::from_millis(20)).await,
+                }
+            }
+        };
+        timeout(DEADLINE, reopen)
+            .await
+            .expect("`files` must be free again after it closed")
+    };
+    wait_open(&mut files_again_events, "the reopened `files`").await;
+    let (_receiver_files_again, mut receiver_files_again_events) =
+        next_incoming(&mut receiver_incoming, "files").await;
+    send_and_expect(&files_again, &mut receiver_files_again_events, &request).await;
 
     assert_eq!(offers, 1, "later channels must not need a new offer");
 

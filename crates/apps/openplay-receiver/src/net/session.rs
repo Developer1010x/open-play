@@ -493,11 +493,6 @@ impl SessionLoop {
     }
 }
 
-/// Whether an SDP offer has a video media line. A Sound Only sender offers
-/// only audio, and the window then shows a sound card, not a picture.
-///
-/// This does not change who may connect: it is read after Allow and the code,
-/// from the offer of a sender which is already let in.
 /// Whether the offer has a live data channel section.
 pub(super) fn offer_has_data(sdp: &str) -> bool {
     sdp.lines().any(|line| {
@@ -506,6 +501,11 @@ pub(super) fn offer_has_data(sdp: &str) -> bool {
     })
 }
 
+/// Whether an SDP offer has a video media line. A Sound Only sender offers
+/// only audio, and the window then shows a sound card, not a picture.
+///
+/// This does not change who may connect: it is read after Allow and the code,
+/// from the offer of a sender which is already let in.
 pub(super) fn offer_has_video(sdp: &str) -> bool {
     sdp.lines().any(|line| {
         let mut parts = line.split_whitespace();

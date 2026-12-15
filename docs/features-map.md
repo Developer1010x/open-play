@@ -243,7 +243,7 @@ quality. It is disabled for Miracast and off Linux (the CLI-level start reports
   portal, no encoder probe), so its SDP offer has an `m=audio` line and no
   `m=video` line. The receiver reads that (`offer_has_video` in
   `net/session.rs`) and shows a "Sound Only" card on the tile: sender name,
-  volume slider, Mute, Disconnect. `PROTOCOL_VERSION` stays 2 and the sender
+  volume slider, Mute, Disconnect. It needed no `PROTOCOL_VERSION` change, and the sender
   still advertises `video_codecs: ["h264"]` plus `audio_codecs: ["opus"]`, so
   the receiver's gate is untouched.
 - **Consent is unchanged:** Allow, then the 6-digit code (or the remembered

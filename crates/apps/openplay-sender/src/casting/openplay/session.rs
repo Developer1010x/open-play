@@ -387,8 +387,17 @@ async fn drive_session(
                 Some(SignalingMessage::Ability(ability)) => {
                     if let Some(answer) = ability.unsupported_reply() {
                         debug!(kind = %ability.kind, "Ability asked for; not supported yet");
-                        if outgoing.send(answer).await.is_err() {
-                            return lost("Receiver closed the connection");
+                        // Never wait here. A receiver that floods requests and
+                        // stops reading would fill the queue, and a wait would
+                        // stop this loop from seeing Stop or a lost link.
+                        match outgoing.try_send(answer) {
+                            Ok(()) => {}
+                            Err(mpsc::error::TrySendError::Full(_)) => {
+                                debug!("Signaling queue is full; not answering an ability request");
+                            }
+                            Err(mpsc::error::TrySendError::Closed(_)) => {
+                                return lost("Receiver closed the connection");
+                            }
                         }
                     }
                 }

@@ -366,18 +366,21 @@ WebRTC **data channel** on the peer connection the cast already has
   It carries nothing. It puts a data section (`m=application`) in the offer, so
   that later channels open in-band with no new offer.
 - A channel for an ability is labelled with the ability's `kind`, and is opened
-  only after that ability was granted. Either device may open it.
+  only after that ability was granted, by the device that **asked** for it.
 - Each device gives `accept_data_channels` a rule. A channel from the peer whose
   label the rule refuses is closed at once and never handed to the application.
-- One label, one channel: while a channel is open, a second one from the peer
-  with the same label is closed. Refusals are logged loudly only a few times.
+- One label, one channel: while a channel is open on a connection, whoever
+  opened it, a second one with the same label is refused. Refusals are logged
+  loudly only a few times.
 - Channels are ordered and reliable. One message is at most 16 KiB
   (`MAX_DATA_MESSAGE_BYTES`); a bigger one from the peer closes the channel.
   That check runs after `webrtcbin` has received the whole message, so it
   limits what reaches the application; the SCTP stack's own maximum message
   size, which OpenPlay does not set, limits what is held before that.
-- Unread messages are kept up to 1 MiB per channel (`MAX_QUEUED_BYTES`). A peer
-  that sends faster than the application reads has its channel closed.
+- Unread messages are kept up to 1 MiB per channel (`MAX_QUEUED_BYTES`), each
+  counted as its length plus a small fixed amount, so that empty messages
+  count too. A peer that sends faster than the application reads has its
+  channel closed.
 - `DataChannel::send` refuses with `DataChannelBusy` while more than 1 MiB
   waits to go out (`MAX_BUFFERED_BYTES`); the caller waits and sends again.
   `Ok` means accepted for sending, not received: an ability that must know has
