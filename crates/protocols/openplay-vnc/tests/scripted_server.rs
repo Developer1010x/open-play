@@ -249,6 +249,7 @@ async fn handshake_none_in_all_three_versions() {
         t(srv.setup()).await;
         let viewer = viewer.expect("connect");
         assert_eq!(viewer.server_name(), "box");
+        assert!(!viewer.password_used(), "None security sends no password");
         assert_eq!((viewer.frame().width, viewer.frame().height), (8, 6));
         assert_eq!(viewer.frame().sequence, 0);
     }
@@ -306,7 +307,9 @@ async fn vnc_auth_works_only_with_opt_in_and_the_right_password() {
     };
     let (viewer, mut srv) = start_with(V38, Sec::VncAuth, 4, 4, b"locked", opts).await;
     t(srv.setup()).await;
-    assert_eq!(viewer.expect("right password").server_name(), "locked");
+    let viewer = viewer.expect("right password");
+    assert_eq!(viewer.server_name(), "locked");
+    assert!(viewer.password_used());
 }
 
 #[tokio::test]

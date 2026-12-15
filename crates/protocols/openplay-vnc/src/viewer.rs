@@ -144,6 +144,7 @@ pub struct Viewer {
     frame: Frame,
     limits: Limits,
     budget: RectBudget,
+    password_used: bool,
 }
 
 /// Hand-written: the frame holds screen contents.
@@ -210,6 +211,7 @@ impl Viewer {
             client,
             name,
             frame: Frame::black(1, 1),
+            password_used: asked.load(Ordering::Relaxed),
             limits,
             budget: RectBudget {
                 limit: limits.max_rects_per_window,
@@ -233,6 +235,13 @@ impl Viewer {
     /// The server's name, sanitised and at most [`MAX_NAME_CHARS`] long.
     pub fn server_name(&self) -> &str {
         &self.name
+    }
+
+    /// Whether the server chose VNC password login and the password was sent.
+    /// `false` means the server let us in with no authentication at all, which
+    /// a caller that wants to refuse that can check before it shows anything.
+    pub fn password_used(&self) -> bool {
+        self.password_used
     }
 
     /// The picture as of the last [`next_update`](Self::next_update).
