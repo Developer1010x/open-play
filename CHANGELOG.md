@@ -15,6 +15,14 @@ Everything below is on `master` and is **not in any release yet**. When the
 version is chosen, move these lines under `## [x.y.z] - date` (see
 `docs/releasing.md`).
 
+### Added
+- **View-only VNC client core** (new crate `openplay-vnc`, slices 0 and 1 of the
+  Remote View card #113, design in `docs/vnc-design.md`). It connects to a VNC
+  server over any stream and decodes the screen into a picture. It sends no
+  keys, mouse or clipboard, and refuses VNC password login unless the caller
+  opts in. Built and tested against a scripted server inside the test suite;
+  **not tried against a real VNC server, and nothing in the apps uses it yet.**
+
 ## [0.2.0] - 2026-12-20
 
 ### Added
