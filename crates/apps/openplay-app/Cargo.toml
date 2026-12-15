@@ -20,6 +20,7 @@ openplay-capture = { workspace = true }
 openplay-pipeline = { workspace = true }
 openplay-sender = { workspace = true }
 openplay-receiver = { workspace = true }
+openplay-vnc = { workspace = true }
 egui = { workspace = true }
 eframe = { workspace = true }
 clap = { workspace = true }
