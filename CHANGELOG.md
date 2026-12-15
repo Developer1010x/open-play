@@ -16,6 +16,7 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 `docs/releasing.md`).
 
 ### Added
+- **Remote View window, view only** (`openplay view [host:port]`, and a "Remote view" tab in the PC app; slice 2 of #113). It shows another computer's VNC screen with a banner "Viewing <host> (view only)" and a Disconnect button on every page while connected. Nothing connects until you press Connect; a VNC password is sent only if you tick "Use a VNC password" (weak, not encrypted), and a server that needs no password is refused unless you tick "Allow a computer with no password". It sends no key, mouse or clipboard: controlling the other computer is not built. Tested against a scripted server only; **never tried against a real VNC server or on a touch screen.** Refs #113
 - **Touch screens, desktop apps (built, not tried on a touch screen):** the sender now switches to finger sized buttons, checkboxes and sliders from the first touch it sees and shows a number pad for the approval code (the code is still typed and sent as before); "Remove" on a receiver is a full size button; the receiver has a "Fill screen" button as the tap way to what a double tap does, and drawing makes no ink while two fingers are down. The Allow, Deny and code steps are unchanged.
 - **Camera Link, rules only:** the session rules for using a phone as this computer's webcam (explicit Allow each time, one phone at a time, a "camera is on" indicator, stream limits, a stall watchdog, and a policy that only opens the virtual camera device you chose). No Android app or network part exists yet, and nothing has been tried with a real camera. Refs #115
 - **Notice Sync, rules only** (`openplay-abilities::notice_sync`): the checks for showing a phone's notifications on the computer. It needs the Notices permission and a per-app allow list (nothing allowed by default), strips hidden and direction-changing characters, limits length and rate, keeps a bounded queue, and handles replace and dismiss. There is no Android app, no connection and no screen for it yet, so nothing shows a notification today. Refs #116
@@ -26,7 +27,7 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
   server over any stream and decodes the screen into a picture. It sends no
   keys, mouse or clipboard, and refuses VNC password login unless the caller
   opts in. Built and tested against a scripted server inside the test suite;
-  **not tried against a real VNC server, and nothing in the apps uses it yet.**
+  **not tried against a real VNC server.** The PC app's Remote View window uses it (see below).
 
 - Receivers you add by address are now remembered, so they are still in the list after the sender restarts, and each one has a "Remove" button. Only the name, address, port and protocol are saved: never a code or a fingerprint, so a remembered OpenPlay receiver still asks for Allow and then the 6-digit code. Built and unit-tested; not tried through a real restart on a desktop.
 - **Quick Send, first slice (card #96):** the rules for receiving files, in `openplay-abilities`

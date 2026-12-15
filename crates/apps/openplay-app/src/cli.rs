@@ -1,5 +1,6 @@
 //! The command line of the `openplay` binary, for scripts and hotkeys:
-//! `openplay list` and `openplay cast --to <name|address>`.
+//! `openplay list` and `openplay cast --to <name|address>`; `openplay view`
+//! opens the Remote View window (the one command here that has a window).
 //!
 //! The casting itself is the sender library's: the same `start_*_cast` functions
 //! and the same [`CastControl`] the window uses. This file only finds the
@@ -48,6 +49,21 @@ pub enum Command {
     },
     /// Cast this screen to a receiver without opening the window. Ctrl-C stops.
     Cast(CastArgs),
+    /// Open a window which shows another computer's screen over VNC. View only:
+    /// no key or mouse is sent. Nothing connects until Connect is pressed.
+    View(ViewArgs),
+}
+
+#[derive(clap::Args, Debug, PartialEq, Eq)]
+pub struct ViewArgs {
+    /// The VNC server, such as 192.168.1.20 or desk.local:5901 (port 5900 if
+    /// none). Fills in the address box.
+    pub address: Option<String>,
+
+    /// Tick "Allow a computer with no password" at the start. Without it a
+    /// server that needs no password is refused.
+    #[arg(long)]
+    pub allow_no_password: bool,
 }
 
 #[derive(clap::Args, Debug, PartialEq, Eq)]
@@ -110,6 +126,7 @@ pub fn run(command: Command, config: AppConfig) -> anyhow::Result<()> {
             Ok(())
         }
         Command::Cast(args) => cast(&rt, &config, args),
+        Command::View(args) => crate::remote_view::run_window(args.address, args.allow_no_password),
     }
 }
 

@@ -1,8 +1,8 @@
 # VNC in OpenPlay: design note
 
-Status: **slices 0 and 1 are built** (view-only RFB client core, `crates/protocols/openplay-vnc`,
+Status: **slices 0, 1 and 2a are built** (view-only RFB client core, `crates/protocols/openplay-vnc`,
 tested in-process only; **never tried against a real VNC server**). Everything after
-slice 1 is design only. Written 14 December 2026; slice 0 result added below.
+slice 2a is design only. Written 14 December 2026; slice 0 result added below.
 Location: `docs/` has no `design/` or `adr/` folder; design notes are flat files
 (`docs/airplay-receiver-design.md`, `docs/browser-sender.md`), so this one is too.
 Move it if the owner wants a folder.
@@ -402,7 +402,19 @@ loopback, 3 real desktop, 4 two machines).
   DesktopSize resize, rect out of bounds, oversized framebuffer, truncated
   stream, hostile name length, zlib bomb (later), `Debug` hygiene. Cross-platform
   and MSRV jobs cover it automatically.
-- **Slice 2: receiver "View a VNC screen" (A).** A `net/vnc.rs` plus a Share/Receive
+- **Slice 2a (BUILT, scripted server only): Remote View window in the PC app,
+  view only.** `openplay view [host:port] [--allow-no-password]` and a "Remote
+  view" tab (`crates/apps/openplay-app/src/remote_view.rs`, decisions in
+  `remote_view_model.rs`). Banner "Viewing <host> (view only)" with Disconnect on
+  every page; Connect is always a click; a VNC password only when "Use a VNC
+  password" is ticked (field masked, taken out of the form on Connect); a server
+  with no authentication refused unless "Allow a computer with no password"
+  (`Viewer::password_used`, checked before any picture is shown); pictures
+  published at most every 66 ms, shrunk by whole factors to at most 4096 px a side.
+  **No keyboard, mouse or clipboard is sent and none is planned in this slice:**
+  control needs the Shared Input ability and the Allow plus code gate. Never
+  tried against a real VNC server (none was installed) or on a touch screen.
+- **Slice 2b: receiver "View a VNC screen" (A), still to do.** A `net/vnc.rs` plus a Share/Receive
   entry in the PC app that takes host:port and a password, makes a `Tile` and
   writes `FrameSlot`s. Tile label "VNC", "unencrypted" notice. Tier 2 (tile
   receives a frame from the scripted server), tier 3 (real server on one

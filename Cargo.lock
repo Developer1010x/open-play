@@ -3203,6 +3203,7 @@ dependencies = [
  "openplay-receiver",
  "openplay-sender",
  "openplay-ui",
+ "openplay-vnc",
  "tokio",
  "tracing",
  "tracing-subscriber",

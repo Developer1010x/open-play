@@ -2,6 +2,8 @@
 //! command line instead (`cli.rs`), and no window opens.
 
 mod cli;
+mod remote_view;
+mod remote_view_model;
 #[cfg(target_os = "linux")]
 mod tray;
 mod tray_model;
@@ -40,6 +42,7 @@ struct Args {
 enum Page {
     Share,
     Receive,
+    RemoteView,
 }
 
 struct App {
@@ -50,6 +53,7 @@ struct App {
     receiver: Option<ReceiverWindow>,
     /// Why receiving could not be started.
     receive_error: Option<String>,
+    remote: remote_view::RemoteView,
     /// The status icon; Linux only, and `None` elsewhere.
     tray: Option<TrayLink>,
     /// Whether this window system can hide the window and show it again.
@@ -161,6 +165,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.page, Page::Share, "Share my screen");
             ui.selectable_value(&mut self.page, Page::Receive, "Receive");
+            ui.selectable_value(&mut self.page, Page::RemoteView, "Remote view");
             if self.page == Page::Receive
                 && self.receiver.is_some()
                 && ui.button("Stop receiving").clicked()
@@ -228,6 +233,8 @@ impl eframe::App for App {
         self.handle_close(ctx);
         // Casting carries on while the other page is shown.
         self.sender.poll();
+        // A remote screen being viewed is announced on every page.
+        self.remote.poll(ctx);
 
         let fullscreen_video = self.page == Page::Receive
             && ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))
@@ -243,7 +250,12 @@ impl eframe::App for App {
             });
         }
 
+        if !fullscreen_video {
+            self.remote.banner(ctx);
+        }
+
         match self.page {
+            Page::RemoteView => self.remote.page(ctx),
             Page::Share => {
                 self.sender.update(ctx, frame);
                 // A sender may ask at any time, so keep looking.
@@ -322,6 +334,7 @@ fn main() -> anyhow::Result<()> {
                 page: Page::Share,
                 sender,
                 receiver: None,
+                remote: remote_view::RemoteView::new(None, false),
                 receive_error: None,
                 tray,
                 can_hide,
