@@ -16,6 +16,9 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 `docs/releasing.md`).
 
 ### Added
+- **Camera Link, rules only:** the session rules for using a phone as this computer's webcam (explicit Allow each time, one phone at a time, a "camera is on" indicator, stream limits, a stall watchdog, and a policy that only opens the virtual camera device you chose). No Android app or network part exists yet, and nothing has been tried with a real camera. Refs #115
+
+### Added
 - **View-only VNC client core** (new crate `openplay-vnc`, slices 0 and 1 of the
   Remote View card #113, design in `docs/vnc-design.md`). It connects to a VNC
   server over any stream and decodes the screen into a picture. It sends no
