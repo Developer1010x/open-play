@@ -48,6 +48,15 @@ pub fn sanitize_file_name(raw: &str) -> Result<String, NameError> {
     if raw.contains(['<', '>', '"', '|', '?', '*']) {
         return Err(NameError::BadCharacter);
     }
+    // Our own temporary files are `.openplay-<id>-<n>.part`; a sender must not
+    // be able to occupy one of those names.
+    if raw
+        .trim_start()
+        .to_ascii_lowercase()
+        .starts_with(".openplay-")
+    {
+        return Err(NameError::BadCharacter);
+    }
     let name = raw.trim_start_matches(' ').trim_end_matches([' ', '.']);
     if name.is_empty() {
         // "", "   ", ".", ".." and "..." all end here.
@@ -135,6 +144,13 @@ mod tests {
         assert_eq!(sanitize_file_name("a\0b"), Err(NameError::HiddenCharacter));
         assert_eq!(sanitize_file_name("CON"), Err(NameError::Reserved));
         assert_eq!(sanitize_file_name(""), Err(NameError::Empty));
+    }
+
+    #[test]
+    fn our_own_temporary_names_cannot_be_claimed_by_a_sender() {
+        assert!(sanitize_file_name(".openplay-1-0.part").is_err());
+        assert!(sanitize_file_name("  .OpenPlay-7-2.part").is_err());
+        assert!(sanitize_file_name(".openplay").is_ok());
     }
 
     #[test]

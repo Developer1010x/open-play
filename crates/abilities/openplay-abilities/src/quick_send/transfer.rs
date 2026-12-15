@@ -153,21 +153,40 @@ pub enum ReceiveError {
 }
 
 /// The file the caller may now create a temporary file for.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct StartedFile {
     pub index: usize,
     pub name: String,
     pub size: u64,
 }
 
+// By hand: the name was chosen by the sender and must not reach a log.
+impl std::fmt::Debug for StartedFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StartedFile")
+            .field("index", &self.index)
+            .field("size", &self.size)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A file that arrived whole with the right checksum. The caller now calls
 /// [`super::install`] with `name`. Only now may the temp file be renamed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct VerifiedFile {
     pub index: usize,
     pub name: String,
     /// This was the last file: the transfer is `Verified` and the slot is free.
     pub transfer_done: bool,
+}
+
+impl std::fmt::Debug for VerifiedFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VerifiedFile")
+            .field("index", &self.index)
+            .field("transfer_done", &self.transfer_done)
+            .finish_non_exhaustive()
+    }
 }
 
 struct Entry {
@@ -354,7 +373,10 @@ impl QuickSend {
         }
         a.received += data.len() as u64;
         a.hasher.update(data);
-        a.last_progress = now;
+        // An empty chunk is not progress: it must not hold the one slot open.
+        if !data.is_empty() {
+            a.last_progress = now;
+        }
         Ok(())
     }
 
@@ -394,8 +416,9 @@ impl QuickSend {
     /// either way accepts nothing. Returns the failure, if any.
     pub fn tick(&mut self, now: Millis) -> Option<FailReason> {
         let a = self.active.as_ref()?;
-        if a.state == TransferState::Receiving && now.since(a.last_progress) >= self.limits.stall_ms
-        {
+        let waiting_on_sender =
+            matches!(a.state, TransferState::Accepted | TransferState::Receiving);
+        if waiting_on_sender && now.since(a.last_progress) >= self.limits.stall_ms {
             self.close(TransferState::Failed(FailReason::Stalled));
             return Some(FailReason::Stalled);
         }
@@ -679,6 +702,49 @@ mod tests {
         clock.0 = 1_000 + 60_000;
         assert_eq!(qs.tick(clock.now()), Some(FailReason::Stalled));
         assert!(!qs.is_busy());
+    }
+
+    #[test]
+    fn empty_chunks_and_a_silent_accepted_sender_cannot_hold_the_slot() {
+        // Empty chunks are not progress.
+        let (ab, mut clock) = (granted(), FakeClock(1_000));
+        let mut qs = QuickSend::new(Limits::default());
+        let o = offer_one(&mut qs, &ab, &clock, b"abc");
+        qs.decide(&ab, o.id, true, clock.now());
+        qs.begin_file(o.id, clock.now()).unwrap();
+        for step in 1..=3u64 {
+            clock.0 = 1_000 + step * 30_000;
+            qs.chunk(o.id, b"", clock.now()).unwrap();
+        }
+        assert_eq!(qs.tick(clock.now()), Some(FailReason::Stalled));
+        assert!(!qs.is_busy());
+
+        // Allowed, but the sender never starts a file.
+        let mut qs = QuickSend::new(Limits::default());
+        let clock = FakeClock(5_000);
+        let o = offer_one(&mut qs, &ab, &clock, b"abc");
+        qs.decide(&ab, o.id, true, clock.now());
+        assert_eq!(qs.tick(Millis(5_000 + 59_999)), None);
+        assert_eq!(qs.tick(Millis(5_000 + 60_000)), Some(FailReason::Stalled));
+        assert!(!qs.is_busy());
+    }
+
+    #[test]
+    fn an_offer_waiting_for_a_person_never_times_out_and_names_stay_out_of_debug() {
+        let (ab, clock) = (granted(), FakeClock(0));
+        let mut qs = QuickSend::new(Limits::default());
+        let o = offer_one(&mut qs, &ab, &clock, b"abc");
+        assert_eq!(qs.tick(Millis(u64::MAX)), None);
+        assert!(qs.is_busy());
+        qs.decide(&ab, o.id, true, clock.now());
+        let started = qs.begin_file(o.id, clock.now()).unwrap();
+        assert!(!format!("{started:?}").contains("a.txt"));
+        let v = VerifiedFile {
+            index: 0,
+            name: "secret-name.txt".into(),
+            transfer_done: true,
+        };
+        assert!(!format!("{v:?}").contains("secret-name"));
     }
 
     #[test]
