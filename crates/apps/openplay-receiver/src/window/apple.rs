@@ -111,6 +111,15 @@ impl ApplePanel {
                 .small()
                 .color(theme::WARNING),
             );
+            ui.label(
+                RichText::new(format!(
+                    "If a device stays on \"connecting\" or the picture freezes, a firewall \
+                     may be blocking it. Allow TCP and UDP ports {} from your home network.",
+                    uxplay::PORT_RANGE
+                ))
+                .small()
+                .color(theme::MUTED),
+            );
             // What UxPlay printed last, not a live state: it does not always
             // say when a device leaves.
             match &self.seen.phase {
