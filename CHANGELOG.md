@@ -17,6 +17,7 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 
 ### Added
 - **Camera Link, rules only:** the session rules for using a phone as this computer's webcam (explicit Allow each time, one phone at a time, a "camera is on" indicator, stream limits, a stall watchdog, and a policy that only opens the virtual camera device you chose). No Android app or network part exists yet, and nothing has been tried with a real camera. Refs #115
+- **Notice Sync, rules only** (`openplay-abilities::notice_sync`): the checks for showing a phone's notifications on the computer. It needs the Notices permission and a per-app allow list (nothing allowed by default), strips hidden and direction-changing characters, limits length and rate, keeps a bounded queue, and handles replace and dismiss. There is no Android app, no connection and no screen for it yet, so nothing shows a notification today. Refs #116
 
 ### Added
 - **View-only VNC client core** (new crate `openplay-vnc`, slices 0 and 1 of the
