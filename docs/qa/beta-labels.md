@@ -16,7 +16,7 @@ Runs still owed, all by a person on a real desktop (GNOME and KDE):
 | Second Screen, GNOME and KDE | K7 | no |
 | Tray, GNOME and KDE | K7 | no (KDE: untried; GNOME needs the AppIndicator extension) |
 | Tidy drawings, GNOME and KDE | K7 | no (needs a touch board or a mouse in drawing mode) |
-| Installer checks (`.deb` clean Ubuntu; macOS DMG, Windows EXE if built) | K7 | no |
+| Installer checks (`.deb` clean Ubuntu; macOS DMG, Windows EXE, Flatpak) | K7 | no: CI builds all four, nobody has installed one on a clean machine (see below) |
 
 | Feature | Card | Label today | Evidence | Needed to move up |
 |---|---|---|---|---|
@@ -24,7 +24,7 @@ Runs still owed, all by a person on a real desktop (GNOME and KDE):
 | Quick Send | #96 | NOT BUILT | none | everything |
 | Shared Clipboard | #97 | NOT BUILT | none | everything |
 | Shared Keyboard and Mouse | #90 | EXPERIMENTAL (logic only) | threat model; 70 + 3 tests on the fake; no portal, no transport | portals, transport, two GNOME machines |
-| Sound Only (OpenPlay) | #114 | TESTED once #131 merges | in-process loopback | two machines, real audio |
+| Sound Only (OpenPlay) | #114 | TESTED | in-process loopback (#131 merged); `SoundSenderPipeline` has no lifecycle test | two machines, real audio |
 | Second Screen | #86 | EXPERIMENTAL | capture exists, never cast | a real cast on GNOME |
 | Tray / menu bar (Linux) | #88 | TESTED | D-Bus read-back | a person clicks it, on GNOME and KDE |
 | Tidy drawings | #89 | TESTED | unit tests | touch board |
@@ -35,3 +35,18 @@ Runs still owed, all by a person on a real desktop (GNOME and KDE):
 **Rule:** a feature that is NOT BUILT or EXPERIMENTAL must not appear in the release
 notes as something the user can rely on. `CHANGELOG.md` already says "built, not
 tried" for these; keep it that way.
+
+## Installer checks (K7)
+
+What CI has shown, as of 15 Dec 2026. None of this is a person installing and
+using the package, so every row stays **EXPERIMENTAL** until one does.
+
+| Package | Card | What CI showed | Label | Needed to move up |
+|---|---|---|---|---|
+| `.deb` | #107 | Built by the release workflow; its dry run (manual run on `master`) was green | TESTED (build only) | Install on a clean Ubuntu 24.04, start `openplay`, cast (G4) |
+| Windows installer | #110 | Built with Inno Setup and the GStreamer MSVC installer; `gst-inspect nice` finds `gstnice.dll`; silent install and uninstall smoke passed | EXPERIMENTAL | Install on a clean Windows 11, cast |
+| macOS `.dmg` | #104 | Built on a macOS runner; ad-hoc signed; `codesign --verify --deep --strict` passes; scrubbed-environment `openplay --help` runs. Not notarised, so Gatekeeper will warn | EXPERIMENTAL | Open on a clean Mac (right-click, Open), cast |
+| Flatpak | #107 | Built, bundled and installed in CI; `webrtcbin`, `nice`, `x264enc`, `rtph264pay`, `opusenc` and `pipewiresrc` are found inside the sandbox | EXPERIMENTAL | Run on a clean machine; H.264 decode on the receiver is unknown (no ffmpeg-full extension declared) |
+
+These packages are not in v0.2.0. Do not describe any of them as working in the
+notes until the "Needed to move up" step has a report behind it.
