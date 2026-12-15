@@ -15,6 +15,7 @@ pub mod clipboard;
 mod grants;
 pub mod input;
 mod link;
+pub mod notice_sync;
 pub mod platform;
 pub mod quick_send;
 
