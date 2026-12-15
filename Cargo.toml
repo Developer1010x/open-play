@@ -6,6 +6,7 @@ members = [
     "crates/core/openplay-crypto",
     "crates/media/openplay-capture",
     "crates/media/openplay-pipeline",
+    "crates/media/openplay-captions",
     "crates/net/openplay-signaling",
     "crates/protocols/openplay-airplay",
     "crates/protocols/openplay-miracast",
@@ -48,6 +49,7 @@ openplay-sender = { path = "crates/apps/openplay-sender" }
 openplay-receiver = { path = "crates/apps/openplay-receiver" }
 openplay-ui = { path = "crates/ui/openplay-ui" }
 openplay-abilities = { path = "crates/abilities/openplay-abilities" }
+openplay-captions = { path = "crates/media/openplay-captions" }
 
 # Serialization
 serde = { version = "1", features = ["derive"] }
