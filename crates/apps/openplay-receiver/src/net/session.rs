@@ -494,11 +494,27 @@ impl SessionLoop {
 }
 
 /// Whether the offer has a live data channel section.
+///
+/// Port 0 alone does not mean "rejected" here. With bundling, every section
+/// after the first is written `m=application 0 ...` plus `a=bundle-only`, and
+/// that is how `webrtcbin` writes the data section of a real cast.
 pub(super) fn offer_has_data(sdp: &str) -> bool {
-    sdp.lines().any(|line| {
-        let mut parts = line.split_whitespace();
-        parts.next() == Some("m=application") && parts.next().is_some_and(|port| port != "0")
-    })
+    let mut in_data_section = false;
+    for line in sdp.lines().map(str::trim) {
+        if line.starts_with("m=") {
+            let mut parts = line.split_whitespace();
+            let port = (parts.next() == Some("m=application"))
+                .then(|| parts.next())
+                .flatten();
+            if port.is_some_and(|port| port != "0") {
+                return true;
+            }
+            in_data_section = port.is_some();
+        } else if in_data_section && line == "a=bundle-only" {
+            return true;
+        }
+    }
+    false
 }
 
 /// Whether an SDP offer has a video media line. A Sound Only sender offers
@@ -532,10 +548,28 @@ mod tests {
         assert!(!offer_has_data(""));
         assert!(offer_has_data(&format!("{VIDEO}{DATA}")));
         assert!(offer_has_data(&format!("{AUDIO}{DATA}")));
+        // Rejected: port 0 and nothing else.
         assert!(!offer_has_data(&format!(
-            "{VIDEO}m=application 0 UDP/DTLS/SCTP webrtc-datachannel\r\n"
+            "{VIDEO}m=application 0 UDP/DTLS/SCTP webrtc-datachannel\r\na=sctp-port:5000\r\n"
         )));
-        for junk in ["m=application", "m=applicationX 9", "a=m=application 9"] {
+        // Bundled: port 0 with `a=bundle-only`. This is what a real offer has.
+        assert!(offer_has_data(&format!(
+            "{AUDIO}m=application 0 UDP/DTLS/SCTP webrtc-datachannel\r\n\
+             a=setup:actpass\r\na=bundle-only\r\na=sctp-port:5000\r\n"
+        )));
+        // `a=bundle-only` on another section says nothing about data.
+        assert!(!offer_has_data(&format!(
+            "{AUDIO}m=video 0 UDP/TLS/RTP/SAVPF 96\r\na=bundle-only\r\n"
+        )));
+        assert!(!offer_has_data(&format!(
+            "m=application 0 UDP/DTLS/SCTP webrtc-datachannel\r\n{VIDEO}a=bundle-only\r\n"
+        )));
+        for junk in [
+            "m=application",
+            "m=application\r\na=bundle-only",
+            "m=applicationX 9",
+            "a=m=application 9",
+        ] {
             assert!(!offer_has_data(junk), "{junk:?}");
         }
     }

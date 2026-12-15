@@ -132,6 +132,12 @@ async fn data_channels_open_and_carry_ability_messages_both_ways() {
     let sender = SoundSenderPipeline::new(tone).expect("build the sound sender");
     let sender_allows = allow_list(&[]);
     let mut sender_incoming = accept(sender.webrtcbin(), &sender_allows);
+    // The order the real sender uses (`open_base_data_channel` in
+    // openplay-sender): the peer is attached first, so `on-negotiation-needed`
+    // is already connected when the channel is made. The offer must still be
+    // made only once, after the pipeline plays, with the media section in it.
+    let (tx_events_tx, mut tx_events) = mpsc::unbounded_channel::<WebRtcEvent>();
+    let sender_peer = WebRtcPeer::new(sender.webrtcbin(), Role::Offerer, tx_events_tx);
     assert!(
         create_data_channel(sender.webrtcbin(), BASE_CHANNEL_LABEL).is_err(),
         "a webrtcbin in the NULL state cannot make a channel; the error must say so"
@@ -142,8 +148,11 @@ async fn data_channels_open_and_carry_ability_messages_both_ways() {
         .expect("webrtcbin to READY");
     let (base, mut base_events) =
         create_data_channel(sender.webrtcbin(), BASE_CHANNEL_LABEL).expect("base channel");
-    let (tx_events_tx, mut tx_events) = mpsc::unbounded_channel::<WebRtcEvent>();
-    let sender_peer = WebRtcPeer::new(sender.webrtcbin(), Role::Offerer, tx_events_tx);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        tx_events.try_recv().is_err(),
+        "no offer may be made before the pipeline plays"
+    );
 
     receiver.start().expect("start the receiver pipeline");
     sender.start().expect("start the sound sender");
@@ -159,6 +168,10 @@ async fn data_channels_open_and_carry_ability_messages_both_ways() {
                         assert!(
                             sdp.lines().any(|l| l.starts_with("m=application")),
                             "the offer has no data section:\n{sdp}"
+                        );
+                        assert!(
+                            sdp.lines().any(|l| l.starts_with("m=audio")),
+                            "the offer has no media section:\n{sdp}"
                         );
                         offers += 1;
                         receiver_peer
@@ -374,6 +387,18 @@ async fn data_channels_open_and_carry_ability_messages_both_ways() {
 
     let _ = sender.stop();
     let _ = receiver.stop();
+
+    // ── Stopping the pipeline closes its channels. A task that waits on a
+    //    channel's events is therefore woken when the cast ends, and does not
+    //    wait for ever.
+    loop {
+        match next_event(&mut base_events, "the base channel to close after stop").await {
+            DataChannelEvent::Closed => break,
+            DataChannelEvent::Message(_) => panic!("a message after stop"),
+            DataChannelEvent::Open | DataChannelEvent::Error(_) => {}
+        }
+    }
+    assert!(!base.is_open());
 }
 
 #[test]
