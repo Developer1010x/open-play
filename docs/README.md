@@ -55,6 +55,7 @@ tried with a real cast. See [roadmap.md](roadmap.md).
   receiving AirPlay on Linux (iPhone or Mac casting *to* this machine). Design
   only, no code. Kept for its protocol value: the FairPlay decision has been
   made and it rules the useful half of this out
+- **[relay-design.md](relay-design.md)** — design and threat model for the Reach relay (R2, card #99): a rendezvous server that forwards bytes it cannot read. Design only, no code
 - **[vnc-design.md](vnc-design.md)** — design for viewing a VNC screen (and what
   "a VNC server in the receiver" would and would not mean). Slices 0 and 1, the
   `openplay-vnc` client core, are built and tested in-process only; the rest is design
