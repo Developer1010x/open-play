@@ -2,6 +2,8 @@
 //! them. The `openplay-receiver` binary (smart boards) and the PC app use it.
 
 mod net;
+#[cfg(target_os = "linux")]
+mod uxplay;
 mod window;
 
 pub use net::{start, NetHandle};

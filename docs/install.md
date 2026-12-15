@@ -175,7 +175,7 @@ CI compile-checks this; capture is untested — see the table above.
 ### AirPlay receiving (UxPlay)
 
 Optional. Only needed to build the vendored UxPlay with `scripts/build-uxplay`
-(see `third_party/README.md`); nothing in OpenPlay uses it yet. Package names
+(see `third_party/README.md`). The receiver offers "Receive from iPhone or Mac" when it finds the binary (path in `OPENPLAY_UXPLAY`, next to the receiver, or `target/uxplay/uxplay`); see `docs/uxplay-wiring.md`. Package names
 are from UxPlay's own README (`third_party/uxplay/README.md`), plus the
 GStreamer plugins listed above.
 
