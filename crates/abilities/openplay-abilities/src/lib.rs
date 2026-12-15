@@ -15,6 +15,7 @@ mod grants;
 pub mod input;
 mod link;
 pub mod platform;
+pub mod quick_send;
 
 pub use link::{
     validate_link, LinkError, LinkOffer, LinkOutcome, LinkPrompt, LinkPromptId, OfferError,

@@ -15,6 +15,13 @@ Everything below is on `master` and is **not in any release yet**. When the
 version is chosen, move these lines under `## [x.y.z] - date` (see
 `docs/releasing.md`).
 
+### Added
+- **Quick Send, first slice (card #96):** the rules for receiving files, in `openplay-abilities`
+  (`quick_send`): a strict file-name check, a destination that never overwrites and never
+  leaves the chosen folder, and a one-at-a-time transfer that needs a person's Allow each time
+  and checks size and SHA-256 before a file is put in place. Built and unit-tested only: no
+  network transport, no window, never tried between two machines, no large-file run.
+
 ## [0.2.0] - 2026-12-20
 
 ### Added

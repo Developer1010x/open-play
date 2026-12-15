@@ -10,6 +10,7 @@ description = "Abilities, per-device grants, the ability consent prompt and OS s
 [dependencies]
 serde = { workspace = true }
 thiserror = { workspace = true }
+sha2 = { workspace = true }
 url = { workspace = true }
 # `PairedStore`: an "always" grant needs a remembered device.
 openplay-crypto = { workspace = true }
