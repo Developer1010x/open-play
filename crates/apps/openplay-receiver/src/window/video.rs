@@ -164,7 +164,10 @@ impl ReceiverWindow {
                 .is_pointer_button_down_on()
                 .then(|| response.interact_pointer_pos())
                 .flatten();
-            self.board.pointer(tile.id, picture, down_at);
+            // Two fingers are a gesture or a resting hand, not a pen: no ink.
+            let two_fingers = ui.ctx().multi_touch().is_some();
+            self.board
+                .pointer(tile.id, picture, ink_position(down_at, two_fingers));
         }
 
         if many {
@@ -323,6 +326,17 @@ impl ReceiverWindow {
                     } else if self.board.spotlight.is_some() && ui.button("Even grid").clicked() {
                         self.board.spotlight = None;
                     }
+                    // The tap alternative to a double tap on a tile.
+                    if let Some(id) = fill_target(
+                        tiles.len(),
+                        self.focused,
+                        self.second_screen,
+                        self.board.spotlight,
+                    ) {
+                        if ui.button("Fill screen").clicked() {
+                            self.focused = Some(id);
+                        }
+                    }
                     if ui.selectable_label(self.board.drawing, "Draw").clicked() {
                         self.board.set_drawing(!self.board.drawing);
                     }
@@ -459,6 +473,27 @@ fn display_name_line(name: &str) -> String {
 fn screen_pixels(ctx: &egui::Context) -> (u32, u32) {
     let size = ctx.screen_rect().size() * ctx.pixels_per_point();
     (size.x.round() as u32, size.y.round() as u32)
+}
+
+/// Where ink goes this frame: nowhere while two or more fingers are down, as
+/// that is a gesture or a palm beside the finger, not a stroke.
+fn ink_position(down_at: Option<egui::Pos2>, two_fingers: bool) -> Option<egui::Pos2> {
+    down_at.filter(|_| !two_fingers)
+}
+
+/// The sender the "Fill screen" button would show alone: the large one of the
+/// grid, when several senders are on screen and none fills it already.
+fn fill_target(
+    tiles: usize,
+    focused: Option<ConnectionId>,
+    second_screen: Option<ConnectionId>,
+    spotlight: Option<ConnectionId>,
+) -> Option<ConnectionId> {
+    if tiles > 1 && focused.is_none() && second_screen.is_none() {
+        spotlight
+    } else {
+        None
+    }
 }
 
 /// Uploads the newest decoded frame, if it is not already shown.
@@ -654,6 +689,69 @@ mod tests {
         );
         frame(window, ctx, vec![button(to, false)], tiles);
         frame(window, ctx, vec![], tiles);
+    }
+
+    #[test]
+    fn ink_stops_while_two_fingers_are_down() {
+        let at = Some(pos2(5.0, 5.0));
+        assert_eq!(ink_position(at, false), at);
+        assert_eq!(ink_position(at, true), None);
+        assert_eq!(ink_position(None, false), None);
+    }
+
+    #[test]
+    fn fill_screen_is_offered_only_for_a_large_tile_among_several() {
+        let a = ConnectionId::for_test(1);
+        let b = ConnectionId::for_test(2);
+        assert_eq!(fill_target(2, None, None, Some(a)), Some(a));
+        assert_eq!(fill_target(1, None, None, Some(a)), None, "one sender");
+        assert_eq!(fill_target(2, None, None, None), None, "no large tile");
+        assert_eq!(fill_target(2, Some(b), None, Some(a)), None, "already full");
+        assert_eq!(
+            fill_target(2, None, Some(b), Some(a)),
+            None,
+            "second screen"
+        );
+    }
+
+    fn touch(id: u64, phase: egui::TouchPhase, pos: egui::Pos2) -> Event {
+        Event::Touch {
+            device_id: egui::TouchDeviceId(0),
+            id: egui::TouchId(id),
+            phase,
+            pos,
+            force: Some(0.5),
+        }
+    }
+
+    #[test]
+    fn a_finger_draws_and_a_second_finger_makes_no_ink() {
+        let tiles = [tile(1), tile(2)];
+        let one_finger = |second: bool| {
+            let ctx = egui::Context::default();
+            let mut w = window(&ctx);
+            w.board.set_drawing(true);
+            let from = ON_BUTTON;
+            let to = pos2(500.0, 300.0);
+            frame(&mut w, &ctx, vec![Event::PointerMoved(from)], &tiles);
+            let mut press = vec![button(from, true), touch(1, egui::TouchPhase::Start, from)];
+            if second {
+                press.push(touch(2, egui::TouchPhase::Start, pos2(700.0, 300.0)));
+            }
+            frame(&mut w, &ctx, press, &tiles);
+            frame(&mut w, &ctx, vec![Event::PointerMoved(to)], &tiles);
+            frame(
+                &mut w,
+                &ctx,
+                vec![Event::PointerMoved(pos2(to.x + 5.0, to.y))],
+                &tiles,
+            );
+            frame(&mut w, &ctx, vec![button(to, false)], &tiles);
+            frame(&mut w, &ctx, vec![], &tiles);
+            w.board.has_strokes()
+        };
+        assert!(one_finger(false), "one finger should draw");
+        assert!(!one_finger(true), "two fingers should not draw");
     }
 
     fn window(ctx: &egui::Context) -> ReceiverWindow {

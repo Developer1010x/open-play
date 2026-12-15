@@ -46,8 +46,8 @@ pub fn apply_theme(ctx: &egui::Context) {
 /// Smallest height of anything which is to be tapped.
 pub const TOUCH_TARGET: f32 = 48.0;
 
-/// Makes buttons and checkboxes big enough for a finger, for screens which may
-/// be touch screens. Call after [`apply_theme`].
+/// Makes buttons, checkboxes and sliders big enough for a finger, for screens
+/// which may be touch screens. Call after [`apply_theme`].
 pub fn apply_touch_sizes(ctx: &egui::Context) {
     ctx.style_mut(|style| {
         style.spacing.interact_size = Vec2::new(TOUCH_TARGET, TOUCH_TARGET);
@@ -55,7 +55,49 @@ pub fn apply_touch_sizes(ctx: &egui::Context) {
         style.spacing.item_spacing = Vec2::new(12.0, 12.0);
         style.spacing.icon_width = 26.0;
         style.spacing.icon_width_inner = 16.0;
+        // A thin rail with a small knob cannot be caught with a fingertip.
+        style.spacing.slider_rail_height = 16.0;
     });
+}
+
+fn touch_seen_id() -> egui::Id {
+    egui::Id::new("openplay-ui-touch-seen")
+}
+
+/// Whether this frame's input holds a touch event.
+fn has_touch_event(events: &[egui::Event]) -> bool {
+    events
+        .iter()
+        .any(|e| matches!(e, egui::Event::Touch { .. }))
+}
+
+/// For a window which is used by mouse first (the sender): call once per
+/// frame. The first touch ever seen switches on [`apply_touch_sizes`], so a
+/// tablet or a touch laptop gets finger sized controls and a mouse-only
+/// computer keeps the compact look. Returns whether touch sizes are on.
+pub fn adapt_to_touch(ctx: &egui::Context) -> bool {
+    let seen = ctx.data(|d| d.get_temp::<bool>(touch_seen_id()).unwrap_or(false));
+    if seen {
+        return true;
+    }
+    if ctx.input(|i| has_touch_event(&i.events)) {
+        ctx.data_mut(|d| d.insert_temp(touch_seen_id(), true));
+        apply_touch_sizes(ctx);
+        return true;
+    }
+    false
+}
+
+/// Whether touch sizes are on, by [`adapt_to_touch`] or [`apply_touch_sizes`].
+pub fn touch_mode(ctx: &egui::Context) -> bool {
+    ctx.style().spacing.interact_size.y >= TOUCH_TARGET
+}
+
+/// `size` with its height raised to what this `ui` needs to be tapped. The
+/// width is as asked. Not used by the Allow and Deny buttons, whose size is
+/// part of the consent prompt.
+pub fn touch_size(ui: &Ui, size: Vec2) -> Vec2 {
+    Vec2::new(size.x, size.y.max(ui.spacing().interact_size.y))
 }
 
 /// Rounded box using the full width.
@@ -91,6 +133,59 @@ pub fn primary_button(
     // `add_sized` keeps the text centred, `min_size` does not.
     ui.add_enabled_ui(enabled, |ui| ui.add_sized(size, button))
         .inner
+}
+
+/// What one key of a [`digit_pad`] does to `text`, which holds at most `max`
+/// digits. `key` is a digit, or `'<'` for backspace; anything else is ignored.
+pub fn pad_key_press(text: &mut String, key: char, max: usize) {
+    match key {
+        '<' => {
+            text.pop();
+        }
+        d if d.is_ascii_digit() && text.chars().count() < max => text.push(d),
+        _ => {}
+    }
+}
+
+/// A 0-9 pad with backspace, for typing a short number on a screen with no
+/// keyboard. It only edits `text`; whatever sends it is the caller's. Returns
+/// where each key is.
+pub fn digit_pad(ui: &mut Ui, text: &mut String, max: usize) -> Vec<(char, egui::Rect)> {
+    let mut rects = Vec::new();
+    let key = Vec2::new(TOUCH_TARGET * 1.4, TOUCH_TARGET);
+    egui::Grid::new("openplay-digit-pad")
+        .spacing([8.0, 8.0])
+        .show(ui, |ui| {
+            let keys = [
+                ('1', "1"),
+                ('2', "2"),
+                ('3', "3"),
+                ('4', "4"),
+                ('5', "5"),
+                ('6', "6"),
+                ('7', "7"),
+                ('8', "8"),
+                ('9', "9"),
+                (' ', ""),
+                ('0', "0"),
+                ('<', "\u{232b}"),
+            ];
+            for (n, (value, label)) in keys.into_iter().enumerate() {
+                if label.is_empty() {
+                    ui.label("");
+                } else {
+                    let response = ui.add_sized(key, egui::Button::new(label));
+                    rects.push((value, response.rect));
+                    if response.clicked() {
+                        pad_key_press(text, value, max);
+                    }
+                }
+                if n % 3 == 2 {
+                    ui.end_row();
+                }
+            }
+        });
+    rects
 }
 
 /// Small coloured label.
@@ -242,6 +337,104 @@ mod tests {
         assert!(spacing.interact_size.y >= TOUCH_TARGET);
         // The dark theme is kept.
         assert_eq!(ctx.style().visuals.panel_fill, BACKGROUND);
+    }
+
+    fn touch_event() -> egui::Event {
+        egui::Event::Touch {
+            device_id: egui::TouchDeviceId(0),
+            id: egui::TouchId(1),
+            phase: egui::TouchPhase::Start,
+            pos: egui::pos2(10.0, 10.0),
+            force: None,
+        }
+    }
+
+    #[test]
+    fn a_mouse_only_window_keeps_compact_sizes_until_the_first_touch() {
+        let ctx = themed();
+        let compact = ctx.style().spacing.interact_size.y;
+        assert!(compact < TOUCH_TARGET);
+        frame(&ctx, vec![], |_| {});
+        assert!(!adapt_to_touch(&ctx));
+        assert!(!touch_mode(&ctx));
+        // A frame with a touch event: the check runs inside the frame, as the
+        // windows do, and the next frame sees the new style.
+        let mut on = false;
+        let _ = ctx.run(input(vec![touch_event()]), |ctx| on = adapt_to_touch(ctx));
+        assert!(on);
+        assert!(touch_mode(&ctx));
+        assert!(ctx.style().spacing.interact_size.y >= TOUCH_TARGET);
+        assert!(ctx.style().spacing.slider_rail_height >= 16.0);
+        // Stays on when later frames have no touch.
+        let _ = ctx.run(input(vec![]), |ctx| on = adapt_to_touch(ctx));
+        assert!(on);
+    }
+
+    #[test]
+    fn pad_keys_type_digits_up_to_the_limit_and_backspace() {
+        let mut t = String::new();
+        for k in "123456".chars() {
+            pad_key_press(&mut t, k, 6);
+        }
+        assert_eq!(t, "123456");
+        pad_key_press(&mut t, '7', 6);
+        assert_eq!(t, "123456", "no seventh digit");
+        pad_key_press(&mut t, 'x', 6);
+        assert_eq!(t, "123456", "not a digit");
+        pad_key_press(&mut t, '<', 6);
+        assert_eq!(t, "12345");
+        let mut empty = String::new();
+        pad_key_press(&mut empty, '<', 6);
+        assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn tapping_the_pad_types_into_the_text() {
+        let ctx = themed();
+        apply_touch_sizes(&ctx);
+        let mut text = String::new();
+        let mut keys = Vec::new();
+        // A grid is sized on its first frame and placed on its second.
+        for _ in 0..2 {
+            frame(&ctx, vec![], |ui| {
+                keys = digit_pad(ui, &mut String::new(), 6);
+            });
+        }
+        let pos = keys.iter().find(|(k, _)| *k == '5').unwrap().1.center();
+        for pressed in [true, false] {
+            let events = vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                },
+            ];
+            frame(&ctx, events, |ui| {
+                digit_pad(ui, &mut text, 6);
+            });
+        }
+        assert_eq!(text, "5");
+    }
+
+    #[test]
+    fn touch_size_raises_height_only_in_touch_mode() {
+        let ctx = themed();
+        let mut small = Vec2::ZERO;
+        frame(&ctx, vec![], |ui| {
+            small = touch_size(ui, Vec2::new(100.0, 32.0));
+        });
+        assert_eq!(small, Vec2::new(100.0, 32.0));
+        apply_touch_sizes(&ctx);
+        let mut big = Vec2::ZERO;
+        let mut tall = Vec2::ZERO;
+        frame(&ctx, vec![], |ui| {
+            big = touch_size(ui, Vec2::new(100.0, 32.0));
+            tall = touch_size(ui, Vec2::new(100.0, 80.0));
+        });
+        assert_eq!(big, Vec2::new(100.0, TOUCH_TARGET));
+        assert_eq!(tall, Vec2::new(100.0, 80.0));
     }
 
     #[test]

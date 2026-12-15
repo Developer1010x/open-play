@@ -27,14 +27,14 @@ impl SenderApp {
                 let complete = cast.code_input.len() == CODE_DIGITS;
                 // Enter takes the focus away, so check for that and not for focus.
                 let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                let clicked = theme::primary_button(
-                    ui,
-                    "Connect",
-                    theme::ACCENT,
-                    Vec2::new(150.0, 36.0),
-                    complete,
-                )
-                .clicked();
+                // No keyboard on a tablet: a number pad types the same digits.
+                if theme::touch_mode(ui.ctx()) {
+                    theme::digit_pad(ui, &mut cast.code_input, CODE_DIGITS);
+                }
+                let connect = theme::touch_size(ui, Vec2::new(150.0, 36.0));
+                let clicked =
+                    theme::primary_button(ui, "Connect", theme::ACCENT, connect, complete)
+                        .clicked();
                 if complete && (clicked || entered) {
                     cast.control
                         .submit_code(std::mem::take(&mut cast.code_input));
@@ -76,7 +76,7 @@ impl SenderApp {
 
     /// Bottom bar with the main button.
     pub(super) fn footer(&mut self, ui: &mut egui::Ui) {
-        let full_width = Vec2::new(ui.available_width(), 44.0);
+        let full_width = theme::touch_size(ui, Vec2::new(ui.available_width(), 44.0));
         if !self.status.is_empty() {
             ui.label(RichText::new(&self.status).small().color(theme::MUTED));
         }
