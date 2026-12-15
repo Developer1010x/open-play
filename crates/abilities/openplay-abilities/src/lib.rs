@@ -11,10 +11,12 @@
 //! pair devices (that stays in `openplay_crypto::pairing`).
 
 mod ability;
+pub mod clipboard;
 mod grants;
 pub mod input;
 mod link;
 pub mod platform;
+pub mod quick_send;
 
 pub use link::{
     validate_link, LinkError, LinkOffer, LinkOutcome, LinkPrompt, LinkPromptId, OfferError,

@@ -18,6 +18,12 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 ### Added
 
 - Receivers you add by address are now remembered, so they are still in the list after the sender restarts, and each one has a "Remove" button. Only the name, address, port and protocol are saved: never a code or a fingerprint, so a remembered OpenPlay receiver still asks for Allow and then the 6-digit code. Built and unit-tested; not tried through a real restart on a desktop.
+- **Quick Send, first slice (card #96):** the rules for receiving files, in `openplay-abilities`
+  (`quick_send`): a strict file-name check, a destination that never overwrites and never
+  leaves the chosen folder, and a one-at-a-time transfer that needs a person's Allow each time
+  and checks size and SHA-256 before a file is put in place. Built and unit-tested only: no
+  network transport, no window, never tried between two machines, no large-file run.
+- Shared Clipboard, first slice (#97): the rules only, in `openplay-abilities`. Off by default; text only with a size limit; copies marked secret by a password manager are never sent; text from the other device is not sent back; rate limited; asked for once per session. Built, not tried: it reads no real clipboard, has no screen and sends nothing over the network yet.
 
 ## [0.2.0] - 2026-12-20
 
