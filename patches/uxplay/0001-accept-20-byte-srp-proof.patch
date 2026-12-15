@@ -1,0 +1,48 @@
+Accept the 20-byte SHA-1 SRP proof in pair-setup-pin (step 2).
+
+UxPlay 1.73.7 uses SRP with SHA-1 (SRP_SHA in lib/pairing.h), so a client
+sends a 20-byte proof, and lib/srp.c compares 20 bytes. A length check added
+in 1.73.7 demands sizeof(proof), 64 bytes, so every PIN pairing is refused
+with "client_proof_len 20 invalid" before the PIN is looked at.
+
+This patch checks for 20 bytes and copies 20, which also keeps the copy
+inside the client buffer. Applied by scripts/build-uxplay to a copy of
+third_party/uxplay; third_party/ itself stays unmodified. Drop it when
+upstream fixes the check.
+
+Licence: GPL-3.0, as UxPlay.
+---
+--- a/lib/raop_handlers.h	2026-12-16 01:24:03.671285482 +0530
++++ b/lib/raop_handlers.h	2026-12-16 01:24:03.672929379 +0530
+@@ -24,6 +24,9 @@
+ #include <stdlib.h>
+ #include <inttypes.h>
+ #include <plist/plist.h>
++
++/* The SRP6a proof M is one SHA-1 digest: SRP_SHA is SRP_SHA1 in pairing.h. */
++#define SRP_PROOF_LEN 20
+ #define AUDIO_SAMPLE_RATE 44100   /* all supported AirPlay audio format use this sample rate */
+ #define SECOND_IN_USECS 1000000
+ #define SECOND_IN_NSECS 1000000000
+@@ -358,7 +361,7 @@
+         uint64_t client_proof_len = 0;
+         plist_get_data_val(req_pk_node, &client_pk, &client_pk_len); 
+         plist_get_data_val(req_proof_node, &client_proof, &client_proof_len);
+-        if (client_proof_len != sizeof(proof)) {
++        if (client_proof_len != SRP_PROOF_LEN) {
+             logger_log(raop->logger, LOGGER_ERR, "Client Authentication Failure (client_proof_len %d invalid)", (int) client_proof_len);
+             goto authentication_failed;
+         }
+@@ -367,10 +370,10 @@
+             logger_log(raop->logger, LOGGER_DEBUG, "client SRP6a proof <M> :\n%s", str);	    
+             free (str);
+         }
+-        memcpy(proof, client_proof, sizeof(proof));
++        memcpy(proof, client_proof, SRP_PROOF_LEN);
+         free (client_proof);
+         int ret = srp_validate_proof(conn->session, raop->pairing, (const unsigned char *) client_pk,
+-                                     (int) client_pk_len, proof, (int) client_proof_len, (int) sizeof(proof));
++                                     (int) client_pk_len, proof, (int) client_proof_len, SRP_PROOF_LEN);
+         free (client_pk);
+         plist_free(req_root_node);
+         if (ret < 0) {

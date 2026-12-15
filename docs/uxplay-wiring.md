@@ -1,7 +1,24 @@
 # Wiring UxPlay into the receiver (#98, B7)
 
 What was checked, what was built, and what is not true. UxPlay is
-`third_party/uxplay/` v1.73.7, unmodified, built by `scripts/build-uxplay`.
+`third_party/uxplay/` v1.73.7, unmodified, built by `scripts/build-uxplay` from a
+copy with `patches/uxplay/0001-accept-20-byte-srp-proof.patch` applied (see
+`third_party/README.md`). Without that patch, 1.73.7 refuses every PIN pairing
+("client_proof_len 20 invalid").
+
+**Ports and firewall.** UxPlay is started with `-p 47000`: TCP and UDP
+47000 to 47002. On a machine with a firewall (for example `ufw`), allow them from
+your home network only, both protocols; without the UDP rule the phone connects,
+video starts and then freezes. OpenPlay cannot do this for you: it needs root.
+`sudo ufw allow from 192.168.1.0/24 to any port 47000:47002 proto tcp` and the
+same with `proto udp` (use your own network's range).
+
+Tried on 16 Dec 2026 with one iPhone, through the receiver's checkbox, on this
+Ubuntu 24.04 Wayland machine: OpenPlay showed the PIN, the iPhone paired and
+mirrored, and audio and video played, a little laggy. The log showed about 15
+video packets a second and repeated `qos` and warning messages from the
+`xvimagesink` picture window; the cause of the lag was not found. One device,
+one run: no Mac, no other iPhone, no other machine.
 Nothing here was tried with an iPhone or a Mac: no Apple device mirrored.
 
 ## Findings (UxPlay 1.73.7, `uxplay -h`, `uxplay.cpp`, `lib/`)

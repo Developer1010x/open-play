@@ -2,7 +2,12 @@
 
 Code in this folder was written by other projects and is included here
 **unmodified**. It keeps its own licence and authors. Do not edit it in place:
-fix problems upstream, then update the copy.
+fix problems upstream, then update the copy. The one exception is a small
+patch in `patches/uxplay/`, which `scripts/build-uxplay` applies to a *copy*
+of the source before building; the files here stay as upstream wrote them.
+Current patch: `0001-accept-20-byte-srp-proof.patch` (UxPlay 1.73.7 refuses
+every PIN pairing because a length check wants 64 bytes where SHA-1 SRP gives
+20). Drop it once upstream fixes the check.
 
 ## UxPlay
 

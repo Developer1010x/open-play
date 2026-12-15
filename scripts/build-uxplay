@@ -5,7 +5,8 @@
 #   scripts/build-uxplay --clean    remove target/uxplay first
 #
 # UxPlay is a separate GPL-3.0 program by its own authors, vendored unmodified;
-# see third_party/README.md. It is built with CMake, not Cargo, and needs:
+# see third_party/README.md. The build is of a COPY with the patches in
+# patches/uxplay/ applied (third_party/ is never edited). It is built with CMake, not Cargo, and needs:
 #   Linux:  cmake, pkg-config, libplist-2.0, OpenSSL >= 1.1.1,
 #           avahi-compat-libdns_sd, GStreamer >= 1.20 (base, good, bad, libav)
 #   macOS:  cmake, pkg-config, libplist, openssl@3, GStreamer (Homebrew);
@@ -17,8 +18,11 @@ set -eu
 cd "$(dirname "$0")/.."
 SRC=third_party/uxplay
 OUT=target/uxplay
+WORK=target/uxplay-src
+PATCHES=patches/uxplay
 
 [ -f "$SRC/CMakeLists.txt" ] || { echo "error: $SRC is missing" >&2; exit 1; }
+command -v patch >/dev/null 2>&1 || { echo "error: patch not found" >&2; exit 1; }
 command -v cmake >/dev/null 2>&1 || { echo "error: cmake not found (see docs/install.md)" >&2; exit 1; }
 
 if [ "${1:-}" = "--clean" ]; then
@@ -31,7 +35,19 @@ if [ "$(uname -s)" = "Darwin" ] && command -v brew >/dev/null 2>&1; then
   export PKG_CONFIG_PATH
 fi
 
-cmake -S "$SRC" -B "$OUT" -DCMAKE_BUILD_TYPE=Release
+# Patch a fresh copy. A patch that no longer applies (after the vendored copy
+# is updated) stops the build here: drop it if upstream has the fix.
+rm -rf "$WORK"
+mkdir -p "$WORK"
+cp -R "$SRC/." "$WORK/"
+for p in "$PATCHES"/*.patch; do
+  [ -f "$p" ] || continue
+  patch -p1 --forward --quiet -d "$WORK" < "$p" \
+    || { echo "error: $p does not apply to $SRC" >&2; exit 1; }
+  echo "applied: $p"
+done
+
+cmake -S "$WORK" -B "$OUT" -DCMAKE_BUILD_TYPE=Release
 cmake --build "$OUT" --parallel
 
 echo "built: $OUT/uxplay"

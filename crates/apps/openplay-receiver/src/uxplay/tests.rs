@@ -53,7 +53,9 @@ fn argv_has_the_pin_flag_and_the_name_as_its_own_argument() {
             "-nh",
             "-pin",
             "-reg",
-            "/dev/null"
+            "/dev/null",
+            "-p",
+            "47000"
         ]
     );
     assert_eq!(strings(&build_args("Room 4", true)).last().unwrap(), "-fs");
@@ -69,13 +71,13 @@ fn a_name_cannot_inject_an_option_or_a_second_argument() {
         "-\u{202E}-fs",
     ] {
         let args = strings(&build_args(evil, false));
-        assert_eq!(args.len(), 8, "{evil:?} gave {args:?}");
+        assert_eq!(args.len(), 10, "{evil:?} gave {args:?}");
         assert!(!args[3].starts_with('-'), "{evil:?} gave {args:?}");
     }
     // Shell syntax is just text: there is no shell.
     let args = strings(&build_args("$(touch x); `id` | a", false));
     assert_eq!(args[3], "$(touch x); `id` | a");
-    assert_eq!(args.len(), 8);
+    assert_eq!(args.len(), 10);
 }
 
 #[test]
@@ -288,6 +290,8 @@ while :; do sleep 0.05; done"#,
             "-pin",
             "-reg",
             "/dev/null",
+            "-p",
+            "47000",
             "-fs"
         ]
     );

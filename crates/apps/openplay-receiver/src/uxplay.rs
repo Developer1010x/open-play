@@ -126,6 +126,12 @@ fn is_hidden(c: char) -> bool {
         )
 }
 
+/// First of the three ports UxPlay is given with `-p` (TCP and UDP each).
+pub const UXPLAY_PORT: &str = "47000";
+/// What a firewall has to allow, from the local network only, for iPhones and
+/// Macs to connect and keep their picture moving.
+pub const PORT_RANGE: &str = "47000-47002";
+
 /// The command line for UxPlay. Every value is its own argument, and none is
 /// built from the name by joining text.
 ///
@@ -137,11 +143,15 @@ fn is_hidden(c: char) -> bool {
 ///   accepted if it typed the PIN during this run. Without `-reg`, UxPlay
 ///   accepts every returning key (`check_register` in `uxplay.cpp`).
 /// - `-nh` keeps `@hostname` off the name.
+/// - `-p 47000` fixes the ports (TCP and UDP 47000 to 47002). UxPlay picks
+///   random ports otherwise, and a firewall cannot be told about those: the
+///   phone then stalls at "connecting", or video starts and freezes when the
+///   UDP timing packets are dropped. [`PORT_RANGE`] is what to open.
 pub fn build_args(display_name: &str, fullscreen: bool) -> Vec<OsString> {
     let name = clean_name(display_name, "OpenPlay");
     let mut args: Vec<OsString> = ["-rc", "/dev/null", "-n"].map(OsString::from).to_vec();
     args.push(OsString::from(name));
-    args.extend(["-nh", "-pin", "-reg", "/dev/null"].map(OsString::from));
+    args.extend(["-nh", "-pin", "-reg", "/dev/null", "-p", UXPLAY_PORT].map(OsString::from));
     if fullscreen {
         args.push(OsString::from("-fs"));
     }
