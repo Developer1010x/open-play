@@ -50,6 +50,7 @@
 desktop) has capture and a sender option on Linux (GNOME) and has never been
 tried with a real cast. See [roadmap.md](roadmap.md).
 
+- **[live-captions-design.md](live-captions-design.md)** — design for opt-in, on-device live captions of a cast's sound (issue #117). Design only, no code
 - **[airplay-receiver-design.md](airplay-receiver-design.md)** — design for
   receiving AirPlay on Linux (iPhone or Mac casting *to* this machine). Design
   only, no code. Kept for its protocol value: the FairPlay decision has been
