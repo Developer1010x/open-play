@@ -1,4 +1,4 @@
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::str::FromStr;
 
 use egui::{RichText, Vec2};
@@ -6,7 +6,7 @@ use openplay_ui as theme;
 use tracing::info;
 
 use super::SenderApp;
-use crate::receiver_list::{DiscoveredReceiver, MiracastMode, MiracastReceiver, Protocol};
+use crate::receiver_list::{DiscoveredReceiver, Protocol};
 
 impl SenderApp {
     pub(super) fn add_dialog(&mut self, ctx: &egui::Context) {
@@ -82,13 +82,7 @@ impl SenderApp {
                 self.add_error = Some("Invalid MAC address");
                 return;
             }
-            DiscoveredReceiver::Miracast(MiracastReceiver {
-                display_name: name,
-                mode: MiracastMode::WifiDirect {
-                    device_address: address.to_string(),
-                },
-                discovered_name: None,
-            })
+            DiscoveredReceiver::manual_p2p(name, address.to_string())
         } else {
             let Ok(ip) = IpAddr::from_str(address) else {
                 self.add_error = Some("Invalid IP address");
@@ -98,32 +92,12 @@ impl SenderApp {
                 self.add_error = Some(INVALID_PORT_MSG);
                 return;
             };
-            match self.add_protocol {
-                Protocol::OpenPlay => DiscoveredReceiver::ManualOpenPlay {
-                    display_name: name,
-                    addr: SocketAddr::new(ip, port),
-                },
-                Protocol::AirPlay => {
-                    DiscoveredReceiver::AirPlay(openplay_discovery::AirPlayReceiverInfo {
-                        name: format!("manual-airplay-{ip}"),
-                        display_name: name,
-                        addresses: vec![ip],
-                        port,
-                        device_id: String::new(),
-                        features: String::new(),
-                        model: "Manual".to_string(),
-                    })
-                }
-                Protocol::Miracast => DiscoveredReceiver::Miracast(MiracastReceiver {
-                    display_name: name,
-                    mode: MiracastMode::Infrastructure { addr: ip, port },
-                    discovered_name: None,
-                }),
-            }
+            DiscoveredReceiver::manual_ip(self.add_protocol, name, ip, port)
         };
 
         info!(key = %receiver.key(), "Added a receiver by hand");
         self.add_receiver(receiver);
+        self.save_remembered();
         self.show_add = false;
         self.add_name.clear();
         self.add_address.clear();
@@ -159,6 +133,7 @@ fn parse_port(raw: &str) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::receiver_list::{MiracastMode, MiracastReceiver};
 
     #[test]
     fn parses_ordinary_ports() {
