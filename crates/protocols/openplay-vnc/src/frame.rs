@@ -63,7 +63,7 @@ impl Frame {
     /// its limits, so the allocation is bounded.
     pub(crate) fn black(width: u32, height: u32) -> Frame {
         let mut rgba = vec![0u8; width as usize * height as usize * 4];
-        for px in rgba.chunks_exact_mut(4) {
+        for px in rgba.as_chunks_mut::<4>().0 {
             px[3] = 255;
         }
         Frame {
@@ -98,7 +98,7 @@ impl Frame {
             let start = ((r.y as usize + row) * self.width as usize + r.x as usize) * 4;
             let dst = &mut self.rgba[start..start + row_bytes];
             dst.copy_from_slice(src);
-            for px in dst.chunks_exact_mut(4) {
+            for px in dst.as_chunks_mut::<4>().0 {
                 px[3] = 255;
             }
         }
@@ -164,7 +164,7 @@ mod tests {
     }
 
     fn red(f: &Frame) -> Vec<u8> {
-        f.rgba.chunks_exact(4).map(|p| p[0]).collect()
+        f.rgba.as_chunks::<4>().0.iter().map(|p| p[0]).collect()
     }
 
     #[test]

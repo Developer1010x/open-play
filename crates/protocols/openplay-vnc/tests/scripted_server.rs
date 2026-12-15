@@ -238,7 +238,7 @@ async fn update(v: &mut Viewer) -> openplay_vnc::Update {
 }
 
 fn red(f: &Frame) -> Vec<u8> {
-    f.rgba.chunks_exact(4).map(|p| p[0]).collect()
+    f.rgba.as_chunks::<4>().0.iter().map(|p| p[0]).collect()
 }
 
 #[tokio::test]
