@@ -3209,6 +3209,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "openplay-captions"
+version = "0.2.0"
+dependencies = [
+ "openplay-protocol",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "openplay-capture"
 version = "0.2.0"
 dependencies = [

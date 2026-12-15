@@ -1,0 +1,17 @@
+[package]
+name = "openplay-captions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "On-device live captions core for OpenPlay: engine trait, pinned model check, text hygiene, bounded audio queue"
+
+[dependencies]
+sha2 = { workspace = true }
+# `is_hidden_or_misleading`: the one hidden-character rule.
+openplay-protocol = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
