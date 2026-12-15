@@ -14,7 +14,7 @@ Runs still owed, all by a person on a real desktop (GNOME and KDE):
 | Quick Send, GNOME and KDE | N6 | no: not built (#96) |
 | Clipboard, GNOME and KDE | N6 | no: not built (#97) |
 | Second Screen, GNOME and KDE | K7 | no |
-| Tray, GNOME and KDE | K7 | no (KDE: untried; GNOME needs the AppIndicator extension) |
+| Tray, GNOME and KDE | K7 | partly: GNOME driven over D-Bus on 2026-12-15 (see below); no person's click, no screenshot, KDE untried |
 | Tidy drawings, GNOME and KDE | K7 | no (needs a touch board or a mouse in drawing mode) |
 | Installer checks (`.deb` clean Ubuntu; macOS DMG, Windows EXE, Flatpak) | K7 | no: CI builds all four, nobody has installed one on a clean machine (see below) |
 
@@ -26,7 +26,7 @@ Runs still owed, all by a person on a real desktop (GNOME and KDE):
 | Shared Keyboard and Mouse | #90 | EXPERIMENTAL (logic only) | threat model; 70 + 3 tests on the fake; no portal, no transport | portals, transport, two GNOME machines |
 | Sound Only (OpenPlay) | #114 | TESTED | in-process loopback (#131 merged); `SoundSenderPipeline` has no lifecycle test | two machines, real audio |
 | Second Screen | #86 | EXPERIMENTAL | capture exists, never cast | a real cast on GNOME |
-| Tray / menu bar (Linux) | #88 | TESTED | D-Bus read-back | a person clicks it, on GNOME and KDE |
+| Tray / menu bar (Linux) | #88 | TESTED | D-Bus read-back, plus a GNOME run driven over D-Bus (below) | a person clicks it, on GNOME and KDE |
 | Tidy drawings | #89 | TESTED | unit tests | touch board |
 | Receiving from iPhone/Mac (UxPlay) | #98 | NOT BUILT | UxPlay is vendored but unwired | wiring, then a real iPhone |
 | Reach without a VPN (relay) | #99 | NOT BUILT | none | everything |
@@ -50,3 +50,28 @@ using the package, so every row stays **EXPERIMENTAL** until one does.
 
 These packages are not in v0.2.0. Do not describe any of them as working in the
 notes until the "Needed to move up" step has a report behind it.
+
+## Tray on GNOME: run of 2026-12-15 (driven over D-Bus, not clicked by a person)
+
+Machine: Ubuntu 24.04, GNOME Shell 50.1, Wayland, `ubuntu-appindicators` extension
+enabled. Release build of `openplay` from master, throwaway config and data
+directories. Menu events were sent with `com.canonical.dbusmenu` `Event` calls; no
+mouse was used and no screenshot was taken.
+
+| Item | Result |
+|---|---|
+| Icon | Registered with the GNOME watcher as "OpenPlay", status Active; log "Status icon shown" |
+| Menu | Cast to (the receivers found, plus "Open OpenPlay to cast"), Receive (checkmark), Settings…, Open OpenPlay, Quit |
+| Receive on | Checkmark turned on, port 7290 opened, mDNS name registered, receiver window created |
+| Stop casting… | Does not stop a cast: it asks to raise the window, which Wayland ignores ("Unminimizing is ignored on Wayland") |
+| Someone wants to cast — show the prompt | Appeared while a request was waiting at Allow |
+| Quit | Exited; the icon left the watcher, port 7290 freed, mDNS unregistered, notifications restored |
+
+Not tested: Receive off, Settings…, Open OpenPlay, how the icon and menu look, a real
+click, KDE. Shutdown logs one harmless `ERROR mdns_sd::service_daemon: unregister:
+failed to send response: sending on a closed channel`.
+
+Mistake during the run, kept here so nobody repeats it: after Receive was turned on,
+the menu was renumbered (this machine joined "Cast to"), and a click on the old id
+started a cast to itself. Nobody pressed Allow, nothing was shared, and Quit ended
+it. A script that drives the menu must re-read the layout before every click.
