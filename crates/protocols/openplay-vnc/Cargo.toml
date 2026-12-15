@@ -1,0 +1,13 @@
+[package]
+name = "openplay-vnc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "View-only VNC (RFB) client core for OpenPlay: decodes a remote screen into an RGBA frame"
+
+[dependencies]
+vnc-rs = { workspace = true }
+tokio = { workspace = true }
+thiserror = { workspace = true }

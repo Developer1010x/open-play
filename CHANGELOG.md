@@ -16,6 +16,12 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 `docs/releasing.md`).
 
 ### Added
+- **View-only VNC client core** (new crate `openplay-vnc`, slices 0 and 1 of the
+  Remote View card #113, design in `docs/vnc-design.md`). It connects to a VNC
+  server over any stream and decodes the screen into a picture. It sends no
+  keys, mouse or clipboard, and refuses VNC password login unless the caller
+  opts in. Built and tested against a scripted server inside the test suite;
+  **not tried against a real VNC server, and nothing in the apps uses it yet.**
 
 - Receivers you add by address are now remembered, so they are still in the list after the sender restarts, and each one has a "Remove" button. Only the name, address, port and protocol are saved: never a code or a fingerprint, so a remembered OpenPlay receiver still asks for Allow and then the 6-digit code. Built and unit-tested; not tried through a real restart on a desktop.
 - **Quick Send, first slice (card #96):** the rules for receiving files, in `openplay-abilities`
