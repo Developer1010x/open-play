@@ -7,11 +7,49 @@ copy with `patches/uxplay/0001-accept-20-byte-srp-proof.patch` applied (see
 ("client_proof_len 20 invalid").
 
 **Ports and firewall.** UxPlay is started with `-p 47000`: TCP and UDP
-47000 to 47002. On a machine with a firewall (for example `ufw`), allow them from
-your home network only, both protocols; without the UDP rule the phone connects,
-video starts and then freezes. OpenPlay cannot do this for you: it needs root.
-`sudo ufw allow from 192.168.1.0/24 to any port 47000:47002 proto tcp` and the
-same with `proto udp` (use your own network's range).
+47000 to 47002. With a firewall on, the iPhone sits on "connecting" (TCP shut)
+or the video freezes (only UDP shut). Linux only, `crates/apps/openplay-receiver/src/firewall.rs`:
+
+- When the checkbox is turned on, a worker thread looks (no root, nothing
+  changed): `systemctl is-active --quiet ufw` or `firewalld` (exactly one must be
+  active, else nothing is shown). Then `ip -4 -o route show default` gives the
+  default-route interface (first line, the word after `dev`, checked as 1 to 15
+  of `[A-Za-z0-9._-]` not starting with `-`), and
+  `ip -4 -o addr show dev NAME scope global` gives its network. Other
+  interfaces (docker0, bridges) are never looked at. Only RFC 1918 addresses
+  with prefix 16 to 30 count, and the network address is computed in the code.
+  Two private networks on that interface, or none, means text and no button. If
+  no firewall is found, nothing extra is shown. The look is done once per run of
+  the receiver, so a network change is not noticed until it is restarted.
+- With a firewall and one network found, the window shows the exact commands and
+  three buttons. **Copy command** puts the commands (with `sudo`) on the
+  clipboard. **Open the firewall for me** runs them through `pkexec` (the
+  system's password window; OpenPlay never sees the password). **Undo** runs the
+  matching delete commands, and is enabled only after Open ran at least its
+  first command in this run, so it cannot delete a rule you made yourself with
+  the same words (if you had one, Open reports success without adding anything
+  and Undo would still delete it: the text says Undo removes the rule with the
+  same words). Nothing runs unless a button is pressed, never at start. They run
+  on a worker thread, in order, stopping at the first failure. Exit 0 is shown
+  as "The commands ran", not as "it works": the text adds that the firewall may
+  have another reason (IPv6, another zone). `pkexec` exit 126 or 127 is shown as
+  "Cancelled", and after the first of two commands it says the TCP command may
+  already be applied. Each command may ask for the password again. Switching the
+  checkbox off does not remove the rule (the text says so) and does not drop a
+  running job; Undo stays available when it is switched on again.
+- ufw: `ufw allow in on IFACE from NET to any port 47000:47002 proto tcp` and
+  `proto udp`; undo is `ufw delete allow in on IFACE ...` with the same words.
+  ufw keeps these until deleted. firewalld: a rich rule per protocol for source
+  NET, **runtime only** (no `--permanent`) and in the default zone (no
+  `--zone`): a wrong rule is gone at the next reload or reboot, and the window
+  says so. Make it permanent yourself if you want that.
+- Not tested: a real `pkexec`, `ufw` or `firewall-cmd` run by the author (the unit
+  tests use a fake runner and never call them); a desktop with no polkit agent;
+  firewalld at all, including whether the rich rule syntax and the default zone
+  suit your setup; nftables or iptables without ufw, or any other firewall
+  (nothing is shown there); IPv6; a machine where ufw's service is active but ufw
+  is disabled (the buttons appear and the rule would be added anyway); a VPN or
+  a default route on a non-private network (no buttons).
 
 Tried on 16 Dec 2026 with one iPhone, through the receiver's checkbox, on this
 Ubuntu 24.04 Wayland machine: OpenPlay showed the PIN, the iPhone paired and
