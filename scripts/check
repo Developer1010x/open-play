@@ -21,6 +21,8 @@
 #          --exclude openplay-receiver --exclude openplay-app
 #     run (macOS): cargo check --locked --all-targets
 #          -p openplay-pipeline -p openplay-sender -p openplay-receiver -p openplay-app
+#   windows-test (windows-2022 runner only):
+#     the same clippy and test commands as above
 #   msrv (toolchain 1.88.0):
 #     run: cargo check --locked --all-targets --workspace (same --exclude list)
 #   audit (two jobs: advisories; bans licenses sources):

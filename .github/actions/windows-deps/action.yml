@@ -1,0 +1,61 @@
+name: Install Windows build dependencies
+description: >
+  Installs the official GStreamer MSVC build (headers and runtime plugins), so
+  that a Windows runner can compile the whole workspace and run its tests. The
+  Windows counterpart of linux-deps.
+
+inputs:
+  gst-version:
+    description: >
+      GStreamer version. To upgrade, change this and gst-sha256 together, and the
+      same two values in the workflow that builds the Windows installer, so that
+      CI tests the version we ship.
+    default: 1.28.9
+  gst-sha256:
+    description: The installer's SHA-256, from the .sha256sum file beside it.
+    default: ce4008705e8c6fe92803535b82fb3d6551e183f438e6ef26682ac4d0aca61076
+
+runs:
+  using: composite
+  steps:
+    # 540 MB from one server. Cached so that an outage there does not stop every
+    # pull request.
+    - uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}\gstreamer-setup.exe
+        key: gstreamer-msvc-x86_64-${{ inputs.gst-version }}-${{ inputs.gst-sha256 }}
+
+    - name: Install GStreamer ${{ inputs.gst-version }}
+      shell: pwsh
+      env:
+        GST_VERSION: ${{ inputs.gst-version }}
+        GST_SHA256: ${{ inputs.gst-sha256 }}
+      run: |
+        $setup = "$env:RUNNER_TEMP\gstreamer-setup.exe"
+        $root = 'C:\gstreamer'
+        if (-not (Test-Path $setup)) {
+          $url = "https://gstreamer.freedesktop.org/pkg/windows/$env:GST_VERSION/msvc/gstreamer-1.0-msvc-x86_64-$env:GST_VERSION.exe"
+          Invoke-WebRequest $url -OutFile $setup -MaximumRetryCount 3 -RetryIntervalSec 10
+        }
+        # Also when it came from the cache.
+        $got = (Get-FileHash $setup -Algorithm SHA256).Hash
+        if ($got -ne $env:GST_SHA256) { throw "GStreamer installer has SHA-256 $got, expected $env:GST_SHA256" }
+
+        $p = Start-Process $setup -Wait -PassThru -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/ALLUSERS', '/TYPE=devel', "/DIR=$root"
+        if ($p.ExitCode -ne 0) { throw "GStreamer installer exited with $($p.ExitCode)" }
+
+        "PKG_CONFIG_PATH=$root\lib\pkgconfig" >> $env:GITHUB_ENV
+        "$root\bin" >> $env:GITHUB_PATH
+
+    # Fail here with a clear name, not later inside a build script or a test.
+    - name: Check that the build can find GStreamer
+      shell: pwsh
+      run: |
+        if (-not (Get-Command pkg-config -ErrorAction SilentlyContinue)) {
+          choco install pkgconfiglite -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'could not install pkg-config' }
+        }
+        pkg-config --modversion gstreamer-1.0 gstreamer-webrtc-1.0
+        if ($LASTEXITCODE -ne 0) { throw 'pkg-config does not find GStreamer' }
+        gst-inspect-1.0 --exists nicesrc
+        if ($LASTEXITCODE -ne 0) { throw 'GStreamer runs, but has no nice plugin (WebRTC needs it)' }

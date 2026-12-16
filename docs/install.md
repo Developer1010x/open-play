@@ -12,7 +12,7 @@ Worth knowing before you spend time on the build:
 |---|---|---|
 | Linux | All three protocols wired, none complete (see the README Status section) | Advertises, asks Allow and a code, shows video and plays sound — no cross-machine run on record |
 | macOS | Capture untested; compile-checked by CI | Compile-checked by CI; untested |
-| Windows | Capture untested; not built by CI | Not built by CI; untested |
+| Windows | Built and tested by CI; no cast between two machines on record | Built and tested by CI; no cast between two machines on record |
 
 "Wired" means the call path exists. It does **not** mean anyone has reported a
 successful cast between two machines, or against a real receiver. If you run one,
@@ -22,8 +22,9 @@ collects the report.
 
 CI's `cross-platform-check` job checks the crates that need neither GStreamer nor
 PipeWire on macOS and Windows. On macOS it also installs GStreamer and runs
-`cargo check` on `openplay-pipeline`, `-sender` and `-receiver`; on Windows those
-three are not built. See [contributing.md](contributing.md#ci-jobs).
+`cargo check` on `openplay-pipeline`, `-sender` and `-receiver`. On Windows the
+`Windows build and test` job builds every crate and runs all the tests. See
+[contributing.md](contributing.md#ci-jobs).
 
 On macOS and Windows capture is left to GStreamer's own elements
 (`screencapturesrc`/`avfvideosrc` and `d3d11screencapturesrc`), and that path has

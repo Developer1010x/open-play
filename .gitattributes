@@ -1,2 +1,6 @@
+# The same line endings on every machine. Otherwise git on Windows checks out
+# scripts/* with CRLF, and sh cannot run them.
+* text=auto eol=lf
+
 # Vendored code: excluded from GitHub's language statistics and diffs by default.
 third_party/** linguist-vendored
