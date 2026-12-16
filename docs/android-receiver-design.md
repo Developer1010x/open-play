@@ -227,7 +227,7 @@ Server hardening to mirror (`crates/net/openplay-signaling/src/server.rs`):
 **The gate, in order** (`gate.rs`), which the Kotlin gate must reproduce exactly:
 
 1. `protocol_version != PROTOCOL_VERSION` gives `SessionReject{version_mismatch}`
-   (`gate.rs:21`). Today `PROTOCOL_VERSION` is 2 (`crates/core/openplay-common/src/lib.rs:28`).
+   (`gate.rs:21`). `PROTOCOL_VERSION` is **3** since #168 (`crates/core/openplay-common/src/lib.rs:28`; it was 2 up to v0.2.0), so the Android app must send `protocol_version: 3` from its first build, or every receiver answers `version_mismatch`.
 2. No `"h264"` in `video_codecs` gives `no_compatible_codecs` (`gate.rs:34`).
 3. A request on a connection that already owns a session, or already has a prompt,
    is **ignored** and the first request's data stays (`gate.rs:42-53`).
@@ -261,7 +261,18 @@ Secrets at rest: the Rust `PairedStore` writes plain JSON with mode 0600 (`docs/
 "Remembered devices"). On Android use app-private storage; wrapping with an Android
 Keystore key is an improvement, decision 7.
 
-## 6. Wire parity from PROTOCOL_VERSION 2
+## 6. Wire parity from PROTOCOL_VERSION 3
+
+The table below was written against protocol 2 and is still right for the session
+messages. Protocol 3 (#168) adds two things Android must mirror: a `SessionAccept`
+field `data_channels` (a missing field means `false`), and an `ability` message,
+`{"type":"ability","kind":"files","action":"request|grant|stop"}` or
+`{...,"action":"deny","reason":"denied|busy|unsupported"}`. `kind` must match
+`^[a-z][a-z0-9_]{0,31}$` and not be `openplay`. Ignore an unknown `action` or `reason`, answer a
+`request` for an ability the app does not have with `deny`/`unsupported`, and never answer
+`grant`, `deny` or `stop`. A message that fails these checks is dropped by the other side
+with no reply (`docs/protocols.md`, "Abilities and data channels"). Kotlin vectors for
+these belong in the shared fixtures.
 
 Everything is `#[serde(tag = "type", rename_all = "snake_case")]`
 (`message.rs:4-6`): a JSON object with a `"type"` string and the fields flat beside
@@ -344,10 +355,11 @@ vector in the same PR.
 ### 7.1 Dependencies that do not exist
 
 - **#93 (the v3 envelope)** and data channels in `webrtc.rs`: `docs/features-map.md:29-42`
-  says every non-video ability rides a data channel and signaling gains a `Session` /
-  `Ability { kind, request | grant | deny | stop }` envelope, with `PROTOCOL_VERSION`
-  going 2 to 3. `grep` for `create-data-channel` and `on-data-channel` in `crates/`
-  found **no hits**: no data channel exists. **Not built.**
+  says every non-video ability rides a data channel and signaling gains an
+  `Ability { kind, request | grant | deny | stop }` message beside the session messages, with
+  `PROTOCOL_VERSION` going 2 to 3. **Built in #168** (`crates/media/openplay-pipeline/src/data_channel.rs`,
+  the base channel `openplay`, `message.rs`); no ability uses it yet, and it has not been
+  run between two machines. This note was written before #168 and has been updated for it.
 - `openplay-link` is planned only (`docs/features-map.md`); today the grants live in
   `openplay-abilities` (`crates/abilities/openplay-abilities/src/lib.rs`).
 - The input module is **logic only**: no portal, no transport, no UI, never run on a
@@ -719,8 +731,8 @@ Each slice ends with a pasted check, and is labelled "built" not "works" until t
   directions, tier 2 against the real Rust receiver, then 3 and 4 by hand. It cannot
   start before slice 0 answers (e) and (f), and the board APK must still build without
   it.
-- **Gate for slice 6 onward: #93 and `PROTOCOL_VERSION` 3 are built and have their own
-  tests; a real `InputInjector` exists on Linux.** Otherwise stop here.
+- **Gate for slice 6 onward: #93 and `PROTOCOL_VERSION` 3 are built (#168, tested in
+  process only); a real `InputInjector` exists on Linux (not yet).** Otherwise stop here.
 - **Slice 6, touch-back, trackpad mode.** Data channel, host prompt + code + indicator,
   relative motion and buttons through the **existing** event set; fake-injector tests.
 - **Slice 7, touch-back, direct touch.** `PointerAbsolute`, mapping (section 8.2), amended
@@ -738,8 +750,8 @@ Each slice ends with a pasted check, and is labelled "built" not "works" until t
   job and the `android-parity` agent text do change (section 9b, decision 3).
   `docs/roadmap.md:97-100` needs updating.
 - Existing crates touched: none until touch-back. Then `openplay-protocol`
-  (`message.rs`, v3 envelope, `PROTOCOL_VERSION` 2 to 3, which stops **every** old
-  build interoperating, including Android 2), `openplay-common`, `openplay-pipeline`
+  (`message.rs`, ability messages; `PROTOCOL_VERSION` 2 to 3 was done in #168 and stops **every** v2
+  build interoperating; Android is built against 3 from the start), `openplay-common`, `openplay-pipeline`
   (`webrtc.rs` data channels), `openplay-abilities` (input events, indicator wording,
   a real injector), both app crates (prompt, indicator).
 - Test tiers: 1 and 2 in CI for Rust and JVM logic; 3 and 4 by hand.
@@ -804,5 +816,5 @@ Each slice ends with a pasted check, and is labelled "built" not "works" until t
   None checked.
 - Not re-read: the sender's reconnect code, so the exact "asks Allow again" path is
   from `CLAUDE.md` only.
-- The data channels, v3 envelope (#93) and any touch event type do not exist, so
-  section 7 is a design against a base that is not there.
+- The data channels and ability messages (#93, #168) exist but are tested in process only; no touch
+  event type exists, so section 7 is still a design against a base that is not complete.
