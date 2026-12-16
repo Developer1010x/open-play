@@ -456,6 +456,8 @@ Open an issue before a large change. Small fixes can go straight to a pull reque
 
 Receiving from iPhones, iPads and Macs (being added; not yet wired into the receiver) builds on **[UxPlay](https://github.com/FDH2/UxPlay)** by F. Duncanh and contributors, and on the work it inherits from RPiPlay, ShairPlay, PlayFair and dsafa22's AirplayServer. It is included unmodified under its own GPL-3.0 licence in `third_party/uxplay/`; see [third_party/README.md](third_party/README.md) for every author and licence.
 
+Live captions (being added; off by default, nothing is shown to users yet) use **[Whisper](https://github.com/openai/whisper)**, OpenAI's speech recognition model, run on the device only. They load it through **[whisper.cpp](https://github.com/ggml-org/whisper.cpp)** by Georgi Gerganov and the ggml authors (MIT) and its Rust bindings **[whisper-rs](https://codeberg.org/tazz4843/whisper-rs)** by tazz4843 and contributors (Unlicense). The model file is downloaded by the user, not shipped.
+
 ## Licence
 
 OpenPlay is licensed under the GNU General Public License v3.0 or later. See [LICENSE](LICENSE).
