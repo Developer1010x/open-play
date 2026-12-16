@@ -1,0 +1,54 @@
+name: Rerun unstarted jobs
+
+# Some CI jobs (so far only the macOS leg of `CI`) are sometimes never given a
+# runner: the job sits queued, then is cancelled after 15 minutes with no step
+# run, on pull requests and on master. That says nothing about our code, and it
+# blocks merging because that check is required. This reruns such a run, at
+# most twice, and only when EVERY job that did not succeed never started and
+# waited 10+ minutes for a runner (scripts/only-unstarted-jobs). A job that ran and failed is never rerun.
+#
+# It runs from the default branch, has no secrets beyond the workflow token, and
+# does not check out or run any code from the pull request. The only values
+# used are numbers and the repository name, passed through `env`.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  rerun:
+    name: Rerun a run whose jobs never started
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    if: >
+      github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.run_attempt < 3
+    steps:
+      # Only the two scripts are needed, and they come from the default branch.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Rerun if no failed job ever ran
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -eu
+          sh scripts/test-only-unstarted-jobs
+          # Two steps, not a pipe: a failed `gh api` must stop here and say so,
+          # not be read as "a job ran and failed".
+          gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" --paginate \
+            --jq '{jobs: .jobs}' > pages.json
+          jq -s '{jobs: map(.jobs) | add}' pages.json > jobs.json
+          if sh scripts/only-unstarted-jobs < jobs.json; then
+            echo "Every job that did not succeed waited 10+ minutes for a runner and never started: rerunning run $RUN_ID (attempt $ATTEMPT)."
+            gh run rerun "$RUN_ID" --failed --repo "$REPO"
+          else
+            echo "Not rerunning: nothing failed, or a job ran, or a job was cancelled early."
+          fi

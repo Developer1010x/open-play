@@ -1,0 +1,21 @@
+#!/bin/sh
+# Reads the JSON of a workflow run's jobs (the answer of GitHub's
+# `GET /repos/{repo}/actions/runs/{id}/attempts/{n}/jobs`) on stdin. Exits 0
+# when at least one job did not succeed AND every job that did not succeed never
+# got a runner (no steps ran), which is a capacity problem on GitHub's side, not
+# a result about our code. Exits 1 otherwise. Used by
+# .github/workflows/rerun-unstarted.yml; test with scripts/test-only-unstarted-jobs.
+#
+# A job that ran any step and failed is a real result and is never matched. A
+# run cancelled on purpose by a newer push is not matched either: a job only
+# counts as starved if it waited at least 10 minutes (the stranded macOS jobs
+# were cancelled after exactly 15), which a superseded run's queued jobs, cancelled
+# within seconds or minutes of a new push, normally do not.
+set -eu
+jq -e '
+  [ .jobs[]
+    | select(.conclusion != "success" and .conclusion != "skipped" and .conclusion != null) ]
+  | length > 0 and all(.[];
+      (.steps | length) == 0 and ((.runner_id // 0) == 0)
+      and ((.completed_at | fromdateiso8601) - (.created_at | fromdateiso8601) >= 600))
+' >/dev/null
