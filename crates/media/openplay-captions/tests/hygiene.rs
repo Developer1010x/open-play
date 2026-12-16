@@ -53,6 +53,18 @@ fn default_dependencies_have_no_http_or_whisper_crate() {
     let manifest =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
     let deps = manifest.split("[dev-dependencies]").next().unwrap();
+    // The one allowed mention: the optional engine dependency (spike, #117
+    // slice 0). It must stay optional, so a default build has no whisper.
+    let mut kept = String::new();
+    for line in deps.lines() {
+        if line.starts_with("whisper-rs") {
+            assert!(line.contains("optional = true"), "whisper must be optional");
+        } else if !line.trim_start().starts_with('#') && !line.starts_with("whisper =") {
+            kept.push_str(line);
+            kept.push('\n');
+        }
+    }
+    let deps = kept.as_str();
     for banned in [
         "whisper",
         "reqwest",
@@ -66,7 +78,7 @@ fn default_dependencies_have_no_http_or_whisper_crate() {
         assert!(!deps.contains(banned), "{banned} in dependencies");
     }
     assert!(
-        !manifest.contains("[features]"),
-        "a feature needs its own review"
+        manifest.contains("default = []"),
+        "the whisper feature must stay off by default"
     );
 }
