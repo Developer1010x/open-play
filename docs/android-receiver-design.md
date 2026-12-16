@@ -1,8 +1,11 @@
-# Android receiver with touch-back: design note
+# Android receiver and sender, with touch-back: design note
 
 Status: **design only. No Android code exists in the repository** and the Android
-app is paused. Written 15 December 2026. Nothing below has been built, run or
-measured.
+app is paused. Written 15 December 2026, revised 16 December 2026 after the owner
+decided that **Android phones and tablets are both receivers and senders; only
+smart boards are receiver-only** (no Share page). Nothing below has been built, run
+or measured. Sections 9a and 9b are new for the sender role and the board build.
+Their letters avoid renumbering the sections other documents may cite.
 
 Grounding: `AGENTS.md`, `CLAUDE.md`, `docs/vnc-design.md` (style),
 `docs/roadmap.md`, `docs/features-map.md`, `docs/protocols.md`, `docs/crypto.md`,
@@ -18,8 +21,14 @@ or unchecked. Slice 0 exists to replace those with measurements.
 
 ## 1. The ask, and questioning it
 
-An APK that is an OpenPlay **receiver**: a phone, tablet or Android board shows a
-cast, with a **touch** UI. Touch on that receiver can also be sent **back** to the
+An app that is an OpenPlay **receiver on every Android device** (a phone, tablet or
+smart board shows a cast, with a **touch** UI) and, on **phones and tablets only**, an
+OpenPlay **sender** (the device shares its own screen to a receiver). The owner has
+decided this; it replaces the earlier plan of receiver first and no sender, which was
+`docs/roadmap.md:100` ("Do the Android receiver first: it has no screen capture to
+write"). That roadmap line and the table above it (`docs/roadmap.md:97-98`) still say
+the old thing and need the same decision recorded in the same change that starts
+the code. The rest of this section is about the receiver and touch-back. Touch on that receiver can also be sent **back** to the
 casting computer (Shared Input). The owner has decided that "also send touch back
 to the sender" is wanted.
 
@@ -58,22 +67,39 @@ Premises to question:
    receiver the sender discovers. That is why a real app is needed. (Reverse:
    the phone could *open a page served by an OpenPlay PC receiver*; that is Present
    from a browser, not this.)
-5. **Is it necessary to run in the background?** No. CLAUDE.md says the PC app's
+5. **Does the sender dissolve into the receiver work?** Partly. The wire format, the
+   code exchange and the pin rule are shared (section 9a), so slices 1-4 are not
+   wasted by it. Capture, the foreground service and the consent dialog are new
+   surface and are not dissolved by anything.
+6. **Is it necessary to run in the background?** No. CLAUDE.md says the PC app's
    receiving "is off till the user starts it"; the same rule dissolves the
-   foreground-service question for v1 (section 10).
+   foreground-service question for v1 (section 9, for receiving). **Sharing is different**: it needs a foreground service
+(section 9a).
 
 ## 2. Goals and non-goals
+
+Device matrix (owner decision):
+
+| Device | Receive | Share (send) |
+|---|---|---|
+| Phone | yes | yes |
+| Tablet | yes | yes |
+| Smart board | yes | **no**: no Share page, and no Share code in the build (section 9b) |
 
 Goals (v1):
 - Receive one OpenPlay cast (H.264 video, optional Opus) on Android, discovered by
   mDNS or by IP, behind the **same** Allow, then 6-digit code gate.
 - Touch UI usable on a phone and a large board: fullscreen, big targets, rotation.
 - Local drawing over the video (parity with `window/annotate.rs`), receiver-local.
+- Share the Android screen to one OpenPlay receiver from a phone or tablet, behind the
+  **same** Allow, code and proof, with the sender-side pin rule (section 9a).
 - Later slices: touch-back as an `Input` ability, off by default, its own prompt.
 
 Non-goals:
-- Sending a cast from Android (MediaProjection). `docs/roadmap.md:100` says do the
-  receiver first because it has no capture to write.
+- Sharing from a **smart board** build, and AirPlay or Miracast **sending** from
+  Android.
+- Sharing Android audio in v1 (decision 13), and casting to more than one receiver
+  at once (decision 15).
 - AirPlay or Miracast receiving. Camera Link and Notice Sync (they need the app, but
   are separate abilities, `docs/features-map.md:171`, `:270`).
 - Keyboard-back and key events (touch and scroll only in v1; keys are the most
@@ -96,7 +122,8 @@ Facts that decide it:
 - `.claude/agents/android-parity.md` currently says the Android side "is built in
   Kotlin against the JSON wire format, not by sharing Rust code". **This note
   proposes amending that for the crypto only**: if Kotlin, hand-port SPAKE2 and
-  accept the interop risk.
+  accept the interop risk. The sender role needs the same crate for the other half of
+  the exchange (section 9a), so the argument for Rust crypto gets stronger, not weaker.
 - The receiver's gate logic lives in the app crate with GStreamer types
   (`crates/apps/openplay-receiver/src/net/gate.rs`, `Pending`, `SharedFrame`), so it
   is not importable as is.
@@ -132,16 +159,24 @@ Why the others lost:
 - **Pure Kotlin** (no Rust): rejected on SPAKE2 grounds above, unless slice 0 finds a
   JVM implementation proven against the Rust crate with shared vectors.
 
+A+ also serves the sender: libwebrtc offers, `MediaCodec` encodes, the same JNI crate
+produces the sender half of the code exchange (`CodeExchange::start(Side::Sender, ..)`,
+`pairing.rs:67`).
+
 Cost of A+: the gate state machine (Allow, code, remembered proof, cool-down, `Busy`)
-exists a **second time**, in Kotlin. That is the main security cost. Mitigation: a
-conformance suite of Rust-generated transcripts replayed against Kotlin (section 13).
+exists a **second time**, in Kotlin, and with the sender role the handshake logic
+exists **twice in Kotlin**: the receiver gate, and the sender's proof state machine
+(a port of `handshake.rs`, section 9a). That is the main security cost. Mitigation: a
+conformance suite of Rust-generated transcripts replayed against Kotlin, **in both
+directions** (Kotlin gate against a Rust sender, Kotlin sender against a Rust gate;
+section 12).
 The alternative, extracting a GStreamer-free `gate` into a shared crate and calling it
 over JNI, is cleaner and larger; it is decision 2. Recommendation: **start with the
 Kotlin gate + conformance vectors**, and extract only if the vectors keep drifting.
 
 ## 4. Discovery
 
-The receiver only **advertises**. Android does not need to browse.
+As a **receiver**, Android only **advertises**. (As a sender it browses; section 9a.)
 
 - Service type `_openplay._tcp` (`crates/net/openplay-discovery/src/lib.rs:37`,
   `SERVICE_TYPE` is `"_openplay._tcp.local."`). Register with `NsdManager.registerService`
@@ -482,11 +517,12 @@ slot limits (suggest max 2), a per-slot release-all, and new threat-model rows. 
 
 ## 9. Permissions, service and battery
 
-- Manifest (from memory): `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`, and
+- Receiver manifest (from memory; the sender adds more, section 9a): `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`, and
   `CHANGE_WIFI_MULTICAST_STATE` only if the app does its own multicast. No camera,
   microphone, location, contacts, storage. Fewer permissions is a feature for
   F-Droid and the privacy rule in `docs/roadmap.md` ("Private by default").
-- **No foreground service in v1.** The receiver is only advertised and listening while
+- **No foreground service for receiving in v1.** (Sharing needs one; section 9a.)
+  The receiver is only advertised and listening while
   the Ready screen is open and the screen is kept on. This dissolves the Android 14+
   foreground-service-type and notification-permission questions (whether
   `connectedDevice` or `mediaPlayback` fits is UNKNOWN). Revisit only if the owner
@@ -498,6 +534,78 @@ slot limits (suggest max 2), a per-slot release-all, and new threat-model rows. 
 - Never cast sound from a locked screen; audio focus: request transient focus while
   playing a cast.
 
+## 9a. Android as a sender (phone and tablet)
+
+Facts from the tree that the Android sender must match:
+- A **discovered** receiver needs **both an address and a fingerprint**, never falling
+  back to unpinned TLS; only a receiver **added by IP** connects unpinned, and there
+  the code is what authenticates it (`CLAUDE.md`, "Receivers added by IP"; the code:
+  `client_config_pinned` at `crates/core/openplay-crypto/src/tls.rs:74`,
+  `client_config_unpinned` at `:111`, chosen by whether a fingerprint is present at
+  `crates/apps/openplay-sender/src/casting/openplay/connect.rs:49-56`;
+  `ManualOpenPlay` is a separate variant at
+  `crates/apps/openplay-sender/src/receiver_list.rs:31` so nothing from the network can
+  switch pinning off). Android must keep that split in its types, not in a flag.
+- The sender refuses a `SessionAccept` from a receiver that has not proved the code
+  (`handshake.rs:49-50`, check at `:165-169`). The proof is built from
+  `CodeExchange::start`, `finish`, `SessionKey::proof/verify`
+  (`crates/core/openplay-crypto/src/pairing.rs:67`, `:83`, `:104`, `:109`) and the
+  remembered path `auth_proof` / `verify_auth_proof` (`pairing.rs:139`, `:152`).
+- Exactly one peer offers: the sender is `Role::Offerer`
+  (`crates/apps/openplay-sender/src/casting/openplay/session.rs:101`;
+  `crates/media/openplay-pipeline/src/webrtc.rs:21`). The receiver validates SDP to
+  16 KiB (`MAX_SDP_BYTES`, `crates/core/openplay-protocol/src/message.rs:90`, `:137`).
+- The sender has an optional "Stop after" (`crates/apps/openplay-sender/src/app/options.rs:202`)
+  and reconnects a lost OpenPlay session, **asking Allow again** (`CLAUDE.md`, "No time
+  limit on casts by default"; reconnect logic lives in `casting/openplay/session.rs`
+  and `mod.rs`, details not re-read here: UNKNOWN).
+
+Design, per part:
+
+| Part | Proposal |
+|---|---|
+| Capture | `MediaProjection`, started through the system consent dialog every time (no stored projection token; see STRIDE). Capture goes to a `Surface` feeding the encoder. |
+| While sharing | A **foreground service** with a persistent notification that names the receiver and has a Stop action. Type and permission rules differ by Android version: UNKNOWN, from memory. |
+| Encode | `MediaCodec` hardware H.264 (through libwebrtc's encoder factory or fed directly: slice 0 decides). Never a hardcoded encoder, in the spirit of `probe_best_encoder()` in `CLAUDE.md`; fall back to a software encoder if none. H.264 only, because the receiver gate refuses anything else (`gate.rs:34`). |
+| Discovery | Browse `_openplay._tcp` with `NsdManager` and hold a multicast lock while browsing (API and need for the lock: UNKNOWN, from memory). Keep only entries with a valid address **and** a valid `fp`; apply the same `clean_text` rules to the name (`record.rs`); cap the list (the Linux list caps at 64, `crates/apps/openplay-sender/src/app/list.rs:12`). |
+| Add by IP | Allowed; connects unpinned, shows "the code is the check", and a remembered one comes back as the by-IP kind, as on Linux (`remembered.rs:5`). |
+| Handshake | Kotlin port of `handshake.rs` states (`NotAsked`, `CodeWanted`, `CodeSent`, `SecretSent`, `Verified`), JNI for the SPAKE2 and HMAC. A wrong-order message or a `SessionAccept` before `Verified` aborts. No timeout that accepts: wait for Allow with Stop checked, as the Linux sender does. |
+| Sender name | The user's configured display name, sent through the same `check_name` rules; the receiver treats it as untrusted anyway. |
+| Remembered receivers | Per-receiver secret and `sender_id_for(install_id, fingerprint)` (`pairing.rs:126`), stored under an **Android Keystore** key (decision 7 now covers both roles). Never in logs or backups. |
+| Offer | libwebrtc as `Role::Offerer`, limited to H.264 (and Opus if audio is ever added), offer under 16 KiB, trickle ICE both ways. Whether libwebrtc's offer is accepted by our receiver is slice 0 question (e). |
+| Stop | A Stop action in the notification and the app; "Stop after N min" as on Linux; stopping ends the projection, the codec, the service and sends `session_end`. |
+| Reconnect | A lost session is reconnected only by running the whole gate again (Allow asked again), never by replaying the old accept. |
+| Audio | Not in v1. Android has `AudioPlaybackCapture` (API 29+, from memory; apps can opt out of being captured, UNKNOWN details). Today audio is Linux-only (`CLAUDE.md`, "Audio is OpenPlay only"). Decision 13. |
+
+Manifest additions (from memory): the foreground-service permission and its type, plus
+`CHANGE_WIFI_MULTICAST_STATE` for browsing. `MediaProjection` itself needs no manifest
+permission, only the dialog. Exact names and the Android 14+ rules: UNKNOWN.
+
+Receiver list and cast status text follow the same rule as the PC app: a live cast's
+status must not contain "ended", "failed", "stopped" or "error" (`CLAUDE.md`).
+
+## 9b. Board mode: a separate build, not a setting
+
+Smart boards are receive only. Proposal: a **product flavor** (`board`) next to
+`phone`. The board APK then contains **no Share code, no `MediaProjection` use, no
+foreground-service declaration and no capture permission**: they are in a source set
+and manifest the board flavor does not include.
+
+Why: a wall board is in a room full of people. If Share were a runtime setting, a
+person at the board (or something that can reach its settings) could turn it into a
+screen-capturing device, and a store listing or permission screen would show capture
+rights the board never needs. A build flavor makes the question "can this board
+capture?" answerable by reading the manifest, and removes a code path a bug could
+reach.
+
+Alternative: one APK, a runtime "role" setting (simpler to ship and test, one store
+listing, one set of CI jobs). It loses on the reason above: the capability exists in
+the binary, so only the setting stands between a board and capture.
+
+Cost: two flavors in CI and two signing and listing paths (UNKNOWN effort); shared
+code must not import from the phone-only source set. **Owner decision (decision 14(a));
+recommendation: build variant.** The slice 4 UI work targets the board flavor first.
+
 ## 10. Distribution
 
 | | Google Play | F-Droid |
@@ -506,16 +614,16 @@ slot limits (suggest max 2), a per-slot release-all, and new threat-model rows. 
 | Build | signed AAB, Play App Signing | built from source by F-Droid's server |
 | Dependencies | prebuilt libwebrtc AAR is fine | **prebuilt binary blobs are the blocker** (UNKNOWN current policy for libwebrtc); a source build of libwebrtc is large |
 | Permissions / policies | data-safety form: says "no data collected"; local network behaviour must be declared | no tracking, no Google Play Services (none used) |
-| Review | store review of an app that "shows other computers' screens" and "sends touch" | review of anti-features (none expected) |
+| Review | store review of an app that "shows other computers' screens", "sends touch" and, with the sender role, **captures the screen** (store rules for projection and foreground services: UNKNOWN) | review of anti-features (none expected) |
 
 Recommendation: **sideload APK and F-Droid-style reproducible build first**, Play
-after slice 4, so the release gate is not a store review (decision 9). Names:
+after slice 5, so the release gate is not a store review (decision 9). Names:
 do not use Apple trademarks anywhere in listings (`docs/features-map.md:61-63`).
 
 ## 11. STRIDE sketch
 
-Scope: the Android receiver's signaling server, the gate, the cast media, and the
-touch-back channel. Crypto details are in [crypto.md](crypto.md); the existing input
+Scope: the Android receiver's signaling server, the gate, the cast media, the
+touch-back channel, and the Android sender (rows marked *sender*). Crypto details are in [crypto.md](crypto.md); the existing input
 threats are in [shared-input-threat-model.md](shared-input-threat-model.md).
 
 | | Threat | Control | Status |
@@ -536,8 +644,18 @@ threats are in [shared-input-threat-model.md](shared-input-threat-model.md).
 | E | Touch reaches a consent prompt on the computer and approves something | prompt suspends input while open, events dropped (threat model row 5); the app must set the cast-prompt flag | core built; app wiring not |
 | E | A malicious app on the phone presses Allow (overlay, accessibility) | `filterTouchesWhenObscured` on Allow, no auto-allow, FLAG_SECURE optional; UNKNOWN how far Android lets this be enforced | open |
 | E | The phone controls a Windows or macOS computer | no injector exists there; capability says so | by absence |
+| S *sender* | A LAN peer advertises a receiver with a copied name, or the sender connects unpinned to something that answered mDNS | Discovered receivers need address **and** `fp`, pinned TLS, no fallback (`connect.rs:49-56`); only add-by-IP is unpinned and the SPAKE2 code is bound to the certificate fingerprint (`docs/crypto.md`) | rule exists in Rust; Android to build and vector-test |
+| S *sender* | A fake receiver sends `SessionAccept` to get the screen | Refuse accept unless proof `Verified` (`handshake.rs:165-169`); Kotlin port tested against Rust receivers | to build |
+| T *sender* | The proof check is skipped by a message-order trick (accept before challenge, repeated challenge) | A state machine with no transition to accept except from `Verified`; tests for every out-of-order message | to build |
+| I *sender* | Capture of the wrong content, or capture left on after Stop (projection, codec, service not released; a notification or secure window captured) | Only start after the system dialog; Stop ends projection, encoder and service together and on every error path; `FLAG_SECURE` windows are black in capture (from memory); privacy-reviewer on the slice | to build; behavior UNKNOWN until tried |
+| I *sender* | Nothing shows that sharing is on | Foreground notification with the receiver name and Stop, plus the system's own capture indicator (from memory, version-dependent); in-app banner | to build |
+| E *sender* | A projection token or result Intent is stored or reused to start capture later without the dialog | Never persisted; each cast asks again; the token is dropped on stop | to build |
+| S/E *sender* | A malicious receiver name in the list (control or bidi characters, long text, look-alike of a trusted name) | `clean_text` and `check_name` ported with vectors, length in code points; show the pinned fingerprint's short form beside the name for remembered receivers | to build |
+| E *sender* | A second app on the phone triggers sharing (intent, deep link, accessibility) | The start action is not exported, the system dialog is the consent, no auto-start, no intent that starts a cast | to build |
 
-New risks this introduces that the PC receiver does not have: a general-purpose
+New risks this introduces that the PC receiver does not have: a phone that shares
+its screen exposes whatever else is on it (messages, one-time codes), which a PC
+share window mostly does not; and a general-purpose
 phone runs other apps (overlay, accessibility, screen recorders), and the Allow button
 is a tap on a screen those apps may read or cover.
 
@@ -549,10 +667,11 @@ Tiers are those in `docs/features-map.md:46-58`.
 |---|---|---|
 | 1 | Rust: `pairing.rs` vectors exported as JSON fixtures (SPAKE2 messages, proofs, fingerprint inputs, remembered proofs, `check_name` cases). Kotlin: JVM unit tests (JUnit, no Android classes) replay them against the gate and `check_name` port; `validate()` bounds; JSON parse of every message; coordinate mapping (letterbox, rotation, zoom) as pure functions | **Yes**, with a JDK and Gradle (Gradle is not in this environment) |
 | 1 | Rust JNI crate: unit tests on the host (`cargo test`), and the existing cross-platform and MSRV jobs cover it automatically (`CLAUDE.md`, "Platform gating") | Yes |
-| 2 | A Kotlin gate against the **real Rust `SignalingClient` and sender handshake** in one process on the host (JVM test launching a Rust test helper binary, or the reverse): the strongest no-device check of interop, including wrong code, wrong cert, `Busy`, cool-down | Yes with a built helper; design cost UNKNOWN |
+| 1 | Sender role: conformance vectors replayed the other way (Rust receiver gate transcripts against the Kotlin sender; every out-of-order message; accept without proof refused) | Yes |
+| 2 | A Kotlin gate against the **real Rust `SignalingClient` and sender handshake** in one process on the host (JVM test launching a Rust test helper binary, or the reverse): the strongest no-device check of interop, including wrong code, wrong cert, `Busy`, cool-down; and the mirror, a Kotlin sender against the real Rust receiver gate | Yes with a built helper; design cost UNKNOWN |
 | 2 | Touch-back with the fake injector (`platform/fake.rs`): request, prompt, code, grant, data, stop, second asker `Busy`, flood, release on drop | Yes (Rust) |
 | 2 | Hygiene test: marker digits through touch events never appear in `Debug` or logs (extend `tests/shared_input_hygiene.rs`) | Yes |
-| 3 | Android emulator or a device: `NsdManager` registration visible to `avahi-browse`, TLS handshake pinned, hardware H.264 decode, rotation, immersive mode, drawing | **Emulator only partly**: emulator networking is NAT'd, mDNS across it is UNKNOWN. By hand |
+| 3 | Android emulator or a device: `NsdManager` registration visible to `avahi-browse`, TLS handshake pinned, hardware H.264 decode, rotation, immersive mode, drawing; sender: projection dialog, foreground service lifetime, hardware encode, `NsdManager` browse | **Emulator only partly**: emulator networking is NAT'd, mDNS across it is UNKNOWN. By hand |
 | 3 | Linux RemoteDesktop portal moves the pointer from a fake touch stream | By hand on GNOME |
 | 4 | Real phone and real Linux computer: cast, code, remembered, touch-back, pull the Wi-Fi with a finger held; photo and log per `docs/two-machine-test.md` | By hand. **Nothing is called working before this** |
 
@@ -574,8 +693,11 @@ Each slice ends with a pasted check, and is labelled "built" not "works" until t
   frames? (b) Does the `pairing.rs` crate build for `aarch64-linux-android` via
   `cargo-ndk`, and does a Kotlin call through JNI interoperate with the Rust sender
   code exchange? (c) Measure APK size per ABI with and without libwebrtc. (d) Does
-  `NsdManager` publish a 64-char `fp` that `ReceiverBrowser` reads? Write the numbers
-  into this document. Exit: yes/no for each, or choose fallback B.
+  `NsdManager` publish a 64-char `fp` that `ReceiverBrowser` reads? (e) **Can libwebrtc's
+  offer, limited to H.264, be accepted by our receiver** (under 16 KiB, answered by
+  `webrtcbin`)? (f) **Can `MediaProjection` plus `MediaCodec` feed that offer** (frames
+  arrive and show)? Write the numbers into this document. Exit: yes/no for each, or
+  choose fallback B.
 - **Slice 1, skeleton + discovery.** Gradle project in `android/`, the manifest above,
   Ready screen, `NsdManager` registration, self-signed P-256 certificate and its `fp`,
   a TLS WebSocket server that answers `ping`. No gate yet. Tier 1 only.
@@ -585,15 +707,25 @@ Each slice ends with a pasted check, and is labelled "built" not "works" until t
   No media yet; the sender stops at `SessionAccept`.
 - **Slice 3, media.** SDP answer, ICE, hardware decode, fullscreen video, rotation,
   stats, Opus. Tier 3 then 4 for "an Android phone shows a cast".
-- **Slice 4, touch UI + local drawing + board mode.** Targets, gestures, annotate.
-  Receiver-local; no protocol change.
-- **Gate for slice 5 onward: #93 and `PROTOCOL_VERSION` 3 are built and have their own
+- **Slice 4, touch UI + local drawing + board flavor.** Targets, gestures, annotate,
+  and the `board` product flavor (section 9b). Receiver-local; no protocol change.
+  Slices 0-4 are the board APK and the receiver half of the phone app.
+- **Slice 5, the Android sender (security slice; `crypto-reviewer`, `consent-reviewer`,
+  `privacy-reviewer` for capture).** Phone flavor only: browse with the pin rule, add by
+  IP, the handshake and proof (Kotlin port of `handshake.rs`, JNI crypto, Keystore
+  secrets), `MediaProjection` capture with the system dialog and the foreground service,
+  `MediaCodec` encode, libwebrtc offer, Stop and Stop-after, reconnect asks Allow. One
+  receiver at a time, not while receiving (decisions 14(c), 15). Tier 1 vectors in both
+  directions, tier 2 against the real Rust receiver, then 3 and 4 by hand. It cannot
+  start before slice 0 answers (e) and (f), and the board APK must still build without
+  it.
+- **Gate for slice 6 onward: #93 and `PROTOCOL_VERSION` 3 are built and have their own
   tests; a real `InputInjector` exists on Linux.** Otherwise stop here.
-- **Slice 5, touch-back, trackpad mode.** Data channel, host prompt + code + indicator,
+- **Slice 6, touch-back, trackpad mode.** Data channel, host prompt + code + indicator,
   relative motion and buttons through the **existing** event set; fake-injector tests.
-- **Slice 6, touch-back, direct touch.** `PointerAbsolute`, mapping (section 8.2), amended
+- **Slice 7, touch-back, direct touch.** `PointerAbsolute`, mapping (section 8.2), amended
   threat model, portal absolute pointer. Tier 3 then 4.
-- **Slice 7, distribution.** Reproducible build, F-Droid metadata or Play listing, the
+- **Slice 8, distribution.** Reproducible build, F-Droid metadata or Play listing, the
   `android` CI job made required.
 
 ## 14. Blast radius
@@ -601,6 +733,10 @@ Each slice ends with a pasted check, and is labelled "built" not "works" until t
 - New: `android/` (Gradle project; `docs/restructure-plan.md:62` reserved the name),
   one small JNI crate (name UNKNOWN, proposed under `crates/`, created in the same
   change as its code, per `docs/restructure-plan.md:131`).
+- The sender role touches no existing Rust crate (it reuses `pairing.rs`, the wire
+  format and the fixtures); the Android `phone` and `board` flavors, the Android CI
+  job and the `android-parity` agent text do change (section 9b, decision 3).
+  `docs/roadmap.md:97-100` needs updating.
 - Existing crates touched: none until touch-back. Then `openplay-protocol`
   (`message.rs`, v3 envelope, `PROTOCOL_VERSION` 2 to 3, which stops **every** old
   build interoperating, including Android 2), `openplay-common`, `openplay-pipeline`
@@ -627,10 +763,23 @@ Each slice ends with a pasted check, and is labelled "built" not "works" until t
 8. **`FLAG_SECURE` on the video** (prevents screenshots of a cast) and an explicit
    "no auto-Allow ever" rule. Recommend both on by default, FLAG_SECURE switchable.
 9. **Distribution order.** Recommend sideload + F-Droid-style first, Play later.
-10. **Trackpad vs direct touch first.** Recommend trackpad first (slice 5), direct touch
-    after (slice 6), because the first needs no new event kind.
+10. **Trackpad vs direct touch first.** Recommend trackpad first (slice 6), direct touch
+    after (slice 7), because the first needs no new event kind.
 11. **Windows and macOS hosts for touch-back:** none in 2027 per the features map;
     confirm that the Android UI says so.
+12. **Recorded owner decision:** phones and tablets are both receiver and sender; boards
+    are receive only. Update `docs/roadmap.md:97-100` accordingly.
+13. **Android audio sharing** (`AudioPlaybackCapture`). Recommend not in v1: audio is
+    Linux-only today and this adds a capture permission and an opt-out behavior to learn.
+14. **(a) Board as a build flavor** (section 9b), not a runtime setting. Owner decision;
+    **recommend yes**. **(c) A phone shares while it is also receiving:** recommend
+    **not at the same time in v1**. Two exclusive gates and two sets of consent surfaces
+    on one small screen, and a receiver showing its own cast while capturing the screen
+    risks a mirror loop and shows the Allow prompt inside the capture.
+15. **Max receivers a phone can cast to.** The Linux sender allows up to 5
+    (`MAX_SCREENS`, `crates/core/openplay-common/src/config.rs:26`, and
+    `app/casts.rs:28`). Recommend **1** in v1: one projection, one encoder, one
+    consent.
 
 ## 16. What could not be verified
 
@@ -646,5 +795,14 @@ Each slice ends with a pasted check, and is labelled "built" not "works" until t
 - Whether a JVM SPAKE2 library matches the Rust `spake2` crate: not searched.
 - The SPAKE2 message length and whether the Android build of `spake2`,
   `curve25519-dalek` compiles for Android targets: not built.
+- Sender facts, all from memory: `MediaProjection` needs a user-consent dialog and,
+  on recent Android, a foreground service of a specific type and a started-before-use
+  order; `MediaCodec` exposes a hardware H.264 encoder on most devices; libwebrtc can
+  be used as an offerer and its stock offer lists many codecs (so H.264 must be forced);
+  `AudioPlaybackCapture` exists from API 29 with app opt-out; `NsdManager` browsing and
+  the multicast lock; the system's capture indicator; store rules for projection.
+  None checked.
+- Not re-read: the sender's reconnect code, so the exact "asks Allow again" path is
+  from `CLAUDE.md` only.
 - The data channels, v3 envelope (#93) and any touch event type do not exist, so
   section 7 is a design against a base that is not there.

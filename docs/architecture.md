@@ -181,7 +181,8 @@ CI guards this with a `cross-platform-check` job on macOS and Windows, and an
 — today `openplay-common`, `-protocol`, `-crypto`, `-capture`, `-discovery`,
 `-signaling`, `-airplay`, `-miracast`, `-dlna` and `-abilities` — and a new crate is picked up
 automatically. The macOS job then installs GStreamer and runs `cargo check` on
-the other three as well. On Windows those three are not built by CI.
+the other three as well. On Windows the `Windows build and test` job installs
+GStreamer, builds every crate and runs all the tests.
 
 These crates cannot be usefully cross-checked from Linux with
 `cargo check --target`: `ring` and `aws-lc-sys` compile C that a Linux `cc` will
