@@ -246,8 +246,9 @@ setup this installer exists to avoid.
 
 Plugin allowlist: required (build fails without them) `coreelements app
 videoconvertscale audioconvert audioresample playback typefindfunctions rtp
-rtpmanager webrtc dtls srtp nice opus x264 videoparsersbad udp tcp`; optional
-(warns) `libav d3d11 mediafoundation nvcodec wasapi wasapi2 sctp` and a few
+rtpmanager webrtc dtls srtp nice opus x264 videoparsersbad udp tcp sctp`
+(`sctp` carries the data channels of protocol 3); optional
+(warns) `libav d3d11 mediafoundation nvcodec wasapi wasapi2` and a few
 helpers. Whether the official installer ships `gstnice.dll` is checked by the
 build, not assumed. Every DLL is copied rather than a traced subset, so the
 installer is large; pruning it is a later step.

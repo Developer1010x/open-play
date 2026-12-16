@@ -47,7 +47,8 @@
 //!   [`MAX_QUEUED_BYTES`] per channel, each counted as its length plus a small
 //!   fixed amount, so empty messages count too. A peer that sends faster than
 //!   the application reads has its channel closed. If nobody holds the event
-//!   stream of a channel, its messages are dropped and it stays open.
+//!   stream of a channel, its messages are dropped and it stays open (unless
+//!   one is over the size limit).
 //! - [`DataChannel::send`] refuses with [`PipelineError::DataChannelBusy`] while
 //!   more than [`MAX_BUFFERED_BYTES`] wait to go out. The caller waits and tries
 //!   again; nothing is dropped.
@@ -531,16 +532,21 @@ impl Incoming {
     /// size limit, or if the application has fallen too far behind in reading.
     /// After that nothing more is passed on from this channel.
     fn deliver(&self, channel: &gst_webrtc::WebRTCDataChannel, data: Option<&[u8]>) {
-        // Nobody holds the event stream (the base channel, or a channel kept
-        // only to send on): there is nothing to deliver to and nothing to
-        // count. The message is dropped and the channel stays open.
-        if self.cut_off.load(Ordering::SeqCst) || self.events.is_closed() {
+        if self.cut_off.load(Ordering::SeqCst) {
             return;
         }
+        // Nobody holds the event stream (the base channel, or a channel kept
+        // only to send on): there is nothing to count or deliver, so the
+        // message is dropped and the channel stays open. The size limit still
+        // applies, so a peer cannot use such a channel as a sink for big
+        // messages.
+        let nobody_reads = self.events.is_closed();
         let data = data.unwrap_or_default();
         let cost = queue_cost(data.len());
         let problem = if data.len() > MAX_DATA_MESSAGE_BYTES {
             "message over the size limit"
+        } else if nobody_reads {
+            return;
         } else if !reserve(&self.queued_bytes, cost) {
             "messages arrived faster than they were read"
         } else {

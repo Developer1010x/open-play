@@ -268,7 +268,7 @@ sender                                           receiver
   │────── AuthResponse ────────────────────────────▶│
   │◀───── AuthConfirm ──────────────────────────────│
   │
-  │◀───── SessionAccept { negotiated } ─────────────│
+  │◀───── SessionAccept { negotiated, data_channels }│
   │────── SdpOffer ────────────────────────────────▶│  builds ReceiverPipeline
   │◀───── SdpAnswer ────────────────────────────────│
   │◀──── IceCandidate, IceComplete (both ways) ────▶│
@@ -342,6 +342,7 @@ above. `SignalingMessage::family()` gives it.
   or `unsupported`. A reason this build does not know, or a `deny` with no
   reason, is read as `other`: it is still a "no".
 - An `action` this build does not know is read and ignored, never answered.
+- A message that fails the checks (a `kind` that is not valid, a missing `action`, a `reason` that is not a string) is dropped on arrival, and **no `deny` is sent**. A device that asks for an ability must therefore not wait for an answer forever: the first feature that uses abilities needs its own "no answer" rule.
 - Only a `request` is answered. Either device may send `stop` at any time.
 - `openplay` is not an ability name: it is the label of the base data channel.
 - The name rule is part of protocol 3. A message that breaks it is dropped
@@ -385,7 +386,7 @@ WebRTC **data channel** on the peer connection the cast already has
   waits to go out (`MAX_BUFFERED_BYTES`); the caller waits and sends again.
   `Ok` means accepted for sending, not received: an ability that must know has
   the peer confirm.
-- Labels chosen by the peer and message contents are never logged.
+- Message contents and data channel labels chosen by the peer are never logged (a label only by its length). An ability `kind` is logged at `debug`; it has been checked first, so it is at most 32 characters of `a-z`, `0-9` and `_`.
 
 **Status.** The messages and the channels exist and are tested in-process
 (`tests/data_channel_loopback.rs`, `tests/protocol_test.rs`, the signaling

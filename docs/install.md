@@ -69,6 +69,11 @@ Check before anything else:
 gst-inspect-1.0 nice        # must print a plugin with nicesrc and nicesink
 ```
 
+Data channels (protocol 3, used by Quick Send and Shared Clipboard) also need
+the `sctp` plugin from `gst-plugins-bad` (`gst-inspect-1.0 sctpenc sctpdec`). Without
+it a cast still works, but the receiver says in `SessionAccept` that it has no
+data channels and no ability can be used.
+
 `No such element or plugin 'nice'` means install the package for your
 distribution below. The same requirement applies to
 `cargo test --all`: `crates/media/openplay-pipeline/tests/webrtc_loopback.rs` asserts
