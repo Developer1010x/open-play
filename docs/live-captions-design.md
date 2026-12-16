@@ -1,6 +1,6 @@
 # Live captions: design note
 
-Status: **design only. Nothing here is built.** Written 15 December 2026, for
+Status: **slice 1 (engine trait, fake, model check, text core) and slice 2 (the audio tap in `openplay-pipeline`) are built. Nothing else is.** Slice 2 is tested only in-process (loopback on one machine): the callback gets about the expected 16 kHz mono samples, the valve is closed with no tap, and playback goes on with a slow tap. It is not wired to the receiver, has no UI, no engine behind it, and has not been tried between two machines or with real speech. Written 15 December 2026, for
 issue #117 ("Live captions for the cast's sound (on-device). Whisper (tiny/base)
 via whisper.cpp, on the device only, opt-in, model downloaded by the user.
 Track A packages the model download. Backlog, not in the 14-27 Dec sprint.").
