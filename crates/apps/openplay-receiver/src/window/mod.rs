@@ -4,11 +4,14 @@
 //! - `prompt` — the consent prompt and the code page, the gates a sender
 //!   crosses before reaching this screen;
 //! - `video` — the grid of senders' tiles, the controls over them and stats;
+//! - `captions` — the caption toggle and band (feature `captions`, no engine yet);
 //! - `room` — room mode: the admin PIN lock and the idle dimming.
 
 mod annotate;
 #[cfg(target_os = "linux")]
 mod apple;
+#[cfg(feature = "captions")]
+mod captions;
 mod layout;
 mod netaddr;
 mod prompt;
@@ -61,6 +64,12 @@ pub struct ReceiverWindow {
     /// Off until the person ticks "Receive from iPhone or Mac".
     #[cfg(target_os = "linux")]
     apple: apple::ApplePanel,
+    /// Live captions. `None` unless the app gave a provider, which it does not
+    /// yet: there is no speech engine. Session only.
+    #[cfg(feature = "captions")]
+    captions: Option<crate::captions::CaptionHub>,
+    #[cfg(feature = "captions")]
+    caption_size: captions::TextSize,
 }
 
 impl ReceiverWindow {
@@ -102,6 +111,10 @@ impl ReceiverWindow {
             room_refused: None,
             #[cfg(target_os = "linux")]
             apple: apple::ApplePanel::new(),
+            #[cfg(feature = "captions")]
+            captions: None,
+            #[cfg(feature = "captions")]
+            caption_size: Default::default(),
         }
     }
 
@@ -328,6 +341,8 @@ impl eframe::App for ReceiverWindow {
 
         self.views.retain(|id, _| tiles.iter().any(|t| t.id == *id));
         self.board.retain(&tiles);
+        #[cfg(feature = "captions")]
+        self.sync_captions(&tiles);
         if !tiles.iter().any(|t| Some(t.id) == self.focused) {
             self.focused = None;
         }

@@ -14,6 +14,11 @@ path = "src/lib.rs"
 name = "openplay-receiver"
 path = "src/main.rs"
 
+[features]
+# Live captions (#117 slice 3). Off by default and dormant even when on: the
+# app has no speech engine to give it, so no caption control is ever shown.
+captions = ["dep:openplay-captions"]
+
 [dependencies]
 openplay-common = { workspace = true }
 openplay-ui = { workspace = true }
@@ -22,6 +27,7 @@ openplay-discovery = { workspace = true }
 openplay-pipeline = { workspace = true }
 openplay-protocol = { workspace = true }
 openplay-signaling = { workspace = true }
+openplay-captions = { workspace = true, optional = true }
 egui = { workspace = true }
 eframe = { workspace = true }
 clap = { workspace = true }
@@ -31,6 +37,8 @@ tracing = { workspace = true }
 if-addrs = { workspace = true }
 
 [dev-dependencies]
+# The captions loopback test starts a real receiver pipeline.
+gstreamer = { workspace = true }
 tempfile = { workspace = true }
 # To parse a protocol-2 request exactly as an old sender writes it.
 serde_json = { workspace = true }

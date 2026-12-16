@@ -39,7 +39,9 @@ pub use data_channel::{
 };
 pub use encoder::{probe_best_encoder, set_encoder_bitrate, EncoderType};
 pub use miracast_sender_pipeline::MiracastSenderPipeline;
-pub use receiver_pipeline::{AudioControl, FrameHandler, ReceiverPipeline, VideoFrame};
+pub use receiver_pipeline::{
+    AudioControl, CaptionTap, FrameHandler, ReceiverPipeline, VideoFrame, CAPTION_SAMPLE_RATE,
+};
 pub use sender_pipeline::{attach_audio, system_audio_source, SenderPipeline};
 pub use sound_sender_pipeline::SoundSenderPipeline;
 pub use stats::StreamCounters;
