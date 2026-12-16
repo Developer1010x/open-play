@@ -164,7 +164,7 @@ adding or moving a crate, edit only the root manifest.
 the `force_sw_encode` config flag, handled in `select_encoder()`.
 
 **Raise `PROTOCOL_VERSION` when the wire format or handshake changes** in a way
-old builds cannot handle. It is in `openplay-common` and is now 2.
+old builds cannot handle. It is in `openplay-common` and is now 3.
 
 **Status text from a cast** must not contain "ended", "failed", "stopped" or
 "error" while the cast is alive. The sender UI takes those words as the end of

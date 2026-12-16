@@ -216,7 +216,7 @@ fn load_validated_from_accepts_good_config() {
 #[test]
 fn constants_have_expected_values() {
     assert_eq!(DEFAULT_PORT, 7290);
-    assert_eq!(openplay_common::PROTOCOL_VERSION, 2);
+    assert_eq!(openplay_common::PROTOCOL_VERSION, 3);
     assert!(openplay_common::MDNS_SERVICE_TYPE.contains("openplay"));
     assert!(openplay_common::AIRPLAY_MDNS_SERVICE_TYPE.contains("airplay"));
 }

@@ -26,10 +26,11 @@ Shared rules that every row below depends on:
   channel, labelled by ability, on the peer connection that
   `crates/media/openplay-pipeline/src/webrtc.rs` already builds. No second
   socket protocol.
-- **Wire format.** Signaling gains a protocol v3 envelope: `Session` (today's
-  messages in `crates/core/openplay-protocol/src/message.rs`) and
-  `Ability { kind, request | grant | deny | stop }`. `PROTOCOL_VERSION` in
-  `crates/core/openplay-common/src/lib.rs` goes from 2 to 3 in the same change.
+- **Wire format.** Protocol v3 (built, #93) has two families: `Session` (the
+  messages from before, unchanged on the wire) and
+  `Ability { kind, request | grant | deny | stop }`, told apart by the `type`
+  field. `PROTOCOL_VERSION` in `crates/core/openplay-common/src/lib.rs` is 3.
+  See [protocols.md](protocols.md#abilities-and-data-channels).
 - **Consent.** One prompt per ability per session, on the device it affects,
   with the same exclusive rule as the cast prompt in
   `crates/apps/openplay-receiver/src/net/gate.rs`: one prompt at a time, a
@@ -242,7 +243,7 @@ quality. It is disabled for Miracast and off Linux (the CLI-level start reports
   portal, no encoder probe), so its SDP offer has an `m=audio` line and no
   `m=video` line. The receiver reads that (`offer_has_video` in
   `net/session.rs`) and shows a "Sound Only" card on the tile: sender name,
-  volume slider, Mute, Disconnect. `PROTOCOL_VERSION` stays 2 and the sender
+  volume slider, Mute, Disconnect. It needed no `PROTOCOL_VERSION` change, and the sender
   still advertises `video_codecs: ["h264"]` plus `audio_codecs: ["opus"]`, so
   the receiver's gate is untouched.
 - **Consent is unchanged:** Allow, then the 6-digit code (or the remembered

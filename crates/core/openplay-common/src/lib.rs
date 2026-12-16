@@ -25,7 +25,7 @@ pub use paths::{config_dir, data_dir, ensure_dirs};
 pub const DEFAULT_PORT: u16 = 7290;
 
 /// Protocol version for signaling messages.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// mDNS service type.
 pub const MDNS_SERVICE_TYPE: &str = "_openplay._tcp.local.";

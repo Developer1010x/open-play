@@ -353,6 +353,7 @@ impl SessionLoop {
                 max_bitrate_kbps: self.config.max_bitrate_kbps,
                 framerate: pending.framerate,
             },
+            data_channels: openplay_pipeline::data_channels_available(),
         });
 
         self.active.push(Active {

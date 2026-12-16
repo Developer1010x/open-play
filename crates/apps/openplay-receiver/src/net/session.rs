@@ -3,7 +3,10 @@
 
 use super::*;
 
-use openplay_pipeline::{AdaptReason, BitrateController};
+use openplay_pipeline::{
+    accept_data_channels, data_channels_available, AdaptReason, BitrateController,
+    BASE_CHANNEL_LABEL,
+};
 use openplay_protocol::BitrateHintReason;
 
 impl SessionLoop {
@@ -151,6 +154,21 @@ impl SessionLoop {
                 }
             }
 
+            // No ability is wired to the network yet (issue #93 adds only the
+            // messages and the channel). An approved sender that asks gets a
+            // clear "unsupported". Anyone else gets nothing: an ability needs a
+            // session first, and a stranger must not learn what this build does.
+            SignalingMessage::Ability(ability) => {
+                if !self.owns_session(connection) {
+                    debug!(%connection, "Ignoring an ability message with no approved session");
+                    return;
+                }
+                if let Some(answer) = ability.unsupported_reply() {
+                    debug!(%connection, kind = %ability.kind, "Ability asked for; not supported yet");
+                    reply.send(answer);
+                }
+            }
+
             other => {
                 debug!(msg = ?std::mem::discriminant(&other), "Unhandled signaling message");
             }
@@ -171,6 +189,17 @@ impl SessionLoop {
         let active = &self.active[index];
         if active.media.is_some() {
             warn!(%connection, "Ignoring a second SDP offer — renegotiation is not supported");
+            return;
+        }
+        // We said so in SessionAccept. A sender that offers data anyway would
+        // get a session that connects and shows nothing; end it with a reason.
+        if offer_has_data(sdp) && !data_channels_available() {
+            error!(%connection, "The offer has a data section, and this machine has no SCTP elements");
+            self.fail(
+                connection,
+                "The sender needs data channels, which this receiver cannot carry \
+                 (the GStreamer SCTP plugin is missing)",
+            );
             return;
         }
 
@@ -204,6 +233,17 @@ impl SessionLoop {
             }
         });
         let peer = WebRtcPeer::new(pipeline.webrtcbin(), Role::Answerer, events_tx);
+
+        // Data channels: keep the sender's base channel, close every other one.
+        // Nothing has been granted, because no ability is wired yet; without
+        // this rule webrtcbin would leave any channel the sender opens open.
+        // The job that wires abilities takes the receiving end of this queue.
+        let (channels_tx, _channels) = mpsc::unbounded_channel();
+        accept_data_channels(
+            pipeline.webrtcbin(),
+            |label| label == BASE_CHANNEL_LABEL,
+            channels_tx,
+        );
 
         // Pipeline must be playing before we create the answer. Else webrtcbin has
         // no clock and gives no ICE candidates.
@@ -453,6 +493,30 @@ impl SessionLoop {
     }
 }
 
+/// Whether the offer has a live data channel section.
+///
+/// Port 0 alone does not mean "rejected" here. With bundling, every section
+/// after the first is written `m=application 0 ...` plus `a=bundle-only`, and
+/// that is how `webrtcbin` writes the data section of a real cast.
+pub(super) fn offer_has_data(sdp: &str) -> bool {
+    let mut in_data_section = false;
+    for line in sdp.lines().map(str::trim) {
+        if line.starts_with("m=") {
+            let mut parts = line.split_whitespace();
+            let port = (parts.next() == Some("m=application"))
+                .then(|| parts.next())
+                .flatten();
+            if port.is_some_and(|port| port != "0") {
+                return true;
+            }
+            in_data_section = port.is_some();
+        } else if in_data_section && line == "a=bundle-only" {
+            return true;
+        }
+    }
+    false
+}
+
 /// Whether an SDP offer has a video media line. A Sound Only sender offers
 /// only audio, and the window then shows a sound card, not a picture.
 ///
@@ -468,12 +532,47 @@ pub(super) fn offer_has_video(sdp: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::offer_has_video;
+    use super::{offer_has_data, offer_has_video};
 
     const AUDIO: &str = "v=0\r\no=- 1 0 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\n\
         m=audio 9 UDP/TLS/RTP/SAVPF 97\r\na=rtpmap:97 OPUS/48000/2\r\n";
     const VIDEO: &str = "v=0\r\ns=-\r\nt=0 0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n\
         a=rtpmap:96 H264/90000\r\n";
+
+    const DATA: &str = "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=sctp-port:5000\r\n";
+
+    #[test]
+    fn a_data_section_is_seen_and_a_rejected_one_is_not() {
+        assert!(!offer_has_data(AUDIO));
+        assert!(!offer_has_data(VIDEO));
+        assert!(!offer_has_data(""));
+        assert!(offer_has_data(&format!("{VIDEO}{DATA}")));
+        assert!(offer_has_data(&format!("{AUDIO}{DATA}")));
+        // Rejected: port 0 and nothing else.
+        assert!(!offer_has_data(&format!(
+            "{VIDEO}m=application 0 UDP/DTLS/SCTP webrtc-datachannel\r\na=sctp-port:5000\r\n"
+        )));
+        // Bundled: port 0 with `a=bundle-only`. This is what a real offer has.
+        assert!(offer_has_data(&format!(
+            "{AUDIO}m=application 0 UDP/DTLS/SCTP webrtc-datachannel\r\n\
+             a=setup:actpass\r\na=bundle-only\r\na=sctp-port:5000\r\n"
+        )));
+        // `a=bundle-only` on another section says nothing about data.
+        assert!(!offer_has_data(&format!(
+            "{AUDIO}m=video 0 UDP/TLS/RTP/SAVPF 96\r\na=bundle-only\r\n"
+        )));
+        assert!(!offer_has_data(&format!(
+            "m=application 0 UDP/DTLS/SCTP webrtc-datachannel\r\n{VIDEO}a=bundle-only\r\n"
+        )));
+        for junk in [
+            "m=application",
+            "m=application\r\na=bundle-only",
+            "m=applicationX 9",
+            "a=m=application 9",
+        ] {
+            assert!(!offer_has_data(junk), "{junk:?}");
+        }
+    }
 
     #[test]
     fn an_offer_with_only_audio_has_no_video() {
