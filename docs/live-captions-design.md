@@ -7,8 +7,48 @@ Track A packages the model download. Backlog, not in the 14-27 Dec sprint.").
 Flat file in `docs/`, like `docs/vnc-design.md`.
 
 Grounding: `AGENTS.md` and `CLAUDE.md` read. Crate and model facts come from the
-crates.io and Hugging Face APIs on 2026-12-15. I did not build whisper, download
-a model, or run anything on audio. Anything not checked is marked UNKNOWN.
+crates.io and Hugging Face APIs on 2026-12-15. That draft did not build whisper,
+download a model, or run anything on audio; the slice 0 spike did, on
+2026-12-16, and its measured results are in "Slice 0 findings" just below. Where
+an older paragraph still says UNKNOWN and the findings answer it, the findings
+win. Anything not checked is marked UNKNOWN.
+
+## Slice 0 findings (measured 2026-12-16, one Linux machine)
+
+Run by a build agent in a scratch worktree (#174 merged the engine behind the
+`whisper` feature, not the timing harness). I have not repeated the runs.
+
+- **Builds.** `whisper-rs` 0.16.0 and `whisper-rs-sys` 0.15.0 build on this
+  machine with `LIBCLANG_PATH=/usr/lib/llvm-21/lib`, using the installed cmake,
+  g++ and libclang-21, no `sudo`. There is no way to skip bindgen. Debug check
+  1m49s, about 700 MB peak at `-j2`. `cargo +1.88.0 check` passes. The default
+  build compiles no C++.
+- **`cargo deny check`** with the feature in the tree: advisories, bans,
+  licences and sources ok (summary line only; no `deny.toml` change). whisper.cpp
+  is MIT (licence file in the vendored source) and whisper-rs is Unlicense.
+- **Model pins** for `ggml-tiny.bin` and `ggml-base.bin`: size and SHA-256
+  match the table in section 5. The `.en` and q5_1 files were not downloaded.
+- **Speed** (release, 4 threads, one 11 s clip, idle machine; RTF is decode
+  seconds per audio second). Whisper pads every call to 30 s, so a call costs
+  about the same whatever the window: **tiny** about 1.6 s per call (RTF 0.8 on
+  2 s, 0.32 on 5 s, 0.15 on 11 s); **base** about 4 s per call (RTF 2.0 on 2 s,
+  0.9 to 1.0 on 5 s, 0.37 on 11 s). With 2 threads tiny was 0.97 on 2 s and 0.39
+  on 5 s.
+- **Phantom text is real.** On silence and generated noise both models invented
+  text: tiny said "Thank you.", "the end." and once Chinese characters; base
+  produced fluent made-up sentences on white noise. The energy gate before the
+  engine is required, not optional. `no_speech_thold` was not tried.
+- **Logging.** Without `whisper_rs::install_logging_hooks()` whisper.cpp wrote 33
+  lines to stderr, including the model path (no decoded text seen in that run).
+  With the hooks installed and neither `log_backend` nor `tracing_backend`
+  enabled, stderr was empty. So the hooks must be installed.
+- **Not tried:** macOS and Windows, real meeting audio or accents, speed while
+  the receiver decodes video, running memory, q5_1 and `.en` models,
+  `audio_ctx` (one clip, unstable, looped), a real cast.
+- **Consequences for this note:** the default model is **tiny**; the window is
+  **5 s with a 3 to 4 s hop**, not 2 s; the RTF watchdog threshold sits around
+  0.7; base is not offered. The 0.5 acceptance bar in section 14 was not met by
+  tiny at 2 s (0.8) and is met at 5 s (0.32) on this machine only.
 
 ## 1. Goal and non-goals
 
@@ -106,9 +146,10 @@ Facts from crates.io on 2026-12-15:
 | `whisper-rs-sys` | 0.15.0, 2026-03-12, Unlicense, **rust-version 1.88.0**. Build dependencies: `bindgen ^0.72`, `cmake ^0.1`, `cfg-if`, `fs_extra`, `semver` |
 | whisper.cpp itself | licence MIT (from my knowledge of the upstream repo; **not verified here**, and it is vendored inside `whisper-rs-sys`) |
 
-Local check: `cmake` is **not** installed on this machine (`which cmake` empty),
-`libclang-21` is. So I could not build `whisper-rs-sys` and cannot state that it
-builds on 1.88 here or on CI. UNKNOWN. (`scripts/build-uxplay` already needs
+Local check (superseded by "Slice 0 findings": cmake is installed now and it
+builds here and on 1.88; CI, macOS and Windows still UNKNOWN): at the time of
+this draft `cmake` was not installed and `libclang-21` was, so `whisper-rs-sys`
+could not be built. (`scripts/build-uxplay` already needs
 cmake, so cmake is not new to the project, but the Rust CI jobs may not have it.)
 
 **Option 1: `whisper-rs` (bindings, whisper.cpp compiled from source by a build
@@ -256,9 +297,11 @@ the trait and fake engine are covered on macOS and Windows and the C++ is not.
   `crates/abilities/openplay-abilities/tests/shared_input_hygiene.rs`; exists, contents not read by me). No transcript file, no cache of
   PCM, no temp files. Whisper's own logging: `whisper-rs` has optional
   `log_backend`/`tracing_backend` features (from the dependency list above,
-  `log` and `tracing` are optional); leave both **off** so whisper.cpp's output
-  is not forwarded. UNKNOWN whether whisper.cpp prints decoded text to stderr
-  by default in the pinned version; slice 1 must check and silence it.
+  `log` and `tracing` are optional); leave both **off**, **and** call
+  `whisper_rs::install_logging_hooks()` once. Measured: without the hooks
+  whisper.cpp prints 33 lines to stderr including the model path; with them and
+  both features off, nothing is printed. Leaving the hooks uninstalled is the
+  wrong reading of "off". No decoded text was seen on stderr in that run.
 - **Nothing leaves the LAN, nothing leaves the process.** Text is not put in a
   `SignalingMessage`, not sent back to the sender, not put on the clipboard,
   not exposed on a local port. The engine has no sockets. No STUN-style
@@ -317,13 +360,15 @@ every buffer bounded; when behind, drop the **oldest** audio.
   a threshold it feeds nothing (Whisper is known to produce phantom text on
   silence; I am stating that as general knowledge, not measured here).
 - **Windowing.** Whisper processes up to 30 s per call. Practical captions run a
-  short sliding window (for example 5 to 10 s, step 2 to 3 s) and re-decode with
+  short sliding window (measured result: **5 s, hop 3 to 4 s**; 2 s windows are
+  too slow, see "Slice 0 findings"; earlier proposal 5 to 10 s, step 2 to 3 s) and re-decode with
   overlap, committing text once it is stable. This yields a **latency of a few
   seconds** by construction (window step plus decode time). Both numbers are
   proposals; the commit rule is the hard part and is an experiment for slice 1.
 - **Realtime factor.** The decode must be faster than the audio it covers, or
-  the queue grows without bound. I have **not measured** whisper.cpp speed and
-  quote no number. The sources a reader should use: the whisper.cpp README and
+  the queue grows without bound. Measured on one idle 4-core machine: see "Slice
+  0 findings" (tiny RTF 0.32 at 5 s, base about 0.9 to 1.0). Not measured under
+  video load. The sources a reader should use: the whisper.cpp README and
   its benchmark discussion
   (`https://github.com/ggml-org/whisper.cpp/discussions/89`, UNVERIFIED that
   this URL is still right). Slice 1 includes a benchmark that prints the
@@ -453,7 +498,8 @@ quiet and a noisy room, log and photo per `docs/two-machine-test.md`. Not done.
 
 Each slice is one PR (`/op-plan`, `/op-build` in a worktree).
 
-- **Slice 0 (spike, no merge).** On a machine with cmake: does `whisper-rs`
+- **Slice 0 (spike): done 2026-12-16, results in "Slice 0 findings"; the
+  engine (not the timing harness) merged in #174.** Original plan, on a machine with cmake: does `whisper-rs`
   0.16 build on 1.88 and with the CI apt set? `cargo deny check` with it
   present. RTF of tiny and base on 4 cores. Does whisper.cpp print text by
   default; is there an abort callback. Fill every UNKNOWN in this note.
@@ -535,11 +581,13 @@ plan lives.
 
 ## 15. What could not be verified
 
-- Whether `whisper-rs` 0.16.0 builds on 1.88, with CI's package set, or on
-  macOS and Windows: `cmake` is absent here, so nothing was built.
-- The whisper.cpp licence (MIT) and Vosk's licence: recalled, not checked
-  against the sources; `cargo deny check` was not run with these crates.
-- Any speed or accuracy figure for whisper.cpp: none measured, none quoted.
+- Whether `whisper-rs` 0.16.0 builds with CI's package set, or on macOS and
+  Windows. It builds here on Linux, including on 1.88 (slice 0 findings).
+- The whisper.cpp licence (MIT) is now checked in the vendored source; Vosk's
+  licence is still only recalled. `cargo deny check` passed with whisper-rs
+  (summary line only).
+- Speed and accuracy: measured on one idle machine with one clip (slice 0
+  findings); nothing under video load, nothing on real meeting audio.
 - The model hashes and sizes were read from the Hugging Face API, not
   recomputed from a download.
 - Whether whisper.cpp prints transcripts to stderr by default, whether the
