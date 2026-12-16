@@ -391,4 +391,15 @@ mod tests {
         assert!(EncoderType::MfH264.is_hardware());
         assert!(!EncoderType::X264.is_hardware());
     }
+
+    /// CI's Windows job has the GStreamer version which the installer ships. A
+    /// renamed element or property would otherwise show only when a person casts.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_has_a_capture_an_encoder_and_a_decoder_element() {
+        gst::init().unwrap();
+        build_capture_element().expect("screen capture");
+        probe_best_encoder().expect("H.264 encoder");
+        build_decoder_element().expect("H.264 decoder");
+    }
 }

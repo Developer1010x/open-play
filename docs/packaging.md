@@ -264,10 +264,10 @@ rule Windows asks the first time the receiver starts.
 
 ### Open risks (decided by the first dry runs)
 
-- **The three GStreamer-dependent crates may not compile on Windows.** A full
-  Windows release build of `openplay-pipeline`, `-sender`, `-receiver` and `-app`
-  has never been tried; CI excludes them there. `aws-lc-sys` may also want NASM
-  and `gstreamer-rs` needs `pkg-config`; the workflow installs both if missing.
+- **Settled: the GStreamer-dependent crates compile on Windows.** The installer
+  dry run built them in release mode (#134), and CI's `Windows build and test`
+  job builds every crate and runs all the tests. `aws-lc-sys` may want NASM and
+  `gstreamer-rs` needs `pkg-config`; this workflow installs both if missing.
 - **Screen capture on Windows is untested** (`d3d11screencapturesrc`). The
   installer can succeed and a cast still show nothing.
 - **Linux-only parts are absent**: Miracast Wi-Fi Direct, PipeWire capture, and

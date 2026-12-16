@@ -42,9 +42,9 @@ State plainly what is NOT verified (real hardware, two machines, a GPU).
 ## Anything reviewers should know
 
 <!--
-Platform-gated code? openplay-pipeline, -sender and -receiver are not built on
-Windows by CI (macOS does check them), so say if a Windows break there would go
-unnoticed.
+Platform-gated code? CI builds and tests everything on Linux and Windows, and
+compiles it on macOS. It cannot capture a real screen or cast between two
+machines, so say if a break there would go unnoticed.
 
 Touching crypto, the consent gate, signaling or pairing? Say so — these need a
 closer review, and any crypto constant must be verifiable against a specification

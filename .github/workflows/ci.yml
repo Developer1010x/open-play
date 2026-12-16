@@ -135,8 +135,8 @@ jobs:
 
       # macOS is a target this project claims to support for *casting*, so the
       # three GStreamer-dependent crates have to be built somewhere. Installing
-      # GStreamer here is what makes that possible; Windows keeps the check
-      # narrow because nobody has claimed a working cast there.
+      # GStreamer here is what makes that possible. Windows builds them in
+      # windows-test below, so here it keeps the quick check only.
       - name: Install GStreamer (macOS)
         if: runner.os == 'macOS'
         run: brew install gstreamer
@@ -161,6 +161,37 @@ jobs:
           -p openplay-sender
           -p openplay-receiver
           -p openplay-app
+
+  # The whole workspace on Windows: lint, build and run every test. Compiling is
+  # not enough there. The receiver compiled for Windows, and still refused every
+  # IPv4 sender, because a Windows socket has another default than a Linux one.
+  # Only a test that runs on Windows finds that kind of bug.
+  #
+  # GStreamer is the version which the Windows installer ships. See
+  # .github/actions/windows-deps.
+  windows-test:
+    name: Windows build and test
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Install system dependencies
+        uses: ./.github/actions/windows-deps
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Check & Lint runs on Linux and never sees the code behind cfg(windows).
+      - name: Clippy
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+
+      # --no-fail-fast: most people here have no Windows machine, so one run
+      # should name every test that fails.
+      - name: Run tests
+        run: cargo test --locked --all --no-fail-fast
 
   # `cargo check` on the oldest toolchain this workspace can actually be built
   # with, so a construct that needs a newer compiler cannot land unnoticed. Same

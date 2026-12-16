@@ -528,6 +528,7 @@ runs.
 | Check & Lint | `cargo fmt --all -- --check`, then `cargo clippy --locked --all-targets --all-features -- -D warnings` |
 | Test | `cargo test --locked --all` |
 | Cross-platform check (macOS, Windows) | `cargo check --locked --all-targets --workspace` minus `-pipeline`, `-sender`, `-receiver`, `-app`; on macOS those four are checked too |
+| Windows build and test | GStreamer from `.github/actions/windows-deps`, then `cargo clippy --locked --all-targets --all-features -- -D warnings` and `cargo test --locked --all --no-fail-fast` |
 | MSRV (1.88.0) | the same portable `cargo check` on Rust 1.88.0 |
 | Build Release | `cargo build --locked --release`, then `packaging/build-deb.sh dist`; runs only after Check & Lint and Test pass |
 
