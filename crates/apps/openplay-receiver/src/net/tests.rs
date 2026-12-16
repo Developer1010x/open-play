@@ -904,3 +904,42 @@ fn a_protocol_2_sender_is_refused_by_version_without_a_prompt() {
     assert!(session.pending.is_empty());
     assert_eq!(status_of(&session), Status::Waiting);
 }
+
+/// Captions hang off a tile, and a tile exists only after Allow and the code.
+/// A sender still at the prompt has no tile, so no tap and no engine call; an
+/// approved one whose pipeline does not exist yet has a tile with no sound, and
+/// is refused too.
+#[cfg(feature = "captions")]
+#[test]
+fn a_sender_not_yet_let_in_has_no_caption_tap_and_no_engine_call() {
+    use crate::captions::{CaptionHub, CaptionProvider, CaptionUnavailable, EnableError};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Counting(Arc<AtomicUsize>);
+    impl CaptionProvider for Counting {
+        fn start(&self) -> Result<Box<dyn openplay_captions::CaptionEngine>, CaptionUnavailable> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(CaptionUnavailable)
+        }
+    }
+
+    let starts = Arc::new(AtomicUsize::new(0));
+    let mut hub = CaptionHub::new(Arc::new(Counting(Arc::clone(&starts))), Arc::new(|| {}));
+    let mut session = loop_under_test();
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    let id = ConnectionId::for_test(1);
+    let (reply, _rx) = ConnectionHandle::for_test(id, 8);
+    session.handle_message(incoming(request("Alice"), &reply, id), &webrtc_tx);
+    // At the prompt: nothing on screen for the hub to be given.
+    assert!(session.tiles.lock().unwrap().is_empty());
+    hub.sync(&session.tiles.lock().unwrap());
+
+    let mut approved = loop_under_test();
+    let _kept = join(&mut approved, 2);
+    let tiles = approved.tiles.lock().unwrap().clone();
+    assert_eq!(tiles.len(), 1);
+    assert!(tiles[0].audio.is_none());
+    assert_eq!(hub.enable(&tiles[0]), Err(EnableError::NoSound));
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert_eq!(starts.load(Ordering::SeqCst), 0);
+}

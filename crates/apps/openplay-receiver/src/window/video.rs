@@ -158,6 +158,8 @@ impl ReceiverWindow {
                 );
             }
         }
+        #[cfg(feature = "captions")]
+        self.paint_captions(&painter, tile, rect);
         self.board.paint(&painter, tile.id, picture);
         if self.board.drawing {
             let down_at = response
@@ -194,6 +196,10 @@ impl ReceiverWindow {
         }
         if controls && !tile.audio_only {
             self.video_audio_controls(ui, tile, rect, many);
+            #[cfg(feature = "captions")]
+            if let Some((mute_at, _)) = layout::audio_controls(rect, many) {
+                self.video_caption_controls(ui, tile, rect, mute_at);
+            }
         }
         let spotlit = self.board.spotlight == Some(tile.id);
         if many && controls {
@@ -238,7 +244,7 @@ impl ReceiverWindow {
     /// Like the buttons of a video tile: what does not fit inside the tile is
     /// left out, and while drawing the controls are not live, so a touch which
     /// starts on them is ink.
-    fn sound_card(&self, ui: &mut egui::Ui, tile: &Tile, rect: egui::Rect) {
+    fn sound_card(&mut self, ui: &mut egui::Ui, tile: &Tile, rect: egui::Rect) {
         let card = egui::Rect::from_center_size(
             rect.center(),
             egui::vec2(rect.width().min(520.0), rect.height().min(260.0)),
@@ -275,6 +281,8 @@ impl ReceiverWindow {
                             if ui.selectable_label(audio.muted(), "Mute").clicked() {
                                 audio.set_muted(!audio.muted());
                             }
+                            #[cfg(feature = "captions")]
+                            self.sound_caption_buttons(ui, tile);
                             if ui.button("Disconnect").clicked() {
                                 self.disconnect(tile.id);
                             }
