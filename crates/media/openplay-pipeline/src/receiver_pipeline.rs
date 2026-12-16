@@ -211,10 +211,8 @@ impl AudioControl {
 /// Reads little-endian `f32` samples from raw bytes. A trailing partial sample
 /// is ignored.
 fn samples_from_le_bytes(bytes: &[u8]) -> Vec<f32> {
-    bytes
-        .chunks_exact(4)
-        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-        .collect()
+    let (samples, _partial_tail) = bytes.as_chunks::<4>();
+    samples.iter().map(|c| f32::from_le_bytes(*c)).collect()
 }
 
 /// Receiver pipeline: WebRTC, decode, then appsink.
