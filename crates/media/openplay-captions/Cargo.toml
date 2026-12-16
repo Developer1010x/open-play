@@ -13,5 +13,13 @@ sha2 = { workspace = true }
 openplay-protocol = { workspace = true }
 thiserror = { workspace = true }
 
+# The real engine (spike, #117 slice 0). Off by default: it compiles whisper.cpp
+# (C++, needs cmake and libclang), which the macOS and Windows jobs must not.
+whisper-rs = { version = "=0.16.0", optional = true, default-features = false }
+
+[features]
+default = []
+whisper = ["dep:whisper-rs"]
+
 [dev-dependencies]
 tempfile = { workspace = true }

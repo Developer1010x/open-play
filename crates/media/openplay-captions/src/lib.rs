@@ -19,12 +19,16 @@ pub mod model;
 pub mod queue;
 pub mod text;
 pub mod watchdog;
+#[cfg(feature = "whisper")]
+pub mod whisper;
 
 pub use engine::{CaptionEngine, EngineError, FakeEngine, Segment};
 pub use model::{verify_model, ModelError, ModelSpec, VerifiedModel, MODELS};
 pub use queue::{is_silent, AudioQueue, QueueStats};
 pub use text::{sanitise_caption, CaptionLimits, CaptionText};
 pub use watchdog::{RtfWatchdog, Verdict};
+#[cfg(feature = "whisper")]
+pub use whisper::WhisperEngine;
 
 /// The sample rate the engine is fed: 16 kHz, mono, `f32`.
 pub const SAMPLE_RATE: usize = 16_000;
