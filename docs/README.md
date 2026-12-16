@@ -59,7 +59,7 @@ tried with a real cast. See [roadmap.md](roadmap.md).
 - **[vnc-design.md](vnc-design.md)** — design for viewing a VNC screen (and what
   "a VNC server in the receiver" would and would not mean). Slices 0 and 1, the
   `openplay-vnc` client core, are built and tested in-process only; the rest is design
-- **[android-receiver-design.md](android-receiver-design.md)** — design for an Android receiver APK with a touch UI and touch sent back to the casting computer. Design only, no Android code exists
+- **[android-receiver-design.md](android-receiver-design.md)** — design for an Android app that both receives (all devices, with a touch UI and touch sent back) and sends (phones and tablets only; boards are a receive-only build). Design only, no Android code exists
 
 ## Start here
 
