@@ -1,0 +1,27 @@
+#!/bin/sh
+# Self-test for scripts/only-unstarted-jobs: each case says what it must answer.
+set -eu
+cd "$(dirname "$0")"
+fail=0
+case_() { # name expected-exit json
+  set +e; printf '%s' "$3" | sh ./only-unstarted-jobs; got=$?; set -e
+  if [ "$got" -ne "$2" ]; then echo "FAIL: $1 (wanted exit $2, got $got)"; fail=1; else echo "ok: $1"; fi
+}
+T='"created_at":"2026-12-16T10:00:00Z"'
+ran="{\"conclusion\":\"failure\",\"steps\":[{\"name\":\"x\"}],\"runner_id\":5,$T,\"completed_at\":\"2026-12-16T10:03:00Z\"}"
+never="{\"conclusion\":\"cancelled\",\"steps\":[],\"runner_id\":0,$T,\"completed_at\":\"2026-12-16T10:15:00Z\"}"
+never_null="{\"conclusion\":\"cancelled\",\"steps\":[],\"runner_id\":null,$T,\"completed_at\":\"2026-12-16T10:15:00Z\"}"
+quick="{\"conclusion\":\"cancelled\",\"steps\":[],\"runner_id\":null,$T,\"completed_at\":\"2026-12-16T10:00:20Z\"}"
+nine="{\"conclusion\":\"cancelled\",\"steps\":[],\"runner_id\":0,$T,\"completed_at\":\"2026-12-16T10:09:59Z\"}"
+good="{\"conclusion\":\"success\",\"steps\":[{\"name\":\"x\"}],\"runner_id\":7,$T,\"completed_at\":\"2026-12-16T10:03:00Z\"}"
+skipped="{\"conclusion\":\"skipped\",\"steps\":[],\"runner_id\":null,$T,\"completed_at\":\"2026-12-16T10:00:01Z\"}"
+case_ "everything passed: nothing to rerun"        1 "{\"jobs\":[$good]}"
+case_ "one job never got a runner: rerun"          0 "{\"jobs\":[$good,$never]}"
+case_ "runner_id null counts as never started"     0 "{\"jobs\":[$good,$never_null]}"
+case_ "a real failure: never rerun"                1 "{\"jobs\":[$good,$ran]}"
+case_ "real failure beside an unstarted job: no"   1 "{\"jobs\":[$ran,$never]}"
+case_ "skipped jobs are ignored"                   1 "{\"jobs\":[$good,$skipped]}"
+case_ "cancelled within seconds (a newer push): no" 1 "{\"jobs\":[$good,$quick]}"
+case_ "cancelled just under 10 minutes: no"        1 "{\"jobs\":[$good,$nine]}"
+case_ "no jobs at all: nothing to rerun"           1 '{"jobs":[]}'
+exit "$fail"

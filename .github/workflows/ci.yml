@@ -91,6 +91,11 @@ jobs:
       - name: Check agent and skill definitions
         run: sh scripts/check-agents
 
+      # The rule that decides whether a stranded job is rerun
+      # (.github/workflows/rerun-unstarted.yml) must keep failing on a real failure.
+      - name: Self-test the unstarted-jobs check
+        run: sh scripts/test-only-unstarted-jobs
+
   # Every workspace member except openplay-pipeline, -sender and -receiver builds
   # without GStreamer or PipeWire, so it can be checked on macOS and Windows with
   # no system packages installed. This is what catches Linux-only code leaking
