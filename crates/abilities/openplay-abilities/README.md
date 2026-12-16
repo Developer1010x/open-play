@@ -6,7 +6,9 @@ book (issue #83).
 
 > **Status: built, not wired.** No app calls this crate yet, and nothing is
 > carried over the network. The data channels (F2) and the protocol v3
-> envelope (F3) are separate jobs, and so is the prompt UI in each app. All
+> messages (F3) now exist (#93, `docs/protocols.md`), but nothing connects
+> them to this crate yet; that, and the prompt UI in each app, are separate
+> jobs. All
 > tests are in-process (tier 1/2) with fakes.
 
 ## Rules it enforces

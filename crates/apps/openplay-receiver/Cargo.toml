@@ -32,3 +32,5 @@ if-addrs = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+# To parse a protocol-2 request exactly as an old sender writes it.
+serde_json = { workspace = true }

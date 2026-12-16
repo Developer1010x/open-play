@@ -20,3 +20,6 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true }
+# The data channel loopback test sends real protocol messages.
+openplay-protocol = { workspace = true }
+serde_json = { workspace = true }

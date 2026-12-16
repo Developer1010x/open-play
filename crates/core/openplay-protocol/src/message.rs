@@ -17,6 +17,12 @@ pub enum SignalingMessage {
     SessionAccept {
         receiver_id: String,
         negotiated: NegotiatedParams,
+        /// The receiver can carry data channels. The sender puts a data
+        /// section in its offer only if this is true: a receiver without the
+        /// SCTP elements that is offered one connects and then gets no media
+        /// at all. Absent means no.
+        #[serde(default)]
+        data_channels: bool,
     },
     SessionReject {
         reason: RejectReason,
@@ -77,6 +83,12 @@ pub enum SignalingMessage {
     SessionEnd {
         reason: SessionEndReason,
     },
+
+    // ── Abilities (protocol v3) ──
+    // Everything above is the Session family. This one variant is the Ability
+    // family: asking for, allowing, refusing and stopping one ability. The
+    // payload of an ability never travels here; it goes over a data channel.
+    Ability(AbilityMessage),
 }
 
 /// Maximum length of an identifier or display name, in characters.
@@ -97,6 +109,9 @@ pub const MAX_PROOF_BYTES: usize = 1024;
 
 /// Highest allowed `sdp_mline_index` of an ICE candidate.
 pub const MAX_MLINE_INDEX: u32 = 8;
+
+/// Maximum length of an ability name, in bytes.
+pub const MAX_ABILITY_KIND_BYTES: usize = 32;
 
 /// Maximum number of codec names in one capability list.
 pub const MAX_CODECS: usize = 16;
@@ -196,6 +211,7 @@ impl SignalingMessage {
             SignalingMessage::AuthConfirm { proof } => {
                 check_len("proof", proof.len(), MAX_PROOF_BYTES)?;
             }
+            SignalingMessage::Ability(ability) => check_ability_kind(&ability.kind)?,
             SignalingMessage::IceComplete
             | SignalingMessage::SessionReject { .. }
             | SignalingMessage::BitrateHint { .. }
@@ -224,6 +240,139 @@ pub fn is_hidden_or_misleading(c: char) -> bool {
             | '\u{E000}'..='\u{F8FF}'
             | '\u{E0000}'..='\u{E007F}'
             | '\u{F0000}'..='\u{10FFFF}')
+}
+
+/// Which family of the v3 envelope a message belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Family {
+    /// Setting up, running and ending a cast.
+    Session,
+    /// Asking for, allowing, refusing or stopping one ability.
+    Ability,
+}
+
+impl SignalingMessage {
+    /// The family this message belongs to. On the wire the `type` field says
+    /// it: `"ability"` is the Ability family, every other value is Session.
+    pub fn family(&self) -> Family {
+        match self {
+            SignalingMessage::Ability(_) => Family::Ability,
+            _ => Family::Session,
+        }
+    }
+}
+
+/// One step in asking for an ability: `{"type":"ability","kind":"files","action":"request"}`.
+///
+/// `kind` is a string and not an enum on purpose. A peer one release ahead may
+/// ask for an ability this build has never heard of; that must arrive, so it
+/// can be answered with [`AbilityDenyReason::Unsupported`], and not fail to
+/// parse and leave the asker waiting. `openplay-abilities` owns the list of
+/// names this build knows.
+///
+/// The same `kind` is the label of the data channel that carries the ability's
+/// payload once it is granted.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AbilityMessage {
+    pub kind: String,
+    #[serde(flatten)]
+    pub action: AbilityAction,
+}
+
+impl AbilityMessage {
+    pub fn new(kind: impl Into<String>, action: AbilityAction) -> Self {
+        Self {
+            kind: kind.into(),
+            action,
+        }
+    }
+
+    /// The answer of a device that cannot do this ability: a request is denied
+    /// as [`AbilityDenyReason::Unsupported`], so the asker is never left
+    /// waiting. Grant, deny and stop need no answer.
+    pub fn unsupported_reply(&self) -> Option<SignalingMessage> {
+        matches!(self.action, AbilityAction::Request).then(|| {
+            SignalingMessage::Ability(AbilityMessage::new(
+                self.kind.clone(),
+                AbilityAction::Deny {
+                    reason: AbilityDenyReason::Unsupported,
+                },
+            ))
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum AbilityAction {
+    /// "I want to use this ability." The other device asks its user.
+    Request,
+    /// "Allowed." Only now may the data channel for this ability open.
+    Grant,
+    /// "Not allowed", with the reason. A deny with no reason is read as
+    /// [`AbilityDenyReason::Other`].
+    Deny {
+        #[serde(default)]
+        reason: AbilityDenyReason,
+    },
+    /// "Stop this ability now." Either device may send it, at any time.
+    Stop,
+    /// An action this build does not know, from a newer peer. It is read, so
+    /// that it is not mistaken for a broken message, and then ignored. Never
+    /// sent by this build.
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AbilityDenyReason {
+    /// A person said no.
+    Denied,
+    /// Another prompt is on screen. Ask again later.
+    Busy,
+    /// This build does not have the ability, or has it switched off.
+    Unsupported,
+    /// A reason this build does not know, from a newer peer, or none given.
+    /// Whatever it was, the answer is still "no", and the asker stops waiting.
+    #[default]
+    #[serde(other)]
+    Other,
+}
+
+/// The data channel label a cast opens before any ability is asked for. It is
+/// not an ability, so it is refused as a `kind`. `openplay-pipeline` has the
+/// same value as `BASE_CHANNEL_LABEL`; a test there holds the two together.
+pub const RESERVED_ABILITY_KIND: &str = "openplay";
+
+/// Checks an ability name: `a-z`, `0-9` and `_`, starting with a letter, at
+/// most [`MAX_ABILITY_KIND_BYTES`] long, and not [`RESERVED_ABILITY_KIND`].
+///
+/// The name is used as a data channel label and may be shown in a prompt, so
+/// it gets the same care as a display name: nothing that can hide, wrap or
+/// imitate other text.
+///
+/// **This rule is part of protocol 3.** A message that breaks it is dropped
+/// like any other malformed message, with no answer. So the rule can never be
+/// loosened without raising `PROTOCOL_VERSION`: an older build would drop the
+/// new names in silence and leave the asker waiting.
+pub fn check_ability_kind(kind: &str) -> Result<(), ValidationError> {
+    check_len("kind", kind.len(), MAX_ABILITY_KIND_BYTES)?;
+    if kind == RESERVED_ABILITY_KIND {
+        return Err(ValidationError(format!(
+            "kind must not be \"{RESERVED_ABILITY_KIND}\", the base channel's name"
+        )));
+    }
+    let mut bytes = kind.bytes();
+    let starts_with_letter = bytes.next().is_some_and(|b| b.is_ascii_lowercase());
+    if !starts_with_letter
+        || !bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    {
+        return Err(ValidationError(
+            "kind must be lowercase letters, digits and '_', starting with a letter".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// Rejects a name which is empty, too long, has no visible character, or has

@@ -50,10 +50,12 @@ foreach ($b in $bins) {
 # Plugins the code or the WebRTC path needs. A missing REQUIRED one fails the
 # build (a cast would fail without it, with no useful error); a missing
 # optional one only warns. File names are gst<plugin>.dll (MSVC build).
+# `sctp` carries the data channels (protocol 3). A build without it still
+# casts, but says so in SessionAccept and gets no abilities; ship it always.
 $required = 'coreelements', 'app', 'videoconvertscale', 'audioconvert', 'audioresample',
   'playback', 'typefindfunctions', 'rtp', 'rtpmanager', 'webrtc', 'dtls', 'srtp', 'nice',
-  'opus', 'x264', 'videoparsersbad', 'udp', 'tcp'
-$optional = 'libav', 'd3d11', 'mediafoundation', 'nvcodec', 'wasapi', 'wasapi2', 'sctp',
+  'opus', 'x264', 'videoparsersbad', 'udp', 'tcp', 'sctp'
+$optional = 'libav', 'd3d11', 'mediafoundation', 'nvcodec', 'wasapi', 'wasapi2',
   'videorate', 'videocrop', 'videotestsrc', 'audiotestsrc', 'mpegtsmux', 'mpegtsdemux',
   'autodetect', 'd3d12', 'rtpmanagerbad', 'compositor', 'audiomixer', 'volume'
 

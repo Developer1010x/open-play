@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
@@ -36,6 +36,14 @@ pub type FrameHandler = Arc<dyn Fn(VideoFrame) + Send + Sync>;
 /// middle value which still absorbs normal Wi-Fi jitter.
 const RECEIVER_LATENCY_MS: u32 = 100;
 
+/// Receives mono 16 kHz `f32` samples of one cast's sound, on a GStreamer
+/// streaming thread. It must return quickly: copy and hand over, nothing more.
+pub type CaptionTap = Box<CaptionTapFn>;
+type CaptionTapFn = dyn Fn(&[f32]) + Send + Sync;
+
+/// Sample rate of the caption tap, in Hz.
+pub const CAPTION_SAMPLE_RATE: u32 = 16_000;
+
 /// Volume and mute of one receiver's sound.
 ///
 /// The window changes it and the pipeline's `volume` element follows. It is
@@ -54,6 +62,12 @@ struct AudioControlInner {
     /// Set once an audio chain is being built, so there is only ever one.
     claimed: AtomicBool,
     element: Mutex<Option<gst::Element>>,
+    /// Bytes which reached the playback branch (after the tee, before `volume`).
+    played_bytes: AtomicU64,
+    /// The caption tap, if any. Set means the valve is open.
+    tap: Mutex<Option<Arc<CaptionTapFn>>>,
+    /// The valve of the tap branch, once the audio chain exists.
+    valve: Mutex<Option<gst::Element>>,
 }
 
 impl Default for AudioControlInner {
@@ -63,6 +77,9 @@ impl Default for AudioControlInner {
             muted: AtomicBool::new(false),
             claimed: AtomicBool::new(false),
             element: Mutex::new(None),
+            played_bytes: AtomicU64::new(0),
+            tap: Mutex::new(None),
+            valve: Mutex::new(None),
         }
     }
 }
@@ -100,6 +117,74 @@ impl AudioControl {
         self.apply();
     }
 
+    /// Sets or clears the caption tap. With a tap set the valve is open and
+    /// the callback gets mono 16 kHz samples ([`CAPTION_SAMPLE_RATE`]) taken
+    /// before `volume`, so mute and the slider do not change them. With `None`
+    /// the valve is closed and no sample leaves GStreamer. Safe to call before
+    /// the audio chain exists; the state is applied when it is built.
+    ///
+    /// The callback runs on a GStreamer streaming thread of the tap branch
+    /// only. That branch is leaky, so a slow callback loses tap audio and never
+    /// delays playback. A panic in the callback clears the tap and is logged
+    /// without its content; the cast goes on.
+    pub fn set_caption_tap(&self, tap: Option<CaptionTap>) {
+        *self.inner.tap.lock().unwrap_or_else(|e| e.into_inner()) = tap.map(Arc::from);
+        self.apply_tap();
+    }
+
+    /// Bytes of decoded sound which reached the playback branch so far.
+    pub fn played_bytes(&self) -> u64 {
+        self.inner.played_bytes.load(Ordering::Relaxed)
+    }
+
+    /// Whether the valve of the tap branch is open right now, read from the
+    /// element itself. `false` while the audio chain does not exist.
+    pub fn caption_tap_open(&self) -> bool {
+        self.inner
+            .valve
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|valve| !valve.property::<bool>("drop"))
+    }
+
+    fn apply_tap(&self) {
+        let open = self
+            .inner
+            .tap
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some();
+        if let Some(valve) = self
+            .inner
+            .valve
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            valve.set_property("drop", !open);
+        }
+    }
+
+    /// Hands one buffer of tap samples to the callback. Never blocks and never
+    /// lets a panic of the callback reach GStreamer.
+    fn deliver(&self, samples: &[f32]) {
+        let tap = self
+            .inner
+            .tap
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(tap) = tap {
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tap(samples)));
+            if outcome.is_err() {
+                warn!("The caption tap panicked and was switched off");
+                *self.inner.tap.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                self.apply_tap();
+            }
+        }
+    }
+
     /// Claims the one audio chain of this pipeline. Gives `true` the first
     /// time only. An offer with two audio sections would otherwise make two
     /// chains while this control governs just one of them, and the other would
@@ -121,6 +206,13 @@ impl AudioControl {
             element.set_property("mute", self.muted());
         }
     }
+}
+
+/// Reads little-endian `f32` samples from raw bytes. A trailing partial sample
+/// is ignored.
+fn samples_from_le_bytes(bytes: &[u8]) -> Vec<f32> {
+    let (samples, _partial_tail) = bytes.as_chunks::<4>();
+    samples.iter().map(|c| f32::from_le_bytes(*c)).collect()
 }
 
 /// Receiver pipeline: WebRTC, decode, then appsink.
@@ -250,8 +342,12 @@ impl ReceiverPipeline {
         }
     }
 
-    /// Chain: webrtcbin → rtpopusdepay → opusdec → audioconvert →
-    /// audioresample → volume → default audio output.
+    /// Chain: webrtcbin → rtpopusdepay → opusdec → tee, then two branches.
+    ///
+    /// Playback: queue → audioconvert → audioresample → volume → default
+    /// audio output. Tap: valve (closed) → queue (leaky) → audioconvert →
+    /// audioresample → mono 16 kHz F32LE → appsink. The tap is before `volume`
+    /// and has its own leaky queue, so a stalled tap cannot stall playback.
     fn link_audio_chain(
         pipeline: &gst::Pipeline,
         src_pad: &gst::Pad,
@@ -263,43 +359,134 @@ impl ReceiverPipeline {
             warn!("Ignoring a second audio stream");
             return Ok(());
         }
-        let chain = [
+        let make = |factory: &str| {
+            gst::ElementFactory::make(factory)
+                .build()
+                .map_err(|e| PipelineError::MissingElement(format!("{factory}: {e}")))
+        };
+        let head = ["queue", "rtpopusdepay", "opusdec", "tee"]
+            .map(make)
+            .into_iter()
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let playback = [
             "queue",
-            "rtpopusdepay",
-            "opusdec",
             "audioconvert",
             "audioresample",
             "volume",
             "autoaudiosink",
         ]
-        .map(|factory| {
-            gst::ElementFactory::make(factory)
-                .build()
-                .map_err(|e| PipelineError::MissingElement(format!("{factory}: {e}")))
-        })
+        .map(make)
         .into_iter()
         .collect::<std::result::Result<Vec<_>, _>>()?;
 
+        let valve = make("valve")?;
+        valve.set_property("drop", true);
+        let tap_queue = make("queue")?;
+        tap_queue.set_property_from_str("leaky", "downstream");
+        tap_queue.set_property("max-size-buffers", 10u32);
+        tap_queue.set_property("max-size-bytes", 0u32);
+        tap_queue.set_property("max-size-time", 200_000_000u64);
+        let tap_convert = make("audioconvert")?;
+        let tap_resample = make("audioresample")?;
+        let tap_caps = gst::ElementFactory::make("capsfilter")
+            .property(
+                "caps",
+                gst::Caps::builder("audio/x-raw")
+                    .field("format", "F32LE")
+                    .field("channels", 1i32)
+                    .field("rate", CAPTION_SAMPLE_RATE as i32)
+                    .build(),
+            )
+            .build()
+            .map_err(|e| PipelineError::MissingElement(format!("capsfilter: {e}")))?;
+        let tap_sink = gst_app::AppSink::builder()
+            .name("caption_sink")
+            .max_buffers(4)
+            .drop(true)
+            .sync(false)
+            // With the valve closed this sink never gets a buffer. If it took
+            // part in preroll, the pipeline would wait for it forever and
+            // playback would stop after the first buffer.
+            .async_(false)
+            .build();
+        let control = audio.clone();
+        tap_sink.set_callbacks(
+            gst_app::AppSinkCallbacks::builder()
+                .new_sample(move |sink| {
+                    let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
+                    if let Some(buffer) = sample.buffer() {
+                        if let Ok(map) = buffer.map_readable() {
+                            control.deliver(&samples_from_le_bytes(map.as_slice()));
+                        }
+                    }
+                    Ok(gst::FlowSuccess::Ok)
+                })
+                .build(),
+        );
+        let tap_sink_element: gst::Element = tap_sink.upcast();
+        let tap_branch = [
+            valve.clone(),
+            tap_queue,
+            tap_convert,
+            tap_resample,
+            tap_caps,
+            tap_sink_element,
+        ];
+
+        let all: Vec<&gst::Element> = head
+            .iter()
+            .chain(playback.iter())
+            .chain(tap_branch.iter())
+            .collect();
         pipeline
-            .add_many(&chain)
+            .add_many(all.iter().copied())
             .map_err(|e| PipelineError::Gstreamer(format!("Failed to add audio chain: {e}")))?;
-        gst::Element::link_many(&chain)
+        gst::Element::link_many(&head)
             .map_err(|e| PipelineError::Gstreamer(format!("Failed to link audio chain: {e}")))?;
-        audio.attach(chain[5].clone());
+        gst::Element::link_many(&playback)
+            .map_err(|e| PipelineError::Gstreamer(format!("Failed to link playback: {e}")))?;
+        gst::Element::link_many(&tap_branch)
+            .map_err(|e| PipelineError::Gstreamer(format!("Failed to link caption tap: {e}")))?;
+        let tee = &head[3];
+        for branch_head in [&playback[0], &valve] {
+            let tee_pad = tee
+                .request_pad_simple("src_%u")
+                .context("No request pad on tee")?;
+            let sink = branch_head
+                .static_pad("sink")
+                .context("No sink pad on audio branch")?;
+            tee_pad
+                .link(&sink)
+                .map_err(|e| PipelineError::Gstreamer(format!("Failed to link tee: {e}")))?;
+        }
+
+        audio.attach(playback[3].clone());
+        *audio.inner.valve.lock().unwrap_or_else(|e| e.into_inner()) = Some(valve);
+        audio.apply_tap();
         counters.watch_audio(
-            &chain[1]
+            &head[1]
                 .static_pad("src")
                 .context("No src pad on rtpopusdepay")?,
         );
-        for element in &chain {
+        let played = Arc::clone(&audio.inner);
+        playback[3]
+            .static_pad("sink")
+            .context("No sink pad on volume")?
+            .add_probe(gst::PadProbeType::BUFFER, move |_, info| {
+                if let Some(gst::PadProbeData::Buffer(buffer)) = &info.data {
+                    played
+                        .played_bytes
+                        .fetch_add(buffer.size() as u64, Ordering::Relaxed);
+                }
+                gst::PadProbeReturn::Ok
+            });
+        for element in all {
             element
                 .sync_state_with_parent()
                 .map_err(|e| PipelineError::StateChange(format!("Failed to sync state: {e}")))?;
         }
 
-        let sink = chain[0]
-            .static_pad("sink")
-            .context("No sink pad on queue")?;
+        let sink = head[0].static_pad("sink").context("No sink pad on queue")?;
         src_pad
             .link(&sink)
             .map_err(|e| PipelineError::Gstreamer(format!("Failed to link audio: {e}")))?;
@@ -567,6 +754,32 @@ impl Drop for ReceiverPipeline {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn samples_are_read_little_endian_and_a_partial_tail_is_ignored() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&0.5f32.to_le_bytes());
+        bytes.extend_from_slice(&(-1.0f32).to_le_bytes());
+        bytes.extend_from_slice(&[1, 2, 3]);
+        assert_eq!(super::samples_from_le_bytes(&bytes), vec![0.5, -1.0]);
+        assert!(super::samples_from_le_bytes(&[]).is_empty());
+    }
+
+    #[test]
+    fn tap_panic_is_contained_and_clears_the_tap() {
+        let control = super::AudioControl::default();
+        control.set_caption_tap(Some(Box::new(|_| panic!("boom"))));
+        control.deliver(&[0.0; 4]);
+        assert!(control.inner.tap.lock().unwrap().is_none());
+        // And a tap which works gets the samples.
+        let seen = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let s = std::sync::Arc::clone(&seen);
+        control.set_caption_tap(Some(Box::new(move |p| {
+            s.fetch_add(p.len(), std::sync::atomic::Ordering::Relaxed);
+        })));
+        control.deliver(&[0.0; 4]);
+        assert_eq!(seen.load(std::sync::atomic::Ordering::Relaxed), 4);
+    }
+
     use super::*;
 
     /// A src pad that has been given `caps`, like a webrtcbin pad once negotiated.

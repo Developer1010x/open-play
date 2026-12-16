@@ -24,6 +24,12 @@ cargo test -p openplay-protocol test_serialize_session_request   # one test
 Two real peers in one process.
 
 - `crates/net/openplay-signaling/tests/loopback.rs`: signaling client and server.
+- `crates/media/openplay-pipeline/tests/data_channel_loopback.rs`: data channels
+  on a real peer connection: the base channel, channels opened later by either
+  peer with no new offer, an ability message both ways, a refused label, a
+  duplicate label, a peer that floods the queue, and that `send` refuses a
+  message over the size limit. A *received* message over the limit is not
+  tested end to end (it needs a raw peer).
 - `crates/media/openplay-pipeline/tests/webrtc_loopback.rs`: WebRTC, video and
   video with audio, using test sources instead of the screen. Needs the GStreamer
   `nice` plugin (`gst-inspect-1.0 nice`); the test fails up front without it.
