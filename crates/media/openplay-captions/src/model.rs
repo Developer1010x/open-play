@@ -27,8 +27,10 @@ pub struct ModelSpec {
 /// The pinned table, copied from `docs/live-captions-design.md` section 5
 /// (Hugging Face `ggerganov/whisper.cpp`, LFS object ids, read 2026-12-15).
 ///
-/// NOT yet recomputed from a real download; a test keeps this table equal to
-/// the note, but only a download can show the note is right.
+/// Only `ggml-tiny.bin` was recomputed from a real download (2026-12-17, by the
+/// `download` module); the other rows are still from the Hugging Face API. A
+/// test keeps this table equal to the note, but only a download can show the
+/// note is right.
 pub const MODELS: &[ModelSpec] = &[
     ModelSpec {
         name: "ggml-tiny.bin",
@@ -89,6 +91,14 @@ pub struct VerifiedModel {
 }
 
 impl VerifiedModel {
+    /// For the downloader only: it has just compared the SHA-256 of exactly the
+    /// pinned number of bytes with the pinned digest, and renamed the file to
+    /// `path`. Nothing else may call this.
+    #[cfg(feature = "download")]
+    pub(crate) fn proven_by_download(name: &'static str, path: PathBuf) -> Self {
+        Self { name, path }
+    }
+
     pub fn name(&self) -> &'static str {
         self.name
     }
@@ -162,7 +172,7 @@ pub fn verify_model(dir: &Path, spec: &ModelSpec) -> Result<VerifiedModel, Model
 }
 
 /// Compares a digest with a lowercase hex string without an early exit.
-fn hex_eq_constant_time(digest: &[u8], hex: &str) -> bool {
+pub(crate) fn hex_eq_constant_time(digest: &[u8], hex: &str) -> bool {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let hex = hex.as_bytes();
     if hex.len() != digest.len() * 2 {

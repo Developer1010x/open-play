@@ -17,9 +17,16 @@ thiserror = { workspace = true }
 # (C++, needs cmake and libclang), which the macOS and Windows jobs must not.
 whisper-rs = { version = "=0.16.0", optional = true, default-features = false }
 
+# The model downloader (#117 slice 4). Off by default and NOT part of `whisper`,
+# so only a build that asks for it has an HTTP client in its tree.
+ureq = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+rustls-native-certs = { workspace = true, optional = true }
+
 [features]
 default = []
 whisper = ["dep:whisper-rs"]
+download = ["dep:ureq", "dep:rustls", "dep:rustls-native-certs"]
 
 [dev-dependencies]
 tempfile = { workspace = true }
