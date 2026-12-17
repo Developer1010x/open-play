@@ -6,14 +6,17 @@
 //! sanitiser ([`text`]), the bounded drop-oldest audio queue ([`queue`]) and
 //! the realtime-factor watchdog ([`watchdog`]).
 //!
-//! Not here yet: a real engine (no whisper dependency; the owner has not
-//! approved one), the pipeline tap, the receiver overlay, any network code.
-//! Nothing in this crate is called by either app.
+//! Network code exists only in `download`, behind the `download` feature (off
+//! by default, not part of `whisper`): one pinned https URL per model, run only
+//! when a person asks. Nothing in this crate is called by either app unless the
+//! app is built with the feature that asks for it.
 //!
 //! Privacy rule for every type here: no audio and no caption text in `Debug`,
 //! errors or logs. This crate has no `tracing` dependency on purpose, and a
 //! test scans the source for log and print macros.
 
+#[cfg(feature = "download")]
+pub mod download;
 pub mod engine;
 pub mod model;
 pub mod queue;
@@ -22,6 +25,8 @@ pub mod watchdog;
 #[cfg(feature = "whisper")]
 pub mod whisper;
 
+#[cfg(feature = "download")]
+pub use download::{download_model, model_url, DownloadError};
 pub use engine::{CaptionEngine, EngineError, FakeEngine, Segment};
 pub use model::{verify_model, ModelError, ModelSpec, VerifiedModel, MODELS};
 pub use queue::{is_silent, AudioQueue, QueueStats};

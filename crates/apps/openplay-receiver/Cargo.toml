@@ -18,6 +18,9 @@ path = "src/main.rs"
 # Live captions (#117 slice 3). Off by default and dormant even when on: the
 # app has no speech engine to give it, so no caption control is ever shown.
 captions = ["dep:openplay-captions"]
+# The "Download model" button's real installer (#117 slice 4): adds the HTTP
+# client of openplay-captions. Off by default; the app does not create it yet.
+captions-download = ["captions", "openplay-captions/download"]
 
 [dependencies]
 openplay-common = { workspace = true }

@@ -1,6 +1,6 @@
 # Live captions: design note
 
-Status: **slice 1 (engine trait, fake, model check, text core), slice 2 (the audio tap in `openplay-pipeline`) and slice 3 (receiver wiring and overlay) are built. Nothing else is.** Slice 3 is behind the receiver's `captions` Cargo feature, off by default, and **dormant even with it on: the app has no engine provider, so no Captions button or band is ever shown.** It is a runner thread per active stream (bounded drop-oldest queue, energy gate, watchdog, sanitised text, panic caught), a hub that keeps one active stream keyed by tile and clears it with the tile, and a toggle and band in the window (not offered in room mode, which is an open owner decision). Verified only with `FakeEngine`: unit tests, window tests that draw a frame, and an in-process GStreamer loopback through the real tap. Not verified: any real engine or model, any cast with captions between two machines, how the band and buttons look on a real screen or touch board, the untuned window, queue, gate and watchdog numbers. Slice 2 is tested only in-process (loopback on one machine): the callback gets about the expected 16 kHz mono samples, the valve is closed with no tap, and playback goes on with a slow tap. It is not wired to the receiver, has no UI, no engine behind it, and has not been tried between two machines or with real speech. Written 15 December 2026, for
+Status: **slice 1 (engine trait, fake, model check, text core), slice 2 (the audio tap in `openplay-pipeline`), slice 3 (receiver wiring and overlay) and slice 4 (the "Download model" step, see "Slice 4 as built" in section 5) are built. Nothing else is.** Slice 3 is behind the receiver's `captions` Cargo feature, off by default, and **dormant even with it on: the app has no engine provider, so no Captions button or band is ever shown.** It is a runner thread per active stream (bounded drop-oldest queue, energy gate, watchdog, sanitised text, panic caught), a hub that keeps one active stream keyed by tile and clears it with the tile, and a toggle and band in the window (not offered in room mode, which is an open owner decision). Verified only with `FakeEngine`: unit tests, window tests that draw a frame, and an in-process GStreamer loopback through the real tap. Not verified: any real engine or model, any cast with captions between two machines, how the band and buttons look on a real screen or touch board, the untuned window, queue, gate and watchdog numbers. Slice 2 is tested only in-process (loopback on one machine): the callback gets about the expected 16 kHz mono samples, the valve is closed with no tap, and playback goes on with a slow tap. It is not wired to the receiver, has no UI, no engine behind it, and has not been tried between two machines or with real speech. Written 15 December 2026, for
 issue #117 ("Live captions for the cast's sound (on-device). Whisper (tiny/base)
 via whisper.cpp, on the device only, opt-in, model downloaded by the user.
 Track A packages the model download. Backlog, not in the 14-27 Dec sprint.").
@@ -256,7 +256,7 @@ the trait and fake engine are covered on macOS and Windows and the C++ is not.
 - **User-initiated only.** Three stages, each a decision for the owner:
   1. (slice 1-3) **manual**: the UI says which file name and which folder; the
      user copies it. No network code.
-  2. (later slice) **a "Download model" button** that fetches one pinned URL,
+  2. (**built, slice 4**, see "Slice 4 as built" below) **a "Download model" button** that fetches one pinned URL,
      shows the size first, needs a click, and is never run at start-up or
      implicitly by enabling captions. Needs an HTTP client dependency (none in
      the workspace today) and `https` with the system roots; **UNKNOWN which
@@ -264,6 +264,42 @@ the trait and fake engine are covered on macOS and Windows and the C++ is not.
      `deny.toml:72`; not evaluated). Download to `models/<name>.part`, size
      cap = pinned size (abort if more), hash, then rename; a partial file is
      never loaded.
+
+  **Slice 4 as built.** `openplay-captions` has a `download` module behind its
+  own Cargo feature `download` (off by default, **not** part of `whisper`). It
+  fetches `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/<name>` for
+  a name in the pinned table and nothing else: https only (also after a
+  redirect, at most 4), the operating system's root certificates, no cookies, no
+  `Accept-Encoding`, `User-Agent: openplay-captions`. It writes `<name>.part`
+  in the models folder the caller passes (the same folder given to
+  `verify_model`), stops at the pinned size (a different `Content-Length` is
+  refused before the first byte is written), hashes while streaming, compares
+  with the pinned digest in constant time **before** the atomic rename (a test
+  reads the result back through `verify_model`). A `.part` is removed on every
+  failure and cancel; a different file already named `<name>` is never replaced.
+  The network read is on its own thread, so cancel and a stalled server (30 s
+  without a byte) are noticed within about 100 ms. HTTP client: `ureq` 3 with
+  `rustls-no-provider` and roots read with `rustls-native-certs` (already in the
+  lock through `tokio-tungstenite`); `platform-verifier` was tried first and
+  rejected because it pulls `webpki-root-certs` (CDLA-Permissive-2.0), which
+  `deny.toml` does not allow. `tests/hygiene.rs` runs `cargo tree` and fails if
+  the default or `whisper` tree contains an HTTP or TLS crate. In the receiver,
+  feature `captions-download` adds the real installer; the window panel is
+  two clicks ("Download model" shows size and source, "Download" starts), with
+  progress, Cancel and Retry, and appears only with a caption provider **and** an
+  installer, neither of which the app gives yet. One download was run from this
+  machine on 2026-12-17 (see the next paragraph); no test in CI uses the network.
+
+
+  **Measured once.** On 2026-12-17, on one Linux machine, the ignored test
+  `download::tests::real_download_of_the_default_model` fetched the real
+  `ggml-tiny.bin` from Hugging Face through the downloader (system roots, https
+  only): it took about 25 seconds, and the file had exactly the pinned size and
+  SHA-256, so the **`ggml-tiny.bin` row of the table is now confirmed by a real
+  download**. The other five rows are still copied from the Hugging Face API and
+  have not been downloaded. No second machine, no other network, no proxy, and no
+  other platform was tried.
+
   3. **Track A** (issue text: "packages the model download"): packaging, e.g.
      a separate installable or a Flatpak extension. Out of scope here; this
      note only fixes the contract: file name, pinned hash, folder.
@@ -522,7 +558,9 @@ Each slice is one PR (`/op-plan`, `/op-build` in a worktree).
   enabling the engine crate's `whisper`. Tier 1 and 2, tier 3 by hand.
 - **Slice 4: the "Download model" button** (separate HTTP dependency decision),
   `.part` and hash, progress, cancel. Tier 2 against a local HTTP test server,
-  never the real host in CI.
+  never the real host in CI. **Built** (`ureq` behind the `download` feature, the
+  receiver's `captions-download` feature and a window panel that stays hidden
+  until a provider and an installer exist; see section 5, "Slice 4 as built").
 - **Slice 5 (Track A):** packaging the model and the build feature for deb and
   Flatpak (`packaging/`, `flatpak/`). Not here.
 - **Not scheduled:** other languages UI, sender-side signal, translation.
@@ -571,7 +609,11 @@ plan lives.
 6. **Tell the sender?** Recommend no wire in v1 and the "Captions on" label on
    the tile only; revisit if remote senders arrive (`docs/reach.md`).
 7. **Downloader.** Recommend manual file first, "Download model" later, as its own
-   PR with its own HTTP-crate decision; never automatic.
+   PR with its own HTTP-crate decision; never automatic. **Decided and built in
+   slice 4 (the owner asked for it on 2026-12-17):** `ureq` 3 with rustls and the
+   system roots, in its own `download` feature, a two-click button, never at
+   start-up and never by turning captions on. The HTTP-crate choice is recorded in
+   the slice 4 PR.
 8. **CI cost of cmake and libclang.** Recommend one Linux job with the feature,
    and keep it out of the default receiver build and the cross-platform job.
 9. **Move `is_hidden_char` to `openplay-common`** (shared with the VNC note's

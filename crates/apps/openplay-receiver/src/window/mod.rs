@@ -70,6 +70,9 @@ pub struct ReceiverWindow {
     captions: Option<crate::captions::CaptionHub>,
     #[cfg(feature = "captions")]
     caption_size: captions::TextSize,
+    /// The "Download model" step. `None` unless the app gave an installer too.
+    #[cfg(feature = "captions")]
+    model_setup: Option<crate::captions_model::ModelSetup>,
 }
 
 impl ReceiverWindow {
@@ -115,6 +118,8 @@ impl ReceiverWindow {
             captions: None,
             #[cfg(feature = "captions")]
             caption_size: Default::default(),
+            #[cfg(feature = "captions")]
+            model_setup: None,
         }
     }
 
@@ -393,6 +398,8 @@ impl eframe::App for ReceiverWindow {
         if dimmed {
             dim_overlay(ctx);
         }
+        #[cfg(feature = "captions")]
+        self.model_panel(ctx, &tiles);
         self.room_pin_pad(ctx);
 
         // Status and frames are written from signaling and GStreamer threads,

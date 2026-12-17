@@ -10,6 +10,12 @@
 //!   lines at most, with a label that says the captions are automatic, may be
 //!   wrong and are on **for this device**, so the people in the room can see
 //!   it. The text is never markup, a link or a window title.
+//! - The "Download model" step (slice 4) is one panel at the bottom of the
+//!   window. It exists only with a provider **and** a [`ModelInstaller`] (the
+//!   real app gives neither), only while no model file is in place, and only
+//!   next to a tile that could have captions. It is two clicks: "Download
+//!   model" shows the size and the source, "Download" starts. Nothing downloads
+//!   by itself, and turning captions on does not start it.
 //! - Not offered when `room_mode` is on. Who may switch captions on in a shared
 //!   room is an open owner decision (design note, section 14), so this stays
 //!   conservative until it is made.
@@ -18,8 +24,11 @@ use std::sync::Arc;
 
 use egui::{Color32, Rect};
 
+use openplay_ui as theme;
+
 use super::ReceiverWindow;
 use crate::captions::{CaptionHub, CaptionProvider, Phase};
+use crate::captions_model::{ModelInstaller, ModelSetup, Stage};
 use crate::net::Tile;
 
 /// Gap kept between buttons and the tile's edge (as in `layout.rs`).
@@ -30,6 +39,29 @@ const SIZE_W: f32 = 140.0;
 const BAND: Color32 = Color32::from_rgb(8, 8, 10);
 const BAND_TEXT: Color32 = Color32::from_rgb(250, 250, 250);
 const BAND_LABEL: Color32 = Color32::from_rgb(200, 204, 214);
+
+const PANEL_W: f32 = 520.0;
+
+/// What a click on the model panel asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModelAction {
+    Ask,
+    Start,
+    Cancel,
+    Back,
+    Dismiss,
+}
+
+/// A button as tall as the other touch targets, with a text label. Reachable
+/// with Tab like any egui button.
+fn panel_button_response(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    let text = egui::RichText::new(label).size(17.0);
+    ui.add(egui::Button::new(text).min_size(egui::vec2(130.0, theme::TOUCH_TARGET)))
+}
+
+fn panel_button(ui: &mut egui::Ui, label: &str) -> bool {
+    panel_button_response(ui, label).clicked()
+}
 
 /// How large the caption text is. Session only, never saved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -98,6 +130,78 @@ impl ReceiverWindow {
             Arc::new(move || ctx.request_repaint()),
         ));
         self
+    }
+
+    /// Gives the window the means to download the speech model. Only tests and
+    /// a future build call this; the app does not. It does nothing visible
+    /// without a caption provider too.
+    pub fn with_model_installer(
+        mut self,
+        ctx: &egui::Context,
+        installer: Arc<dyn ModelInstaller>,
+    ) -> Self {
+        let ctx = ctx.clone();
+        self.model_setup = Some(ModelSetup::new(
+            installer,
+            Arc::new(move || ctx.request_repaint()),
+        ));
+        self
+    }
+
+    /// Whether the model panel is on screen: a provider and an installer, not a
+    /// room, and either a download in progress or just finished, or no model
+    /// yet beside a tile that could have captions.
+    fn model_panel_shown(&self, tiles: &[Tile]) -> bool {
+        let Some(setup) = &self.model_setup else {
+            return false;
+        };
+        if self.captions.is_none() || self.config.room_mode {
+            return false;
+        }
+        match setup.stage() {
+            Stage::Running { .. } | Stage::Cancelling | Stage::Done => true,
+            _ => !setup.installed() && tiles.iter().any(|t| self.captions_offered(t)),
+        }
+    }
+
+    /// The "Download model" panel. Reads the stage, draws it, then applies the
+    /// one click it got, if any.
+    pub(super) fn model_panel(&mut self, ctx: &egui::Context, tiles: &[Tile]) {
+        if !self.model_panel_shown(tiles) {
+            return;
+        }
+        let Some(setup) = &self.model_setup else {
+            return;
+        };
+        let (stage, mb, source) = (setup.stage(), setup.megabytes(), setup.source());
+        let mut action = None;
+        egui::Area::new(egui::Id::new("caption-model-panel"))
+            .order(egui::Order::Foreground)
+            // No fade: the panel is a plain prompt, and a fade hides the text
+            // from a test that runs one frame at a time.
+            .fade_in(false)
+            .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -24.0))
+            .show(ctx, |ui| {
+                egui::Frame::none()
+                    .fill(BAND)
+                    .rounding(8.0)
+                    .inner_margin(14.0)
+                    .show(ui, |ui| {
+                        ui.set_max_width(PANEL_W);
+                        action = model_panel_contents(ui, &stage, mb, source);
+                    });
+            });
+        let Some(setup) = &self.model_setup else {
+            return;
+        };
+        match action {
+            Some(ModelAction::Ask) => setup.ask(),
+            Some(ModelAction::Start) => setup.start(),
+            Some(ModelAction::Cancel) => setup.cancel(),
+            Some(ModelAction::Back) => setup.back(),
+            Some(ModelAction::Dismiss) => setup.dismiss(),
+            None => {}
+        }
     }
 
     /// Whether `tile` gets a Captions toggle: there is a provider, this is not
@@ -221,6 +325,90 @@ impl ReceiverWindow {
             painter.galley(at, body, BAND_TEXT);
         }
     }
+}
+
+/// The words and buttons of each stage. None of the wording uses "ended",
+/// "failed", "stopped" or "error".
+fn model_panel_contents(
+    ui: &mut egui::Ui,
+    stage: &Stage,
+    mb: u64,
+    source: &str,
+) -> Option<ModelAction> {
+    let say = |ui: &mut egui::Ui, text: String| {
+        ui.add(egui::Label::new(
+            egui::RichText::new(text).size(17.0).color(BAND_TEXT),
+        ));
+    };
+    let mut action = None;
+    match stage {
+        Stage::Offer => {
+            say(
+                ui,
+                format!("Captions need a speech model ({mb} MB, downloaded once from {source})"),
+            );
+            if panel_button(ui, "Download model") {
+                action = Some(ModelAction::Ask);
+            }
+        }
+        Stage::Confirm => {
+            say(
+                ui,
+                format!(
+                    "Download the speech model? It is {mb} MB and comes from {source}. \
+                     It is saved on this computer and checked before it is used."
+                ),
+            );
+            ui.horizontal(|ui| {
+                if panel_button(ui, "Download") {
+                    action = Some(ModelAction::Start);
+                }
+                if panel_button(ui, "Not now") {
+                    action = Some(ModelAction::Back);
+                }
+            });
+        }
+        Stage::Running { done, total } => {
+            say(ui, "Downloading the speech model".to_string());
+            let fraction = if *total == 0 {
+                0.0
+            } else {
+                (*done as f32 / *total as f32).clamp(0.0, 1.0)
+            };
+            ui.add(
+                egui::ProgressBar::new(fraction)
+                    .desired_width(PANEL_W - 28.0)
+                    .text(format!("{} of {} MB", done / 1_000_000, mb)),
+            );
+            if panel_button(ui, "Cancel") {
+                action = Some(ModelAction::Cancel);
+            }
+        }
+        Stage::Cancelling => say(ui, "Cancelling the download".to_string()),
+        Stage::Problem(sentence) => {
+            // The sentence stands alone ("The download was cancelled", ...).
+            say(ui, sentence.clone());
+            ui.horizontal(|ui| {
+                if panel_button(ui, "Retry") {
+                    action = Some(ModelAction::Start);
+                }
+                if panel_button(ui, "Not now") {
+                    action = Some(ModelAction::Back);
+                }
+            });
+        }
+        Stage::Done => {
+            say(
+                ui,
+                "The speech model is downloaded and checked. Captions can be turned on now."
+                    .to_string(),
+            );
+            if panel_button(ui, "OK") {
+                action = Some(ModelAction::Dismiss);
+            }
+        }
+    }
+    action
 }
 
 /// Plain text only, wrapped to `width` and cut at `rows` rows.
@@ -389,6 +577,294 @@ mod tests {
         assert!(
             !shown.iter().any(|t| t.contains("this device")),
             "{shown:?}"
+        );
+    }
+
+    // ---- the "Download model" panel ----
+
+    use crate::captions_model::tests::Fake as FakeInstaller;
+
+    /// One frame of the video page and the model panel. Returns every text with
+    /// its place on screen, after `events` were fed to it.
+    fn frame(
+        w: &mut ReceiverWindow,
+        ctx: &egui::Context,
+        tiles: &[Tile],
+        events: Vec<egui::Event>,
+    ) -> Vec<(String, Rect)> {
+        fn collect(shape: &egui::Shape, out: &mut Vec<(String, Rect)>) {
+            match shape {
+                egui::Shape::Text(t) => out.push((
+                    t.galley.text().to_string(),
+                    t.galley.rect.translate(t.pos.to_vec2()),
+                )),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, out)),
+                _ => {}
+            }
+        }
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 600.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| w.video_page(ui, tiles));
+            w.model_panel(ctx, tiles);
+        });
+        let mut all = Vec::new();
+        for c in &out.shapes {
+            collect(&c.shape, &mut all);
+        }
+        all
+    }
+
+    /// Two frames, the second returned: an egui area is only measured in its
+    /// first frame, so a test that expects nothing must look at the second.
+    fn settled(w: &mut ReceiverWindow, ctx: &egui::Context, tiles: &[Tile]) -> Vec<(String, Rect)> {
+        frame(w, ctx, tiles, vec![]);
+        frame(w, ctx, tiles, vec![])
+    }
+
+    fn plain(shown: &[(String, Rect)]) -> Vec<&str> {
+        shown.iter().map(|(t, _)| t.as_str()).collect()
+    }
+
+    /// Clicks the button labelled `label`, found on a first frame.
+    fn click(w: &mut ReceiverWindow, ctx: &egui::Context, tiles: &[Tile], label: &str) {
+        // The first frame of an egui area only measures it.
+        frame(w, ctx, tiles, vec![]);
+        let shown = frame(w, ctx, tiles, vec![]);
+        let at = shown
+            .iter()
+            .find(|(t, _)| t == label)
+            .unwrap_or_else(|| panic!("no `{label}` in {:?}", plain(&shown)))
+            .1
+            .center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(
+            w,
+            ctx,
+            tiles,
+            vec![egui::Event::PointerMoved(at), button(true), button(false)],
+        );
+    }
+
+    fn with_installer(
+        ctx: &egui::Context,
+        config: AppConfig,
+        provider: bool,
+    ) -> (
+        ReceiverWindow,
+        Arc<FakeInstaller>,
+        std::sync::mpsc::Sender<()>,
+    ) {
+        let (fake, release) = FakeInstaller::new(Ok(()));
+        let w = window(ctx, config, provider).with_model_installer(ctx, fake.clone());
+        (w, fake, release)
+    }
+
+    fn wait_until(what: &str, mut cond: impl FnMut() -> bool) {
+        let end = Instant::now() + Duration::from_secs(5);
+        while !cond() {
+            assert!(Instant::now() < end, "never: {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    const OFFER: &str = "Captions need a speech model (78 MB, downloaded once from Hugging Face)";
+
+    #[test]
+    fn nothing_about_the_model_shows_without_a_provider_or_an_installer() {
+        let ctx = egui::Context::default();
+        let tiles = [sound_tile(1, true)];
+        // Installer but no provider.
+        let (fake, _r) = FakeInstaller::new(Ok(()));
+        let mut w = window(&ctx, AppConfig::default(), false).with_model_installer(&ctx, fake);
+        let shown = settled(&mut w, &ctx, &tiles);
+        assert!(!plain(&shown).iter().any(|t| t.contains("speech model")));
+        // Provider but no installer: the real app today.
+        let mut w = window(&ctx, AppConfig::default(), true);
+        let shown = settled(&mut w, &ctx, &tiles);
+        assert!(!plain(&shown).iter().any(|t| t.contains("speech model")));
+        assert!(plain(&shown).contains(&"Captions"));
+    }
+
+    #[test]
+    fn the_offer_shows_size_and_source_and_starts_nothing() {
+        let ctx = egui::Context::default();
+        let (mut w, fake, _r) = with_installer(&ctx, AppConfig::default(), true);
+        let tiles = [sound_tile(1, true)];
+        for _ in 0..3 {
+            let shown = settled(&mut w, &ctx, &tiles);
+            assert!(plain(&shown).contains(&OFFER), "{:?}", plain(&shown));
+            assert!(plain(&shown).contains(&"Download model"));
+        }
+        // Turning captions on does not download either.
+        w.toggle_captions(&tiles[0]);
+        settled(&mut w, &ctx, &tiles);
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(fake.calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn no_tile_with_sound_no_offer_and_a_room_gets_none() {
+        let ctx = egui::Context::default();
+        let (mut w, _f, _r) = with_installer(&ctx, AppConfig::default(), true);
+        let shown = settled(&mut w, &ctx, &[sound_tile(1, false)]);
+        assert!(!plain(&shown).iter().any(|t| t.contains("speech model")));
+        let config = AppConfig {
+            room_mode: true,
+            ..AppConfig::default()
+        };
+        let (mut w, _f, _r) = with_installer(&ctx, config, true);
+        let shown = settled(&mut w, &ctx, &[sound_tile(1, true)]);
+        assert!(!plain(&shown).iter().any(|t| t.contains("speech model")));
+    }
+
+    #[test]
+    fn two_clicks_start_it_progress_shows_and_the_panel_ends_on_ok() {
+        let ctx = egui::Context::default();
+        let (mut w, fake, release) = with_installer(&ctx, AppConfig::default(), true);
+        let tiles = [sound_tile(1, true)];
+        click(&mut w, &ctx, &tiles, "Download model");
+        let shown = frame(&mut w, &ctx, &tiles, vec![]);
+        assert!(
+            plain(&shown)
+                .iter()
+                .any(|t| t.contains("78 MB and comes from Hugging Face")),
+            "{:?}",
+            plain(&shown)
+        );
+        assert!(plain(&shown).contains(&"Download") && plain(&shown).contains(&"Not now"));
+        assert_eq!(fake.calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        click(&mut w, &ctx, &tiles, "Download");
+        wait_until("progress", || {
+            let shown = frame(&mut w, &ctx, &tiles, vec![]);
+            plain(&shown).iter().any(|t| t.contains("0 of 78 MB"))
+        });
+        let shown = frame(&mut w, &ctx, &tiles, vec![]);
+        assert!(plain(&shown).contains(&"Downloading the speech model"));
+        assert!(plain(&shown).contains(&"Cancel"));
+        assert!(!plain(&shown).contains(&"Download model"));
+
+        release.send(()).unwrap();
+        wait_until("done", || {
+            let shown = frame(&mut w, &ctx, &tiles, vec![]);
+            plain(&shown).contains(&"OK")
+        });
+        click(&mut w, &ctx, &tiles, "OK");
+        // The file is in place now: the offer does not come back.
+        let shown = frame(&mut w, &ctx, &tiles, vec![]);
+        assert!(!plain(&shown).iter().any(|t| t.contains("speech model")));
+        assert_eq!(fake.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn not_now_goes_back_and_cancel_then_retry_work() {
+        let ctx = egui::Context::default();
+        let (mut w, fake, _release) = with_installer(&ctx, AppConfig::default(), true);
+        let tiles = [sound_tile(1, true)];
+        click(&mut w, &ctx, &tiles, "Download model");
+        click(&mut w, &ctx, &tiles, "Not now");
+        let shown = frame(&mut w, &ctx, &tiles, vec![]);
+        assert!(plain(&shown).contains(&OFFER));
+
+        click(&mut w, &ctx, &tiles, "Download model");
+        click(&mut w, &ctx, &tiles, "Download");
+        wait_until("running", || {
+            plain(&frame(&mut w, &ctx, &tiles, vec![])).contains(&"Cancel")
+        });
+        click(&mut w, &ctx, &tiles, "Cancel");
+        wait_until("problem with retry", || {
+            plain(&frame(&mut w, &ctx, &tiles, vec![])).contains(&"Retry")
+        });
+        let shown = frame(&mut w, &ctx, &tiles, vec![]);
+        assert!(
+            plain(&shown).contains(&"The download was cancelled"),
+            "{:?}",
+            plain(&shown)
+        );
+        // Retry runs again (the gate was used up, so this one finishes).
+        click(&mut w, &ctx, &tiles, "Retry");
+        wait_until("done", || {
+            plain(&frame(&mut w, &ctx, &tiles, vec![])).contains(&"OK")
+        });
+        assert_eq!(fake.calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn the_panel_wording_avoids_the_words_a_live_cast_must_not_show() {
+        let ctx = egui::Context::default();
+        let stages = [
+            Stage::Offer,
+            Stage::Confirm,
+            Stage::Running {
+                done: 5_000_000,
+                total: 77_691_713,
+            },
+            Stage::Cancelling,
+            Stage::Problem(
+                "Could not reach the download site. Check the internet connection".into(),
+            ),
+            Stage::Done,
+        ];
+        for stage in stages {
+            let out = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    model_panel_contents(ui, &stage, 78, "Hugging Face");
+                });
+            });
+            let mut texts = Vec::new();
+            fn collect(shape: &egui::Shape, out: &mut Vec<String>) {
+                match shape {
+                    egui::Shape::Text(t) => out.push(t.galley.text().to_lowercase()),
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out)),
+                    _ => {}
+                }
+            }
+            out.shapes
+                .iter()
+                .for_each(|c| collect(&c.shape, &mut texts));
+            assert!(!texts.is_empty());
+            for t in texts {
+                for bad in ["ended", "failed", "stopped", "error"] {
+                    assert!(!t.contains(bad), "{stage:?}: {t}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_panel_buttons_are_touch_sized() {
+        let ctx = egui::Context::default();
+        let mut heights = Vec::new();
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                for label in [
+                    "Download model",
+                    "Download",
+                    "Not now",
+                    "Cancel",
+                    "Retry",
+                    "OK",
+                ] {
+                    heights.push(panel_button_response(ui, label).rect.height());
+                }
+            });
+        });
+        assert_eq!(heights.len(), 6);
+        assert!(
+            heights.iter().all(|h| *h >= theme::TOUCH_TARGET),
+            "{heights:?}"
         );
     }
 

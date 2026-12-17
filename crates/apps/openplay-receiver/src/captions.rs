@@ -819,6 +819,7 @@ mod tests {
         for (name, src) in [
             ("captions.rs", include_str!("captions.rs")),
             ("window/captions.rs", include_str!("window/captions.rs")),
+            ("captions_model.rs", include_str!("captions_model.rs")),
         ] {
             let code = src.split("#[cfg(test)]").next().unwrap();
             for line in code.lines().filter(|l| !l.trim_start().starts_with("//")) {

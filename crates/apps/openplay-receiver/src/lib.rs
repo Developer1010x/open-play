@@ -3,8 +3,12 @@
 
 #[cfg(feature = "captions")]
 mod captions;
+#[cfg(feature = "captions-download")]
+mod captions_download;
 #[cfg(all(test, feature = "captions"))]
 mod captions_loopback;
+#[cfg(feature = "captions")]
+mod captions_model;
 #[cfg(target_os = "linux")]
 mod firewall;
 mod net;
@@ -14,5 +18,9 @@ mod window;
 
 #[cfg(feature = "captions")]
 pub use captions::{CaptionProvider, CaptionUnavailable};
+#[cfg(feature = "captions-download")]
+pub use captions_download::PinnedModelInstaller;
+#[cfg(feature = "captions")]
+pub use captions_model::ModelInstaller;
 pub use net::{start, NetHandle};
 pub use window::ReceiverWindow;
