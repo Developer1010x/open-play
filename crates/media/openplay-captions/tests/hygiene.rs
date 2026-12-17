@@ -96,28 +96,35 @@ fn default_dependencies_have_no_http_or_whisper_crate() {
 }
 
 /// The normal-dependency tree of this crate with exactly `features`, as crate
-/// names. `cargo tree` reads the lock file only; `--offline` keeps it off the
-/// network.
+/// names. `--offline` is tried first so a developer's machine stays off the
+/// network; a clean CI runner has not downloaded the crates of a feature it
+/// never builds (whisper-rs-sys), and `cargo tree` needs their manifests, so
+/// the second attempt is allowed to fetch them.
 fn tree(features: &str) -> Vec<String> {
-    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-    let mut cmd = std::process::Command::new(cargo);
-    cmd.args([
-        "tree",
-        "--locked",
-        "--offline",
-        "-e",
-        "normal",
-        "--prefix",
-        "none",
-    ])
-    .arg("--manifest-path")
-    .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
-    .arg("--no-default-features");
-    if !features.is_empty() {
-        cmd.args(["--features", features]);
+    let run = |offline: bool| {
+        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+        let mut cmd = std::process::Command::new(cargo);
+        cmd.args(["tree", "--locked", "-e", "normal", "--prefix", "none"]);
+        if offline {
+            cmd.arg("--offline");
+        }
+        cmd.arg("--manifest-path")
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
+            .arg("--no-default-features");
+        if !features.is_empty() {
+            cmd.args(["--features", features]);
+        }
+        cmd.output().expect("cargo tree could not run")
+    };
+    let mut out = run(true);
+    if !out.status.success() {
+        out = run(false);
     }
-    let out = cmd.output().expect("cargo tree could not run");
-    assert!(out.status.success(), "cargo tree failed");
+    assert!(
+        out.status.success(),
+        "cargo tree failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let mut names: Vec<String> = String::from_utf8(out.stdout)
         .unwrap()
         .lines()
