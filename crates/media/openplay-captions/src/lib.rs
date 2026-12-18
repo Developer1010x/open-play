@@ -15,6 +15,7 @@
 //! errors or logs. This crate has no `tracing` dependency on purpose, and a
 //! test scans the source for log and print macros.
 
+pub mod commit;
 #[cfg(feature = "download")]
 pub mod download;
 pub mod engine;
@@ -25,6 +26,7 @@ pub mod watchdog;
 #[cfg(feature = "whisper")]
 pub mod whisper;
 
+pub use commit::Committer;
 #[cfg(feature = "download")]
 pub use download::{download_model, model_url, DownloadError};
 pub use engine::{CaptionEngine, EngineError, FakeEngine, Segment};

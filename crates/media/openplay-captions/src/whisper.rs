@@ -4,6 +4,7 @@
 //! into the `log` facade, which this crate does not enable, so it goes nowhere.
 
 use std::path::Path;
+use std::sync::Once;
 
 use whisper_rs::{
     FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState,
@@ -11,6 +12,16 @@ use whisper_rs::{
 
 use crate::engine::{CaptionEngine, EngineError, Segment};
 use crate::model::VerifiedModel;
+
+static HOOKS: Once = Once::new();
+
+/// Routes whisper.cpp's and ggml's own log lines into the `log` facade, which
+/// this crate does not enable, so they go nowhere. Without it they are written
+/// to stderr, model path included (measured, design note "Slice 0 findings").
+/// Runs once per process, before the first engine is made.
+fn silence_whisper_logging() {
+    HOOKS.call_once(whisper_rs::install_logging_hooks);
+}
 
 /// A loaded Whisper model. Build one from a [`VerifiedModel`] only.
 pub struct WhisperEngine {
@@ -26,8 +37,7 @@ pub struct WhisperEngine {
 impl WhisperEngine {
     /// `language` is `Some("en")` etc., or `None` to let the model detect it.
     pub fn open(path: &Path, threads: i32, language: Option<&str>) -> Result<Self, EngineError> {
-        // Without this whisper.cpp prints model and timing lines to stderr.
-        whisper_rs::install_logging_hooks();
+        silence_whisper_logging();
         let path = path.to_str().ok_or(EngineError::Failed)?;
         let ctx = WhisperContext::new_with_params(path, WhisperContextParameters::default())
             .map_err(|_| EngineError::Failed)?;

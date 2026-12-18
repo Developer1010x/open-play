@@ -29,10 +29,12 @@ pub fn run(config: AppConfig, fullscreen: bool) -> anyhow::Result<()> {
         "OpenPlay Receiver",
         native_options,
         Box::new(|cc| {
-            Ok(Box::new(
-                ReceiverWindow::new(&cc.egui_ctx, config, net, fullscreen)
-                    .with_room_mode(&cc.egui_ctx),
-            ))
+            let window = ReceiverWindow::new(&cc.egui_ctx, config, net, fullscreen)
+                .with_room_mode(&cc.egui_ctx);
+            // Captions are in a build only if a packager asked for them.
+            #[cfg(feature = "captions-whisper")]
+            let window = window.with_whisper_captions(&cc.egui_ctx);
+            Ok(Box::new(window))
         }),
     )
     .map_err(|e| anyhow::anyhow!("GUI error: {e}"))

@@ -1,6 +1,6 @@
 # Live captions: design note
 
-Status: **slice 1 (engine trait, fake, model check, text core), slice 2 (the audio tap in `openplay-pipeline`), slice 3 (receiver wiring and overlay) and slice 4 (the "Download model" step, see "Slice 4 as built" in section 5) are built. Nothing else is.** Slice 3 is behind the receiver's `captions` Cargo feature, off by default, and **dormant even with it on: the app has no engine provider, so no Captions button or band is ever shown.** It is a runner thread per active stream (bounded drop-oldest queue, energy gate, watchdog, sanitised text, panic caught), a hub that keeps one active stream keyed by tile and clears it with the tile, and a toggle and band in the window (not offered in room mode, which is an open owner decision). Verified only with `FakeEngine`: unit tests, window tests that draw a frame, and an in-process GStreamer loopback through the real tap. Not verified: any real engine or model, any cast with captions between two machines, how the band and buttons look on a real screen or touch board, the untuned window, queue, gate and watchdog numbers. Slice 2 is tested only in-process (loopback on one machine): the callback gets about the expected 16 kHz mono samples, the valve is closed with no tap, and playback goes on with a slow tap. It is not wired to the receiver, has no UI, no engine behind it, and has not been tried between two machines or with real speech. Written 15 December 2026, for
+Status: **the provider (see "The provider as built" below, 17 December 2026) is built behind the receiver and app feature `captions-whisper`, off by default; the rest of this paragraph describes slices 0 to 4 and still holds, except that with that feature the app now gives the window a real engine provider.** Slice 1 (engine trait, fake, model check, text core), slice 2 (the audio tap in `openplay-pipeline`), slice 3 (receiver wiring and overlay) and slice 4 (the "Download model" step, see "Slice 4 as built" in section 5) are built. Nothing else is.** Slice 3 is behind the receiver's `captions` Cargo feature, off by default, and **dormant even with it on: the app has no engine provider, so no Captions button or band is ever shown.** It is a runner thread per active stream (bounded drop-oldest queue, energy gate, watchdog, sanitised text, panic caught), a hub that keeps one active stream keyed by tile and clears it with the tile, and a toggle and band in the window (not offered in room mode, which is an open owner decision). Verified only with `FakeEngine`: unit tests, window tests that draw a frame, and an in-process GStreamer loopback through the real tap. Not verified: any real engine or model, any cast with captions between two machines, how the band and buttons look on a real screen or touch board, the untuned window, queue, gate and watchdog numbers. Slice 2 is tested only in-process (loopback on one machine): the callback gets about the expected 16 kHz mono samples, the valve is closed with no tap, and playback goes on with a slow tap. It is not wired to the receiver, has no UI, no engine behind it, and has not been tried between two machines or with real speech. Written 15 December 2026, for
 issue #117 ("Live captions for the cast's sound (on-device). Whisper (tiny/base)
 via whisper.cpp, on the device only, opt-in, model downloaded by the user.
 Track A packages the model download. Backlog, not in the 14-27 Dec sprint.").
@@ -561,6 +561,9 @@ Each slice is one PR (`/op-plan`, `/op-build` in a worktree).
   never the real host in CI. **Built** (`ureq` behind the `download` feature, the
   receiver's `captions-download` feature and a window panel that stays hidden
   until a provider and an installer exist; see section 5, "Slice 4 as built").
+- **The provider (built, 17 December 2026):** the receiver's `captions-whisper`
+  feature (also on `openplay-app`) adds `WhisperProvider`, the sliding window,
+  the dedupe rule and the wiring into both windows. See "The provider as built".
 - **Slice 5 (Track A):** packaging the model and the build feature for deb and
   Flatpak (`packaging/`, `flatpak/`). Not here.
 - **Not scheduled:** other languages UI, sender-side signal, translation.
@@ -573,6 +576,59 @@ Not touched: `openplay-protocol` (`PROTOCOL_VERSION` stays 2),
 `openplay-crypto`, `net/gate.rs`, `openplay-signaling`, `openplay-capture`,
 `openplay-abilities`, `third_party/`. Test tiers: 1 and 2 in CI; 3 and 4 by
 hand.
+
+### The provider as built (17 December 2026)
+
+What it is: `crates/apps/openplay-receiver/src/captions_whisper.rs`
+(`WhisperProvider`, implements the `CaptionProvider` seam), `Committer` in
+`openplay-captions/src/commit.rs`, and a sliding window in the runner
+(`captions.rs`). Cargo feature `captions-whisper` on `openplay-receiver` and on
+`openplay-app` (implies `captions-download`, `openplay-captions/whisper`). It is
+in no default build, CI job or release. A build with it needs cmake, a C++
+compiler and libclang (`LIBCLANG_PATH`, for example `/usr/lib/llvm-21/lib`); the
+first build of `whisper-rs-sys` takes about two minutes.
+
+- **Engine.** Pinned multilingual `ggml-tiny.bin` from `<data dir>/models/`, the
+  folder `captions_download::models_dir()` returns and the installer writes to
+  (one function, used by both). Language is **forced to English** with the
+  multilingual file (`LANGUAGE = Some("en")`): automatic detection costs a second
+  encoder pass, measured on the provider's first real run as RTF 0.69 instead of
+  0.35 on a 5 s window (4-core machine, 2 threads, release build, one clip), which
+  sits at the watchdog limit. Other languages are therefore captioned badly; it
+  is owner decision 4. Threads: half the cores, 2 to 4.
+- **Pipeline.** tap (16 kHz mono f32) to the bounded drop-oldest queue (10 s) to
+  windows of 5 s, a new one every 4 s (1 s overlap), to the engine, to
+  `Committer`, to `sanitise_caption`, to the band. A window whose RMS is below
+  0.005 is a hard gate: it never reaches the engine. The numbers are the slice 0
+  measurements, not tuned on real meeting audio.
+- **Watchdog.** Three decodes judged together, limit 0.7, sustained for three
+  judged decodes. The rate is decode seconds per second of **new** audio (the
+  hop), because that is what decides whether the queue grows; at the hop of 4 s,
+  tiny with English forced measured 0.44 on 2 threads (one clip, one machine). Over the limit: drop the oldest half of the queue;
+  still over after three in a row: captions off for that tile with "Captions need
+  a faster computer".
+- **Dedupe (a known weak area).** After lower-casing and dropping everything but
+  letters and digits, if the start of the new text equals the end of what was
+  shown, for two words or more, that run is dropped; if the whole new text equals
+  the end of what was shown, all of it is dropped. A quiet window forgets the
+  history. A word the engine hears differently in the overlap is shown twice, and
+  a phrase said twice in a row on purpose is shown once. No filler word is
+  special-cased: the gate is the defence.
+- **Model and download handshake.** `start()` reads the disk on every call and
+  caches nothing. A missing file, or one failing the pinned size and SHA-256,
+  gives "Captions need a speech engine and model" while the existing "Download
+  model" panel (shown while the installer says the model is not there) offers
+  the download. After it, the person switches captions off and on and they
+  start, no app restart. They are not started by the end of the download: that
+  stays the person's click. Edge: the panel checks size only, so a file of the
+  right size and wrong content hides the panel while captions stay unavailable.
+- **Logging.** `install_logging_hooks` runs once per process (`std::sync::Once`
+  in `whisper.rs`) before the first engine; whisper-rs's `log_backend` and
+  `tracing_backend` stay off.
+- **Not verified:** the real window and band on a screen, a real cast between
+  two machines, macOS and Windows, speed while video decodes, a touch board, real
+  meeting audio or accents. The band keeps its last lines on screen after the
+  speaker stops (no timeout): not addressed.
 
 ## 13. Sprint swap-out wording (for the plan change log)
 

@@ -21,6 +21,11 @@ captions = ["dep:openplay-captions"]
 # The "Download model" button's real installer (#117 slice 4): adds the HTTP
 # client of openplay-captions. Off by default; the app does not create it yet.
 captions-download = ["captions", "openplay-captions/download"]
+# Captions with the real speech engine (#117, the provider). Off by default and
+# in no default build, CI job or release: it compiles whisper.cpp (C++), so it
+# needs cmake and libclang (set LIBCLANG_PATH if it is not found). It adds the
+# model installer, so the window offers "Download model" when there is none.
+captions-whisper = ["captions-download", "openplay-captions/whisper"]
 
 [dependencies]
 openplay-common = { workspace = true }
