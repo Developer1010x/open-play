@@ -9,6 +9,8 @@ mod captions_download;
 mod captions_loopback;
 #[cfg(feature = "captions")]
 mod captions_model;
+#[cfg(feature = "captions-whisper")]
+mod captions_whisper;
 #[cfg(target_os = "linux")]
 mod firewall;
 mod net;
@@ -22,5 +24,7 @@ pub use captions::{CaptionProvider, CaptionUnavailable};
 pub use captions_download::PinnedModelInstaller;
 #[cfg(feature = "captions")]
 pub use captions_model::ModelInstaller;
+#[cfg(feature = "captions-whisper")]
+pub use captions_whisper::WhisperProvider;
 pub use net::{start, NetHandle};
 pub use window::ReceiverWindow;

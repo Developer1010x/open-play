@@ -450,7 +450,8 @@ mod tests {
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
-    const FULL_WINDOW: usize = 2 * 16_000;
+    /// One default runner window (`RunnerConfig::default`).
+    const FULL_WINDOW: usize = 5 * 16_000;
 
     struct Fake;
     impl CaptionProvider for Fake {

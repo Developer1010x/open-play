@@ -14,7 +14,13 @@ use openplay_captions::{download_model, model::find_spec};
 use crate::captions_model::ModelInstaller;
 
 /// The default model (design note section 5): small, multilingual.
-const DEFAULT_MODEL: &str = "ggml-tiny.bin";
+pub(crate) const DEFAULT_MODEL: &str = "ggml-tiny.bin";
+
+/// The one folder the model lives in: `<data dir>/models/`. The installer
+/// writes to it and the caption provider reads from it.
+pub(crate) fn models_dir() -> PathBuf {
+    openplay_common::data_dir().join("models")
+}
 
 pub struct PinnedModelInstaller {
     dir: PathBuf,
@@ -23,9 +29,7 @@ pub struct PinnedModelInstaller {
 impl PinnedModelInstaller {
     /// Downloads into `<data dir>/models/`.
     pub fn new() -> Self {
-        Self {
-            dir: openplay_common::data_dir().join("models"),
-        }
+        Self { dir: models_dir() }
     }
 
     /// Downloads into `dir` (for tests).

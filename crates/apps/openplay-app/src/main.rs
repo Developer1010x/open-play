@@ -67,6 +67,9 @@ impl App {
         match openplay_receiver::start(&self.config) {
             Ok(net) => {
                 let window = ReceiverWindow::new(ctx, self.config.clone(), Some(net), false);
+                // Captions are in a build only if a packager asked for them.
+                #[cfg(feature = "captions-whisper")]
+                let window = window.with_whisper_captions(ctx);
                 self.receiver = Some(window);
                 self.receive_error = None;
             }

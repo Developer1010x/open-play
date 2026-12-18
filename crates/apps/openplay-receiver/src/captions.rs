@@ -27,8 +27,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use openplay_captions::{
-    is_silent, sanitise_caption, AudioQueue, CaptionEngine, CaptionLimits, RtfWatchdog, Segment,
-    Verdict, SAMPLE_RATE,
+    is_silent, sanitise_caption, AudioQueue, CaptionEngine, CaptionLimits, Committer, RtfWatchdog,
+    Segment, Verdict, SAMPLE_RATE,
 };
 use openplay_pipeline::{AudioControl, CaptionTap};
 use openplay_signaling::ConnectionId;
@@ -102,12 +102,17 @@ impl fmt::Debug for CaptionState {
     }
 }
 
-/// Sizes and limits of one runner. The numbers are untuned guesses until a
-/// real engine exists (design note, section 8): UNKNOWN what suits whisper.
+/// Sizes and limits of one runner. The defaults come from the slice 0
+/// measurements of whisper tiny on one idle machine (design note, "Slice 0
+/// findings"): not tried while video decodes, so still to be tuned.
 #[derive(Clone, Copy)]
 pub struct RunnerConfig {
     /// Samples handed to the engine in one call.
     pub window_samples: usize,
+    /// New samples between two calls. Below `window_samples` the windows
+    /// overlap; the repeated words are dropped by [`Committer`]. Equal to it,
+    /// the windows do not overlap.
+    pub hop_samples: usize,
     /// Most samples queued between the tap and the engine.
     pub queue_samples: usize,
     /// RMS below this is silence and never reaches the engine.
@@ -123,12 +128,19 @@ pub struct RunnerConfig {
 impl Default for RunnerConfig {
     fn default() -> Self {
         Self {
-            window_samples: 2 * SAMPLE_RATE,
+            // 5 s windows, a new one every 4 s. Whisper pads every call to 30 s
+            // whatever the window, so a short window is the slow way to spend a
+            // call: tiny took about 1.6 s per call, RTF 0.8 on 2 s of audio.
+            window_samples: 5 * SAMPLE_RATE,
+            hop_samples: 4 * SAMPLE_RATE,
             queue_samples: 10 * SAMPLE_RATE,
             silence_rms: 0.005,
             poll: Duration::from_millis(100),
+            // The watchdog's RTF is decode time per second of NEW audio (the
+            // hop), which is what decides whether the queue grows. 0.7 leaves
+            // a margin under 1.0; tiny with English forced measured 0.44, one machine.
             watchdog_window: 3,
-            rtf_limit: 1.0,
+            rtf_limit: 0.7,
             watchdog_sustain: 3,
             limits: CaptionLimits::default(),
         }
@@ -165,15 +177,16 @@ impl Shared {
         (self.repaint)();
     }
 
-    /// Blocks until a full window is queued, or returns `None` on stop.
-    fn next_window(&self, cfg: &RunnerConfig) -> Option<Vec<f32>> {
+    /// Blocks until `need` samples are queued and takes them (the oldest
+    /// first), or returns `None` on stop.
+    fn next_samples(&self, need: usize, cfg: &RunnerConfig) -> Option<Vec<f32>> {
         let mut queue = lock(&self.queue);
         loop {
             if self.stopped() {
                 return None;
             }
-            if queue.len() >= cfg.window_samples {
-                return Some(queue.pop(cfg.window_samples));
+            if queue.len() >= need {
+                return Some(queue.pop(need));
             }
             queue = match self.wake.wait_timeout(queue, cfg.poll) {
                 Ok((q, _)) => q,
@@ -295,9 +308,23 @@ fn work(shared: &Shared, provider: &dyn CaptionProvider, cfg: &RunnerConfig) -> 
     };
     shared.update(|state| state.phase = Phase::On);
     let mut watchdog = RtfWatchdog::new(cfg.watchdog_window, cfg.rtf_limit, cfg.watchdog_sustain);
+    let mut committer = Committer::new();
+    let hop = cfg.hop_samples.clamp(1, cfg.window_samples);
+    // The last `window - hop` samples of the previous window, which the next
+    // window starts with.
+    let mut carry: Vec<f32> = Vec::new();
     loop {
-        let window = shared.next_window(cfg)?;
+        let fresh = shared.next_samples(cfg.window_samples - carry.len(), cfg)?;
+        let mut window = std::mem::take(&mut carry);
+        window.extend_from_slice(&fresh);
+        if hop < window.len() {
+            carry = window[hop..].to_vec();
+        }
+        // The hard gate: a window with no sound in it never reaches the
+        // engine, which would invent text for it. After a quiet window the
+        // same words may be said again.
         if is_silent(&window, cfg.silence_rms) {
+            committer.reset();
             continue;
         }
         let began = Instant::now();
@@ -306,8 +333,8 @@ fn work(shared: &Shared, provider: &dyn CaptionProvider, cfg: &RunnerConfig) -> 
             Err(_) => return Some(Notice::EngineProblem),
         };
         let took = began.elapsed();
-        show(shared, &segments, cfg.limits);
-        match watchdog.record(took, window.len()) {
+        show(shared, &mut committer, &segments, cfg.limits);
+        match watchdog.record(took, fresh.len()) {
             Verdict::Ok => {}
             Verdict::DropOldest => {
                 let mut queue = lock(&shared.queue);
@@ -319,16 +346,18 @@ fn work(shared: &Shared, provider: &dyn CaptionProvider, cfg: &RunnerConfig) -> 
     }
 }
 
-/// Sanitises the model's text and keeps the newest lines.
-fn show(shared: &Shared, segments: &[Segment], limits: CaptionLimits) {
-    let fresh: Vec<String> = segments
+/// Drops the words already shown, sanitises the rest and keeps the newest lines.
+fn show(shared: &Shared, committer: &mut Committer, segments: &[Segment], limits: CaptionLimits) {
+    let said = segments
         .iter()
-        .filter_map(|s| sanitise_caption(s.text(), limits))
-        .flat_map(|text| text.lines().to_vec())
-        .collect();
-    if fresh.is_empty() {
+        .map(Segment::text)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let new = committer.commit(&said);
+    let Some(text) = sanitise_caption(&new, limits) else {
         return;
-    }
+    };
+    let fresh = text.lines().to_vec();
     shared.update(|state| {
         let mut all: VecDeque<String> = std::mem::take(&mut state.lines).into();
         all.extend(fresh);
@@ -483,6 +512,7 @@ mod tests {
     fn cfg() -> RunnerConfig {
         RunnerConfig {
             window_samples: WINDOW,
+            hop_samples: WINDOW,
             queue_samples: 4 * WINDOW,
             silence_rms: 0.01,
             poll: Duration::from_millis(5),
@@ -648,7 +678,10 @@ mod tests {
         let runner = Runner::start(provider, cfg(), quiet_repaint());
         let tap = runner.tap();
         let all = loud(0, 10 * WINDOW);
-        tap(&all);
+        // As the real tap delivers it: many small pushes, not one big one.
+        for chunk in all.chunks(WINDOW / 2) {
+            tap(chunk);
+        }
         {
             *lock(&gate.0) = true;
             gate.1.notify_all();
@@ -759,6 +792,133 @@ mod tests {
     }
 
     #[test]
+    fn the_defaults_are_the_measured_numbers() {
+        let c = RunnerConfig::default();
+        assert_eq!(c.window_samples, 5 * SAMPLE_RATE);
+        assert_eq!(c.hop_samples, 4 * SAMPLE_RATE);
+        assert!(c.hop_samples < c.window_samples && c.window_samples <= c.queue_samples);
+        assert!((c.rtf_limit - 0.7).abs() < 1e-9);
+        assert_eq!(c.silence_rms, 0.005);
+    }
+
+    /// Windows overlap: each call after the first is the last `WINDOW - HOP`
+    /// samples of the one before plus `HOP` new ones, in order.
+    #[test]
+    fn windows_slide_by_the_hop_and_overlap() {
+        const HOP: usize = WINDOW / 2;
+        let r = rig(FakeEngine::new, Duration::ZERO);
+        let config = RunnerConfig {
+            hop_samples: HOP,
+            ..cfg()
+        };
+        let runner = Runner::start(r.provider.clone(), config, quiet_repaint());
+        let tap = runner.tap();
+        wait_for("engine", || runner.state().phase == Phase::On);
+        let all = loud(0, WINDOW + 3 * HOP);
+        // Not a full window yet: no call.
+        tap(&all[..WINDOW - 1]);
+        std::thread::sleep(Duration::from_millis(60));
+        assert_eq!(r.calls.load(Ordering::SeqCst), 0);
+        tap(&all[WINDOW - 1..WINDOW]);
+        wait_for("first window", || r.calls.load(Ordering::SeqCst) == 1);
+        // Half a hop is still not enough for the next one.
+        tap(&all[WINDOW..WINDOW + HOP - 1]);
+        std::thread::sleep(Duration::from_millis(60));
+        assert_eq!(r.calls.load(Ordering::SeqCst), 1);
+        tap(&all[WINDOW + HOP - 1..]);
+        wait_for("all windows", || r.calls.load(Ordering::SeqCst) == 4);
+        let mut want = Vec::new();
+        for i in 0..4 {
+            want.extend_from_slice(&all[i * HOP..i * HOP + WINDOW]);
+        }
+        assert_eq!(*lock(&r.fed), want);
+    }
+
+    #[test]
+    fn a_window_overlap_does_not_repeat_the_same_words() {
+        let r = rig(
+            || FakeEngine::new().on_samples(WINDOW, &["we hold these truths"]),
+            Duration::ZERO,
+        );
+        let runner = start(&r);
+        let tap = runner.tap();
+        for i in 0..3 {
+            tap(&loud(i * WINDOW, WINDOW));
+            wait_for("a decode", || r.calls.load(Ordering::SeqCst) == i + 1);
+        }
+        wait_for("text", || !runner.state().lines.is_empty());
+        std::thread::sleep(Duration::from_millis(80));
+        assert_eq!(runner.state().lines, vec!["we hold these truths"]);
+    }
+
+    #[test]
+    fn after_a_quiet_window_the_same_words_may_come_again() {
+        let r = rig(
+            || FakeEngine::new().on_samples(WINDOW, &["thank you"]),
+            Duration::ZERO,
+        );
+        let runner = start(&r);
+        let tap = runner.tap();
+        tap(&loud(0, WINDOW));
+        wait_for("first", || r.calls.load(Ordering::SeqCst) == 1);
+        tap(&vec![0.0; WINDOW]);
+        std::thread::sleep(Duration::from_millis(60));
+        tap(&loud(WINDOW, WINDOW));
+        wait_for("second", || r.calls.load(Ordering::SeqCst) == 2);
+        wait_for("both", || runner.state().lines.len() == 2);
+    }
+
+    /// Sustained overload first drops the oldest queued audio, and only then
+    /// switches off. Eight windows are queued at once and the engine is slow:
+    /// each slow decode throws away the oldest half of what is still queued,
+    /// so the second window decoded is not the second one that was queued.
+    #[test]
+    fn overload_drops_the_oldest_audio_before_switching_off() {
+        let r = rig(FakeEngine::new, Duration::from_millis(250));
+        let config = RunnerConfig {
+            watchdog_window: 1,
+            watchdog_sustain: 3,
+            queue_samples: 8 * WINDOW,
+            ..cfg()
+        };
+        let runner = Runner::start(r.provider.clone(), config, quiet_repaint());
+        let all = loud(0, 8 * WINDOW);
+        runner.tap()(&all);
+        wait_for("trip", || runner.is_off());
+        assert_eq!(runner.state().notice, Some(Notice::NeedsFasterComputer));
+        let fed = lock(&r.fed).clone();
+        assert_eq!(fed.len(), 3 * WINDOW, "three decodes, then off");
+        assert_eq!(fed[..WINDOW], all[..WINDOW]);
+        // Without the drops the second decode would be queued window 2.
+        assert_ne!(fed[WINDOW..2 * WINDOW], all[WINDOW..2 * WINDOW]);
+        // And what was fed is still in order: newer audio only.
+        assert!(fed[WINDOW] > all[WINDOW]);
+    }
+
+    /// The watchdog's rate is decode time per second of NEW audio (the hop),
+    /// not of the whole window: a decode as long as the hop is already 1.0.
+    #[test]
+    fn the_watchdog_judges_by_new_audio_not_the_window() {
+        const HOP: usize = WINDOW / 4;
+        let r = rig(FakeEngine::new, Duration::from_millis(120));
+        // Decode 0.12 s: 0.12 / 0.1 s window = 1.2 would trip on the window, but
+        // against a 0.025 s hop it is far higher. The limit is set between.
+        let config = RunnerConfig {
+            hop_samples: HOP,
+            watchdog_window: 1,
+            watchdog_sustain: 1,
+            rtf_limit: 2.0,
+            ..cfg()
+        };
+        let runner = Runner::start(r.provider.clone(), config, quiet_repaint());
+        let tap = runner.tap();
+        tap(&loud(0, WINDOW));
+        tap(&loud(WINDOW, HOP));
+        wait_for("trip on the hop", || runner.is_off());
+        assert_eq!(runner.state().notice, Some(Notice::NeedsFasterComputer));
+    }
+
+    #[test]
     fn no_engine_says_so() {
         let provider = Arc::new(TestProvider {
             make: Box::new(|| Err(CaptionUnavailable)),
@@ -820,6 +980,7 @@ mod tests {
             ("captions.rs", include_str!("captions.rs")),
             ("window/captions.rs", include_str!("window/captions.rs")),
             ("captions_model.rs", include_str!("captions_model.rs")),
+            ("captions_whisper.rs", include_str!("captions_whisper.rs")),
         ] {
             let code = src.split("#[cfg(test)]").next().unwrap();
             for line in code.lines().filter(|l| !l.trim_start().starts_with("//")) {

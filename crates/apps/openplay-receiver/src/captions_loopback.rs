@@ -81,6 +81,7 @@ async fn run(tone_volume: f64) -> Outcome {
     let fed = Arc::new(Mutex::new(Vec::new()));
     let config = RunnerConfig {
         window_samples: SAMPLE_RATE / 10,
+        hop_samples: SAMPLE_RATE / 10,
         poll: Duration::from_millis(10),
         // Other limits stay default: this test is about the path, not speed.
         ..RunnerConfig::default()

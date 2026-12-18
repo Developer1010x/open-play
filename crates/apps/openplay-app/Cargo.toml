@@ -11,6 +11,11 @@ description = "OpenPlay for computers — share your screen and receive others i
 name = "openplay"
 path = "src/main.rs"
 
+[features]
+# Live captions with the real speech engine, for a packager to turn on. Off by
+# default; needs cmake and libclang to build (see openplay-receiver).
+captions-whisper = ["openplay-receiver/captions-whisper"]
+
 [dependencies]
 openplay-common = { workspace = true }
 openplay-crypto = { workspace = true }
