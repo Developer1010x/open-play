@@ -73,6 +73,9 @@ pub struct ClipboardPeer {
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct ArrivedText {
+    /// Whose text it is, so that stopping one device does not drop text
+    /// that waits from another.
+    pub connection: ConnectionId,
     pub sender_name: String,
     pub text: String,
 }
@@ -103,9 +106,16 @@ pub(super) struct ClipboardLinkState {
 /// needs a person's Allow first, so an honest device comes nowhere near.
 const MAX_CHANNELS_PER_CAST: u32 = 20;
 
-/// Whole items in a row that were refused (too many, not text, no grant)
-/// before the channel is closed and the device is not asked about again.
-const MAX_REFUSALS_IN_A_ROW: u32 = 3;
+/// Whole items in a row that no honest device sends (not text, not UTF-8,
+/// too large, empty: its own rules refuse those before sending) before the
+/// channel is closed and the device is not asked about again.
+const MAX_BAD_ITEMS_IN_A_ROW: u32 = 3;
+
+/// Whole items in a row that were refused for a reason an honest device can
+/// run into (too many in a short time, when a stalled network delivers them
+/// together; or sharing was just stopped) before the channel is closed. The
+/// device may ask again.
+const MAX_REFUSALS_IN_A_ROW: u32 = 20;
 
 /// Everything the session loop holds for Shared Clipboard.
 #[derive(Default)]
@@ -369,8 +379,15 @@ impl SessionLoop {
             }
             view.shared.retain(|p| p.connection != connection);
             // Text of that device that nobody has put on the clipboard yet
-            // is not put there after its sharing was stopped.
-            view.arrived = None;
+            // is not put there after its sharing was stopped. Text that
+            // waits from another device is not touched.
+            if view
+                .arrived
+                .as_ref()
+                .is_some_and(|text| text.connection == connection)
+            {
+                view.arrived = None;
+            }
         });
     }
 
@@ -413,8 +430,11 @@ enum Ended {
     /// The other device closed the channel.
     ClosedByPeer,
     /// The other device did not keep to the protocol, or sent item after
-    /// item that had to be refused.
+    /// item that no honest device sends.
     BrokeTheRules,
+    /// Too many items in a row had to be refused for a reason an honest
+    /// device can run into. The channel is closed; it may ask again.
+    TooManyRefused,
 }
 
 impl ClipboardTask {
@@ -425,6 +445,15 @@ impl ClipboardTask {
     /// The grants as they are now, with their lock held only for the copy.
     fn grants(&self) -> Option<Abilities> {
         self.rules.abilities.lock().ok().map(|a| a.clone())
+    }
+
+    /// Whether this connection may share clipboards right now: the flag the
+    /// accept rule reads, and the grant itself.
+    fn still_shared(&self) -> bool {
+        self.allowed.load(Ordering::SeqCst)
+            && self.rules.abilities.lock().is_ok_and(|abilities| {
+                abilities.is_granted(&grant_key(self.connection), Ability::Clipboard)
+            })
     }
 
     fn note(&self, text: &str) {
@@ -451,42 +480,14 @@ impl ClipboardTask {
         // once per item, not once per frame: the lock is shared with the
         // session loop and with Quick Send.
         let mut grants = self.grants();
-        let mut refusals_in_a_row = 0;
+        let (mut bad_in_a_row, mut refused_in_a_row) = (0, 0);
 
         let ended = loop {
             tokio::select! {
-                frame = frames.next() => {
-                    let Some(frame) = frame else { break Ended::ClosedByPeer };
-                    if frame.first() == Some(&START_FRAME) {
-                        grants = self.grants();
-                    }
-                    let Some(now_grants) = &grants else { break Ended::BrokeTheRules };
-                    match link.on_frame(now_grants, &frame, self.now()) {
-                        Arrived::Nothing => {}
-                        Arrived::Text(text) => {
-                            refusals_in_a_row = 0;
-                            info!(bytes = text.len(), "Clipboard text arrived");
-                            edit_view(&self.view, |view| {
-                                view.arrived = Some(ArrivedText {
-                                    sender_name: self.sender_name.clone(),
-                                    text,
-                                });
-                            });
-                        }
-                        Arrived::Refused(why) => {
-                            debug!(?why, "Clipboard text arrived and was not accepted");
-                            refusals_in_a_row += 1;
-                            if refusals_in_a_row >= MAX_REFUSALS_IN_A_ROW {
-                                info!("Too many refused clipboard items; closing the channel");
-                                break Ended::BrokeTheRules;
-                            }
-                        }
-                        Arrived::CloseChannel => {
-                            info!("The sender broke the clipboard rules; closing the channel");
-                            break Ended::BrokeTheRules;
-                        }
-                    }
-                }
+                // In this order: a Stop must be seen before frames that are
+                // already waiting, or an item could still be finished after
+                // sharing was stopped.
+                biased;
                 command = commands.recv() => match command {
                     Some(ClipboardCommand::Send(text)) => {
                         let sent = match self.grants() {
@@ -507,6 +508,61 @@ impl ClipboardTask {
                     // Stop for this device, or its session ended.
                     None => break Ended::StoppedHere,
                 },
+                frame = frames.next() => {
+                    let Some(frame) = frame else { break Ended::ClosedByPeer };
+                    if frame.first() == Some(&START_FRAME) {
+                        grants = self.grants();
+                    }
+                    let Some(now_grants) = &grants else { break Ended::BrokeTheRules };
+                    match link.on_frame(now_grants, &frame, self.now()) {
+                        Arrived::Nothing => {}
+                        Arrived::Text(text) => {
+                            (bad_in_a_row, refused_in_a_row) = (0, 0);
+                            // The item was checked against the grants as they
+                            // were when it began. Sharing may have been
+                            // stopped since: look once more, now, before the
+                            // text is handed to the window.
+                            if !self.still_shared() {
+                                debug!("Clipboard text arrived after sharing stopped; dropped");
+                                continue;
+                            }
+                            info!(bytes = text.len(), "Clipboard text arrived");
+                            edit_view(&self.view, |view| {
+                                view.arrived = Some(ArrivedText {
+                                    connection: self.connection,
+                                    sender_name: self.sender_name.clone(),
+                                    text,
+                                });
+                            });
+                        }
+                        Arrived::Refused(why) => {
+                            debug!(?why, "Clipboard text arrived and was not accepted");
+                            let bad = matches!(
+                                why,
+                                Refused::NotText
+                                    | Refused::NotUtf8
+                                    | Refused::TooLarge
+                                    | Refused::Empty
+                            );
+                            if bad {
+                                bad_in_a_row += 1;
+                            }
+                            refused_in_a_row += 1;
+                            if bad_in_a_row >= MAX_BAD_ITEMS_IN_A_ROW {
+                                info!("The sender keeps sending what is not text; closing the channel");
+                                break Ended::BrokeTheRules;
+                            }
+                            if refused_in_a_row >= MAX_REFUSALS_IN_A_ROW {
+                                info!("Too many refused clipboard items; closing the channel");
+                                break Ended::TooManyRefused;
+                            }
+                        }
+                        Arrived::CloseChannel => {
+                            info!("The sender broke the clipboard rules; closing the channel");
+                            break Ended::BrokeTheRules;
+                        }
+                    }
+                }
                 _ = retry.tick(), if !outbox.is_empty() => {}
             }
             if outbox.flush(&channel) == Flush::Closed {

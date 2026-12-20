@@ -2016,22 +2016,53 @@ async fn the_permission_ends_with_the_channel_and_a_rule_breaker_is_not_asked_ag
     assert!(!bench.denied.load(Ordering::SeqCst));
 }
 
-/// A device that keeps sending items which have to be refused does not get
-/// to keep the channel: after three in a row it is closed.
+/// A device that keeps sending what no honest device sends does not get to
+/// keep the channel: after three such items in a row it is closed, and the
+/// device is not asked about again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn items_refused_in_a_row_close_the_channel() {
+    let not_utf8 = |wire: &mpsc::UnboundedSender<Vec<u8>>| {
+        let mut start = vec![0x01];
+        start.extend_from_slice(br#"{"t":"text","v":1,"bytes":2}"#);
+        wire.send(start).unwrap();
+        wire.send(vec![0x02, 0xff, 0xfe]).unwrap();
+    };
     let mut bench = clip_bench();
     let wire = bench.to_receiver.clone().unwrap();
-    // Five are let through in ten seconds; the next three are too many.
+    for _ in 0..3 {
+        not_utf8(&wire);
+    }
+    (&mut bench.task).await.unwrap();
+    assert!(bench.closed.load(Ordering::SeqCst));
+    assert!(!bench.granted());
+    assert!(bench.denied.load(Ordering::SeqCst));
+
+    // Too many good items in a short time is something an honest device can
+    // run into, when a stalled network delivers its items together. A few
+    // such refusals close nothing; a long run of them closes the channel,
+    // and the device may ask again.
+    let mut bench = clip_bench();
+    let wire = bench.to_receiver.clone().unwrap();
     for n in 0..8 {
+        for frame in bench.item_frames(&format!("item {n}")) {
+            wire.send(frame).unwrap();
+        }
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(
+        !bench.task.is_finished(),
+        "three rate-limit refusals close nothing"
+    );
+    assert!(bench.granted() && !bench.denied.load(Ordering::SeqCst));
+    for n in 8..30 {
         for frame in bench.item_frames(&format!("item {n}")) {
             wire.send(frame).unwrap();
         }
     }
     (&mut bench.task).await.unwrap();
     assert!(bench.closed.load(Ordering::SeqCst));
-    assert!(!bench.granted());
-    assert!(bench.denied.load(Ordering::SeqCst));
+    assert!(!bench.granted(), "the permission ended with the channel");
+    assert!(!bench.denied.load(Ordering::SeqCst), "but it may ask again");
 
     // Refusals that are not in a row do not add up: a good item between
     // them starts the count again. (Two bad, one good, two bad.)
@@ -2066,6 +2097,7 @@ async fn items_refused_in_a_row_close_the_channel() {
 fn clipboard_text_does_not_show_in_debug_output() {
     let view = ClipboardView {
         arrived: Some(ArrivedText {
+            connection: ConnectionId::for_test(1),
             sender_name: "Guest".to_string(),
             text: "top secret".to_string(),
         }),
@@ -2144,9 +2176,56 @@ fn text_that_waits_is_dropped_when_sharing_stops() {
     send_as_owner(&mut session, clipboard_request());
     session.handle_clipboard_decision(id, true);
     session.clipboard.view.lock().unwrap().arrived = Some(ArrivedText {
+        connection: ConnectionId::for_test(1),
         sender_name: "Guest".to_string(),
         text: "waiting".to_string(),
     });
     session.stop_clipboard_and_tell(id);
     assert!(session.clipboard.view.lock().unwrap().arrived.is_none());
+
+    // Text that waits from another device is not touched: not by stopping
+    // this device, and not by the end of a session that never shared.
+    let mut other = join(&mut session, 2);
+    drain(&mut other);
+    let waiting = || ArrivedText {
+        connection: ConnectionId::for_test(2),
+        sender_name: "Other".to_string(),
+        text: "from the other device".to_string(),
+    };
+    session.clipboard.view.lock().unwrap().arrived = Some(waiting());
+    session.stop_clipboard(id);
+    session.tear_down(id, SessionEndReason::UserStopped);
+    assert!(session.clipboard.view.lock().unwrap().arrived == Some(waiting()));
+    session.stop_clipboard(ConnectionId::for_test(2));
+    assert!(session.clipboard.view.lock().unwrap().arrived.is_none());
+}
+
+/// An item that began while clipboards were shared and ends after sharing
+/// was stopped is not put on the clipboard.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_item_that_finishes_after_sharing_stopped_is_dropped() {
+    let bench = clip_bench();
+    let wire = bench.to_receiver.clone().unwrap();
+    // Three frames: the start and two of data.
+    let frames = bench.item_frames(&"x".repeat(20_000));
+    assert_eq!(frames.len(), 3);
+    wire.send(frames[0].clone()).unwrap();
+    wire.send(frames[1].clone()).unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+    // Stop, as the session loop does it: the permission and the flag go.
+    bench
+        .rules
+        .abilities
+        .lock()
+        .unwrap()
+        .stop(&ConnectionId::for_test(1).to_string(), Ability::Clipboard);
+    bench.allowed.store(false, Ordering::SeqCst);
+
+    wire.send(frames[2].clone()).unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(
+        bench.view.lock().unwrap().arrived.is_none(),
+        "text reached the window after sharing was stopped"
+    );
 }
