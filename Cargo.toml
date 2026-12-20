@@ -118,6 +118,9 @@ ashpd = { version = "0.12", features = ["tokio"] }
 
 # D-Bus (Linux only — for Wi-Fi Direct via wpa_supplicant)
 zbus = "5"
+# Already in the lock through other crates. Used directly for the two file
+# system calls std does not have (openplay-abilities, quick_send/dest.rs).
+rustix = { version = "1", features = ["fs"] }
 
 # Status icon (Linux only — StatusNotifierItem over D-Bus, for the openplay app's
 # tray). Unlicense. `blocking` because the tray runs on its own thread beside

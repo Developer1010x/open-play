@@ -24,6 +24,12 @@ openplay-protocol = { workspace = true }
 ashpd = { workspace = true }
 tokio = { workspace = true }
 
+# "Rename, but fail if the name is taken": the way to put a received file in
+# place on a file system with no hard links (FAT, exFAT). Linux and Apple
+# systems have the call; elsewhere such a disk is refused, as before.
+[target.'cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))'.dependencies]
+rustix = { workspace = true }
+
 [dev-dependencies]
 tempfile = { workspace = true }
 tokio = { workspace = true }

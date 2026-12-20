@@ -182,10 +182,13 @@ pub fn create_temp(
 /// and return the final path. Call it only after [`crate::quick_send::QuickSend::end_file`]
 /// returned a [`crate::quick_send::VerifiedFile`].
 ///
-/// It never overwrites: the file is hard-linked to the new name (which fails
-/// if the name exists, even if another process just made it) and the temp name
-/// is removed. If the folder's file system has no hard links this fails and
-/// the temp file stays; it never falls back to a replacing rename.
+/// It never overwrites. The file is hard-linked to the new name, which fails
+/// if the name exists, even if another program made it this instant; then the
+/// temp name is removed. A file system with no hard links (FAT and exFAT, so
+/// most USB sticks and memory cards) refuses that, and there the file is
+/// renamed with "fail if the name is taken" instead (see [`rename_new`]).
+/// There is never a fallback to a rename that replaces: where neither way
+/// exists this fails and the temp file stays.
 pub fn install(temp: &Path, base: &Path, name: &str) -> Result<PathBuf, DestError> {
     let real = real_base(base)?;
     let meta = fs::symlink_metadata(temp).map_err(|_| DestError::BadTemp)?;
@@ -194,16 +197,43 @@ pub fn install(temp: &Path, base: &Path, name: &str) -> Result<PathBuf, DestErro
     }
     for _ in 0..100 {
         let dest = choose_destination(&real, name)?;
-        match fs::hard_link(temp, &dest) {
+        let linked = match fs::hard_link(temp, &dest) {
             Ok(()) => {
                 fs::remove_file(temp)?;
                 return Ok(dest);
             }
+            Err(e) => e,
+        };
+        if linked.kind() == io::ErrorKind::AlreadyExists {
+            continue;
+        }
+        // No hard links here, or some other failure. The rename either puts
+        // the file under the free name, says the name was taken meanwhile,
+        // or fails for the real reason.
+        match rename_new(temp, &dest) {
+            Ok(()) => return Ok(dest),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            // This system has no such rename: report why the link failed.
+            Err(e) if e.kind() == io::ErrorKind::Unsupported => return Err(linked.into()),
             Err(e) => return Err(e.into()),
         }
     }
     Err(DestError::NoFreeName)
+}
+
+/// Renames `from` to `to`, and fails with `AlreadyExists` if anything has the
+/// name `to`. It never replaces. The check and the rename are one step in the
+/// kernel, so another program cannot slip a file in between.
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    use rustix::fs::{renameat_with, RenameFlags, CWD};
+    renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(io::Error::from)
+}
+
+/// No such call is used on this system.
+#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+fn rename_new(_from: &Path, _to: &Path) -> io::Result<()> {
+    Err(io::Error::from(io::ErrorKind::Unsupported))
 }
 
 #[cfg(test)]
@@ -433,5 +463,96 @@ mod tests {
         let made = create_folder_root(dir.path(), "Docs").unwrap();
         assert_eq!(made.file_name().unwrap(), "Docs (1)");
         assert!(fs::read_dir(outside.path()).unwrap().next().is_none());
+    }
+
+    // ── A file system with no hard links ──
+
+    /// The rename used where hard links do not exist never replaces.
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+    #[test]
+    fn rename_new_moves_onto_a_free_name_and_never_onto_a_taken_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join(".t.part");
+        let taken = dir.path().join("taken.txt");
+        let free = dir.path().join("free.txt");
+        fs::write(&from, b"new").unwrap();
+        fs::write(&taken, b"old").unwrap();
+
+        let refused = rename_new(&from, &taken).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(
+            fs::read(&taken).unwrap(),
+            b"old",
+            "the existing file is untouched"
+        );
+        assert_eq!(
+            fs::read(&from).unwrap(),
+            b"new",
+            "and the new one is still there"
+        );
+
+        // A folder or a link with the name is a taken name too.
+        let folder = dir.path().join("folder");
+        fs::create_dir(&folder).unwrap();
+        assert_eq!(
+            rename_new(&from, &folder).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(&taken, &link).unwrap();
+            assert_eq!(
+                rename_new(&from, &link).unwrap_err().kind(),
+                io::ErrorKind::AlreadyExists
+            );
+            assert_eq!(fs::read(&taken).unwrap(), b"old");
+        }
+
+        rename_new(&from, &free).unwrap();
+        assert_eq!(fs::read(&free).unwrap(), b"new");
+        assert!(!from.exists(), "a rename leaves nothing under the old name");
+    }
+
+    /// The whole of `install` on a real disk with no hard links. It needs
+    /// such a disk, which no CI machine has, so it runs only when
+    /// `OPENPLAY_TEST_NOLINK_DIR` names a folder on one (a FAT or exFAT USB
+    /// stick or image). The folder must be empty to start with.
+    #[test]
+    fn on_a_disk_with_no_hard_links_files_are_still_installed_and_never_overwritten() {
+        let Some(base) = std::env::var_os("OPENPLAY_TEST_NOLINK_DIR") else {
+            return;
+        };
+        let base = PathBuf::from(base).join(format!("openplay-test-{}", std::process::id()));
+        fs::create_dir(&base).unwrap();
+        // The premise: this disk really refuses hard links.
+        fs::write(base.join("probe"), b"x").unwrap();
+        assert!(
+            fs::hard_link(base.join("probe"), base.join("probe-link")).is_err(),
+            "this disk has hard links; point OPENPLAY_TEST_NOLINK_DIR at FAT or exFAT"
+        );
+        fs::remove_file(base.join("probe")).unwrap();
+
+        fs::write(base.join("a.txt"), b"the user's own").unwrap();
+        for (index, expected) in ["a (1).txt", "a (2).txt"].into_iter().enumerate() {
+            let (temp, mut file) = create_temp(&base, TransferId::for_test(7), index).unwrap();
+            use std::io::Write;
+            file.write_all(b"received").unwrap();
+            drop(file);
+            let placed = install(&temp, &base, "a.txt").unwrap();
+            assert_eq!(placed.file_name().unwrap(), expected);
+            assert_eq!(fs::read(&placed).unwrap(), b"received");
+            assert!(!temp.exists(), "the temporary name is gone");
+        }
+        assert_eq!(fs::read(base.join("a.txt")).unwrap(), b"the user's own");
+
+        // A folder is received as a new folder here too.
+        let root = create_folder_root(&base, "Photos").unwrap();
+        let sub = ensure_subdir(&root, "2026").unwrap();
+        let (temp, _file) = create_temp(&sub, TransferId::for_test(7), 9).unwrap();
+        let placed = install(&temp, &sub, "x.jpg").unwrap();
+        assert!(placed.ends_with("Photos/2026/x.jpg"));
+
+        fs::remove_dir_all(&base).unwrap();
     }
 }
