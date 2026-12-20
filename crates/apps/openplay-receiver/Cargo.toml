@@ -35,6 +35,8 @@ openplay-discovery = { workspace = true }
 openplay-pipeline = { workspace = true }
 openplay-protocol = { workspace = true }
 openplay-signaling = { workspace = true }
+# Quick Send: the files grant, the transfer rules and the receiving engine.
+openplay-abilities = { workspace = true }
 openplay-captions = { workspace = true, optional = true }
 egui = { workspace = true }
 eframe = { workspace = true }

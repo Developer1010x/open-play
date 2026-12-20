@@ -117,6 +117,15 @@ enum Command {
     Decide(Decision),
     /// Take one sender off the screen.
     Disconnect(ConnectionId),
+    /// The answer to "Allow this device to send you files?".
+    FilesDecide {
+        connection: ConnectionId,
+        allow: bool,
+    },
+    /// The answer to an offered transfer, or Cancel on a running one.
+    Transfer(ConnectionId, files::TransferCommand),
+    /// Stop letting this device send files. Its cast carries on.
+    FilesStop(ConnectionId),
 }
 
 /// Holds everything started for the network side.
@@ -131,6 +140,7 @@ pub struct NetHandle {
     tiles: SharedTiles,
     commands: mpsc::UnboundedSender<Command>,
     paired: PairedStore,
+    files: SharedFiles,
 }
 
 impl NetHandle {
@@ -152,6 +162,53 @@ impl NetHandle {
     fn send(&self, command: Command) {
         if self.commands.send(command).is_err() {
             warn!("Consent channel closed — the signaling loop is gone");
+        }
+    }
+
+    /// What to show about files: a device asking to send, and the transfer.
+    pub fn files(&self) -> FilesView {
+        self.files.lock().map(|v| v.clone()).unwrap_or_default()
+    }
+
+    /// Answers "Allow this device to send you files?". The connection comes
+    /// from the [`FilesAsk`] on screen, so the answer cannot reach another
+    /// device.
+    pub fn decide_files(&self, connection: ConnectionId, allow: bool) {
+        self.send(Command::FilesDecide { connection, allow });
+    }
+
+    /// Accepts or declines the transfer offered by `connection`.
+    pub fn decide_transfer(&self, connection: ConnectionId, accept: bool) {
+        self.send(Command::Transfer(
+            connection,
+            files::TransferCommand::Decide(accept),
+        ));
+    }
+
+    /// Cancels the running transfer of `connection`.
+    pub fn cancel_transfer(&self, connection: ConnectionId) {
+        self.send(Command::Transfer(
+            connection,
+            files::TransferCommand::Cancel,
+        ));
+    }
+
+    /// Stops letting `connection` send files. Its cast carries on.
+    pub fn stop_files(&self, connection: ConnectionId) {
+        self.send(Command::FilesStop(connection));
+    }
+
+    /// Takes a finished transfer's result off the screen.
+    pub fn dismiss_transfer(&self) {
+        if let Ok(mut view) = self.files.lock() {
+            if view.transfer.as_ref().is_some_and(|t| {
+                matches!(
+                    t.stage,
+                    TransferStage::Saved { .. } | TransferStage::Ended { .. }
+                )
+            }) {
+                view.transfer = None;
+            }
         }
     }
 
@@ -279,9 +336,12 @@ pub fn start(config: &AppConfig) -> Result<NetHandle> {
     let loop_tiles = Arc::clone(&tiles);
     let loop_config = config.clone();
     let loop_status = Arc::clone(&status);
+    let files = SharedFiles::default();
+    let loop_files = Arc::clone(&files);
     runtime.spawn(async move {
         let mut session = SessionLoop::new(loop_config, loop_status, undiscoverable, security);
         session.tiles = loop_tiles;
+        session.files.view = loop_files;
         session.run(incoming_rx, commands_rx).await;
     });
 
@@ -294,6 +354,7 @@ pub fn start(config: &AppConfig) -> Result<NetHandle> {
         tiles,
         commands: commands_tx,
         paired,
+        files,
     })
 }
 
@@ -391,6 +452,12 @@ struct SessionLoop {
     tiles: SharedTiles,
     /// Sources which were refused lately. See `gate.rs`.
     cooldowns: HashMap<IpAddr, Cooldown>,
+    /// Quick Send: who may send files, and the transfer. See `files.rs`.
+    files: files::FilesHub,
+    /// Data channels the accept rule let through, tagged with their session.
+    /// The sending end is cloned into each session's forwarding task.
+    channels_tx: mpsc::UnboundedSender<(ConnectionId, OpenedChannel)>,
+    channels_rx: Option<mpsc::UnboundedReceiver<(ConnectionId, OpenedChannel)>>,
 }
 
 /// A source which was turned down by the user or failed the code. Its requests
@@ -403,8 +470,12 @@ struct Cooldown {
     last: std::time::Instant,
 }
 
+mod files;
 mod gate;
 mod session;
+
+pub use files::{FilesAsk, FilesView, SharedFiles, TransferStage, TransferView};
+use openplay_pipeline::OpenedChannel;
 #[cfg(test)]
 mod tests;
 

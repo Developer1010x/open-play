@@ -26,6 +26,8 @@ openplay-dlna = { workspace = true }
 openplay-signaling = { workspace = true }
 openplay-protocol = { workspace = true }
 openplay-crypto = { workspace = true }
+# Quick Send: the sending engine and its frames.
+openplay-abilities = { workspace = true }
 egui = { workspace = true }
 eframe = { workspace = true }
 gstreamer = { workspace = true }
@@ -41,6 +43,8 @@ serde_json = { workspace = true }
 # Do Not Disturb while casting talks to the desktop's notification service.
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { workspace = true }
+# The desktop's own "choose files" window, for Quick Send.
+ashpd = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

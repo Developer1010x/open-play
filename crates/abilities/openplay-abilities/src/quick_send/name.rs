@@ -48,7 +48,7 @@ pub fn sanitize_file_name(raw: &str) -> Result<String, NameError> {
     if raw.contains(['<', '>', '"', '|', '?', '*']) {
         return Err(NameError::BadCharacter);
     }
-    // Our own temporary files are `.openplay-<id>-<n>.part`; a sender must not
+    // Our own temporary files are `.openplay-<run>-<id>-<n>.part`; a sender must not
     // be able to occupy one of those names.
     if raw
         .trim_start()

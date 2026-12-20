@@ -806,15 +806,16 @@ fn send_as_owner(session: &mut SessionLoop, message: SignalingMessage) {
     );
 }
 
-/// No ability is wired yet, so an approved sender is told so at once. Without
-/// an answer it would wait for a prompt that never comes.
+/// Only Quick Send (`files`) is wired. An approved sender asking for any other
+/// ability is told so at once. Without an answer it would wait for a prompt
+/// that never comes.
 #[test]
 fn an_approved_sender_asking_for_an_ability_is_told_it_is_unsupported() {
     let mut session = loop_under_test();
     let mut rx = join(&mut session, 1);
     drain(&mut rx);
 
-    for kind in ["files", "clipboard", "something_from_a_newer_version"] {
+    for kind in ["input", "clipboard", "something_from_a_newer_version"] {
         send_as_owner(&mut session, ability(kind, AbilityAction::Request));
         assert_eq!(
             rx.try_recv().ok(),
@@ -942,4 +943,674 @@ fn a_sender_not_yet_let_in_has_no_caption_tap_and_no_engine_call() {
     assert_eq!(hub.enable(&tiles[0]), Err(EnableError::NoSound));
     std::thread::sleep(std::time::Duration::from_millis(50));
     assert_eq!(starts.load(Ordering::SeqCst), 0);
+}
+
+// ── Quick Send: the files permission and a transfer (#96) ──
+
+use super::files::{Frames, Rules, Transfer, TransferCommand};
+use openplay_abilities::quick_send::{
+    Channel, ChannelError, Limits, QuickSend, SendPlan, Sender, SenderEvent,
+};
+use openplay_abilities::{Abilities, Ability, Scope};
+use std::sync::atomic::Ordering;
+
+fn files_view(session: &SessionLoop) -> FilesView {
+    session.files.view.lock().unwrap().clone()
+}
+
+fn files_request() -> SignalingMessage {
+    ability("files", AbilityAction::Request)
+}
+
+fn files_answer(action: AbilityAction) -> Option<SignalingMessage> {
+    Some(ability("files", action))
+}
+
+/// The accept rule's flag for connection 1, as `handle_offer` takes it.
+fn files_flag(session: &mut SessionLoop) -> Arc<std::sync::atomic::AtomicBool> {
+    session.files_allowed_flag(ConnectionId::for_test(1))
+}
+
+/// Asking is not being allowed: a person must press Allow, and until then
+/// the sender has no answer and its `files` channel would be closed.
+#[test]
+fn a_files_request_waits_for_a_person_and_allow_grants_it() {
+    let mut session = loop_under_test();
+    let mut rx = join(&mut session, 1);
+    drain(&mut rx);
+    let id = ConnectionId::for_test(1);
+    let flag = files_flag(&mut session);
+
+    send_as_owner(&mut session, files_request());
+    assert!(rx.try_recv().is_err(), "no answer before a person decides");
+    assert!(!flag.load(Ordering::SeqCst));
+    assert_eq!(
+        files_view(&session).ask,
+        Some(FilesAsk {
+            connection: id,
+            sender_name: "Guest".to_string(),
+        })
+    );
+    // The cast prompt's own status is untouched by a files question.
+    assert_eq!(status_of(&session), Status::Waiting);
+
+    // Asking again while the question is open changes nothing.
+    send_as_owner(&mut session, files_request());
+    assert!(rx.try_recv().is_err());
+
+    session.handle_files_decision(id, true);
+    assert_eq!(rx.try_recv().ok(), files_answer(AbilityAction::Grant));
+    assert!(flag.load(Ordering::SeqCst));
+    assert_eq!(files_view(&session).ask, None);
+
+    // A second answer to the same question does nothing.
+    session.handle_files_decision(id, false);
+    assert!(rx.try_recv().is_err());
+    assert!(flag.load(Ordering::SeqCst));
+
+    // Asking after a yes is answered yes, with no new question.
+    send_as_owner(&mut session, files_request());
+    assert_eq!(rx.try_recv().ok(), files_answer(AbilityAction::Grant));
+    assert_eq!(files_view(&session).ask, None);
+    assert_eq!(session.active.len(), 1, "the cast carries on throughout");
+}
+
+#[test]
+fn deny_tells_the_sender_and_grants_nothing() {
+    let mut session = loop_under_test();
+    let mut rx = join(&mut session, 1);
+    drain(&mut rx);
+    let flag = files_flag(&mut session);
+
+    send_as_owner(&mut session, files_request());
+    session.handle_files_decision(ConnectionId::for_test(1), false);
+    assert_eq!(
+        rx.try_recv().ok(),
+        files_answer(AbilityAction::Deny {
+            reason: AbilityDenyReason::Denied
+        })
+    );
+    assert!(!flag.load(Ordering::SeqCst));
+    assert_eq!(files_view(&session).ask, None);
+    assert_eq!(
+        session.active.len(),
+        1,
+        "a no to files does not end the cast"
+    );
+
+    // A no stands for the rest of the cast. Asking again is answered at once
+    // and puts no question back on screen, however often it is tried.
+    for _ in 0..3 {
+        send_as_owner(&mut session, files_request());
+        assert_eq!(
+            rx.try_recv().ok(),
+            files_answer(AbilityAction::Deny {
+                reason: AbilityDenyReason::Denied
+            })
+        );
+        assert_eq!(files_view(&session).ask, None);
+    }
+    assert!(!flag.load(Ordering::SeqCst));
+}
+
+/// Two devices may send files. While the first one's offer waits for an
+/// answer, the second one's failed attempt must not take its place on screen.
+#[test]
+fn another_devices_failure_does_not_replace_the_offer_on_screen() {
+    let view = SharedFiles::default();
+    let transfer = |number: u64| Transfer {
+        connection: ConnectionId::for_test(number),
+        sender_name: format!("Device {number}"),
+        folder: std::env::temp_dir(),
+        rules: Arc::new(Rules {
+            abilities: Mutex::new(Abilities::new(security().paired)),
+            transfers: Mutex::new(QuickSend::new(Limits::default())),
+        }),
+        view: Arc::clone(&view),
+        started: std::time::Instant::now(),
+    };
+    let offered = TransferStage::Offered {
+        names: vec![("a.txt".to_string(), 1)],
+        count: 1,
+        total: 1,
+    };
+    let ended = || TransferStage::Ended {
+        text: "busy".to_string(),
+    };
+    let shown = || view.lock().unwrap().transfer.clone().unwrap();
+
+    transfer(1).show(offered.clone());
+    transfer(2).show(ended());
+    assert_eq!(shown().connection, ConnectionId::for_test(1));
+    assert_eq!(shown().stage, offered);
+
+    // The same while the first is receiving.
+    transfer(1).show(TransferStage::Receiving {
+        written: 1,
+        total: 2,
+    });
+    transfer(2).show(ended());
+    assert_eq!(shown().connection, ConnectionId::for_test(1));
+
+    // Once the first is over, the second may show its own.
+    transfer(1).show(TransferStage::Saved {
+        count: 1,
+        folder: "Downloads".to_string(),
+    });
+    transfer(2).show(ended());
+    assert_eq!(shown().connection, ConnectionId::for_test(2));
+}
+
+/// One question at a time. A second device is told "busy" and the question
+/// on screen still names the first.
+#[test]
+fn a_second_device_cannot_replace_the_files_question_on_screen() {
+    let mut session = loop_under_test();
+    let mut first = join(&mut session, 1);
+    let mut second = join(&mut session, 2);
+    drain(&mut first);
+    drain(&mut second);
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+
+    send_as_owner(&mut session, files_request());
+    let second_reply = session.active[1].reply.clone();
+    session.handle_message(
+        incoming(files_request(), &second_reply, ConnectionId::for_test(2)),
+        &webrtc_tx,
+    );
+
+    assert_eq!(
+        second.try_recv().ok(),
+        files_answer(AbilityAction::Deny {
+            reason: AbilityDenyReason::Busy
+        })
+    );
+    assert_eq!(
+        files_view(&session).ask.map(|a| a.connection),
+        Some(ConnectionId::for_test(1))
+    );
+    // An answer aimed at the second device does not answer the first's question.
+    session.handle_files_decision(ConnectionId::for_test(2), true);
+    assert!(first.try_recv().is_err());
+    assert!(files_view(&session).ask.is_some());
+}
+
+/// A yes belongs to one approved connection and ends with it.
+#[test]
+fn the_files_permission_ends_with_the_session_and_with_stop() {
+    let mut session = loop_under_test();
+    let mut rx = join(&mut session, 1);
+    drain(&mut rx);
+    let id = ConnectionId::for_test(1);
+    let flag = files_flag(&mut session);
+    let granted = |session: &SessionLoop| {
+        session
+            .files
+            .rules
+            .abilities
+            .lock()
+            .unwrap()
+            .is_granted(&id.to_string(), Ability::Files)
+    };
+
+    send_as_owner(&mut session, files_request());
+    session.handle_files_decision(id, true);
+    drain(&mut rx);
+    assert!(granted(&session) && flag.load(Ordering::SeqCst));
+
+    // Stop on this device: the sender is told, the cast carries on.
+    session.stop_files_and_tell(id);
+    assert_eq!(rx.try_recv().ok(), files_answer(AbilityAction::Stop));
+    assert!(!granted(&session) && !flag.load(Ordering::SeqCst));
+    assert_eq!(session.active.len(), 1);
+
+    // Granted again, then the sender itself says stop.
+    send_as_owner(&mut session, files_request());
+    session.handle_files_decision(id, true);
+    assert!(granted(&session));
+    send_as_owner(&mut session, ability("files", AbilityAction::Stop));
+    assert!(!granted(&session) && !flag.load(Ordering::SeqCst));
+
+    // Granted again, then the session ends.
+    send_as_owner(&mut session, files_request());
+    session.handle_files_decision(id, true);
+    assert!(granted(&session));
+    session.tear_down(id, SessionEndReason::UserStopped);
+    assert!(!granted(&session) && !flag.load(Ordering::SeqCst));
+    assert!(session.files.links.is_empty());
+}
+
+/// A question whose sender left must not stay on screen, or keep everyone
+/// else on "busy".
+#[test]
+fn a_files_question_goes_when_its_sender_leaves() {
+    let mut session = loop_under_test();
+    let mut first = join(&mut session, 1);
+    let mut second = join(&mut session, 2);
+    drain(&mut first);
+    drain(&mut second);
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+
+    send_as_owner(&mut session, files_request());
+    session.tear_down(ConnectionId::for_test(1), SessionEndReason::UserStopped);
+    assert_eq!(files_view(&session).ask, None);
+
+    let second_reply = session.active[0].reply.clone();
+    session.handle_message(
+        incoming(files_request(), &second_reply, ConnectionId::for_test(2)),
+        &webrtc_tx,
+    );
+    assert!(
+        second.try_recv().is_err(),
+        "the second device now gets its own question"
+    );
+    assert_eq!(
+        files_view(&session).ask.map(|a| a.connection),
+        Some(ConnectionId::for_test(2))
+    );
+}
+
+// A transfer, with a real sending engine on the other end of a fake channel.
+
+struct Wire(mpsc::UnboundedSender<Vec<u8>>);
+
+impl Channel for Wire {
+    fn send(&self, message: &[u8]) -> Result<(), ChannelError> {
+        self.0
+            .send(message.to_vec())
+            .map_err(|_| ChannelError::Closed)
+    }
+}
+
+impl Frames for mpsc::UnboundedReceiver<Vec<u8>> {
+    async fn next(&mut self) -> Option<Vec<u8>> {
+        self.recv().await
+    }
+}
+
+/// One receiving transfer task and the handles a test drives it with.
+struct Bench {
+    view: SharedFiles,
+    rules: Arc<Rules>,
+    downloads: tempfile::TempDir,
+    to_receiver: Option<mpsc::UnboundedSender<Vec<u8>>>,
+    from_receiver: mpsc::UnboundedReceiver<Vec<u8>>,
+    commands: Option<mpsc::UnboundedSender<TransferCommand>>,
+    closed: Arc<std::sync::atomic::AtomicBool>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+fn bench(granted: bool) -> Bench {
+    let id = ConnectionId::for_test(1);
+    let mut abilities = Abilities::new(security().paired);
+    if granted {
+        let prompt = abilities
+            .request(&id.to_string(), "Guest", Ability::Files, Scope::Session)
+            .unwrap()
+            .id();
+        abilities.decide(prompt, true);
+    }
+    let rules = Arc::new(Rules {
+        abilities: Mutex::new(abilities),
+        transfers: Mutex::new(QuickSend::new(Limits::default())),
+    });
+    let view = SharedFiles::default();
+    let downloads = tempfile::tempdir().unwrap();
+    let (to_receiver, frames) = mpsc::unbounded_channel();
+    let (wire, from_receiver) = mpsc::unbounded_channel();
+    let (commands, commands_rx) = mpsc::unbounded_channel();
+    let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let transfer = Transfer {
+        connection: id,
+        sender_name: "Guest".to_string(),
+        folder: downloads.path().join("Downloads"),
+        rules: Arc::clone(&rules),
+        view: Arc::clone(&view),
+        started: std::time::Instant::now(),
+    };
+    let on_close = Arc::clone(&closed);
+    let task = tokio::spawn(transfer.run(Wire(wire), frames, commands_rx, move || {
+        on_close.store(true, Ordering::SeqCst);
+    }));
+    Bench {
+        view,
+        rules,
+        downloads,
+        to_receiver: Some(to_receiver),
+        from_receiver,
+        commands: Some(commands),
+        closed,
+        task,
+    }
+}
+
+impl Bench {
+    fn stage(&self) -> Option<TransferStage> {
+        self.view.lock().unwrap().transfer.clone().map(|t| t.stage)
+    }
+
+    fn saved(&self) -> Vec<String> {
+        let dir = self.downloads.path().join("Downloads");
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .map(|entries| {
+                entries
+                    .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+
+    /// Carries frames both ways until `until` says stop. Returns what the
+    /// sending engine reported.
+    async fn carry(
+        &mut self,
+        sender: &mut Sender,
+        mut until: impl FnMut(&Bench, &[SenderEvent]) -> bool,
+    ) -> Vec<SenderEvent> {
+        let mut events = Vec::new();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !until(self, &events) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out at {:?}",
+                self.stage()
+            );
+            while let Some(frame) = sender.next_frame().unwrap() {
+                if let Some(wire) = &self.to_receiver {
+                    let _ = wire.send(frame);
+                }
+            }
+            while let Ok(frame) = self.from_receiver.try_recv() {
+                match sender.on_frame(&frame) {
+                    SenderEvent::Nothing => {}
+                    event => events.push(event),
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        }
+        events
+    }
+
+    fn command(&self, command: TransferCommand) {
+        self.commands.as_ref().unwrap().send(command).unwrap();
+    }
+
+    fn slot_is_free(&self) -> bool {
+        !self.rules.transfers.lock().unwrap().is_busy()
+    }
+}
+
+fn two_files() -> (tempfile::TempDir, SendPlan, Vec<u8>) {
+    let source = tempfile::tempdir().unwrap();
+    let big: Vec<u8> = (0..900_000u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(source.path().join("big.bin"), &big).unwrap();
+    std::fs::write(source.path().join("note.txt"), b"hello").unwrap();
+    let plan = SendPlan::from_paths(&[
+        source.path().join("big.bin"),
+        source.path().join("note.txt"),
+    ])
+    .unwrap();
+    (source, plan, big)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_accepted_transfer_is_saved_and_shown_step_by_step() {
+    let mut bench = bench(true);
+    let (_source, plan, big) = two_files();
+    let mut sender = Sender::new(plan);
+
+    // The offer is shown, and nothing is written while nobody has answered.
+    bench
+        .carry(&mut sender, |b, _| {
+            matches!(b.stage(), Some(TransferStage::Offered { .. }))
+        })
+        .await;
+    let Some(TransferStage::Offered {
+        names,
+        count,
+        total,
+    }) = bench.stage()
+    else {
+        unreachable!()
+    };
+    assert_eq!(count, 2);
+    assert_eq!(total, 900_005);
+    assert_eq!(names[0], ("big.bin".to_string(), 900_000));
+    assert!(bench.saved().is_empty());
+
+    bench.command(TransferCommand::Decide(true));
+    let events = bench
+        .carry(&mut sender, |_, events| events.contains(&SenderEvent::Done))
+        .await;
+    assert_eq!(events, [SenderEvent::Accepted, SenderEvent::Done]);
+    assert!(matches!(
+        bench.stage(),
+        Some(TransferStage::Saved { count: 2, .. })
+    ));
+    assert_eq!(bench.saved(), ["big.bin", "note.txt"]);
+    let folder = bench.downloads.path().join("Downloads");
+    assert_eq!(std::fs::read(folder.join("big.bin")).unwrap(), big);
+    assert!(bench.slot_is_free());
+
+    // The sender closes the channel; the task ends and the result stays shown.
+    bench.to_receiver = None;
+    (&mut bench.task).await.unwrap();
+    assert!(matches!(bench.stage(), Some(TransferStage::Saved { .. })));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_declined_transfer_writes_nothing_and_leaves_the_screen() {
+    let mut bench = bench(true);
+    let (_source, plan, _big) = two_files();
+    let mut sender = Sender::new(plan);
+    bench
+        .carry(&mut sender, |b, _| {
+            matches!(b.stage(), Some(TransferStage::Offered { .. }))
+        })
+        .await;
+
+    bench.command(TransferCommand::Decide(false));
+    let events = bench
+        .carry(&mut sender, |_, events| !events.is_empty())
+        .await;
+    assert_eq!(events, [SenderEvent::Declined]);
+    assert_eq!(bench.stage(), None);
+    assert!(bench.saved().is_empty());
+    assert!(bench.slot_is_free());
+}
+
+/// Stop for this device, or its cast ending, in the middle of a file: the
+/// half file is removed, the channel is closed, and the screen says why.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stopping_mid_file_removes_the_half_file_and_closes_the_channel() {
+    let mut bench = bench(true);
+    let (_source, plan, _big) = two_files();
+    let mut sender = Sender::new(plan);
+    bench
+        .carry(&mut sender, |b, _| {
+            matches!(b.stage(), Some(TransferStage::Offered { .. }))
+        })
+        .await;
+    bench.command(TransferCommand::Decide(true));
+    bench
+        .carry(&mut sender, |b, _| {
+            matches!(b.stage(), Some(TransferStage::Receiving { written, .. }) if written > 0)
+        })
+        .await;
+    assert_eq!(bench.saved().len(), 1, "one half file while receiving");
+
+    // What `stop_files` does: the command queue is dropped.
+    bench.commands = None;
+    (&mut bench.task).await.unwrap();
+    assert!(bench.closed.load(Ordering::SeqCst));
+    assert!(bench.saved().is_empty(), "{:?}", bench.saved());
+    assert!(bench.slot_is_free());
+    assert!(matches!(bench.stage(), Some(TransferStage::Ended { .. })));
+}
+
+/// The accept rule already closes a `files` channel with no grant. If frames
+/// arrive anyway, the transfer rules refuse the offer themselves.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_offer_without_the_permission_is_refused_and_never_shown() {
+    let mut bench = bench(false);
+    let (_source, plan, _big) = two_files();
+    let mut sender = Sender::new(plan);
+    let events = bench
+        .carry(&mut sender, |_, events| !events.is_empty())
+        .await;
+    assert!(matches!(events[0], SenderEvent::Failed(_)));
+    assert!(bench.saved().is_empty());
+    assert!(!matches!(
+        bench.stage(),
+        Some(TransferStage::Offered { .. })
+    ));
+}
+
+/// A peer that does not speak the protocol gets the channel closed, with
+/// nothing shown and nothing written.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn garbage_on_the_files_channel_closes_it() {
+    let mut bench = bench(true);
+    bench
+        .to_receiver
+        .as_ref()
+        .unwrap()
+        .send(b"\x09not a frame".to_vec())
+        .unwrap();
+    (&mut bench.task).await.unwrap();
+    assert!(bench.closed.load(Ordering::SeqCst));
+    assert_eq!(bench.stage(), None);
+    assert!(bench.saved().is_empty());
+}
+
+/// Saving a file must not make the session loop wait. The transfer task
+/// holds the transfer rules while it writes; the session loop uses only the
+/// grants, and can take them the whole time.
+#[test]
+fn the_grants_stay_reachable_while_the_transfer_rules_are_held() {
+    let id = ConnectionId::for_test(1).to_string();
+    let mut abilities = Abilities::new(security().paired);
+    let prompt = abilities
+        .request(&id, "Guest", Ability::Files, Scope::Session)
+        .unwrap()
+        .id();
+    abilities.decide(prompt, true);
+    let rules = Arc::new(Rules {
+        abilities: Mutex::new(abilities),
+        transfers: Mutex::new(QuickSend::new(Limits::default())),
+    });
+
+    // Stands in for a transfer task in the middle of a slow disk write.
+    let held = rules.transfers.lock().unwrap();
+    let (done, answer) = std::sync::mpsc::channel();
+    let session_loop = Arc::clone(&rules);
+    std::thread::spawn(move || {
+        let mut abilities = session_loop.abilities.lock().unwrap();
+        abilities.end_session(&id);
+        let _ = done.send(abilities.is_granted(&id, Ability::Files));
+    });
+    let still_granted = answer
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .expect("the grants were blocked by a file being saved");
+    drop(held);
+    assert!(!still_granted);
+}
+
+/// Accept counts only if the permission still stands at that moment: one
+/// that was stopped while the offer was on screen accepts nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn accept_after_the_permission_was_stopped_writes_nothing() {
+    let mut bench = bench(true);
+    let (_source, plan, _big) = two_files();
+    let mut sender = Sender::new(plan);
+    bench
+        .carry(&mut sender, |b, _| {
+            matches!(b.stage(), Some(TransferStage::Offered { .. }))
+        })
+        .await;
+
+    bench
+        .rules
+        .abilities
+        .lock()
+        .unwrap()
+        .end_session(&ConnectionId::for_test(1).to_string());
+    bench.command(TransferCommand::Decide(true));
+    let events = bench
+        .carry(&mut sender, |_, events| !events.is_empty())
+        .await;
+    assert_eq!(events, [SenderEvent::Declined]);
+    assert!(bench.saved().is_empty());
+    assert!(bench.slot_is_free());
+}
+
+/// The sender gave up (Cancel there) while its question was still on screen
+/// here: the question goes, nothing is granted, and another device can ask.
+#[test]
+fn a_withdrawn_files_request_takes_its_question_off_the_screen() {
+    let mut session = loop_under_test();
+    let mut first = join(&mut session, 1);
+    let mut second = join(&mut session, 2);
+    drain(&mut first);
+    drain(&mut second);
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    let flag = files_flag(&mut session);
+
+    send_as_owner(&mut session, files_request());
+    assert!(files_view(&session).ask.is_some());
+    send_as_owner(&mut session, ability("files", AbilityAction::Stop));
+    assert_eq!(files_view(&session).ask, None);
+    assert!(first.try_recv().is_err(), "a withdrawal needs no answer");
+
+    // An Allow that was already on its way grants nothing.
+    session.handle_files_decision(ConnectionId::for_test(1), true);
+    assert!(first.try_recv().is_err());
+    assert!(!flag.load(Ordering::SeqCst));
+
+    // The question slot is free for the other device.
+    let second_reply = session.active[1].reply.clone();
+    session.handle_message(
+        incoming(files_request(), &second_reply, ConnectionId::for_test(2)),
+        &webrtc_tx,
+    );
+    assert!(second.try_recv().is_err());
+    assert_eq!(
+        files_view(&session).ask.map(|a| a.connection),
+        Some(ConnectionId::for_test(2))
+    );
+}
+
+/// After the transfer is over, a frame from the sender that crossed with our
+/// last answer is dropped. The receiver does not close the channel for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_frame_after_the_transfer_is_over_does_not_make_the_receiver_close() {
+    let mut bench = bench(true);
+    let (_source, plan, _big) = two_files();
+    let mut sender = Sender::new(plan);
+    bench
+        .carry(&mut sender, |b, _| {
+            matches!(b.stage(), Some(TransferStage::Offered { .. }))
+        })
+        .await;
+    bench.command(TransferCommand::Decide(false));
+    bench
+        .carry(&mut sender, |_, events| !events.is_empty())
+        .await;
+
+    // The sender's Cancel, sent before it read the Decline.
+    let wire = bench.to_receiver.as_ref().unwrap();
+    wire.send(vec![
+        0x01, b'{', b'"', b't', b'"', b':', b'"', b'c', b'a', b'n', b'c', b'e', b'l', b'"', b'}',
+    ])
+    .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!bench.closed.load(Ordering::SeqCst));
+    assert!(!bench.task.is_finished());
+
+    // The sender closes, as it does after a Decline: the task ends.
+    bench.to_receiver = None;
+    (&mut bench.task).await.unwrap();
+    assert!(!bench.closed.load(Ordering::SeqCst));
 }

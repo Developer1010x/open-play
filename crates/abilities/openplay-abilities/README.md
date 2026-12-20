@@ -4,12 +4,13 @@ What a paired device may do on this one, who said yes, and the small OS
 service traits those abilities will need. Foundation F1 and F4 of the plan
 book (issue #83).
 
-> **Status: built, not wired.** No app calls this crate yet, and nothing is
-> carried over the network. The data channels (F2) and the protocol v3
-> messages (F3) now exist (#93, `docs/protocols.md`), but nothing connects
-> them to this crate yet; that, and the prompt UI in each app, are separate
-> jobs. All
-> tests are in-process (tier 1/2) with fakes.
+> **Status: built; only Quick Send is wired.** `openplay-receiver` uses the
+> Files grant and the `quick_send` module (`net/files.rs`), and
+> `openplay-sender` the sending engine (`casting/openplay/files.rs`). It has
+> run only in tests: no file has been sent between two running apps. Nothing
+> else of this crate is called or carried over the network. The data channels (F2) and the
+> protocol v3 messages (F3) are in `docs/protocols.md` (#93). All tests are
+> in-process (tier 1/2) with fakes.
 
 ## Rules it enforces
 
@@ -110,9 +111,17 @@ The rules for receiving files, and both ends of a transfer:
 - `send.rs` and `receive.rs`: `Sender` and `Receiver`. They have no channel of
   their own: the caller carries the frames. `tests/quick_send_transfer.rs`
   runs one against the other with no network.
+- `channel.rs`: the `Channel` trait (send one message, or say "busy" or
+  "closed") and `Outbox`, which keeps a refused frame and sends it first the
+  next time. `openplay-pipeline` implements `Channel` for its `DataChannel`,
+  and its `tests/quick_send_loopback.rs` sends a folder over a real data
+  channel inside one process.
 
-No app calls any of this yet, no real data channel has carried it, and no
-file has moved between two machines. Design and the remaining steps:
+The receiver app calls it (`openplay-receiver/src/net/files.rs`): it asks
+"allow this device to send you files?", then "accept these files?", and saves
+into Downloads. The sender app calls it too
+(`openplay-sender/src/casting/openplay/files.rs`): "Send files" on a live
+OpenPlay cast. No file has moved between two running apps or two machines. Design and the remaining steps:
 [`docs/quick-send-design.md`](../../../docs/quick-send-design.md).
 
 ## Not built

@@ -67,6 +67,7 @@ impl SenderApp {
                 if let Some(stats) = cast.control.stats() {
                     stats_row(ui, &stats);
                 }
+                super::files::files_row(ui, &cast.control, self.tokio_rt.handle());
             });
         }
         if let Some(index) = stop {

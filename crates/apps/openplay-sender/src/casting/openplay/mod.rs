@@ -3,11 +3,13 @@
 //! - `connect`: reaching the receiver over TLS, pinned or not
 //! - `handshake`: the Allow wait and the code / remembered-device proof
 //! - `session`: the media pipeline and the WebRTC offer/ICE loop
+//! - `files`: Quick Send, sending files to the receiver of a live cast
 //! - `identity`: this sender's name and id, and where pairings are remembered
 //!
 //! This file holds the cast loop which reconnects when a session is lost.
 
 mod connect;
+mod files;
 mod handshake;
 mod identity;
 mod session;

@@ -192,7 +192,7 @@ pub enum SenderEvent {
 }
 
 /// Why no frame could be produced.
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum SendError {
     /// A file is not what it was when it was hashed. The receiver has been
     /// told to cancel; nothing more is sent.

@@ -137,7 +137,7 @@ pub enum Outcome {
 /// acting on any ability data, and calls [`stop`](Self::stop) (Stop on either
 /// side), [`end_session`](Self::end_session) and
 /// [`forget_device`](Self::forget_device) as those happen.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Abilities {
     paired: PairedStore,
     grants: BTreeMap<(String, Ability), Scope>,

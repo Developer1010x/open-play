@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 
 use openplay_abilities::input::Millis;
 use openplay_abilities::quick_send::{
-    Control, FailCode, FileEntry, Frame, Limits, QuickSend, Receiver, ReceiverEvent, SendError,
-    SendPlan, Sender, SenderEvent, ACK_EVERY_BYTES, FRAME_VERSION, MAX_DATA_BYTES, MAX_OFFER_BYTES,
-    WINDOW_BYTES,
+    Channel, ChannelError, Control, FailCode, FileEntry, Flush, Frame, Limits, Outbox, QuickSend,
+    Receiver, ReceiverEvent, SendError, SendPlan, Sender, SenderEvent, ACK_EVERY_BYTES,
+    FRAME_VERSION, MAX_DATA_BYTES, MAX_OFFER_BYTES, WINDOW_BYTES,
 };
 use openplay_abilities::{Abilities, Ability, Scope};
 use openplay_crypto::pairing::PairedStore;
@@ -506,6 +506,27 @@ fn more_bytes_than_announced_fail_and_leave_nothing() {
     assert!(!desk.rules.is_busy());
 }
 
+/// A half file left in the folder by a run of the program that was killed
+/// must not stop the first transfer of a later run. Transfer ids start at 1
+/// in every run, so the old name `.openplay-1-0.part` would be met again.
+#[test]
+fn a_half_file_left_by_an_earlier_run_does_not_block_a_transfer() {
+    let mut desk = Desk::new();
+    let leftover = desk.dir.path().join(".openplay-1-0.part");
+    fs::write(&leftover, b"half a file from last time").unwrap();
+
+    let mut receiver = desk.receiver();
+    desk.accept_one(&mut receiver, &["a.bin"], 3, sha(b"abc"));
+    let begin = control(Control::FileBegin { index: 0 });
+    assert_eq!(desk.feed(&mut receiver, &begin), ReceiverEvent::Nothing);
+    desk.feed(&mut receiver, &data(b"abc"));
+    let done = desk.feed(&mut receiver, &control(Control::FileEnd { index: 0 }));
+    assert_eq!(done, ReceiverEvent::Done { files: 1 });
+    assert_eq!(fs::read(desk.dir.path().join("a.bin")).unwrap(), b"abc");
+    // The leftover is not ours to judge: it is left as it was.
+    assert_eq!(fs::read(&leftover).unwrap(), b"half a file from last time");
+}
+
 #[test]
 fn fewer_bytes_than_announced_fail_and_leave_nothing() {
     let mut desk = Desk::new();
@@ -985,6 +1006,139 @@ fn nothing_to_send_is_an_error() {
     assert!(SendPlan::from_paths(&[source.path().join("missing.txt")]).is_err());
 }
 
+// ── A channel that says "not now" ───────────────────────────────────────────
+
+/// A channel that takes only so many messages before it is busy, and hands
+/// what it took to the test.
+struct Narrow {
+    room: std::cell::Cell<usize>,
+    taken: std::cell::RefCell<Vec<Vec<u8>>>,
+    closed: std::cell::Cell<bool>,
+}
+
+impl Narrow {
+    fn new() -> Self {
+        Self {
+            room: std::cell::Cell::new(0),
+            taken: std::cell::RefCell::new(Vec::new()),
+            closed: std::cell::Cell::new(false),
+        }
+    }
+
+    fn take(&self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut self.taken.borrow_mut())
+    }
+}
+
+impl Channel for Narrow {
+    fn send(&self, message: &[u8]) -> Result<(), ChannelError> {
+        if self.closed.get() {
+            return Err(ChannelError::Closed);
+        }
+        if self.room.get() == 0 {
+            return Err(ChannelError::Busy);
+        }
+        self.room.set(self.room.get() - 1);
+        self.taken.borrow_mut().push(message.to_vec());
+        Ok(())
+    }
+}
+
+/// Both ends over channels that are busy most of the time: every frame still
+/// arrives, once, in order, and the files are intact.
+#[test]
+fn a_busy_channel_delays_frames_and_never_drops_or_reorders_them() {
+    let source = tempfile::tempdir().unwrap();
+    let big = pattern(700_000, 11);
+    fs::write(source.path().join("big.bin"), &big).unwrap();
+    fs::write(source.path().join("small.txt"), b"small").unwrap();
+    let plan = SendPlan::from_paths(&[
+        source.path().join("big.bin"),
+        source.path().join("small.txt"),
+    ])
+    .unwrap();
+
+    let mut desk = Desk::new();
+    let (mut sender, mut receiver) = (Sender::new(plan), desk.receiver());
+    let (to_receiver, to_sender) = (Narrow::new(), Narrow::new());
+    let (mut sender_box, mut receiver_box) = (Outbox::new(), Outbox::new());
+    let mut events = Vec::new();
+    let mut busy_answers = 0;
+
+    for round in 0..10_000 {
+        // Room for a few messages some rounds, for none in others.
+        to_receiver.room.set(round % 3);
+        to_sender.room.set((round + 1) % 2);
+
+        if sender_box.pump_sender(&mut sender, &to_receiver).unwrap() == Flush::Busy {
+            busy_answers += 1;
+        }
+        for frame in to_receiver.take() {
+            if let ReceiverEvent::Offer(_) = desk.feed(&mut receiver, &frame) {
+                desk.decide(&mut receiver, true);
+            }
+        }
+        if receiver_box.flush_receiver(&mut receiver, &to_sender) == Flush::Busy {
+            busy_answers += 1;
+        }
+        for frame in to_sender.take() {
+            events.push(sender.on_frame(&frame));
+        }
+        if sender.is_over() && receiver.is_over() && receiver_box.is_empty() {
+            break;
+        }
+    }
+
+    assert_eq!(events.last(), Some(&SenderEvent::Done));
+    assert!(!events.contains(&SenderEvent::CloseChannel));
+    assert!(busy_answers > 10, "the channels were hardly ever busy");
+    assert!(sender_box.is_empty() && receiver_box.is_empty());
+    assert_eq!(desk.files(), ["big.bin", "small.txt"]);
+    assert_eq!(fs::read(desk.dir.path().join("big.bin")).unwrap(), big);
+}
+
+#[test]
+fn a_closed_channel_is_reported_and_the_frame_is_kept_not_lost() {
+    let source = tempfile::tempdir().unwrap();
+    fs::write(source.path().join("a.txt"), b"hello").unwrap();
+    let plan = SendPlan::from_paths(&[source.path().join("a.txt")]).unwrap();
+    let mut sender = Sender::new(plan);
+    let channel = Narrow::new();
+    let mut outbox = Outbox::new();
+
+    channel.closed.set(true);
+    assert_eq!(outbox.pump_sender(&mut sender, &channel), Ok(Flush::Closed));
+    assert!(channel.take().is_empty());
+    assert!(!outbox.is_empty());
+    assert!(!format!("{outbox:?}").contains("a.txt"));
+}
+
+/// A file that changed is reported, and the `cancel` still reaches the peer.
+#[test]
+fn a_changed_file_is_reported_and_the_cancel_is_still_sent() {
+    let source = tempfile::tempdir().unwrap();
+    let path = source.path().join("a.bin");
+    fs::write(&path, pattern(1000, 4)).unwrap();
+    let plan = SendPlan::from_paths(std::slice::from_ref(&path)).unwrap();
+    let mut sender = Sender::new(plan);
+    let channel = Narrow::new();
+    channel.room.set(100);
+    let mut outbox = Outbox::new();
+    assert_eq!(outbox.pump_sender(&mut sender, &channel), Ok(Flush::Sent));
+    sender.on_frame(&control(Control::Accept));
+    channel.take();
+
+    fs::write(&path, b"shorter now").unwrap();
+    assert!(matches!(
+        outbox.pump_sender(&mut sender, &channel),
+        Err(SendError::SourceChanged)
+    ));
+    let sent = channel.take();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(decode(&sent[0]), Control::Cancel);
+    assert!(outbox.is_empty());
+}
+
 // ── Nothing private in logs ─────────────────────────────────────────────────
 
 /// The transfer code handles file names and file bytes. None of it may log,
@@ -1002,7 +1156,7 @@ fn the_transfer_code_never_logs_or_prints() {
         "format_args",
     ];
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/quick_send");
-    for file in ["frame.rs", "receive.rs", "send.rs"] {
+    for file in ["channel.rs", "frame.rs", "receive.rs", "send.rs"] {
         let text = fs::read_to_string(dir.join(file)).unwrap();
         // The unit tests at the end of a file may format what they like.
         let code = text.split("#[cfg(test)]").next().unwrap();

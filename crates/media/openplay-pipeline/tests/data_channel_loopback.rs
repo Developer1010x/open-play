@@ -455,3 +455,38 @@ fn a_label_and_an_ability_name_follow_the_same_rule() {
         );
     }
 }
+
+/// A channel that never opens reports no close when it is closed. Its label
+/// must still come free, or that label is lost for the whole connection (seen
+/// in a real run on 20 Dec 2026: every later `files` channel was refused as
+/// "already open" until the cast was started again).
+#[test]
+fn the_label_of_a_channel_that_never_opened_comes_free_after_close() {
+    gst::init().expect("GStreamer init");
+    // A connection with no peer: nothing on it will ever open.
+    let webrtcbin = gst::ElementFactory::make("webrtcbin")
+        .build()
+        .expect("webrtcbin");
+    webrtcbin
+        .set_state(gst::State::Ready)
+        .expect("webrtcbin to READY");
+
+    let (never_opens, _events) = create_data_channel(&webrtcbin, "files").expect("create `files`");
+    assert!(!never_opens.is_open());
+    assert!(
+        create_data_channel(&webrtcbin, "files").is_err(),
+        "the label is taken while the first channel holds it"
+    );
+
+    never_opens.close();
+    std::thread::sleep(openplay_pipeline::LABEL_GRACE + Duration::from_millis(500));
+    let (again, _events) = create_data_channel(&webrtcbin, "files")
+        .expect("the label must be free once the grace time after close has passed");
+
+    // The grace timer of the first channel must not free the label the
+    // second one now holds.
+    std::thread::sleep(openplay_pipeline::LABEL_GRACE);
+    assert!(create_data_channel(&webrtcbin, "files").is_err());
+    again.close();
+    webrtcbin.set_state(gst::State::Null).ok();
+}
