@@ -77,6 +77,60 @@ pub fn choose_destination(base: &Path, name: &str) -> Result<PathBuf, DestError>
     Err(DestError::NoFreeName)
 }
 
+/// Make a NEW folder for a received folder, directly inside `base`, and
+/// return it: `name`, or `name (1)`, `name (2)`... if that is taken.
+///
+/// It never joins an existing folder. `create_dir` fails if anything at all
+/// has the name, a link included, so the folder returned was made here, now,
+/// and is empty. Everything of this transfer then goes inside it, with
+/// [`ensure_subdir`] for the folders below.
+pub fn create_folder_root(base: &Path, name: &str) -> Result<PathBuf, DestError> {
+    let name = sanitize_file_name(name)?;
+    let base = real_base(base)?;
+    for n in 0..MAX_TRIES {
+        // A folder name has no extension to keep: "v1.2" becomes "v1.2 (1)".
+        let folder = if n == 0 {
+            name.clone()
+        } else {
+            format!("{name} ({n})")
+        };
+        let path = base.join(folder);
+        debug_assert_eq!(path.parent(), Some(base.as_path()));
+        match fs::create_dir(&path) {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Err(DestError::NoFreeName)
+}
+
+/// The folder `name` directly inside `parent`: made now, or made earlier in
+/// this transfer.
+///
+/// Call it only with a `parent` that is a folder from [`create_folder_root`]
+/// or from this function. That is what makes "already there" safe: inside a
+/// folder this transfer made, the only folders are the ones it made. A link
+/// or a file with that name is refused, never followed.
+pub fn ensure_subdir(parent: &Path, name: &str) -> Result<PathBuf, DestError> {
+    let name = sanitize_file_name(name)?;
+    let parent = real_base(parent)?;
+    let path = parent.join(name);
+    debug_assert_eq!(path.parent(), Some(parent.as_path()));
+    match fs::create_dir(&path) {
+        Ok(()) => Ok(path),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            // The link itself is looked at: a link to a folder is not a folder.
+            if fs::symlink_metadata(&path)?.is_dir() {
+                Ok(path)
+            } else {
+                Err(DestError::BadBase)
+            }
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
 /// The temporary name for file `index` of a transfer, inside `base`. Hidden
 /// and ending in `.part`, so a half-written file is never mistaken for a
 /// finished one. The transfer id is receiver-minted, not from the sender.
@@ -253,5 +307,110 @@ mod tests {
         std::os::unix::fs::symlink(real.path(), &link).unwrap();
         let p = choose_destination(&link, "a").unwrap();
         assert_eq!(p.parent().unwrap(), real.path().canonicalize().unwrap());
+    }
+
+    // ── Folders ──
+
+    #[test]
+    fn a_received_folder_is_always_a_new_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        // The user already has a folder with this name, with a file in it.
+        fs::create_dir(dir.path().join("Photos")).unwrap();
+        fs::write(dir.path().join("Photos/mine.jpg"), b"mine").unwrap();
+
+        let first = create_folder_root(dir.path(), "Photos").unwrap();
+        assert_eq!(first.file_name().unwrap(), "Photos (1)");
+        let second = create_folder_root(dir.path(), "Photos").unwrap();
+        assert_eq!(second.file_name().unwrap(), "Photos (2)");
+        assert!(fs::read_dir(&first).unwrap().next().is_none(), "made empty");
+
+        // The user's own folder was not touched.
+        assert_eq!(
+            fs::read(dir.path().join("Photos/mine.jpg")).unwrap(),
+            b"mine"
+        );
+        assert_eq!(fs::read_dir(dir.path().join("Photos")).unwrap().count(), 1);
+
+        // A folder name keeps its dots: nothing is treated as an extension.
+        fs::create_dir(dir.path().join("v1.2")).unwrap();
+        let dotted = create_folder_root(dir.path(), "v1.2").unwrap();
+        assert_eq!(dotted.file_name().unwrap(), "v1.2 (1)");
+    }
+
+    #[test]
+    fn a_file_with_the_folders_name_does_not_stop_it_and_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Photos"), b"a file, not a folder").unwrap();
+        let made = create_folder_root(dir.path(), "Photos").unwrap();
+        assert_eq!(made.file_name().unwrap(), "Photos (1)");
+        assert_eq!(
+            fs::read(dir.path().join("Photos")).unwrap(),
+            b"a file, not a folder"
+        );
+    }
+
+    #[test]
+    fn hostile_folder_names_make_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = create_folder_root(dir.path(), "ok").unwrap();
+        for bad in ["..", ".", "", "a/b", "/etc", "C:", "con", "x\0y"] {
+            assert!(create_folder_root(dir.path(), bad).is_err(), "{bad:?}");
+            assert!(ensure_subdir(&root, bad).is_err(), "{bad:?}");
+        }
+        // Only the one good folder exists, and it is empty.
+        let names: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["ok"]);
+        assert!(fs::read_dir(&root).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn a_subfolder_is_made_once_and_found_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = create_folder_root(dir.path(), "Photos").unwrap();
+        let year = ensure_subdir(&root, "2026").unwrap();
+        assert_eq!(year.parent().unwrap(), root.canonicalize().unwrap());
+        // The second file of the same folder asks again and gets the same one.
+        assert_eq!(ensure_subdir(&root, "2026").unwrap(), year);
+        let month = ensure_subdir(&year, "12").unwrap();
+        assert!(month.is_dir());
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_file_where_a_subfolder_should_be_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = create_folder_root(dir.path(), "Photos").unwrap();
+        fs::write(root.join("2026"), b"file").unwrap();
+        assert!(matches!(
+            ensure_subdir(&root, "2026"),
+            Err(DestError::BadBase)
+        ));
+        assert_eq!(fs::read(root.join("2026")).unwrap(), b"file");
+    }
+
+    /// A link planted where a sub-folder should be must not lead the files
+    /// out of the received folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_where_a_subfolder_should_be_is_refused_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let root = create_folder_root(dir.path(), "Photos").unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.join("2026")).unwrap();
+
+        assert!(matches!(
+            ensure_subdir(&root, "2026"),
+            Err(DestError::BadBase)
+        ));
+        assert!(fs::read_dir(outside.path()).unwrap().next().is_none());
+
+        // The same for the top folder: a link with its name is a taken name.
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("Docs")).unwrap();
+        let made = create_folder_root(dir.path(), "Docs").unwrap();
+        assert_eq!(made.file_name().unwrap(), "Docs (1)");
+        assert!(fs::read_dir(outside.path()).unwrap().next().is_none());
     }
 }
