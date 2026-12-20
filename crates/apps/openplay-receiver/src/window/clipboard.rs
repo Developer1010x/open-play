@@ -36,21 +36,32 @@ pub(super) struct ClipboardPanel {
 }
 
 impl ReceiverWindow {
+    /// Puts text that arrived from another device on the system clipboard,
+    /// and remembers to say so. The combined app calls this on every page:
+    /// text must reach the clipboard when it arrives, not when the receiving
+    /// page is next looked at, over whatever was copied since.
+    pub fn take_arrived_clipboard(&mut self, ctx: &egui::Context) {
+        let Some(arrived) = self
+            .net
+            .as_ref()
+            .and_then(|net| net.take_arrived_clipboard())
+        else {
+            return;
+        };
+        ctx.copy_text(arrived.text);
+        self.clipboard.toast = Some((
+            format!("Text from {} is on your clipboard.", arrived.sender_name),
+            Instant::now(),
+        ));
+    }
+
     /// Draws the clipboard question and controls, and moves text between the
     /// network side and the system clipboard.
     pub(super) fn clipboard_overlay(&mut self, ctx: &egui::Context, cast_question: bool) {
+        self.take_arrived_clipboard(ctx);
         let Some(net) = &self.net else {
             return;
         };
-
-        // Text from another device: put it on the clipboard, and say so.
-        if let Some(arrived) = net.take_arrived_clipboard() {
-            ctx.copy_text(arrived.text);
-            self.clipboard.toast = Some((
-                format!("Text from {} is on your clipboard.", arrived.sender_name),
-                Instant::now(),
-            ));
-        }
 
         // The clipboard's text, handed over because "Send clipboard" was
         // pressed. A paste nobody asked for is not ours to send.

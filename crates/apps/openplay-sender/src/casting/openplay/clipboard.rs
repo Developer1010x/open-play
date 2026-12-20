@@ -41,6 +41,12 @@ const OPEN_WAIT: Duration = Duration::from_secs(15);
 /// How long the receiver's close is waited for after it said stop.
 const ENDING_WAIT: Duration = Duration::from_secs(3);
 
+/// How long after telling the receiver "stop" no new request is sent. An
+/// answer to the request that was just withdrawn may still be on its way,
+/// and requests carry no number to tell answers apart: this wait is what
+/// keeps an old Allow from being taken as the answer to a new request.
+const QUIET_AFTER_STOP: Duration = Duration::from_secs(2);
+
 enum Stage {
     Off,
     /// The receiver's user has been asked.
@@ -73,6 +79,11 @@ pub(super) struct ClipboardSharer {
     /// stop. The rules check it like any grant.
     grants: Abilities,
     started: Instant,
+    /// When the receiver was last told "stop".
+    stop_sent: Option<Instant>,
+    /// A "stop" still to be sent: sharing ended on this side, or the
+    /// signaling queue had no room for it. Sent on the next round.
+    stop_owed: bool,
 }
 
 impl ClipboardSharer {
@@ -82,6 +93,8 @@ impl ClipboardSharer {
             can_carry,
             grants: Abilities::new(PairedStore::new(std::path::PathBuf::new())),
             started: Instant::now(),
+            stop_sent: None,
+            stop_owed: false,
         }
     }
 
@@ -106,16 +119,24 @@ impl ClipboardSharer {
         control: &CastControl,
         outgoing: &mpsc::Sender<SignalingMessage>,
     ) {
+        if self.stop_owed {
+            self.tell_stop(outgoing);
+        }
         if control.take_clipboard_stop() {
             self.stop_here(control, outgoing);
         }
-        if matches!(self.stage, Stage::Off) && control.take_clipboard_start() {
+        // A new request waits out the quiet time after a stop.
+        let quiet = self.stop_owed
+            || self
+                .stop_sent
+                .is_some_and(|at| at.elapsed() < QUIET_AFTER_STOP);
+        if matches!(self.stage, Stage::Off) && !quiet && control.take_clipboard_start() {
             self.ask(control, outgoing);
         }
         match &self.stage {
             Stage::Opening { since, .. } if since.elapsed() >= OPEN_WAIT => {
                 warn!("The clipboard channel did not open in time");
-                self.end(
+                self.end_and_tell(
                     control,
                     "The connection for the clipboard did not open. Try again.",
                 );
@@ -176,7 +197,10 @@ impl ClipboardSharer {
                     }
                     Err(e) => {
                         warn!(%e, "Could not open the clipboard channel");
-                        self.end(control, "Could not open a connection for the clipboard.");
+                        self.end_and_tell(
+                            control,
+                            "Could not open a connection for the clipboard.",
+                        );
                     }
                 }
             }
@@ -225,11 +249,8 @@ impl ClipboardSharer {
                 if matches!(self.stage, Stage::Ending { .. }) {
                     self.stage = Stage::Off;
                 } else if !matches!(self.stage, Stage::Off) {
-                    self.forget_grant();
                     self.stage = Stage::Off;
-                    control.set_clipboard(ClipboardShare::NotShared(
-                        "The connection for the clipboard closed.".into(),
-                    ));
+                    self.end_and_tell(control, "The connection for the clipboard closed.");
                 }
             }
         }
@@ -277,7 +298,7 @@ impl ClipboardSharer {
                 tracing::debug!(?why, "Clipboard text arrived and was not accepted");
             }
             Arrived::CloseChannel => {
-                self.end(
+                self.end_and_tell(
                     control,
                     "The receiver answered in a way that is not understood.",
                 );
@@ -309,7 +330,7 @@ impl ClipboardSharer {
             return;
         };
         if outbox.flush(channel) == Flush::Closed {
-            self.end(control, "The connection for the clipboard closed.");
+            self.end_and_tell(control, "The connection for the clipboard closed.");
         }
     }
 
@@ -318,14 +339,36 @@ impl ClipboardSharer {
         if matches!(self.stage, Stage::Off | Stage::Ending { .. }) {
             return;
         }
+        self.tell_stop(outgoing);
+        self.forget_grant();
+        self.close();
+        control.set_clipboard(ClipboardShare::Off);
+    }
+
+    /// Tells the receiver this side stopped, so it drops the permission and
+    /// takes its question or its line off the screen. Never waits on
+    /// signaling: a "stop" that does not fit is sent on a later round.
+    fn tell_stop(&mut self, outgoing: &mpsc::Sender<SignalingMessage>) {
         let stop = SignalingMessage::Ability(AbilityMessage::new(
             CLIPBOARD_CHANNEL_LABEL,
             AbilityAction::Stop,
         ));
-        let _ = outgoing.try_send(stop);
-        self.forget_grant();
-        self.close();
-        control.set_clipboard(ClipboardShare::Off);
+        self.stop_owed = match outgoing.try_send(stop) {
+            Ok(()) => false,
+            Err(mpsc::error::TrySendError::Full(_)) => true,
+            // The session is going away; it takes the permission with it.
+            Err(mpsc::error::TrySendError::Closed(_)) => false,
+        };
+        self.stop_sent = Some(Instant::now());
+    }
+
+    /// Ends sharing for a reason that arose on this side (a channel that
+    /// would not open, or closed, or carried something not understood), and
+    /// has the receiver told on the next round, so it is not left holding a
+    /// permission this side no longer uses.
+    fn end_and_tell(&mut self, control: &CastControl, text: &str) {
+        self.stop_owed = true;
+        self.end(control, text);
     }
 
     fn end(&mut self, control: &CastControl, text: &str) {
@@ -620,6 +663,37 @@ mod tests {
         })
         .await;
 
+        // 6. Shared again, and this time the channel just closes under us
+        //    (the receiver ended it). This side says so, and tells the
+        //    receiver to stop, so it is not left holding the permission.
+        while signaling.try_recv().is_ok() {}
+        control.start_clipboard();
+        sharer.step(&control, &outgoing);
+        assert_eq!(control.clipboard(), ClipboardShare::Asking);
+        assert!(signaling.try_recv().is_ok(), "asked again");
+        sharer.on_ability(&AbilityAction::Grant, &control, cast.sender.webrtcbin());
+        drive(&mut sharer, &control, &outgoing, |_| {
+            control.clipboard() == ClipboardShare::On
+        })
+        .await;
+        let (again, _again_events) = timeout(DEADLINE, cast.incoming.recv())
+            .await
+            .expect("the receiver never saw the new `clipboard` channel")
+            .expect("incoming ended");
+        again.close();
+        drive(&mut sharer, &control, &outgoing, |_| {
+            matches!(control.clipboard(), ClipboardShare::NotShared(_))
+        })
+        .await;
+        sharer.step(&control, &outgoing);
+        assert_eq!(
+            signaling.try_recv().ok(),
+            Some(SignalingMessage::Ability(AbilityMessage::new(
+                "clipboard",
+                AbilityAction::Stop
+            )))
+        );
+
         sharer.session_ended(&control);
         cast.sender.stop().ok();
         cast.receiver.stop().ok();
@@ -679,6 +753,32 @@ mod tests {
         sharer.on_ability(&AbilityAction::Grant, &control, &webrtcbin);
         assert!(matches!(sharer.stage, Stage::Off));
         assert_eq!(control.clipboard(), ClipboardShare::Off);
+
+        // "Share clipboard" pressed again at once. An Allow for the request
+        // that was just withdrawn may still be on its way, and nothing in a
+        // grant says which request it answers. So no new request goes out
+        // for a short time, and a grant that comes in that time is not taken.
+        control.start_clipboard();
+        sharer.step(&control, &outgoing);
+        assert!(
+            signaling.try_recv().is_err(),
+            "no new request in the quiet time"
+        );
+        sharer.on_ability(&AbilityAction::Grant, &control, &webrtcbin);
+        assert!(
+            matches!(sharer.stage, Stage::Off),
+            "the old grant opened nothing"
+        );
+        tokio::time::sleep(QUIET_AFTER_STOP + Duration::from_millis(100)).await;
+        sharer.step(&control, &outgoing);
+        assert_eq!(
+            signaling.try_recv().ok(),
+            Some(SignalingMessage::Ability(AbilityMessage::new(
+                "clipboard",
+                AbilityAction::Request
+            )))
+        );
+        assert_eq!(control.clipboard(), ClipboardShare::Asking);
 
         // A grant that was never asked for is ignored too.
         let control = CastControl::new(None);

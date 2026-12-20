@@ -20,25 +20,33 @@ use crate::control::{CastControl, ClipboardShare};
 const PASTE_WAIT: Duration = Duration::from_secs(2);
 
 impl SenderApp {
-    /// Moves text between the casts and the system clipboard. Once a frame.
-    pub(super) fn move_clipboard_text(&mut self, ctx: &egui::Context) {
+    /// Puts text that arrived from a receiver on the system clipboard, and
+    /// says so on that cast's card. The combined app calls this on every
+    /// page: text must reach the clipboard when it arrives, not when the
+    /// sharing page is next looked at, over whatever was copied since.
+    pub fn take_arrived_clipboard(&mut self, ctx: &egui::Context) {
+        for cast in &self.casts {
+            if let Some(text) = cast.control.take_clipboard_arrived() {
+                ctx.copy_text(text);
+                cast.control
+                    .set_clipboard_note(format!("Text from {} is on your clipboard.", cast.name));
+            }
+        }
+    }
+
+    /// Hands a paste that "Send clipboard" asked for to the cast that asked.
+    /// Once a frame, on the sharing page.
+    pub(super) fn send_pasted_clipboard(&mut self, ctx: &egui::Context) {
         // A paste that arrived this frame. It is ours to send only if a cast
         // asked for it by "Send clipboard".
-        let pasted = ctx.input(|input| {
+        let mut pasted = ctx.input(|input| {
             input.events.iter().find_map(|event| match event {
                 egui::Event::Paste(text) => Some(text.clone()),
                 _ => None,
             })
         });
-        let mut pasted = pasted;
         for cast in &self.casts {
             let control = &cast.control;
-            // Text from the receiver: put it on the clipboard, and say so.
-            if let Some(text) = control.take_clipboard_arrived() {
-                ctx.copy_text(text);
-                control
-                    .set_clipboard_note(format!("Text from {} is on your clipboard.", cast.name));
-            }
             let Some(since) = control.clipboard_read_since() else {
                 continue;
             };

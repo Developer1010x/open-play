@@ -398,8 +398,17 @@ impl SessionLoop {
             // removes its half file and frees the slot.
             link.transfer = None;
         }
+        // Only the files grant and a files question. This connection may
+        // also share clipboards, and that is not ours to end.
         if let Ok(mut abilities) = self.files.rules.abilities.lock() {
-            abilities.end_session(&grant_key(connection));
+            let key = grant_key(connection);
+            abilities.stop(&key, Ability::Files);
+            if abilities
+                .prompt()
+                .is_some_and(|p| p.device_id() == key && p.ability() == Ability::Files)
+            {
+                abilities.withdraw(&key);
+            }
         }
         edit_view(&self.files.view, |view| {
             if view

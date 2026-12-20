@@ -236,6 +236,12 @@ impl eframe::App for App {
         self.handle_close(ctx);
         // Casting carries on while the other page is shown.
         self.sender.poll();
+        // Text from the other device goes on the clipboard when it arrives,
+        // whichever page is on screen.
+        self.sender.take_arrived_clipboard(ctx);
+        if let Some(receiver) = &mut self.receiver {
+            receiver.take_arrived_clipboard(ctx);
+        }
         // A remote screen being viewed is announced on every page.
         self.remote.poll(ctx);
 

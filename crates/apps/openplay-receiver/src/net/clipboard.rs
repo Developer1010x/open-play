@@ -87,13 +87,25 @@ pub(super) enum ClipboardCommand {
 
 #[derive(Default)]
 pub(super) struct ClipboardLinkState {
-    /// Read by the data channel accept rule, on a GStreamer thread.
+    /// Read by the data channel accept rule, on a GStreamer thread. The
+    /// channel's task clears it when the channel ends.
     pub(super) allowed: Arc<AtomicBool>,
-    /// A no stands for the rest of the cast.
-    denied: bool,
+    /// A no stands for the rest of the cast. Set by a person's Deny, and by
+    /// the channel's task when the device broke the rules.
+    denied: Arc<AtomicBool>,
     prompt: Option<PromptId>,
     task: Option<mpsc::UnboundedSender<ClipboardCommand>>,
+    /// How many `clipboard` channels this connection has opened.
+    opens: u32,
 }
+
+/// The most `clipboard` channels one connection may open in a cast. Each one
+/// needs a person's Allow first, so an honest device comes nowhere near.
+const MAX_CHANNELS_PER_CAST: u32 = 20;
+
+/// Whole items in a row that were refused (too many, not text, no grant)
+/// before the channel is closed and the device is not asked about again.
+const MAX_REFUSALS_IN_A_ROW: u32 = 3;
 
 /// Everything the session loop holds for Shared Clipboard.
 #[derive(Default)]
@@ -150,7 +162,7 @@ impl SessionLoop {
             .clipboard
             .links
             .get(&connection)
-            .is_some_and(|link| link.denied)
+            .is_some_and(|link| link.denied.load(Ordering::SeqCst))
         {
             deny(AbilityDenyReason::Denied);
             return;
@@ -233,8 +245,8 @@ impl SessionLoop {
                 answer(&active.reply, AbilityAction::Grant);
             }
             Outcome::Denied { .. } => {
-                if let Some(link) = self.clipboard.links.get_mut(&connection) {
-                    link.denied = true;
+                if let Some(link) = self.clipboard.links.get(&connection) {
+                    link.denied.store(true, Ordering::SeqCst);
                 }
                 info!(sender = %active.display_name, "User did not allow sharing clipboards");
                 answer(
@@ -276,8 +288,25 @@ impl SessionLoop {
             channel.close();
             return;
         }
+        let link = self.clipboard.links.entry(connection).or_default();
+        // One `clipboard` channel at a time. A second one beside a running
+        // task would be a channel the window shows no line and no Stop for.
+        if link.task.as_ref().is_some_and(|task| !task.is_closed()) {
+            warn!(%connection, "A second clipboard channel was opened; closing it");
+            channel.close();
+            return;
+        }
+        link.opens += 1;
+        if link.opens > MAX_CHANNELS_PER_CAST {
+            warn!(%connection, "Too many clipboard channels in one cast; sharing is stopped");
+            channel.close();
+            link.denied.store(true, Ordering::SeqCst);
+            self.stop_clipboard_and_tell(connection);
+            return;
+        }
         let (commands_tx, commands) = mpsc::unbounded_channel();
-        self.clipboard.links.entry(connection).or_default().task = Some(commands_tx);
+        link.task = Some(commands_tx);
+        let (allowed, denied) = (Arc::clone(&link.allowed), Arc::clone(&link.denied));
         let name = active.display_name.clone();
         edit_view(&self.clipboard.view, |view| {
             view.shared.retain(|p| p.connection != connection);
@@ -292,6 +321,9 @@ impl SessionLoop {
             rules: Arc::clone(&self.files.rules),
             view: Arc::clone(&self.clipboard.view),
             started: Instant::now(),
+            allowed,
+            denied,
+            tell: Some(active.reply.clone()),
         };
         let closer = channel.clone();
         tokio::spawn(job.run(channel, events, commands, move || closer.close()));
@@ -336,6 +368,9 @@ impl SessionLoop {
                 view.ask = None;
             }
             view.shared.retain(|p| p.connection != connection);
+            // Text of that device that nobody has put on the clipboard yet
+            // is not put there after its sharing was stopped.
+            view.arrived = None;
         });
     }
 
@@ -361,6 +396,25 @@ pub(super) struct ClipboardTask {
     pub(super) rules: Arc<files::Rules>,
     pub(super) view: SharedClipboardView,
     pub(super) started: Instant,
+    /// The accept rule's flag of this connection.
+    pub(super) allowed: Arc<AtomicBool>,
+    /// Set here when the device broke the rules: it is not asked about again.
+    pub(super) denied: Arc<AtomicBool>,
+    /// Where to tell the sender that sharing stopped. `None` in tests.
+    pub(super) tell: Option<ConnectionHandle>,
+}
+
+/// How a `clipboard` channel came to its end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ended {
+    /// Stop on this device, or the session ended. The session loop has
+    /// already taken the permission away and told the sender.
+    StoppedHere,
+    /// The other device closed the channel.
+    ClosedByPeer,
+    /// The other device did not keep to the protocol, or sent item after
+    /// item that had to be refused.
+    BrokeTheRules,
 }
 
 impl ClipboardTask {
@@ -393,15 +447,24 @@ impl ClipboardTask {
         let mut outbox = Outbox::new();
         let mut retry = tokio::time::interval(std::time::Duration::from_millis(100));
         retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        // The grants as they were when the current item began. They are read
+        // once per item, not once per frame: the lock is shared with the
+        // session loop and with Quick Send.
+        let mut grants = self.grants();
+        let mut refusals_in_a_row = 0;
 
-        loop {
+        let ended = loop {
             tokio::select! {
                 frame = frames.next() => {
-                    let Some(frame) = frame else { break };
-                    let Some(grants) = self.grants() else { break };
-                    match link.on_frame(&grants, &frame, self.now()) {
+                    let Some(frame) = frame else { break Ended::ClosedByPeer };
+                    if frame.first() == Some(&START_FRAME) {
+                        grants = self.grants();
+                    }
+                    let Some(now_grants) = &grants else { break Ended::BrokeTheRules };
+                    match link.on_frame(now_grants, &frame, self.now()) {
                         Arrived::Nothing => {}
                         Arrived::Text(text) => {
+                            refusals_in_a_row = 0;
                             info!(bytes = text.len(), "Clipboard text arrived");
                             edit_view(&self.view, |view| {
                                 view.arrived = Some(ArrivedText {
@@ -412,18 +475,27 @@ impl ClipboardTask {
                         }
                         Arrived::Refused(why) => {
                             debug!(?why, "Clipboard text arrived and was not accepted");
+                            refusals_in_a_row += 1;
+                            if refusals_in_a_row >= MAX_REFUSALS_IN_A_ROW {
+                                info!("Too many refused clipboard items; closing the channel");
+                                break Ended::BrokeTheRules;
+                            }
                         }
                         Arrived::CloseChannel => {
                             info!("The sender broke the clipboard rules; closing the channel");
-                            close();
-                            break;
+                            break Ended::BrokeTheRules;
                         }
                     }
                 }
                 command = commands.recv() => match command {
                     Some(ClipboardCommand::Send(text)) => {
-                        let Some(grants) = self.grants() else { break };
-                        match link.send_now(&grants, &ClipboardItem::text(&text), self.now()) {
+                        let sent = match self.grants() {
+                            Some(grants) => {
+                                link.send_now(&grants, &ClipboardItem::text(&text), self.now())
+                            }
+                            None => Err(Refused::NotAllowed),
+                        };
+                        match sent {
                             Ok(frames) => {
                                 info!(bytes = text.len(), "Sending clipboard text");
                                 outbox.queue(frames);
@@ -433,24 +505,48 @@ impl ClipboardTask {
                         }
                     }
                     // Stop for this device, or its session ended.
-                    None => {
-                        close();
-                        break;
-                    }
+                    None => break Ended::StoppedHere,
                 },
                 _ = retry.tick(), if !outbox.is_empty() => {}
             }
             if outbox.flush(&channel) == Flush::Closed {
-                break;
+                break Ended::ClosedByPeer;
             }
-        }
+        };
 
         link.end_session();
+        if ended != Ended::ClosedByPeer {
+            close();
+        }
+        // Sharing is an open channel. When the channel ends in any way the
+        // session loop did not start, the permission ends with it, so the
+        // device cannot open a new channel that no line on screen shows. It
+        // may ask again, which puts the question to a person again; not
+        // after it broke the rules.
+        if ended != Ended::StoppedHere {
+            self.allowed.store(false, Ordering::SeqCst);
+            if ended == Ended::BrokeTheRules {
+                self.denied.store(true, Ordering::SeqCst);
+            }
+            if let Ok(mut abilities) = self.rules.abilities.lock() {
+                abilities.stop(&key, Ability::Clipboard);
+            }
+            if let Some(reply) = &self.tell {
+                answer(reply, AbilityAction::Stop);
+            }
+            self.note(&format!(
+                "Clipboards are no longer shared with {}.",
+                self.sender_name
+            ));
+        }
         edit_view(&self.view, |view| {
             view.shared.retain(|p| p.connection != self.connection);
         });
     }
 }
+
+/// The first byte of a frame that starts an item (`clipboard/link.rs`).
+const START_FRAME: u8 = 0x01;
 
 /// Why the text was not sent, for the person. Never the text.
 fn refusal_text(why: Refused) -> &'static str {

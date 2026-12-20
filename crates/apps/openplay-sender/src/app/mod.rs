@@ -268,7 +268,8 @@ impl eframe::App for SenderApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll();
         self.take_dropped_files(ctx);
-        self.move_clipboard_text(ctx);
+        self.take_arrived_clipboard(ctx);
+        self.send_pasted_clipboard(ctx);
         // A touch screen gets finger sized controls from its first touch on.
         theme::adapt_to_touch(ctx);
 
