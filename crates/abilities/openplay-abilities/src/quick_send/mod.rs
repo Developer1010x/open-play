@@ -24,6 +24,7 @@
 //!
 //! [`Ability::Files`]: crate::Ability::Files
 
+mod channel;
 mod dest;
 mod frame;
 mod name;
@@ -31,6 +32,7 @@ mod receive;
 mod send;
 mod transfer;
 
+pub use channel::{Channel, ChannelError, Flush, Outbox, FILES_CHANNEL_LABEL};
 pub use dest::{
     choose_destination, create_folder_root, create_temp, ensure_subdir, install, temp_path,
     DestError,

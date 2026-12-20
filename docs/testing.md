@@ -30,6 +30,11 @@ Two real peers in one process.
   duplicate label, a peer that floods the queue, and that `send` refuses a
   message over the size limit. A *received* message over the limit is not
   tested end to end (it needs a raw peer).
+- `crates/media/openplay-pipeline/tests/quick_send_loopback.rs`: a Quick Send
+  transfer (a file, and a folder with a 3 MiB file and a sub-folder) over a
+  real `files` data channel, checked byte for byte; and a channel that closes
+  in the middle of a file, after which no half file is left. One process, one
+  machine.
 - `crates/media/openplay-pipeline/tests/webrtc_loopback.rs`: WebRTC, video and
   video with audio, using test sources instead of the screen. Needs the GStreamer
   `nice` plugin (`gst-inspect-1.0 nice`); the test fails up front without it.

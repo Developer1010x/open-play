@@ -17,9 +17,15 @@ tokio = { workspace = true }
 anyhow = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
+# The `Channel` trait a Quick Send transfer sends its frames through
+# (src/quick_send_channel.rs). No GStreamer in that crate.
+openplay-abilities = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true }
+# The Quick Send loopback test: a folder to send, and a device with a grant.
+tempfile = { workspace = true }
+openplay-crypto = { workspace = true }
 # The data channel loopback test sends real protocol messages.
 openplay-protocol = { workspace = true }
 serde_json = { workspace = true }

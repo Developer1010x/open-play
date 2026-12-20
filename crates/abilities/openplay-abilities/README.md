@@ -110,9 +110,13 @@ The rules for receiving files, and both ends of a transfer:
 - `send.rs` and `receive.rs`: `Sender` and `Receiver`. They have no channel of
   their own: the caller carries the frames. `tests/quick_send_transfer.rs`
   runs one against the other with no network.
+- `channel.rs`: the `Channel` trait (send one message, or say "busy" or
+  "closed") and `Outbox`, which keeps a refused frame and sends it first the
+  next time. `openplay-pipeline` implements `Channel` for its `DataChannel`,
+  and its `tests/quick_send_loopback.rs` sends a folder over a real data
+  channel inside one process.
 
-No app calls any of this yet, no real data channel has carried it, and no
-file has moved between two machines. Design and the remaining steps:
+No app calls any of this yet, and no file has moved between two machines. Design and the remaining steps:
 [`docs/quick-send-design.md`](../../../docs/quick-send-design.md).
 
 ## Not built
