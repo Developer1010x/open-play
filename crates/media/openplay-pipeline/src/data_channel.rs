@@ -106,6 +106,10 @@ pub const MAX_BUFFERED_BYTES: u64 = 1024 * 1024;
 /// `openplay-protocol` refuses it as an ability name.
 pub const BASE_CHANNEL_LABEL: &str = "openplay";
 
+/// How long after [`DataChannel::close`] the label comes free if the close
+/// has not finished by then. A finished close frees it sooner.
+pub const LABEL_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Longest label, in bytes. Same number as `MAX_ABILITY_KIND_BYTES` in
 /// `openplay-protocol`; a test holds the two together.
 pub const MAX_LABEL_BYTES: usize = 32;
@@ -188,6 +192,10 @@ impl DataChannelEvents {
 pub struct DataChannel {
     inner: gst_webrtc::WebRTCDataChannel,
     label: String,
+    /// The connection whose label this channel holds, and the number it
+    /// holds it under. See [`Self::close`].
+    connection: Arc<Connection>,
+    number: u64,
 }
 
 impl std::fmt::Debug for DataChannel {
@@ -247,8 +255,22 @@ impl DataChannel {
     }
 
     /// Closes the channel. The peer sees it close too.
+    ///
+    /// The label comes free when the close has finished, which takes a moment
+    /// (about 200 ms on one machine). If it never finishes, the label comes
+    /// free [`LABEL_GRACE`] after this call anyway: `webrtcbin` reports no
+    /// close for a channel that never opened, or whose peer never answers the
+    /// close, and without this the label would stay taken for the whole
+    /// connection.
     pub fn close(&self) {
         self.inner.close();
+        let connection = Arc::clone(&self.connection);
+        let label = self.label.clone();
+        let number = self.number;
+        std::thread::spawn(move || {
+            std::thread::sleep(LABEL_GRACE);
+            connection.release(&label, number);
+        });
     }
 }
 
@@ -299,14 +321,14 @@ pub fn create_data_channel(webrtcbin: &gst::Element, label: &str) -> Result<Open
                     .to_string(),
             )
         })?;
-    if !hold(&state, &channel, label) {
+    let Some(number) = hold(&state, &channel, label) else {
         channel.close();
         return Err(PipelineError::DataChannel(
             "a data channel with this label is already open".to_string(),
         ));
-    }
+    };
     debug!(label, "Opening data channel");
-    Ok(wire(channel, label.to_string(), state))
+    Ok(wire(channel, label.to_string(), state, number))
 }
 
 /// Key of the per-connection state kept on a `webrtcbin`. Private to this
@@ -325,6 +347,16 @@ struct Connection {
 }
 
 impl Connection {
+    /// Frees `label`, but only if channel `number` still holds it. A channel
+    /// that is slow to finish closing must not free a label that a newer
+    /// channel took in the meantime.
+    fn release(&self, label: &str, number: u64) {
+        let mut labels = self.labels.lock().unwrap();
+        if labels.get(label) == Some(&number) {
+            labels.remove(label);
+        }
+    }
+
     /// Whether to report this trouble at `warn`. Only the first few on a
     /// connection are: the peer decides how often trouble happens, and must
     /// not be able to fill the log with it.
@@ -355,31 +387,28 @@ fn connection_of(webrtcbin: &gst::Element) -> Arc<Connection> {
     }
 }
 
-/// Records `label` as open for as long as `channel` is. Returns `false`, and
-/// records nothing, if a channel with that label is open already.
-fn hold(state: &Arc<Connection>, channel: &gst_webrtc::WebRTCDataChannel, label: &str) -> bool {
+/// Records `label` as open for as long as `channel` is, and returns the
+/// number the channel holds it under. Returns `None`, and records nothing, if
+/// a channel with that label is open already.
+fn hold(
+    state: &Arc<Connection>,
+    channel: &gst_webrtc::WebRTCDataChannel,
+    label: &str,
+) -> Option<u64> {
     let id = state.next_channel.fetch_add(1, Ordering::Relaxed);
     {
         let mut labels = state.labels.lock().unwrap();
         if labels.contains_key(label) {
-            return false;
+            return None;
         }
         labels.insert(label.to_string(), id);
     }
-    // Frees the label only if this channel still holds it. A channel that is
-    // slow to finish closing must not free a label that a newer channel took
-    // in the meantime.
-    let release = {
+    let on_close = {
         let state = Arc::clone(state);
         let label = label.to_string();
-        move || {
-            let mut labels = state.labels.lock().unwrap();
-            if labels.get(&label) == Some(&id) {
-                labels.remove(&label);
-            }
-        }
+        move || state.release(&label, id)
     };
-    let on_close = release.clone();
+    let release = on_close.clone();
     channel.connect_on_close(move |_| on_close());
     // The channel may have closed before the handler above was connected. Then
     // it will never run, and the label would stay taken for the whole session.
@@ -389,7 +418,7 @@ fn hold(state: &Arc<Connection>, channel: &gst_webrtc::WebRTCDataChannel, label:
     ) {
         release();
     }
-    true
+    Some(id)
 }
 
 /// Starts accepting data channels the peer opens.
@@ -417,8 +446,10 @@ pub fn accept_data_channels<F>(
         };
         let label = channel.label().map(|l| l.to_string()).unwrap_or_default();
 
-        let keep = valid_label(&label) && allow(&label) && hold(&state, &channel, &label);
-        if !keep {
+        let held = (valid_label(&label) && allow(&label))
+            .then(|| hold(&state, &channel, &label))
+            .flatten();
+        let Some(number) = held else {
             // The label is the peer's text. Say only how long it was.
             if state.loudly() {
                 warn!(
@@ -433,10 +464,10 @@ pub fn accept_data_channels<F>(
             }
             channel.close();
             return None;
-        }
+        };
 
         debug!(label_bytes = label.len(), "Peer opened a data channel");
-        let _ = incoming.send(wire(channel, label, Arc::clone(&state)));
+        let _ = incoming.send(wire(channel, label, Arc::clone(&state), number));
         None
     });
 }
@@ -461,7 +492,9 @@ fn wire(
     channel: gst_webrtc::WebRTCDataChannel,
     label: String,
     connection: Arc<Connection>,
+    number: u64,
 ) -> OpenedChannel {
+    let label_owner = Arc::clone(&connection);
     let (events, stream) = mpsc::unbounded_channel();
     let queued_bytes = Arc::new(AtomicUsize::new(0));
 
@@ -510,6 +543,8 @@ fn wire(
         DataChannel {
             inner: channel,
             label,
+            connection: label_owner,
+            number,
         },
         DataChannelEvents {
             stream,

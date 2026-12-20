@@ -303,7 +303,7 @@ async fn drive_session(
             return Err(anyhow::anyhow!("Casting stopped by user"));
         }
         // Quick Send: take a new request or a Cancel, and send what can go now.
-        files.step(control, pipeline.webrtcbin());
+        files.step(control, outgoing, pipeline.webrtcbin());
         // Short while frames wait for a busy files channel, else 250 ms.
         let look_again = files.retry_after();
 

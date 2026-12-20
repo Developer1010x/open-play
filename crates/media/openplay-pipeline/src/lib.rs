@@ -35,8 +35,8 @@ pub use bitrate::{AdaptReason, BitrateController, BitrateTarget, NetworkSample};
 pub use capture_config::{CaptureConfig, Crop};
 pub use data_channel::{
     accept_data_channels, create_data_channel, data_channels_available, valid_label, DataChannel,
-    DataChannelEvent, DataChannelEvents, OpenedChannel, BASE_CHANNEL_LABEL, MAX_BUFFERED_BYTES,
-    MAX_DATA_MESSAGE_BYTES, MAX_LABEL_BYTES, MAX_QUEUED_BYTES,
+    DataChannelEvent, DataChannelEvents, OpenedChannel, BASE_CHANNEL_LABEL, LABEL_GRACE,
+    MAX_BUFFERED_BYTES, MAX_DATA_MESSAGE_BYTES, MAX_LABEL_BYTES, MAX_QUEUED_BYTES,
 };
 pub use encoder::{probe_best_encoder, set_encoder_bitrate, EncoderType};
 pub use miracast_sender_pipeline::MiracastSenderPipeline;

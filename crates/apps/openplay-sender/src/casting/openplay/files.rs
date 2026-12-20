@@ -35,6 +35,9 @@ const IDLE_RETRY: Duration = Duration::from_millis(250);
 /// How long to wait for the label of the last `files` channel to come free.
 const LABEL_WAIT: Duration = Duration::from_secs(3);
 
+/// How long the receiver's close is waited for after it stopped files.
+const ENDING_WAIT: Duration = Duration::from_secs(3);
+
 /// How long a new `files` channel may take to open.
 const OPEN_WAIT: Duration = Duration::from_secs(15);
 
@@ -60,6 +63,16 @@ enum Stage {
         events: DataChannelEvents,
         files: usize,
         busy: bool,
+    },
+    /// The receiver stopped files and is closing the channel. Only one end
+    /// may start a close: two closes that cross can leave the channel half
+    /// closed for good, and then no new `files` channel gets through. So
+    /// here we wait for the receiver's close, and close ourselves only if it
+    /// does not come.
+    Ending {
+        channel: DataChannel,
+        events: DataChannelEvents,
+        since: Instant,
     },
 }
 
@@ -107,22 +120,28 @@ impl FileSender {
                 let planned = task.await.unwrap_or(Err(PlanError::Empty));
                 FileEvent::Planned(planned)
             }
-            Stage::Opening { events, .. } | Stage::Running { events, .. } => {
-                FileEvent::Channel(events.recv().await)
-            }
+            Stage::Opening { events, .. }
+            | Stage::Running { events, .. }
+            | Stage::Ending { events, .. } => FileEvent::Channel(events.recv().await),
             Stage::Idle | Stage::AwaitingGrant(_) => std::future::pending().await,
         }
     }
 
     /// Takes a new request from the window, acts on Cancel, and sends what
     /// can be sent now. Call it every time round the session loop.
-    pub(super) fn step(&mut self, control: &CastControl, webrtcbin: &gstreamer::Element) {
+    pub(super) fn step(
+        &mut self,
+        control: &CastControl,
+        outgoing: &mpsc::Sender<SignalingMessage>,
+        webrtcbin: &gstreamer::Element,
+    ) {
         if control.take_files_cancel() {
             // Also a choice the cast has not taken yet.
             control.take_file_request();
-            self.cancel(control);
+            self.cancel(control, outgoing);
         }
         self.give_up_if_not_opening(control);
+        self.close_if_the_receiver_did_not();
         if matches!(self.stage, Stage::Idle) {
             if let Some(paths) = control.take_file_request() {
                 self.start(paths, control);
@@ -188,6 +207,12 @@ impl FileSender {
                 self.on_frame(&frame, control);
             }
             FileEvent::Channel(Some(DataChannelEvent::Error(_))) => {}
+            // The close we were waiting for. What to show was set already.
+            FileEvent::Channel(Some(DataChannelEvent::Closed) | None)
+                if matches!(self.stage, Stage::Ending { .. }) =>
+            {
+                self.stage = Stage::Idle;
+            }
             FileEvent::Channel(Some(DataChannelEvent::Closed) | None) => {
                 self.finish(
                     control,
@@ -215,8 +240,28 @@ impl FileSender {
             AbilityAction::Stop => {
                 info!("The receiver stopped files from this device");
                 self.granted = false;
-                if !matches!(self.stage, Stage::Idle) {
-                    self.finish(control, "The receiver stopped files from this device.");
+                let text = "The receiver stopped files from this device.";
+                match std::mem::replace(&mut self.stage, Stage::Idle) {
+                    Stage::Idle => {}
+                    // The receiver closes this channel; see `Stage::Ending`.
+                    Stage::Opening {
+                        channel, events, ..
+                    }
+                    | Stage::Running {
+                        channel, events, ..
+                    } => {
+                        self.stage = Stage::Ending {
+                            channel,
+                            events,
+                            since: Instant::now(),
+                        };
+                        control.set_file_send(FileSend::NotSent(text.to_string()));
+                    }
+                    ending @ Stage::Ending { .. } => self.stage = ending,
+                    other => {
+                        self.stage = other;
+                        self.finish(control, text);
+                    }
                 }
             }
             // We never grant: files go one way in this version.
@@ -256,6 +301,16 @@ impl FileSender {
                     control,
                     "Could not open a connection for files. Stop the cast and start it again.",
                 );
+            }
+        }
+    }
+
+    /// The receiver said stop and its close has not come: close our end.
+    fn close_if_the_receiver_did_not(&mut self) {
+        if let Stage::Ending { since, .. } = &self.stage {
+            if since.elapsed() >= ENDING_WAIT {
+                warn!("The receiver did not close the files channel; closing it here");
+                self.close();
             }
         }
     }
@@ -364,7 +419,23 @@ impl FileSender {
     }
 
     /// Cancel pressed here.
-    fn cancel(&mut self, control: &CastControl) {
+    fn cancel(&mut self, control: &CastControl, outgoing: &mpsc::Sender<SignalingMessage>) {
+        // Already over on the receiver's word; nothing left to cancel.
+        if matches!(self.stage, Stage::Ending { .. }) {
+            return;
+        }
+        // The receiver's user may still be looking at "Allow this device to
+        // send you files?" for the request we are giving up. Withdraw it, or
+        // the question stays up, and an Allow would grant a send nobody wants.
+        if matches!(self.stage, Stage::AwaitingGrant(_)) && !self.granted {
+            let withdraw = SignalingMessage::Ability(AbilityMessage::new(
+                FILES_CHANNEL_LABEL,
+                AbilityAction::Stop,
+            ));
+            // Never wait on signaling; the receiver's prompt also goes when
+            // the cast ends.
+            let _ = outgoing.try_send(withdraw);
+        }
         if let Stage::Running {
             sender,
             outbox,
@@ -391,7 +462,9 @@ impl FileSender {
 
     fn close(&mut self) {
         match std::mem::replace(&mut self.stage, Stage::Idle) {
-            Stage::Opening { channel, .. } | Stage::Running { channel, .. } => channel.close(),
+            Stage::Opening { channel, .. }
+            | Stage::Running { channel, .. }
+            | Stage::Ending { channel, .. } => channel.close(),
             Stage::Planning(task) => task.abort(),
             Stage::Idle | Stage::AwaitingGrant(_) => {}
         }
@@ -401,7 +474,9 @@ impl FileSender {
     pub(super) fn session_ended(&mut self, control: &CastControl) {
         // The window may show a transfer the cast never took: the status is
         // set when files are chosen, before this loop sees them.
-        if !matches!(self.stage, Stage::Idle) || control.file_send().is_active() {
+        if matches!(self.stage, Stage::Ending { .. }) {
+            self.close();
+        } else if !matches!(self.stage, Stage::Idle) || control.file_send().is_active() {
             self.finish(control, "The cast ended before all files were sent.");
         }
         control.set_files_possible(false);
@@ -587,7 +662,7 @@ mod tests {
     ) {
         let run = async {
             loop {
-                files.step(control, webrtcbin);
+                files.step(control, outgoing, webrtcbin);
                 if side(files) {
                     return;
                 }
@@ -727,9 +802,56 @@ mod tests {
         .await;
         assert!(signaling.try_recv().is_err(), "no second ability request");
 
-        // 4. The receiver stops files: the transfer ends and says so.
+        // 4. The receiver stops files: the transfer ends and says so. The
+        //    sender does not close the channel itself; it waits for the
+        //    receiver's close, so the two closes cannot cross.
+        let (receiver_end, _receiver_events) = timeout(DEADLINE, cast.incoming.recv())
+            .await
+            .expect("the receiver never saw the second `files` channel")
+            .expect("incoming ended");
         files.on_ability(&AbilityAction::Stop, &control);
         assert!(matches!(control.file_send(), FileSend::NotSent(_)));
+        assert!(matches!(files.stage, Stage::Ending { .. }));
+        assert!(receiver_end.is_open(), "the sender must not have closed it");
+        receiver_end.close();
+        drive(
+            &mut files,
+            &control,
+            &outgoing,
+            cast.sender.webrtcbin(),
+            |files| matches!(files.stage, Stage::Idle),
+        )
+        .await;
+        assert!(matches!(control.file_send(), FileSend::NotSent(_)));
+
+        // 5. Allowed again: a new `files` channel opens and reaches the
+        //    receiver. (In the real run of 20 Dec this is where it stuck.)
+        let (_source3, paths3, _) = files_to_send();
+        control.dismiss_file_send();
+        control.send_files(paths3);
+        drive(
+            &mut files,
+            &control,
+            &outgoing,
+            cast.sender.webrtcbin(),
+            |_| control.file_send() == FileSend::AskingReceiver,
+        )
+        .await;
+        assert!(signaling.try_recv().is_ok(), "asked again after the stop");
+        files.on_ability(&AbilityAction::Grant, &control);
+        drive(
+            &mut files,
+            &control,
+            &outgoing,
+            cast.sender.webrtcbin(),
+            |_| control.file_send() == FileSend::WaitingForAccept,
+        )
+        .await;
+        let (third, _third_events) = timeout(DEADLINE, cast.incoming.recv())
+            .await
+            .expect("the new `files` channel never reached the receiver")
+            .expect("incoming ended");
+        assert!(third.is_open());
 
         files.session_ended(&control);
         assert!(!control.files_possible());
@@ -750,7 +872,7 @@ mod tests {
         let control = CastControl::new(None);
         let mut files = FileSender::new(false, &control);
         control.send_files(paths.clone());
-        files.step(&control, &webrtcbin);
+        files.step(&control, &outgoing, &webrtcbin);
         assert_eq!(control.file_send(), FileSend::Idle);
         assert!(signaling.try_recv().is_err());
 
@@ -782,12 +904,21 @@ mod tests {
             control.file_send() == FileSend::AskingReceiver
         })
         .await;
+        assert!(signaling.try_recv().is_ok(), "the request");
         control.cancel_files();
-        files.step(&control, &webrtcbin);
+        files.step(&control, &outgoing, &webrtcbin);
         assert_eq!(control.file_send(), FileSend::NotSent("Cancelled.".into()));
+        // The receiver is told, so its question does not stay on screen.
+        assert_eq!(
+            signaling.try_recv().ok(),
+            Some(SignalingMessage::Ability(AbilityMessage::new(
+                "files",
+                AbilityAction::Stop
+            )))
+        );
         // A late grant for the cancelled request opens nothing.
         files.on_ability(&AbilityAction::Grant, &control);
-        files.step(&control, &webrtcbin);
+        files.step(&control, &outgoing, &webrtcbin);
         assert_eq!(control.file_send(), FileSend::NotSent("Cancelled.".into()));
 
         while signaling.try_recv().is_ok() {}
@@ -807,9 +938,9 @@ mod tests {
         let mut files = FileSender::new(true, &control);
         control.send_files(vec![PathBuf::from("/nonexistent/a.txt")]);
         control.cancel_files();
-        files.step(&control, &webrtcbin);
+        files.step(&control, &outgoing, &webrtcbin);
         assert_eq!(control.file_send(), FileSend::NotSent("Cancelled.".into()));
-        files.step(&control, &webrtcbin);
+        files.step(&control, &outgoing, &webrtcbin);
         assert_eq!(control.file_send(), FileSend::NotSent("Cancelled.".into()));
         assert!(signaling.try_recv().is_err());
 

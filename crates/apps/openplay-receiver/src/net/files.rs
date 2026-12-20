@@ -532,6 +532,12 @@ impl Transfer {
         loop {
             let event = tokio::select! {
                 frame = frames.next() => match frame {
+                    // The transfer is over and the sender is about to close
+                    // the channel. A frame that crossed with our last answer
+                    // (its Cancel against our Decline) is dropped, not
+                    // answered with a close of our own: two closes that
+                    // cross can leave the channel half closed.
+                    Some(_) if receiver.is_over() => None,
                     Some(frame) => {
                         let now = self.now();
                         // Writing to disk: let the other tasks of the runtime

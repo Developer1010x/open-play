@@ -1545,3 +1545,72 @@ async fn accept_after_the_permission_was_stopped_writes_nothing() {
     assert!(bench.saved().is_empty());
     assert!(bench.slot_is_free());
 }
+
+/// The sender gave up (Cancel there) while its question was still on screen
+/// here: the question goes, nothing is granted, and another device can ask.
+#[test]
+fn a_withdrawn_files_request_takes_its_question_off_the_screen() {
+    let mut session = loop_under_test();
+    let mut first = join(&mut session, 1);
+    let mut second = join(&mut session, 2);
+    drain(&mut first);
+    drain(&mut second);
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    let flag = files_flag(&mut session);
+
+    send_as_owner(&mut session, files_request());
+    assert!(files_view(&session).ask.is_some());
+    send_as_owner(&mut session, ability("files", AbilityAction::Stop));
+    assert_eq!(files_view(&session).ask, None);
+    assert!(first.try_recv().is_err(), "a withdrawal needs no answer");
+
+    // An Allow that was already on its way grants nothing.
+    session.handle_files_decision(ConnectionId::for_test(1), true);
+    assert!(first.try_recv().is_err());
+    assert!(!flag.load(Ordering::SeqCst));
+
+    // The question slot is free for the other device.
+    let second_reply = session.active[1].reply.clone();
+    session.handle_message(
+        incoming(files_request(), &second_reply, ConnectionId::for_test(2)),
+        &webrtc_tx,
+    );
+    assert!(second.try_recv().is_err());
+    assert_eq!(
+        files_view(&session).ask.map(|a| a.connection),
+        Some(ConnectionId::for_test(2))
+    );
+}
+
+/// After the transfer is over, a frame from the sender that crossed with our
+/// last answer is dropped. The receiver does not close the channel for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_frame_after_the_transfer_is_over_does_not_make_the_receiver_close() {
+    let mut bench = bench(true);
+    let (_source, plan, _big) = two_files();
+    let mut sender = Sender::new(plan);
+    bench
+        .carry(&mut sender, |b, _| {
+            matches!(b.stage(), Some(TransferStage::Offered { .. }))
+        })
+        .await;
+    bench.command(TransferCommand::Decide(false));
+    bench
+        .carry(&mut sender, |_, events| !events.is_empty())
+        .await;
+
+    // The sender's Cancel, sent before it read the Decline.
+    let wire = bench.to_receiver.as_ref().unwrap();
+    wire.send(vec![
+        0x01, b'{', b'"', b't', b'"', b':', b'"', b'c', b'a', b'n', b'c', b'e', b'l', b'"', b'}',
+    ])
+    .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!bench.closed.load(Ordering::SeqCst));
+    assert!(!bench.task.is_finished());
+
+    // The sender closes, as it does after a Decline: the task ends.
+    bench.to_receiver = None;
+    (&mut bench.task).await.unwrap();
+    assert!(!bench.closed.load(Ordering::SeqCst));
+}
