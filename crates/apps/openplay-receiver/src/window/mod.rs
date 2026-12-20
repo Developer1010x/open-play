@@ -12,6 +12,7 @@ mod annotate;
 mod apple;
 #[cfg(feature = "captions")]
 mod captions;
+mod files;
 mod layout;
 mod netaddr;
 mod prompt;
@@ -207,10 +208,14 @@ impl ReceiverWindow {
 
     /// Whether somebody is waiting for an answer on this screen.
     pub fn wants_attention(&self) -> bool {
+        let files = self.files_view();
         matches!(
             self.current_status(),
             Status::PendingConsent { .. } | Status::ShowingCode { .. }
-        )
+        ) || files.ask.is_some()
+            || files
+                .transfer
+                .is_some_and(|t| matches!(t.stage, crate::net::TransferStage::Offered { .. }))
     }
 
     /// Tells if anybody's screen is being shown now.
@@ -386,14 +391,15 @@ impl eframe::App for ReceiverWindow {
                 }
             });
 
-        if streaming
-            && matches!(
-                status,
-                Status::PendingConsent { .. } | Status::ShowingCode { .. }
-            )
-        {
+        let cast_question = matches!(
+            status,
+            Status::PendingConsent { .. } | Status::ShowingCode { .. }
+        );
+        if streaming && cast_question {
             self.floating_question(ctx, &status);
         }
+        // Files come only from a device that is casting, so over the video.
+        self.files_overlay(ctx, cast_question);
 
         if dimmed {
             dim_overlay(ctx);

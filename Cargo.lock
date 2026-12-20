@@ -3423,6 +3423,7 @@ dependencies = [
  "egui",
  "gstreamer",
  "if-addrs",
+ "openplay-abilities",
  "openplay-captions",
  "openplay-common",
  "openplay-crypto",

@@ -3,11 +3,13 @@
 
 use super::*;
 
+use openplay_abilities::quick_send::FILES_CHANNEL_LABEL;
 use openplay_pipeline::{
     accept_data_channels, data_channels_available, AdaptReason, BitrateController,
     BASE_CHANNEL_LABEL,
 };
 use openplay_protocol::BitrateHintReason;
+use std::sync::atomic::Ordering;
 
 impl SessionLoop {
     pub(super) fn new(
@@ -16,6 +18,8 @@ impl SessionLoop {
         undiscoverable: Option<String>,
         security: Security,
     ) -> Self {
+        let files_paired = security.paired.clone();
+        let (channels_tx, channels_rx) = mpsc::unbounded_channel();
         Self {
             config,
             status,
@@ -25,6 +29,9 @@ impl SessionLoop {
             security,
             tiles: SharedTiles::default(),
             cooldowns: HashMap::new(),
+            files: files::FilesHub::new(files_paired, openplay_common::downloads_dir()),
+            channels_tx,
+            channels_rx: Some(channels_rx),
         }
     }
 
@@ -40,6 +47,10 @@ impl SessionLoop {
         // The transport tells us about a dropped connection only by closing the reply
         // channel. Without this check, a sender which loses power would show as
         // connected forever.
+        // Data channels opened by an approved sender arrive here.
+        let (_unused_tx, unused_rx) = mpsc::unbounded_channel();
+        let mut channels = self.channels_rx.take().unwrap_or(unused_rx);
+
         let mut liveness = tokio::time::interval(std::time::Duration::from_secs(2));
         liveness.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
@@ -53,7 +64,17 @@ impl SessionLoop {
                     Command::Disconnect(connection) => {
                         self.tear_down(connection, SessionEndReason::UserStopped);
                     }
+                    Command::FilesDecide { connection, allow } => {
+                        self.handle_files_decision(connection, allow);
+                    }
+                    Command::Transfer(connection, command) => {
+                        self.handle_transfer_command(connection, command);
+                    }
+                    Command::FilesStop(connection) => self.stop_files_and_tell(connection),
                 },
+                Some((connection, opened)) = channels.recv() => {
+                    self.handle_channel(connection, opened);
+                }
                 Some((connection, event)) = webrtc_rx.recv() => {
                     self.handle_webrtc_event(connection, event);
                 }
@@ -154,19 +175,12 @@ impl SessionLoop {
                 }
             }
 
-            // No ability is wired to the network yet (issue #93 adds only the
-            // messages and the channel). An approved sender that asks gets a
-            // clear "unsupported". Anyone else gets nothing: an ability needs a
+            // Quick Send is the one ability wired to the network (`files.rs`).
+            // An approved sender that asks for any other gets a clear
+            // "unsupported". Anyone else gets nothing: an ability needs a
             // session first, and a stranger must not learn what this build does.
             SignalingMessage::Ability(ability) => {
-                if !self.owns_session(connection) {
-                    debug!(%connection, "Ignoring an ability message with no approved session");
-                    return;
-                }
-                if let Some(answer) = ability.unsupported_reply() {
-                    debug!(%connection, kind = %ability.kind, "Ability asked for; not supported yet");
-                    reply.send(answer);
-                }
+                self.handle_ability(connection, &reply, ability);
             }
 
             other => {
@@ -234,16 +248,28 @@ impl SessionLoop {
         });
         let peer = WebRtcPeer::new(pipeline.webrtcbin(), Role::Answerer, events_tx);
 
-        // Data channels: keep the sender's base channel, close every other one.
-        // Nothing has been granted, because no ability is wired yet; without
-        // this rule webrtcbin would leave any channel the sender opens open.
-        // The job that wires abilities takes the receiving end of this queue.
-        let (channels_tx, _channels) = mpsc::unbounded_channel();
+        // Data channels: keep the sender's base channel, and its `files`
+        // channel only while a person's yes to "send you files" stands. Every
+        // other channel is closed; without this rule webrtcbin would leave
+        // any channel the sender opens open.
+        let files_allowed = self.files_allowed_flag(connection);
+        let (channels_tx, mut channels_rx) = mpsc::unbounded_channel();
         accept_data_channels(
             pipeline.webrtcbin(),
-            |label| label == BASE_CHANNEL_LABEL,
+            move |label| {
+                label == BASE_CHANNEL_LABEL
+                    || (label == FILES_CHANNEL_LABEL && files_allowed.load(Ordering::SeqCst))
+            },
             channels_tx,
         );
+        let tagged_channels = self.channels_tx.clone();
+        tokio::spawn(async move {
+            while let Some(opened) = channels_rx.recv().await {
+                if tagged_channels.send((connection, opened)).is_err() {
+                    break;
+                }
+            }
+        });
 
         // Pipeline must be playing before we create the answer. Else webrtcbin has
         // no clock and gives no ICE candidates.
@@ -426,6 +452,8 @@ impl SessionLoop {
             return;
         };
         let active = self.active.remove(index);
+        // Its files grant, its question and its transfer end with it.
+        self.end_files(connection);
         if let Some(media) = &active.media {
             if let Err(e) = media.pipeline.stop() {
                 warn!("Failed to stop the receiver pipeline: {e:#}");
