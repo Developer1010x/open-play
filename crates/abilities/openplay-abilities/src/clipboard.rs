@@ -21,7 +21,9 @@
 //! - **Rate limit** on both directions, on a clock the caller owns.
 //! - **No content in logs.** `Debug` for text shows its length only.
 //!
-//! Nothing here logs or serialises clipboard text.
+//! Nothing in this file logs or serialises clipboard text. [`ClipboardLink`]
+//! (`clipboard/link.rs`) puts text these rules let through on the `clipboard`
+//! data channel, and takes it off at the other end.
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::VecDeque;
@@ -30,6 +32,10 @@ use std::hash::{Hash, Hasher};
 
 use crate::input::Millis;
 use crate::{Abilities, Ability, ConsentPrompt, RequestError, Scope};
+
+mod link;
+
+pub use link::{Arrived, ClipboardLink, CLIPBOARD_CHANNEL_LABEL};
 
 /// Largest text, in bytes, that is sent or accepted.
 pub const MAX_CLIPBOARD_BYTES: usize = 64 * 1024;
