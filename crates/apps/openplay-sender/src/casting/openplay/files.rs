@@ -32,8 +32,11 @@ const BUSY_RETRY: Duration = Duration::from_millis(10);
 /// How soon to look again otherwise: for a new request, or Cancel.
 const IDLE_RETRY: Duration = Duration::from_millis(250);
 
-/// How long to wait for the label of the last `files` channel to come free.
-const LABEL_WAIT: Duration = Duration::from_secs(3);
+/// How long to keep trying to open a `files` channel while the label of the
+/// last one is not free yet, here or at the receiver. The receiver's end can
+/// hold it for up to 7 s after a transfer (5 s waiting for our close, then
+/// the 2 s grace of `data_channel.rs`).
+const LABEL_WAIT: Duration = Duration::from_secs(8);
 
 /// How long the receiver's close is waited for after it stopped files.
 const ENDING_WAIT: Duration = Duration::from_secs(3);
@@ -213,6 +216,21 @@ impl FileSender {
             {
                 self.stage = Stage::Idle;
             }
+            // The receiver closed a channel that had not opened yet. It does
+            // that while it still holds the label of the last `files` channel
+            // (its end can take some seconds longer to finish closing than
+            // ours). Try again for a while before calling it a failure.
+            FileEvent::Channel(Some(DataChannelEvent::Closed) | None)
+                if self.granted
+                    && matches!(self.stage, Stage::Opening { .. })
+                    && self.label_wait.get_or_insert_with(Instant::now).elapsed() < LABEL_WAIT =>
+            {
+                if let Stage::Opening { plan, .. } = std::mem::replace(&mut self.stage, Stage::Idle)
+                {
+                    tracing::debug!("The receiver closed the new files channel; trying again");
+                    self.stage = Stage::AwaitingGrant(plan);
+                }
+            }
             FileEvent::Channel(Some(DataChannelEvent::Closed) | None) => {
                 self.finish(
                     control,
@@ -280,7 +298,6 @@ impl FileSender {
         };
         match openplay_pipeline::create_data_channel(webrtcbin, FILES_CHANNEL_LABEL) {
             Ok((channel, events)) => {
-                self.label_wait = None;
                 self.stage = Stage::Opening {
                     plan,
                     channel,
@@ -334,6 +351,7 @@ impl FileSender {
                 ..
             } => {
                 let files = plan.file_count();
+                self.label_wait = None;
                 info!(files, "The files channel is open; offering the files");
                 control.set_file_send(FileSend::WaitingForAccept);
                 self.stage = Stage::Running {
@@ -420,8 +438,13 @@ impl FileSender {
 
     /// Cancel pressed here.
     fn cancel(&mut self, control: &CastControl, outgoing: &mpsc::Sender<SignalingMessage>) {
-        // Already over on the receiver's word; nothing left to cancel.
+        // The last transfer is already over on the receiver's word and its
+        // channel is left for the receiver to close. What can still be
+        // cancelled is a new choice of files made in the meantime.
         if matches!(self.stage, Stage::Ending { .. }) {
+            if control.file_send().is_active() {
+                control.set_file_send(FileSend::NotSent("Cancelled.".to_string()));
+            }
             return;
         }
         // The receiver's user may still be looking at "Allow this device to
@@ -456,6 +479,7 @@ impl FileSender {
     fn finish(&mut self, control: &CastControl, text: &str) {
         // `text` is one of the fixed sentences of this file: no file name.
         info!(why = text, "Files not sent");
+        self.label_wait = None;
         self.close();
         control.set_file_send(FileSend::NotSent(text.to_string()));
     }
@@ -474,7 +498,9 @@ impl FileSender {
     pub(super) fn session_ended(&mut self, control: &CastControl) {
         // The window may show a transfer the cast never took: the status is
         // set when files are chosen, before this loop sees them.
-        if matches!(self.stage, Stage::Ending { .. }) {
+        let ending = matches!(self.stage, Stage::Ending { .. });
+        if ending && !control.file_send().is_active() {
+            // What happened to that transfer is on screen already.
             self.close();
         } else if !matches!(self.stage, Stage::Idle) || control.file_send().is_active() {
             self.finish(control, "The cast ended before all files were sent.");
@@ -639,6 +665,17 @@ mod tests {
             _peers: (sender_peer, receiver_peer),
             _base: vec![(base, base_events), receiver_base],
         }
+    }
+
+    /// A `webrtcbin` with no peer, able to make a channel that never opens.
+    fn webrtcbin_ready() -> gst::Element {
+        let webrtcbin = gst::ElementFactory::make("webrtcbin")
+            .build()
+            .expect("webrtcbin");
+        webrtcbin
+            .set_state(gst::State::Ready)
+            .expect("webrtcbin to READY");
+        webrtcbin
     }
 
     fn files_to_send() -> (tempfile::TempDir, Vec<PathBuf>, Vec<u8>) {
@@ -943,6 +980,32 @@ mod tests {
         files.step(&control, &outgoing, &webrtcbin);
         assert_eq!(control.file_send(), FileSend::NotSent("Cancelled.".into()));
         assert!(signaling.try_recv().is_err());
+
+        // The receiver said stop; in the wait for its close, new files are
+        // chosen and then cancelled. The Cancel must not be lost.
+        let control = CastControl::new(None);
+        let mut files = FileSender::new(true, &control);
+        let (channel, events) = create_data_channel(&webrtcbin_ready(), "files").unwrap();
+        files.stage = Stage::Ending {
+            channel,
+            events,
+            since: Instant::now(),
+        };
+        control.send_files(vec![PathBuf::from("/nonexistent/a.txt")]);
+        assert_eq!(control.file_send(), FileSend::Preparing);
+        control.cancel_files();
+        files.step(&control, &outgoing, &webrtcbin);
+        assert_eq!(control.file_send(), FileSend::NotSent("Cancelled.".into()));
+        assert!(
+            matches!(files.stage, Stage::Ending { .. }),
+            "still waiting for the close"
+        );
+        // And if the cast ends in that wait with files chosen, it says so.
+        control.dismiss_file_send();
+        control.send_files(vec![PathBuf::from("/nonexistent/a.txt")]);
+        files.session_ended(&control);
+        assert!(matches!(control.file_send(), FileSend::NotSent(_)));
+        assert!(matches!(files.stage, Stage::Idle));
 
         // A grant that was never asked for is ignored too.
         let control = CastControl::new(None);
