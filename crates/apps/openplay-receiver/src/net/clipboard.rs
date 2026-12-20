@@ -1,0 +1,468 @@
+//! Shared Clipboard, receiving side of the cast: the question "share
+//! clipboards with this device?", the `clipboard` data channel, and text
+//! going both ways over it.
+//!
+//! Like files (`files.rs`), nothing here lets a sender in: a device reaches
+//! this only over the session it was approved for with Allow and the code.
+//! Then a person here must say yes once more, for this cast only, before the
+//! device's `clipboard` channel is kept.
+//!
+//! This build works **on demand**: text leaves this machine only when its
+//! user presses "Send clipboard" in the window, and the window is what reads
+//! the clipboard then. Text from the other device is handed to the window,
+//! which writes it to the clipboard and says so.
+//!
+//! What is not here: watching the clipboard (the automatic mode), and the
+//! mark a password manager puts on a secret. The window can read only the
+//! text of the clipboard, so that mark is not seen; see `docs` for #97.
+//!
+//! No clipboard text is logged.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
+
+use openplay_abilities::clipboard::{
+    Arrived, ClipboardItem, ClipboardLink, ClipboardMode, Refused, CLIPBOARD_CHANNEL_LABEL,
+};
+use openplay_abilities::input::Millis;
+use openplay_abilities::quick_send::{Channel, Flush, Outbox};
+use openplay_abilities::{Abilities, Ability, Outcome, PromptId, RequestError, Scope};
+use openplay_pipeline::OpenedChannel;
+use openplay_protocol::{AbilityAction, AbilityDenyReason, AbilityMessage};
+
+use super::files::Frames;
+use super::*;
+
+/// What the window shows about the clipboard.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct ClipboardView {
+    /// A device asks to share clipboards during this cast.
+    pub ask: Option<ClipboardAsk>,
+    /// The devices clipboards are shared with now.
+    pub shared: Vec<ClipboardPeer>,
+    /// Text that arrived and waits for the window to put it on the
+    /// clipboard. The window takes it out.
+    pub arrived: Option<ArrivedText>,
+    /// The last thing worth telling the person, in one sentence.
+    pub note: Option<String>,
+}
+
+// By hand: `arrived` holds clipboard text.
+impl std::fmt::Debug for ClipboardView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClipboardView")
+            .field("ask", &self.ask)
+            .field("shared", &self.shared.len())
+            .field("arrived", &self.arrived.is_some())
+            .finish()
+    }
+}
+
+/// "Share clipboards with this device?"
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClipboardAsk {
+    pub connection: ConnectionId,
+    pub sender_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClipboardPeer {
+    pub connection: ConnectionId,
+    pub sender_name: String,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct ArrivedText {
+    pub sender_name: String,
+    pub text: String,
+}
+
+pub type SharedClipboardView = Arc<Mutex<ClipboardView>>;
+
+/// What the session loop tells the task of one `clipboard` channel.
+pub(super) enum ClipboardCommand {
+    /// The person pressed "Send clipboard"; this is the text the window read.
+    Send(String),
+}
+
+#[derive(Default)]
+pub(super) struct ClipboardLinkState {
+    /// Read by the data channel accept rule, on a GStreamer thread.
+    pub(super) allowed: Arc<AtomicBool>,
+    /// A no stands for the rest of the cast.
+    denied: bool,
+    prompt: Option<PromptId>,
+    task: Option<mpsc::UnboundedSender<ClipboardCommand>>,
+}
+
+/// Everything the session loop holds for Shared Clipboard.
+#[derive(Default)]
+pub(super) struct ClipboardHub {
+    pub(super) view: SharedClipboardView,
+    pub(super) links: HashMap<ConnectionId, ClipboardLinkState>,
+}
+
+fn grant_key(connection: ConnectionId) -> String {
+    connection.to_string()
+}
+
+fn answer(reply: &ConnectionHandle, action: AbilityAction) {
+    reply.send(SignalingMessage::Ability(AbilityMessage::new(
+        CLIPBOARD_CHANNEL_LABEL,
+        action,
+    )));
+}
+
+fn edit_view(view: &SharedClipboardView, edit: impl FnOnce(&mut ClipboardView)) {
+    match view.lock() {
+        Ok(mut guard) => edit(&mut guard),
+        Err(e) => warn!("Clipboard view lock poisoned, dropping update: {e}"),
+    }
+}
+
+impl SessionLoop {
+    /// An ability message of kind `clipboard` from an approved session.
+    pub(super) fn handle_clipboard_ability(
+        &mut self,
+        connection: ConnectionId,
+        reply: &ConnectionHandle,
+        name: &str,
+        action: AbilityAction,
+    ) {
+        match action {
+            AbilityAction::Request => self.clipboard_requested(connection, reply, name),
+            AbilityAction::Stop => {
+                info!(%connection, "Sender stopped sharing clipboards");
+                self.stop_clipboard(connection);
+            }
+            AbilityAction::Grant | AbilityAction::Deny { .. } | AbilityAction::Unknown => {}
+        }
+    }
+
+    fn clipboard_requested(
+        &mut self,
+        connection: ConnectionId,
+        reply: &ConnectionHandle,
+        name: &str,
+    ) {
+        let deny = |reason| answer(reply, AbilityAction::Deny { reason });
+        if self
+            .clipboard
+            .links
+            .get(&connection)
+            .is_some_and(|link| link.denied)
+        {
+            deny(AbilityDenyReason::Denied);
+            return;
+        }
+        let Ok(mut abilities) = self.files.rules.abilities.lock() else {
+            deny(AbilityDenyReason::Other);
+            return;
+        };
+        // Per session only: the Clipboard ability never allows "always".
+        let asked = abilities
+            .request(
+                &grant_key(connection),
+                name,
+                Ability::Clipboard,
+                Scope::Session,
+            )
+            .map(|prompt| prompt.id());
+        drop(abilities);
+        match asked {
+            Ok(prompt) => {
+                info!(%connection, "Sender asks to share clipboards; asking the user");
+                self.clipboard.links.entry(connection).or_default().prompt = Some(prompt);
+                edit_view(&self.clipboard.view, |view| {
+                    view.ask = Some(ClipboardAsk {
+                        connection,
+                        sender_name: name.to_string(),
+                    });
+                });
+            }
+            Err(RequestError::AlreadyGranted) => answer(reply, AbilityAction::Grant),
+            // Another question is on screen (files or clipboard, any device),
+            // or its own, asked twice.
+            Err(RequestError::Busy) => {
+                let own = self
+                    .clipboard
+                    .links
+                    .get(&connection)
+                    .is_some_and(|link| link.prompt.is_some());
+                if !own {
+                    deny(AbilityDenyReason::Busy);
+                }
+            }
+            Err(_) => deny(AbilityDenyReason::Other),
+        }
+    }
+
+    /// The person answered "Share clipboards with this device?".
+    pub(super) fn handle_clipboard_decision(&mut self, connection: ConnectionId, allow: bool) {
+        let Some(prompt) = self
+            .clipboard
+            .links
+            .get_mut(&connection)
+            .and_then(|link| link.prompt.take())
+        else {
+            debug!(%connection, "Clipboard answer for a question that is no longer open");
+            return;
+        };
+        edit_view(&self.clipboard.view, |view| {
+            if view
+                .ask
+                .as_ref()
+                .is_some_and(|a| a.connection == connection)
+            {
+                view.ask = None;
+            }
+        });
+        let outcome = match self.files.rules.abilities.lock() {
+            Ok(mut abilities) => abilities.decide(prompt, allow),
+            Err(_) => Outcome::Stale,
+        };
+        let Some(active) = self.active.iter().find(|a| a.connection == connection) else {
+            return;
+        };
+        match outcome {
+            Outcome::Granted(_) => {
+                info!(sender = %active.display_name, "User allowed sharing clipboards with this device");
+                if let Some(link) = self.clipboard.links.get(&connection) {
+                    link.allowed.store(true, Ordering::SeqCst);
+                }
+                answer(&active.reply, AbilityAction::Grant);
+            }
+            Outcome::Denied { .. } => {
+                if let Some(link) = self.clipboard.links.get_mut(&connection) {
+                    link.denied = true;
+                }
+                info!(sender = %active.display_name, "User did not allow sharing clipboards");
+                answer(
+                    &active.reply,
+                    AbilityAction::Deny {
+                        reason: AbilityDenyReason::Denied,
+                    },
+                );
+            }
+            Outcome::Stale => answer(
+                &active.reply,
+                AbilityAction::Deny {
+                    reason: AbilityDenyReason::Other,
+                },
+            ),
+        }
+    }
+
+    /// The flag the accept rule of `connection` reads for `clipboard`.
+    pub(super) fn clipboard_allowed_flag(&mut self, connection: ConnectionId) -> Arc<AtomicBool> {
+        Arc::clone(&self.clipboard.links.entry(connection).or_default().allowed)
+    }
+
+    /// The sender's `clipboard` channel, let through by the accept rule.
+    pub(super) fn handle_clipboard_channel(
+        &mut self,
+        connection: ConnectionId,
+        opened: OpenedChannel,
+    ) {
+        let (channel, events) = opened;
+        let Some(active) = self.active.iter().find(|a| a.connection == connection) else {
+            channel.close();
+            return;
+        };
+        let granted = self.files.rules.abilities.lock().is_ok_and(|abilities| {
+            abilities.is_granted(&grant_key(connection), Ability::Clipboard)
+        });
+        if !granted {
+            channel.close();
+            return;
+        }
+        let (commands_tx, commands) = mpsc::unbounded_channel();
+        self.clipboard.links.entry(connection).or_default().task = Some(commands_tx);
+        let name = active.display_name.clone();
+        edit_view(&self.clipboard.view, |view| {
+            view.shared.retain(|p| p.connection != connection);
+            view.shared.push(ClipboardPeer {
+                connection,
+                sender_name: name.clone(),
+            });
+        });
+        let job = ClipboardTask {
+            connection,
+            sender_name: name,
+            rules: Arc::clone(&self.files.rules),
+            view: Arc::clone(&self.clipboard.view),
+            started: Instant::now(),
+        };
+        let closer = channel.clone();
+        tokio::spawn(job.run(channel, events, commands, move || closer.close()));
+    }
+
+    /// The window read the clipboard after "Send clipboard" was pressed.
+    pub(super) fn handle_clipboard_send(&mut self, connection: ConnectionId, text: String) {
+        let sent = self
+            .clipboard
+            .links
+            .get(&connection)
+            .and_then(|link| link.task.as_ref())
+            .is_some_and(|task| task.send(ClipboardCommand::Send(text)).is_ok());
+        if !sent {
+            debug!(%connection, "Clipboard text for a device that is no longer sharing");
+        }
+    }
+
+    /// Stop sharing clipboards with this device. Its cast carries on.
+    pub(super) fn stop_clipboard(&mut self, connection: ConnectionId) {
+        if let Some(link) = self.clipboard.links.get_mut(&connection) {
+            link.allowed.store(false, Ordering::SeqCst);
+            link.prompt = None;
+            // Dropping the queue ends the task, which closes the channel.
+            link.task = None;
+        }
+        if let Ok(mut abilities) = self.files.rules.abilities.lock() {
+            abilities.stop(&grant_key(connection), Ability::Clipboard);
+            // Its open question, if it is the clipboard one.
+            if abilities.prompt().is_some_and(|p| {
+                p.device_id() == grant_key(connection) && p.ability() == Ability::Clipboard
+            }) {
+                abilities.withdraw(&grant_key(connection));
+            }
+        }
+        edit_view(&self.clipboard.view, |view| {
+            if view
+                .ask
+                .as_ref()
+                .is_some_and(|a| a.connection == connection)
+            {
+                view.ask = None;
+            }
+            view.shared.retain(|p| p.connection != connection);
+        });
+    }
+
+    /// Stop pressed on this device: the same, and the sender is told.
+    pub(super) fn stop_clipboard_and_tell(&mut self, connection: ConnectionId) {
+        self.stop_clipboard(connection);
+        if let Some(active) = self.active.iter().find(|a| a.connection == connection) {
+            answer(&active.reply, AbilityAction::Stop);
+        }
+    }
+
+    /// The session of `connection` is over.
+    pub(super) fn end_clipboard(&mut self, connection: ConnectionId) {
+        self.stop_clipboard(connection);
+        self.clipboard.links.remove(&connection);
+    }
+}
+
+/// One `clipboard` channel, from when it opens until it closes.
+pub(super) struct ClipboardTask {
+    pub(super) connection: ConnectionId,
+    pub(super) sender_name: String,
+    pub(super) rules: Arc<files::Rules>,
+    pub(super) view: SharedClipboardView,
+    pub(super) started: Instant,
+}
+
+impl ClipboardTask {
+    fn now(&self) -> Millis {
+        Millis(self.started.elapsed().as_millis() as u64)
+    }
+
+    /// The grants as they are now, with their lock held only for the copy.
+    fn grants(&self) -> Option<Abilities> {
+        self.rules.abilities.lock().ok().map(|a| a.clone())
+    }
+
+    fn note(&self, text: &str) {
+        edit_view(&self.view, |view| view.note = Some(text.to_string()));
+    }
+
+    pub(super) async fn run<C, F>(
+        self,
+        channel: C,
+        mut frames: F,
+        mut commands: mpsc::UnboundedReceiver<ClipboardCommand>,
+        close: impl Fn(),
+    ) where
+        C: Channel,
+        F: Frames,
+    {
+        let key = grant_key(self.connection);
+        // On demand: nothing leaves unless "Send clipboard" was pressed.
+        let mut link = ClipboardLink::new(&key, ClipboardMode::OnDemand);
+        let mut outbox = Outbox::new();
+        let mut retry = tokio::time::interval(std::time::Duration::from_millis(100));
+        retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+        loop {
+            tokio::select! {
+                frame = frames.next() => {
+                    let Some(frame) = frame else { break };
+                    let Some(grants) = self.grants() else { break };
+                    match link.on_frame(&grants, &frame, self.now()) {
+                        Arrived::Nothing => {}
+                        Arrived::Text(text) => {
+                            info!(bytes = text.len(), "Clipboard text arrived");
+                            edit_view(&self.view, |view| {
+                                view.arrived = Some(ArrivedText {
+                                    sender_name: self.sender_name.clone(),
+                                    text,
+                                });
+                            });
+                        }
+                        Arrived::Refused(why) => {
+                            debug!(?why, "Clipboard text arrived and was not accepted");
+                        }
+                        Arrived::CloseChannel => {
+                            info!("The sender broke the clipboard rules; closing the channel");
+                            close();
+                            break;
+                        }
+                    }
+                }
+                command = commands.recv() => match command {
+                    Some(ClipboardCommand::Send(text)) => {
+                        let Some(grants) = self.grants() else { break };
+                        match link.send_now(&grants, &ClipboardItem::text(&text), self.now()) {
+                            Ok(frames) => {
+                                info!(bytes = text.len(), "Sending clipboard text");
+                                outbox.queue(frames);
+                                self.note(&format!("Clipboard sent to {}.", self.sender_name));
+                            }
+                            Err(why) => self.note(refusal_text(why)),
+                        }
+                    }
+                    // Stop for this device, or its session ended.
+                    None => {
+                        close();
+                        break;
+                    }
+                },
+                _ = retry.tick(), if !outbox.is_empty() => {}
+            }
+            if outbox.flush(&channel) == Flush::Closed {
+                break;
+            }
+        }
+
+        link.end_session();
+        edit_view(&self.view, |view| {
+            view.shared.retain(|p| p.connection != self.connection);
+        });
+    }
+}
+
+/// Why the text was not sent, for the person. Never the text.
+fn refusal_text(why: Refused) -> &'static str {
+    match why {
+        Refused::Empty => "The clipboard has no text to send.",
+        Refused::TooLarge => "The text on the clipboard is too long to send (64 KB at most).",
+        Refused::NotText | Refused::NotUtf8 => "Only plain text can be sent.",
+        Refused::Echo => "That text was just shared; it was not sent again.",
+        Refused::RateLimited => "Too many sends in a short time. Wait a few seconds.",
+        Refused::Sensitive => "That copy is marked as a secret and was not sent.",
+        Refused::NotAllowed | Refused::Off | Refused::WaitingForRequest => {
+            "Clipboards are no longer shared with that device."
+        }
+    }
+}

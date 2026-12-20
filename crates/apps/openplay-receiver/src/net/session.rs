@@ -3,6 +3,7 @@
 
 use super::*;
 
+use openplay_abilities::clipboard::CLIPBOARD_CHANNEL_LABEL;
 use openplay_abilities::quick_send::FILES_CHANNEL_LABEL;
 use openplay_pipeline::{
     accept_data_channels, data_channels_available, AdaptReason, BitrateController,
@@ -30,6 +31,7 @@ impl SessionLoop {
             tiles: SharedTiles::default(),
             cooldowns: HashMap::new(),
             files: files::FilesHub::new(files_paired, openplay_common::downloads_dir()),
+            clipboard: clipboard::ClipboardHub::default(),
             channels_tx,
             channels_rx: Some(channels_rx),
         }
@@ -71,6 +73,15 @@ impl SessionLoop {
                         self.handle_transfer_command(connection, command);
                     }
                     Command::FilesStop(connection) => self.stop_files_and_tell(connection),
+                    Command::ClipboardDecide { connection, allow } => {
+                        self.handle_clipboard_decision(connection, allow);
+                    }
+                    Command::ClipboardSend(connection, text) => {
+                        self.handle_clipboard_send(connection, text.0);
+                    }
+                    Command::ClipboardStop(connection) => {
+                        self.stop_clipboard_and_tell(connection);
+                    }
                 },
                 Some((connection, opened)) = channels.recv() => {
                     self.handle_channel(connection, opened);
@@ -248,17 +259,20 @@ impl SessionLoop {
         });
         let peer = WebRtcPeer::new(pipeline.webrtcbin(), Role::Answerer, events_tx);
 
-        // Data channels: keep the sender's base channel, and its `files`
-        // channel only while a person's yes to "send you files" stands. Every
+        // Data channels: keep the sender's base channel, and its `files` or
+        // `clipboard` channel only while a person's yes to that stands. Every
         // other channel is closed; without this rule webrtcbin would leave
         // any channel the sender opens open.
         let files_allowed = self.files_allowed_flag(connection);
+        let clipboard_allowed = self.clipboard_allowed_flag(connection);
         let (channels_tx, mut channels_rx) = mpsc::unbounded_channel();
         accept_data_channels(
             pipeline.webrtcbin(),
             move |label| {
                 label == BASE_CHANNEL_LABEL
                     || (label == FILES_CHANNEL_LABEL && files_allowed.load(Ordering::SeqCst))
+                    || (label == CLIPBOARD_CHANNEL_LABEL
+                        && clipboard_allowed.load(Ordering::SeqCst))
             },
             channels_tx,
         );
@@ -454,6 +468,7 @@ impl SessionLoop {
         let active = self.active.remove(index);
         // Its files grant, its question and its transfer end with it.
         self.end_files(connection);
+        self.end_clipboard(connection);
         if let Some(media) = &active.media {
             if let Err(e) = media.pipeline.stop() {
                 warn!("Failed to stop the receiver pipeline: {e:#}");

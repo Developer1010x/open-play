@@ -806,8 +806,8 @@ fn send_as_owner(session: &mut SessionLoop, message: SignalingMessage) {
     );
 }
 
-/// Only Quick Send (`files`) is wired. An approved sender asking for any other
-/// ability is told so at once. Without an answer it would wait for a prompt
+/// Quick Send (`files`) and Shared Clipboard (`clipboard`) are wired. An
+/// approved sender asking for any other ability is told so at once. Without an answer it would wait for a prompt
 /// that never comes.
 #[test]
 fn an_approved_sender_asking_for_an_ability_is_told_it_is_unsupported() {
@@ -815,7 +815,7 @@ fn an_approved_sender_asking_for_an_ability_is_told_it_is_unsupported() {
     let mut rx = join(&mut session, 1);
     drain(&mut rx);
 
-    for kind in ["input", "clipboard", "something_from_a_newer_version"] {
+    for kind in ["input", "notices", "something_from_a_newer_version"] {
         send_as_owner(&mut session, ability(kind, AbilityAction::Request));
         assert_eq!(
             rx.try_recv().ok(),
@@ -1613,4 +1613,371 @@ async fn a_frame_after_the_transfer_is_over_does_not_make_the_receiver_close() {
     bench.to_receiver = None;
     (&mut bench.task).await.unwrap();
     assert!(!bench.closed.load(Ordering::SeqCst));
+}
+
+// ── Shared Clipboard (#97) ──
+
+use super::clipboard::{ClipboardCommand, ClipboardTask};
+use openplay_abilities::clipboard::{Arrived, ClipboardItem, ClipboardLink, ClipboardMode};
+use openplay_abilities::input::Millis;
+
+fn clipboard_view(session: &SessionLoop) -> ClipboardView {
+    session.clipboard.view.lock().unwrap().clone()
+}
+
+fn clipboard_request() -> SignalingMessage {
+    ability("clipboard", AbilityAction::Request)
+}
+
+fn clipboard_answer(action: AbilityAction) -> Option<SignalingMessage> {
+    Some(ability("clipboard", action))
+}
+
+/// Asking is not being allowed: a person presses Allow, for this cast only.
+#[test]
+fn a_clipboard_request_waits_for_a_person_and_allow_grants_it() {
+    let mut session = loop_under_test();
+    let mut rx = join(&mut session, 1);
+    drain(&mut rx);
+    let id = ConnectionId::for_test(1);
+    let flag = session.clipboard_allowed_flag(id);
+
+    send_as_owner(&mut session, clipboard_request());
+    assert!(rx.try_recv().is_err(), "no answer before a person decides");
+    assert!(!flag.load(Ordering::SeqCst));
+    assert_eq!(
+        clipboard_view(&session).ask,
+        Some(ClipboardAsk {
+            connection: id,
+            sender_name: "Guest".to_string(),
+        })
+    );
+    // It is its own question: the files one is not raised by it.
+    assert_eq!(files_view(&session).ask, None);
+
+    session.handle_clipboard_decision(id, true);
+    assert_eq!(rx.try_recv().ok(), clipboard_answer(AbilityAction::Grant));
+    assert!(flag.load(Ordering::SeqCst));
+    assert_eq!(clipboard_view(&session).ask, None);
+    // A yes to the clipboard is not a yes to files.
+    assert!(!files_flag(&mut session).load(Ordering::SeqCst));
+
+    // Asking again after a yes is answered yes, with no new question.
+    send_as_owner(&mut session, clipboard_request());
+    assert_eq!(rx.try_recv().ok(), clipboard_answer(AbilityAction::Grant));
+    assert_eq!(clipboard_view(&session).ask, None);
+}
+
+#[test]
+fn a_no_to_the_clipboard_stands_for_the_rest_of_the_cast() {
+    let mut session = loop_under_test();
+    let mut rx = join(&mut session, 1);
+    drain(&mut rx);
+    let id = ConnectionId::for_test(1);
+    let flag = session.clipboard_allowed_flag(id);
+    let denied = || {
+        clipboard_answer(AbilityAction::Deny {
+            reason: AbilityDenyReason::Denied,
+        })
+    };
+
+    send_as_owner(&mut session, clipboard_request());
+    session.handle_clipboard_decision(id, false);
+    assert_eq!(rx.try_recv().ok(), denied());
+    for _ in 0..3 {
+        send_as_owner(&mut session, clipboard_request());
+        assert_eq!(rx.try_recv().ok(), denied());
+        assert_eq!(clipboard_view(&session).ask, None);
+    }
+    assert!(!flag.load(Ordering::SeqCst));
+    assert_eq!(session.active.len(), 1, "the cast carries on");
+}
+
+/// One question on screen at a time, whatever it is about: while the files
+/// question is up, a clipboard request is told "busy", and the other way.
+#[test]
+fn the_files_and_clipboard_questions_do_not_overlap() {
+    let mut session = loop_under_test();
+    let mut rx = join(&mut session, 1);
+    drain(&mut rx);
+    let id = ConnectionId::for_test(1);
+    let busy = |kind: &str| {
+        Some(ability(
+            kind,
+            AbilityAction::Deny {
+                reason: AbilityDenyReason::Busy,
+            },
+        ))
+    };
+
+    send_as_owner(&mut session, files_request());
+    send_as_owner(&mut session, clipboard_request());
+    assert_eq!(rx.try_recv().ok(), busy("clipboard"));
+    assert!(files_view(&session).ask.is_some());
+    assert_eq!(clipboard_view(&session).ask, None);
+
+    session.handle_files_decision(id, false);
+    drain(&mut rx);
+    send_as_owner(&mut session, clipboard_request());
+    assert!(clipboard_view(&session).ask.is_some());
+    send_as_owner(&mut session, files_request());
+    // Files were denied for this cast, so that answer is "denied", not a
+    // question on top of the clipboard one.
+    assert!(rx.try_recv().is_ok());
+    assert_eq!(files_view(&session).ask, None);
+    assert!(clipboard_view(&session).ask.is_some());
+}
+
+#[test]
+fn the_clipboard_permission_ends_with_stop_and_with_the_session() {
+    let mut session = loop_under_test();
+    let mut rx = join(&mut session, 1);
+    drain(&mut rx);
+    let id = ConnectionId::for_test(1);
+    let flag = session.clipboard_allowed_flag(id);
+    let granted = |session: &SessionLoop| {
+        session
+            .files
+            .rules
+            .abilities
+            .lock()
+            .unwrap()
+            .is_granted(&id.to_string(), Ability::Clipboard)
+    };
+    let allow = |session: &mut SessionLoop, rx: &mut mpsc::Receiver<SignalingMessage>| {
+        send_as_owner(session, clipboard_request());
+        session.handle_clipboard_decision(id, true);
+        drain(rx);
+    };
+
+    allow(&mut session, &mut rx);
+    assert!(granted(&session) && flag.load(Ordering::SeqCst));
+
+    // Stop on this device: the sender is told, the cast carries on.
+    session.stop_clipboard_and_tell(id);
+    assert_eq!(rx.try_recv().ok(), clipboard_answer(AbilityAction::Stop));
+    assert!(!granted(&session) && !flag.load(Ordering::SeqCst));
+    assert_eq!(session.active.len(), 1);
+
+    // The sender says stop.
+    allow(&mut session, &mut rx);
+    send_as_owner(&mut session, ability("clipboard", AbilityAction::Stop));
+    assert!(!granted(&session) && !flag.load(Ordering::SeqCst));
+
+    // The session ends. A files grant of the same device goes with it too.
+    allow(&mut session, &mut rx);
+    session.tear_down(id, SessionEndReason::UserStopped);
+    assert!(!granted(&session) && !flag.load(Ordering::SeqCst));
+    assert!(session.clipboard.links.is_empty());
+}
+
+// The `clipboard` channel, with a real link on the other end of a fake wire.
+
+struct ClipBench {
+    view: SharedClipboardView,
+    rules: Arc<Rules>,
+    /// The other device's end.
+    peer: ClipboardLink,
+    to_receiver: Option<mpsc::UnboundedSender<Vec<u8>>>,
+    from_receiver: mpsc::UnboundedReceiver<Vec<u8>>,
+    commands: Option<mpsc::UnboundedSender<ClipboardCommand>>,
+    closed: Arc<std::sync::atomic::AtomicBool>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+fn clip_bench() -> ClipBench {
+    let id = ConnectionId::for_test(1);
+    let mut abilities = Abilities::new(security().paired);
+    let prompt = abilities
+        .request(&id.to_string(), "Guest", Ability::Clipboard, Scope::Session)
+        .unwrap()
+        .id();
+    abilities.decide(prompt, true);
+    let rules = Arc::new(Rules {
+        abilities: Mutex::new(abilities),
+        transfers: Mutex::new(QuickSend::new(Limits::default())),
+    });
+    let view = SharedClipboardView::default();
+    let (to_receiver, frames) = mpsc::unbounded_channel();
+    let (wire, from_receiver) = mpsc::unbounded_channel();
+    let (commands, commands_rx) = mpsc::unbounded_channel();
+    let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let job = ClipboardTask {
+        connection: id,
+        sender_name: "Guest".to_string(),
+        rules: Arc::clone(&rules),
+        view: Arc::clone(&view),
+        started: std::time::Instant::now(),
+    };
+    let on_close = Arc::clone(&closed);
+    let task = tokio::spawn(job.run(Wire(wire), frames, commands_rx, move || {
+        on_close.store(true, Ordering::SeqCst);
+    }));
+    ClipBench {
+        view,
+        rules,
+        peer: ClipboardLink::new(&id.to_string(), ClipboardMode::OnDemand),
+        to_receiver: Some(to_receiver),
+        from_receiver,
+        commands: Some(commands),
+        closed,
+        task,
+    }
+}
+
+impl ClipBench {
+    /// The grants the other device's own link checks: it allowed sharing too.
+    fn peer_grants(&self) -> Abilities {
+        self.rules.abilities.lock().unwrap().clone()
+    }
+
+    async fn until<T>(&mut self, mut ready: impl FnMut(&mut ClipBench) -> Option<T>) -> T {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            if let Some(value) = ready(self) {
+                return value;
+            }
+            assert!(std::time::Instant::now() < deadline, "timed out");
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn text_crosses_the_clipboard_channel_both_ways() {
+    let mut bench = clip_bench();
+    let grants = bench.peer_grants();
+
+    // From the other device to this one: it is handed to the window.
+    let big = "é".repeat(20_000);
+    for text in ["hello from the laptop", big.as_str()] {
+        let frames = bench
+            .peer
+            .send_now(&grants, &ClipboardItem::text(text), Millis(0))
+            .unwrap();
+        for frame in frames {
+            bench.to_receiver.as_ref().unwrap().send(frame).unwrap();
+        }
+        let arrived = bench.until(|b| b.view.lock().unwrap().arrived.take()).await;
+        assert_eq!(arrived.text, text);
+        assert_eq!(arrived.sender_name, "Guest");
+    }
+
+    // From this one to the other device: only on "Send clipboard".
+    assert!(
+        bench.from_receiver.try_recv().is_err(),
+        "nothing leaves unasked"
+    );
+    let command = ClipboardCommand::Send("copied on the board".to_string());
+    bench.commands.as_ref().unwrap().send(command).ok().unwrap();
+    let got = bench
+        .until(|b| {
+            let frame = b.from_receiver.try_recv().ok()?;
+            match b.peer.on_frame(&grants, &frame, Millis(1)) {
+                Arrived::Text(text) => Some(text),
+                Arrived::Nothing => None,
+                other => panic!("the other device got {other:?}"),
+            }
+        })
+        .await;
+    assert_eq!(got, "copied on the board");
+    let note = bench.until(|b| b.view.lock().unwrap().note.take()).await;
+    assert_eq!(note, "Clipboard sent to Guest.");
+    assert!(!bench.closed.load(Ordering::SeqCst));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn text_that_may_not_be_sent_is_not_sent_and_the_person_is_told_why() {
+    let mut bench = clip_bench();
+    let send = |b: &ClipBench, text: String| {
+        let _ = b
+            .commands
+            .as_ref()
+            .unwrap()
+            .send(ClipboardCommand::Send(text));
+    };
+
+    send(&bench, String::new());
+    let note = bench.until(|b| b.view.lock().unwrap().note.take()).await;
+    assert_eq!(note, "The clipboard has no text to send.");
+
+    send(&bench, "x".repeat(64 * 1024 + 1));
+    let note = bench.until(|b| b.view.lock().unwrap().note.take()).await;
+    assert!(note.contains("too long"), "{note}");
+    assert!(bench.from_receiver.try_recv().is_err(), "nothing was sent");
+
+    // The permission is stopped while the channel is still open: text that
+    // arrives is dropped, and text from here is not sent.
+    bench
+        .rules
+        .abilities
+        .lock()
+        .unwrap()
+        .stop(&ConnectionId::for_test(1).to_string(), Ability::Clipboard);
+    let grants_before_stop = {
+        let mut abilities = Abilities::new(security().paired);
+        let key = ConnectionId::for_test(1).to_string();
+        let prompt = abilities
+            .request(&key, "Guest", Ability::Clipboard, Scope::Session)
+            .unwrap()
+            .id();
+        abilities.decide(prompt, true);
+        abilities
+    };
+    let frames = bench
+        .peer
+        .send_now(&grants_before_stop, &ClipboardItem::text("late"), Millis(0))
+        .unwrap();
+    for frame in frames {
+        bench.to_receiver.as_ref().unwrap().send(frame).unwrap();
+    }
+    send(&bench, "also late".to_string());
+    let note = bench.until(|b| b.view.lock().unwrap().note.take()).await;
+    assert_eq!(note, "Clipboards are no longer shared with that device.");
+    assert!(bench.view.lock().unwrap().arrived.is_none());
+    assert!(bench.from_receiver.try_recv().is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn garbage_closes_the_clipboard_channel_and_stop_ends_the_task() {
+    let mut bench = clip_bench();
+    bench
+        .to_receiver
+        .as_ref()
+        .unwrap()
+        .send(vec![0x09, 1, 2, 3])
+        .unwrap();
+    (&mut bench.task).await.unwrap();
+    assert!(bench.closed.load(Ordering::SeqCst));
+    assert!(bench.view.lock().unwrap().arrived.is_none());
+
+    // Stop for the device: the command queue is dropped, the channel closed.
+    let mut bench = clip_bench();
+    bench.commands = None;
+    (&mut bench.task).await.unwrap();
+    assert!(bench.closed.load(Ordering::SeqCst));
+
+    // The sender's end closes: the task ends without closing anything itself.
+    let mut bench = clip_bench();
+    bench.to_receiver = None;
+    (&mut bench.task).await.unwrap();
+    assert!(!bench.closed.load(Ordering::SeqCst));
+}
+
+/// Clipboard text must never reach a log through a `Debug` print.
+#[test]
+fn clipboard_text_does_not_show_in_debug_output() {
+    let view = ClipboardView {
+        arrived: Some(ArrivedText {
+            sender_name: "Guest".to_string(),
+            text: "top secret".to_string(),
+        }),
+        ..ClipboardView::default()
+    };
+    let command = Command::ClipboardSend(
+        ConnectionId::for_test(1),
+        ClipboardText("top secret".to_string()),
+    );
+    let shown = format!("{view:?} {command:?}");
+    assert!(!shown.contains("secret"), "{shown}");
 }

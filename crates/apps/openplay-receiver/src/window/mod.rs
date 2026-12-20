@@ -12,6 +12,7 @@ mod annotate;
 mod apple;
 #[cfg(feature = "captions")]
 mod captions;
+mod clipboard;
 mod files;
 mod layout;
 mod netaddr;
@@ -52,6 +53,8 @@ pub struct ReceiverWindow {
     board: annotate::Board,
     /// "Remember this device" checkbox on the prompt.
     remember: bool,
+    /// Shared Clipboard: a pending "Send clipboard" and what to tell the person.
+    clipboard: clipboard::ClipboardPanel,
     show_stats: bool,
     last_pointer_move: Instant,
     /// Address to type on a sender which cannot discover us.
@@ -107,6 +110,7 @@ impl ReceiverWindow {
             board: Default::default(),
             // Off: one quick Allow must not switch the code off for good.
             remember: false,
+            clipboard: Default::default(),
             show_stats: false,
             last_pointer_move: Instant::now(),
             local_address: local_address(),
@@ -212,7 +216,11 @@ impl ReceiverWindow {
         matches!(
             self.current_status(),
             Status::PendingConsent { .. } | Status::ShowingCode { .. }
-        ) || files.ask.is_some()
+        ) || self
+            .net
+            .as_ref()
+            .is_some_and(|net| net.clipboard().ask.is_some())
+            || files.ask.is_some()
             || files
                 .transfer
                 .is_some_and(|t| matches!(t.stage, crate::net::TransferStage::Offered { .. }))
@@ -400,6 +408,7 @@ impl eframe::App for ReceiverWindow {
         }
         // Files come only from a device that is casting, so over the video.
         self.files_overlay(ctx, cast_question);
+        self.clipboard_overlay(ctx, cast_question);
 
         if dimmed {
             dim_overlay(ctx);

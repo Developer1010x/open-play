@@ -20,6 +20,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use openplay_abilities::clipboard::CLIPBOARD_CHANNEL_LABEL;
 use openplay_abilities::input::Millis;
 use openplay_abilities::quick_send::{
     Channel, FailCode, Flush, IncomingOffer, Limits, Outbox, QuickSend, Receiver, ReceiverEvent,
@@ -203,6 +204,11 @@ impl SessionLoop {
             debug!(%connection, "Ignoring an ability message with no approved session");
             return;
         };
+        if ability.kind == CLIPBOARD_CHANNEL_LABEL {
+            let name = active.display_name.clone();
+            self.handle_clipboard_ability(connection, reply, &name, ability.action);
+            return;
+        }
         if ability.kind != FILES_CHANNEL_LABEL {
             if let Some(answer) = ability.unsupported_reply() {
                 debug!(%connection, kind = %ability.kind, "Ability asked for; not supported");
@@ -325,6 +331,10 @@ impl SessionLoop {
 
     /// A data channel the sender opened and the accept rule let through.
     pub(super) fn handle_channel(&mut self, connection: ConnectionId, opened: OpenedChannel) {
+        if opened.0.label() == CLIPBOARD_CHANNEL_LABEL {
+            self.handle_clipboard_channel(connection, opened);
+            return;
+        }
         let (channel, events) = opened;
         if channel.label() != FILES_CHANNEL_LABEL {
             // The base channel. Nothing uses it; it only keeps the data

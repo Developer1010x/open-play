@@ -112,7 +112,7 @@ struct Decision {
 }
 
 /// What the window asks the session loop to do.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum Command {
     Decide(Decision),
     /// Take one sender off the screen.
@@ -126,6 +126,26 @@ enum Command {
     Transfer(ConnectionId, files::TransferCommand),
     /// Stop letting this device send files. Its cast carries on.
     FilesStop(ConnectionId),
+    /// The answer to "Share clipboards with this device?".
+    ClipboardDecide {
+        connection: ConnectionId,
+        allow: bool,
+    },
+    /// "Send clipboard" was pressed and the window read this text.
+    ClipboardSend(ConnectionId, ClipboardText),
+    /// Stop sharing clipboards with this device. Its cast carries on.
+    ClipboardStop(ConnectionId),
+}
+
+/// Clipboard text on its way from the window to the session loop. Its
+/// `Debug` shows the length only, so a logged command never shows the text.
+#[derive(Clone)]
+struct ClipboardText(String);
+
+impl std::fmt::Debug for ClipboardText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ClipboardText({} bytes)", self.0.len())
+    }
 }
 
 /// Holds everything started for the network side.
@@ -141,6 +161,7 @@ pub struct NetHandle {
     commands: mpsc::UnboundedSender<Command>,
     paired: PairedStore,
     files: SharedFiles,
+    clipboard: SharedClipboardView,
 }
 
 impl NetHandle {
@@ -210,6 +231,48 @@ impl NetHandle {
                 view.transfer = None;
             }
         }
+    }
+
+    /// What to show about the clipboard: a device asking to share, and who
+    /// it is shared with. Text that arrived is not in this copy; take it
+    /// with [`Self::take_arrived_clipboard`].
+    pub fn clipboard(&self) -> ClipboardView {
+        self.clipboard
+            .lock()
+            .map(|v| ClipboardView {
+                arrived: None,
+                ..v.clone()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Text from another device that waits to be put on the clipboard, only
+    /// once.
+    pub fn take_arrived_clipboard(&self) -> Option<ArrivedText> {
+        self.clipboard.lock().ok()?.arrived.take()
+    }
+
+    /// Takes the clipboard note off the screen.
+    pub fn dismiss_clipboard_note(&self) {
+        if let Ok(mut view) = self.clipboard.lock() {
+            view.note = None;
+        }
+    }
+
+    /// Answers "Share clipboards with this device?".
+    pub fn decide_clipboard(&self, connection: ConnectionId, allow: bool) {
+        self.send(Command::ClipboardDecide { connection, allow });
+    }
+
+    /// Sends `text`, which the window just read from the clipboard because
+    /// its user pressed "Send clipboard", to `connection`.
+    pub fn send_clipboard(&self, connection: ConnectionId, text: String) {
+        self.send(Command::ClipboardSend(connection, ClipboardText(text)));
+    }
+
+    /// Stops sharing clipboards with `connection`. Its cast carries on.
+    pub fn stop_clipboard(&self, connection: ConnectionId) {
+        self.send(Command::ClipboardStop(connection));
     }
 
     /// Senders which can skip the code.
@@ -338,10 +401,13 @@ pub fn start(config: &AppConfig) -> Result<NetHandle> {
     let loop_status = Arc::clone(&status);
     let files = SharedFiles::default();
     let loop_files = Arc::clone(&files);
+    let clipboard = SharedClipboardView::default();
+    let loop_clipboard = Arc::clone(&clipboard);
     runtime.spawn(async move {
         let mut session = SessionLoop::new(loop_config, loop_status, undiscoverable, security);
         session.tiles = loop_tiles;
         session.files.view = loop_files;
+        session.clipboard.view = loop_clipboard;
         session.run(incoming_rx, commands_rx).await;
     });
 
@@ -355,6 +421,7 @@ pub fn start(config: &AppConfig) -> Result<NetHandle> {
         commands: commands_tx,
         paired,
         files,
+        clipboard,
     })
 }
 
@@ -454,6 +521,8 @@ struct SessionLoop {
     cooldowns: HashMap<IpAddr, Cooldown>,
     /// Quick Send: who may send files, and the transfer. See `files.rs`.
     files: files::FilesHub,
+    /// Shared Clipboard: who clipboards are shared with. See `clipboard.rs`.
+    clipboard: clipboard::ClipboardHub,
     /// Data channels the accept rule let through, tagged with their session.
     /// The sending end is cloned into each session's forwarding task.
     channels_tx: mpsc::UnboundedSender<(ConnectionId, OpenedChannel)>,
@@ -470,10 +539,12 @@ struct Cooldown {
     last: std::time::Instant,
 }
 
+mod clipboard;
 mod files;
 mod gate;
 mod session;
 
+pub use clipboard::{ArrivedText, ClipboardAsk, ClipboardPeer, ClipboardView, SharedClipboardView};
 pub use files::{FilesAsk, FilesView, SharedFiles, TransferStage, TransferView};
 use openplay_pipeline::OpenedChannel;
 #[cfg(test)]
