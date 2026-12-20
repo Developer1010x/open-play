@@ -205,6 +205,10 @@ pub enum FailCode {
     Stalled,
     /// The file could not be written: no room, or a disk error.
     Disk,
+    /// The offer was refused before anyone was asked, because the disk does
+    /// not have room for it. A build that does not know this reason reads
+    /// it as [`FailCode::Other`].
+    NoSpace,
     /// The sender broke the order of messages.
     Protocol,
     /// A reason this build does not know, from a newer receiver.
@@ -452,6 +456,21 @@ mod tests {
 
     /// The transfer is over whatever the reason, so a reason from a newer
     /// receiver is read, and the sender stops waiting.
+    #[test]
+    fn the_no_space_reason_has_a_fixed_wire_name() {
+        let frame = Frame::Control(Control::Fail {
+            reason: FailCode::NoSpace,
+        });
+        let bytes = frame.encode().unwrap();
+        assert_eq!(&bytes[1..], br#"{"t":"fail","reason":"no_space"}"#);
+        assert!(matches!(
+            Frame::decode(&bytes),
+            Ok(Frame::Control(Control::Fail {
+                reason: FailCode::NoSpace
+            }))
+        ));
+    }
+
     #[test]
     fn a_fail_reason_from_a_newer_receiver_is_still_read() {
         let raw = b"\x01{\"t\":\"fail\",\"reason\":\"quota\"}";

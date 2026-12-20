@@ -12,7 +12,7 @@ use openplay_abilities::input::Millis;
 use openplay_abilities::quick_send::{
     Channel, ChannelError, Control, FailCode, FileEntry, Flush, Frame, Limits, Outbox, QuickSend,
     Receiver, ReceiverEvent, SendError, SendPlan, Sender, SenderEvent, ACK_EVERY_BYTES,
-    FRAME_VERSION, MAX_DATA_BYTES, MAX_OFFER_BYTES, WINDOW_BYTES,
+    FRAME_VERSION, FREE_SPACE_MARGIN, MAX_DATA_BYTES, MAX_OFFER_BYTES, WINDOW_BYTES,
 };
 use openplay_abilities::{Abilities, Ability, Scope};
 use openplay_crypto::pairing::PairedStore;
@@ -101,8 +101,10 @@ impl Desk {
         }
     }
 
+    /// A receiver whose disk always has room, so these tests do not depend
+    /// on how full the machine's own disk is.
     fn receiver(&self) -> Receiver {
-        Receiver::new(self.dir.path(), DEVICE, NAME)
+        Receiver::new(self.dir.path(), DEVICE, NAME).with_space_probe(|_| Some(u64::MAX))
     }
 
     fn feed(&mut self, receiver: &mut Receiver, frame: &[u8]) -> ReceiverEvent {
@@ -486,6 +488,116 @@ fn links_and_special_files_are_not_sent() {
     assert!(
         SendPlan::from_paths(&[direct]).is_err(),
         "nothing left to send"
+    );
+}
+
+// ── Room on the disk ────────────────────────────────────────────────────────
+
+/// Offers one file of `size` bytes to a receiver whose disk answers `probe`.
+fn offer_with_free_space(
+    size: u64,
+    probe: fn(&Path) -> Option<u64>,
+) -> (Desk, Receiver, ReceiverEvent) {
+    let mut desk = Desk::new();
+    let mut receiver = Receiver::new(desk.dir.path(), DEVICE, NAME).with_space_probe(probe);
+    let entry = FileEntry {
+        path: vec!["a.bin".into()],
+        size,
+        sha256: [0; 32],
+    };
+    let part = control(Control::OfferPart {
+        v: FRAME_VERSION,
+        seq: 0,
+        files: vec![entry],
+    });
+    assert_eq!(desk.feed(&mut receiver, &part), ReceiverEvent::Nothing);
+    let end = control(Control::OfferEnd {
+        count: 1,
+        total: size,
+    });
+    let event = desk.feed(&mut receiver, &end);
+    (desk, receiver, event)
+}
+
+/// An offer that does not fit on the disk, with the margin, is refused
+/// before anyone is asked, and nothing is written.
+#[test]
+fn an_offer_that_does_not_fit_on_the_disk_is_refused_before_anyone_is_asked() {
+    const SIZE: u64 = 1000;
+    // One byte short of the offer plus the margin.
+    let (desk, mut receiver, event) =
+        offer_with_free_space(SIZE, |_| Some(SIZE + FREE_SPACE_MARGIN - 1));
+    assert_eq!(event, ReceiverEvent::Failed(FailCode::NoSpace));
+    assert!(receiver.is_over());
+    assert!(
+        !desk.rules.is_busy(),
+        "a refused offer must not hold the slot"
+    );
+    assert!(desk.files().is_empty());
+    assert_eq!(
+        decode(receiver.take_outgoing().last().unwrap()),
+        Control::Fail {
+            reason: FailCode::NoSpace
+        }
+    );
+
+    // A disk with no room at all, and a size that would overflow the sum.
+    let (_, _, event) = offer_with_free_space(SIZE, |_| Some(0));
+    assert_eq!(event, ReceiverEvent::Failed(FailCode::NoSpace));
+    let (_, _, event) = offer_with_free_space(u64::MAX, |_| Some(u64::MAX - 1));
+    assert_eq!(event, ReceiverEvent::Failed(FailCode::NoSpace));
+}
+
+#[test]
+fn an_offer_that_fits_is_shown_and_an_unknown_disk_refuses_nothing() {
+    const SIZE: u64 = 1000;
+    // Exactly the offer plus the margin is enough.
+    let (desk, _, event) = offer_with_free_space(SIZE, |_| Some(SIZE + FREE_SPACE_MARGIN));
+    assert!(matches!(event, ReceiverEvent::Offer(_)), "{event:?}");
+    assert!(desk.rules.is_busy());
+
+    // Where the system cannot say how much room there is, the offer is not
+    // refused for that; a full disk then fails the transfer when it writes.
+    let (_, _, event) = offer_with_free_space(SIZE, |_| None);
+    assert!(matches!(event, ReceiverEvent::Offer(_)), "{event:?}");
+}
+
+/// The real question to the system gives a real answer for a real folder,
+/// and a receiver with no test probe asks it.
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+#[test]
+fn the_real_disk_is_asked_about_the_folder_files_are_saved_in() {
+    use openplay_abilities::quick_send::free_space;
+    const HUGE: u64 = 1 << 50;
+
+    let dir = tempfile::tempdir().unwrap();
+    let free = free_space(dir.path()).unwrap();
+    assert!(free > 0, "a temporary folder's disk has some room");
+    assert!(free_space(&dir.path().join("missing")).is_err());
+
+    // No disk here has a million gigabytes free: the real probe refuses it,
+    // and for want of room, before the size limit of the rules is looked at.
+    assert!(free < HUGE);
+    let mut desk = Desk::new();
+    let mut receiver = Receiver::new(desk.dir.path(), DEVICE, NAME);
+    let entry = FileEntry {
+        path: vec!["huge.bin".into()],
+        size: HUGE,
+        sha256: [0; 32],
+    };
+    let part = control(Control::OfferPart {
+        v: FRAME_VERSION,
+        seq: 0,
+        files: vec![entry],
+    });
+    desk.feed(&mut receiver, &part);
+    let end = control(Control::OfferEnd {
+        count: 1,
+        total: HUGE,
+    });
+    assert_eq!(
+        desk.feed(&mut receiver, &end),
+        ReceiverEvent::Failed(FailCode::NoSpace)
     );
 }
 

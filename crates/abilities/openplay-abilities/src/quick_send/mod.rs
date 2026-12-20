@@ -34,14 +34,16 @@ mod transfer;
 
 pub use channel::{Channel, ChannelError, Flush, Outbox, FILES_CHANNEL_LABEL};
 pub use dest::{
-    choose_destination, create_folder_root, create_temp, ensure_subdir, install, temp_path,
-    DestError,
+    choose_destination, create_folder_root, create_temp, ensure_subdir, free_space, install,
+    temp_path, DestError,
 };
 pub use frame::{
     Control, FailCode, FileEntry, Frame, FrameError, FRAME_VERSION, MAX_DATA_BYTES, MAX_FRAME_BYTES,
 };
 pub use name::{sanitize_file_name, NameError, MAX_NAME_BYTES};
-pub use receive::{Receiver, ReceiverEvent, ACK_EVERY_BYTES, MAX_OFFER_BYTES};
+pub use receive::{
+    Receiver, ReceiverEvent, SpaceProbe, ACK_EVERY_BYTES, FREE_SPACE_MARGIN, MAX_OFFER_BYTES,
+};
 pub use send::{PlanError, SendError, SendPlan, Sender, SenderEvent, WINDOW_BYTES};
 pub use transfer::{
     Decision, FailReason, FileOffer, IncomingOffer, Limits, OfferError, QuickSend, ReceiveError,

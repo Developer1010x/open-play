@@ -700,6 +700,7 @@ fn failure_text(code: FailCode) -> &'static str {
         FailCode::Offer => {
             "The files were refused: too many, too large, or a name that is not allowed."
         }
+        FailCode::NoSpace => "There is not enough free space in Downloads for these files.",
         FailCode::Busy => "Another transfer is running. Try again when it is over.",
         FailCode::Overrun | FailCode::Short | FailCode::BadChecksum => {
             "A file did not arrive as announced, so it was not kept."

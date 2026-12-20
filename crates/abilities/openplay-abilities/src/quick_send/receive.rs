@@ -32,6 +32,19 @@ use crate::Abilities;
 /// for a moment.
 pub const MAX_OFFER_BYTES: usize = 512 * 1024;
 
+/// Room that must stay free on the disk after a transfer. An offer is refused
+/// when the disk has less than the offer's size plus this (the design note's
+/// value): a transfer must not leave a disk filled to the last byte.
+pub const FREE_SPACE_MARGIN: u64 = 256 * 1024 * 1024;
+
+/// Asks how much room the disk holding a folder has. `None` when that
+/// cannot be told; then no offer is refused for it.
+pub type SpaceProbe = fn(&Path) -> Option<u64>;
+
+fn disk_probe(dir: &Path) -> Option<u64> {
+    super::dest::free_space(dir).ok()
+}
+
 /// How many written bytes between two `ack`s. Small against the sender's
 /// window, so the sender is never starved; large enough not to answer every
 /// frame.
@@ -93,6 +106,7 @@ pub struct Receiver {
     acked: u64,
     saved: usize,
     outbox: Vec<Vec<u8>>,
+    space: SpaceProbe,
 }
 
 // By hand: the fields hold paths and names chosen by the sender.
@@ -122,7 +136,16 @@ impl Receiver {
             acked: 0,
             saved: 0,
             outbox: Vec::new(),
+            space: disk_probe,
         }
+    }
+
+    /// Replaces the question "how much room does the disk have?", so a test
+    /// can set the answer. Not part of the supported API.
+    #[doc(hidden)]
+    pub fn with_space_probe(mut self, probe: SpaceProbe) -> Self {
+        self.space = probe;
+        self
     }
 
     /// The frames to send to the peer, in order. Send all of them.
@@ -290,6 +313,13 @@ impl Receiver {
             .try_fold(0u64, |sum, f| sum.checked_add(f.size));
         if u32::try_from(files.len()) != Ok(count) || announced != Some(total) {
             return self.fail(rules, FailCode::Offer);
+        }
+        // Room for all of it, and some to spare, or nobody is even asked: a
+        // transfer that cannot fit would fill the disk and then fail.
+        if let Some(free) = (self.space)(&self.base) {
+            if free < total.saturating_add(FREE_SPACE_MARGIN) {
+                return self.fail(rules, FailCode::NoSpace);
+            }
         }
         match rules.offer(abilities, &self.device_id, &self.display_name, &files, now) {
             Ok(offer) => {

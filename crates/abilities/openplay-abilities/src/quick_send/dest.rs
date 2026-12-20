@@ -221,6 +221,21 @@ pub fn install(temp: &Path, base: &Path, name: &str) -> Result<PathBuf, DestErro
     Err(DestError::NoFreeName)
 }
 
+/// Free space, in bytes, on the disk that holds `dir`, as far as this user
+/// may fill it. It is the disk the folder is really on, whichever that is.
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+pub fn free_space(dir: &Path) -> io::Result<u64> {
+    let disk = rustix::fs::statvfs(dir).map_err(io::Error::from)?;
+    // Blocks an ordinary user may use, times the size of one block.
+    Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
+}
+
+/// This system is not asked.
+#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+pub fn free_space(_dir: &Path) -> io::Result<u64> {
+    Err(io::Error::from(io::ErrorKind::Unsupported))
+}
+
 /// Renames `from` to `to`, and fails with `AlreadyExists` if anything has the
 /// name `to`. It never replaces. The check and the rename are one step in the
 /// kernel, so another program cannot slip a file in between.
@@ -532,6 +547,10 @@ mod tests {
             "this disk has hard links; point OPENPLAY_TEST_NOLINK_DIR at FAT or exFAT"
         );
         fs::remove_file(base.join("probe")).unwrap();
+
+        // The room on this disk can be asked for, and is some sane number.
+        let free = free_space(&base).unwrap();
+        assert!(free > 0 && free < 1 << 50, "free space reported: {free}");
 
         fs::write(base.join("a.txt"), b"the user's own").unwrap();
         for (index, expected) in ["a (1).txt", "a (2).txt"].into_iter().enumerate() {

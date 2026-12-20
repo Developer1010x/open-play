@@ -535,6 +535,7 @@ fn failure_text(code: FailCode) -> &'static str {
         FailCode::Offer => {
             "The receiver refused the files: too many, too large, or a name it does not allow."
         }
+        FailCode::NoSpace => "The receiver does not have enough free space for these files.",
         FailCode::Busy => "The receiver is busy with another transfer. Try again.",
         FailCode::Overrun | FailCode::Short | FailCode::BadChecksum => {
             "A file did not arrive as it was sent, so the receiver did not keep it."
