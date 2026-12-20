@@ -390,12 +390,15 @@ WebRTC **data channel** on the peer connection the cast already has
 
 **Status.** The messages and the channels exist and are tested in-process
 (`tests/data_channel_loopback.rs`, `tests/protocol_test.rs`, the signaling
-loopback). **One ability uses them, on the receiving side only: Quick Send
-(`files`).** The receiver asks its user when an approved sender requests
-`files`, answers `grant` or `deny`, and only after a grant keeps a `files`
-channel that sender opens (`crates/apps/openplay-receiver/src/net/files.rs`).
-The frames on that channel are in `docs/quick-send-design.md`, section 4. The
-sender app cannot send files yet, so nothing has used this outside tests. Every
+loopback). **One ability uses them: Quick Send (`files`).** During a cast the
+sender asks for `files`; the receiver asks its user, answers `grant` or `deny`,
+and only after a grant keeps a `files` channel that sender opens
+(`crates/apps/openplay-receiver/src/net/files.rs`,
+`crates/apps/openplay-sender/src/casting/openplay/files.rs`). The sender opens
+one `files` channel per set of files and closes it when the receiver has
+answered `done`. The frames on that channel are in
+`docs/quick-send-design.md`, section 4. This has run only in tests, in one
+process; no file has been sent between two running apps or two machines. Every
 other ability request is answered with `unsupported`, and every other channel
 is closed. A real cast with the base channel has not been run on two
 machines.

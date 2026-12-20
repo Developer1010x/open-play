@@ -4,10 +4,11 @@ What a paired device may do on this one, who said yes, and the small OS
 service traits those abilities will need. Foundation F1 and F4 of the plan
 book (issue #83).
 
-> **Status: built; only the receiving side of Quick Send is wired.**
-> `openplay-receiver` uses the Files grant and the `quick_send` module
-> (`net/files.rs`). No app sends files yet, and nothing else of this crate is
-> called or carried over the network. The data channels (F2) and the
+> **Status: built; only Quick Send is wired.** `openplay-receiver` uses the
+> Files grant and the `quick_send` module (`net/files.rs`), and
+> `openplay-sender` the sending engine (`casting/openplay/files.rs`). It has
+> run only in tests: no file has been sent between two running apps. Nothing
+> else of this crate is called or carried over the network. The data channels (F2) and the
 > protocol v3 messages (F3) are in `docs/protocols.md` (#93). All tests are
 > in-process (tier 1/2) with fakes.
 
@@ -118,8 +119,9 @@ The rules for receiving files, and both ends of a transfer:
 
 The receiver app calls it (`openplay-receiver/src/net/files.rs`): it asks
 "allow this device to send you files?", then "accept these files?", and saves
-into Downloads. The sender app does not send yet, and no file has moved
-between two machines. Design and the remaining steps:
+into Downloads. The sender app calls it too
+(`openplay-sender/src/casting/openplay/files.rs`): "Send files" on a live
+OpenPlay cast. No file has moved between two running apps or two machines. Design and the remaining steps:
 [`docs/quick-send-design.md`](../../../docs/quick-send-design.md).
 
 ## Not built

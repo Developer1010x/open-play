@@ -3,6 +3,7 @@
 use super::*;
 
 use super::connect::{connect_to_receiver, Connection};
+use super::files::FileSender;
 use super::handshake::{wait_for_session_accept, Admission, Handshake};
 use super::identity::{sanitise_display_name, sender_id, PAIRED_FILE, SENDER_ID_FILE};
 
@@ -100,7 +101,8 @@ pub(super) async fn run_openplay_pipeline(
         warn!(%e, "Could not watch the sender pipeline bus");
     }
     let peer = WebRtcPeer::new(pipeline.webrtcbin(), Role::Offerer, webrtc_tx);
-    open_base_data_channel(pipeline.webrtcbin(), receiver_takes_data);
+    let can_carry_data = open_base_data_channel(pipeline.webrtcbin(), receiver_takes_data);
+    let mut files = FileSender::new(can_carry_data, &control);
 
     // Playing the pipeline makes webrtcbin ask for negotiation, which gives the offer.
     pipeline.start()?;
@@ -114,11 +116,13 @@ pub(super) async fn run_openplay_pipeline(
         &mut connection,
         &mut webrtc_rx,
         &mut meter,
+        &mut files,
         &control,
         &status,
     )
     .await;
     control.set_stats(None);
+    files.session_ended(&control);
 
     let reason = match &outcome {
         Ok(SessionOutcome::Lost(_)) => SessionEndReason::NetworkLost,
@@ -156,7 +160,7 @@ enum Media {
 ///
 /// A failure here is logged and the cast goes on without data channels:
 /// showing the screen must not depend on them.
-fn open_base_data_channel(webrtcbin: &gstreamer::Element, receiver_takes_data: bool) {
+fn open_base_data_channel(webrtcbin: &gstreamer::Element, receiver_takes_data: bool) -> bool {
     use gstreamer::prelude::*;
 
     let (channels_tx, _channels) = mpsc::unbounded_channel();
@@ -164,22 +168,25 @@ fn open_base_data_channel(webrtcbin: &gstreamer::Element, receiver_takes_data: b
 
     if !receiver_takes_data {
         info!("The receiver cannot carry data channels; casting without them");
-        return;
+        return false;
     }
     if !openplay_pipeline::data_channels_available() {
         warn!("The GStreamer SCTP plugin is missing; casting without data channels");
-        return;
+        return false;
     }
 
     // webrtcbin makes no channel while it is in the NULL state.
     if let Err(e) = webrtcbin.set_state(gstreamer::State::Ready) {
         warn!(%e, "Could not prepare webrtcbin for data channels; casting without them");
-        return;
+        return false;
     }
-    if let Err(e) =
-        openplay_pipeline::create_data_channel(webrtcbin, openplay_pipeline::BASE_CHANNEL_LABEL)
-    {
-        warn!(%e, "Could not open the base data channel; casting without data channels");
+    match openplay_pipeline::create_data_channel(webrtcbin, openplay_pipeline::BASE_CHANNEL_LABEL) {
+        // The handle is dropped; the channel itself lives with the connection.
+        Ok(_) => true,
+        Err(e) => {
+            warn!(%e, "Could not open the base data channel; casting without data channels");
+            false
+        }
     }
 }
 
@@ -274,6 +281,7 @@ async fn drive_session(
     connection: &mut Connection,
     webrtc_rx: &mut mpsc::UnboundedReceiver<WebRtcEvent>,
     meter: &mut StatsMeter,
+    files: &mut FileSender,
     control: &CastControl,
     status: &mpsc::UnboundedSender<&'static str>,
 ) -> anyhow::Result<SessionOutcome> {
@@ -294,8 +302,16 @@ async fn drive_session(
             info!("OpenPlay casting stopped by user");
             return Err(anyhow::anyhow!("Casting stopped by user"));
         }
+        // Quick Send: take a new request or a Cancel, and send what can go now.
+        files.step(control, pipeline.webrtcbin());
+        // Short while frames wait for a busy files channel, else 250 ms.
+        let look_again = files.retry_after();
 
         tokio::select! {
+            event = files.next() => {
+                files.on_event(event, control, outgoing, pipeline.webrtcbin());
+            }
+
             event = webrtc_rx.recv() => {
                 let Some(event) = event else {
                     return Err(anyhow::anyhow!("WebRTC event channel closed"));
@@ -382,8 +398,14 @@ async fn drive_session(
                         }
                     };
                 }
-                // No ability is wired yet: a request from the receiver gets
-                // "unsupported", so it is not left waiting.
+                // The receiver's answer to our request to send files, or its Stop.
+                Some(SignalingMessage::Ability(ability))
+                    if FileSender::handles(&ability.kind, &ability.action) =>
+                {
+                    files.on_ability(&ability.action, control);
+                }
+                // Nothing may be asked of this sender: a request from the
+                // receiver gets "unsupported", so it is not left waiting.
                 Some(SignalingMessage::Ability(ability)) => {
                     if let Some(answer) = ability.unsupported_reply() {
                         debug!(kind = %ability.kind, "Ability asked for; not supported yet");
@@ -418,7 +440,7 @@ async fn drive_session(
                 });
             }
 
-            _ = tokio::time::sleep(std::time::Duration::from_millis(250)) => {}
+            _ = tokio::time::sleep(look_again) => {}
         }
     }
 }

@@ -1,6 +1,7 @@
 //! Things shared between the UI and a running cast: Stop button, time limit,
 //! approval code and live figures.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -25,8 +26,50 @@ enum Code {
     Typed(String),
 }
 
+/// Where sending files to this cast's receiver stands (Quick Send).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum FileSend {
+    /// Nothing is being sent.
+    #[default]
+    Idle,
+    /// The files are being read once, to get their checksums.
+    Preparing,
+    /// Waiting for "Allow this device to send you files?" on the receiver.
+    AskingReceiver,
+    /// Waiting for "Accept these files?" on the receiver.
+    WaitingForAccept,
+    /// `sent` of `total` bytes are confirmed by the receiver.
+    Sending {
+        sent: u64,
+        total: u64,
+    },
+    Sent {
+        files: usize,
+    },
+    /// Not sent, or not all of it, with a sentence for the person.
+    NotSent(String),
+}
+
+impl FileSend {
+    /// Whether a transfer is under way, so a new one cannot start.
+    pub fn is_active(&self) -> bool {
+        !matches!(self, Self::Idle | Self::Sent { .. } | Self::NotSent(_))
+    }
+}
+
+#[derive(Debug, Default)]
+struct Files {
+    /// Files and folders the user chose, until the cast takes them.
+    request: Option<Vec<PathBuf>>,
+    cancel: bool,
+    status: FileSend,
+    /// The cast is live and both ends carry data channels.
+    possible: bool,
+}
+
 #[derive(Debug, Default)]
 struct Live {
+    files: Files,
     code: Code,
     stats: Option<CastStats>,
     limit: Option<Duration>,
@@ -136,6 +179,65 @@ impl CastControl {
         self.live().code = Code::NotNeeded;
     }
 
+    /// Asks the cast to send these files and folders. Does nothing while a
+    /// transfer is under way, or when this cast cannot carry files.
+    pub fn send_files(&self, paths: Vec<PathBuf>) {
+        let mut live = self.live();
+        if paths.is_empty() || !live.files.possible || live.files.status.is_active() {
+            return;
+        }
+        live.files.status = FileSend::Preparing;
+        live.files.cancel = false;
+        live.files.request = Some(paths);
+    }
+
+    /// Gives the chosen files to the cast, only once.
+    pub fn take_file_request(&self) -> Option<Vec<PathBuf>> {
+        self.live().files.request.take()
+    }
+
+    /// Cancel was pressed on the transfer under way.
+    pub fn cancel_files(&self) {
+        let mut live = self.live();
+        if live.files.status.is_active() {
+            live.files.cancel = true;
+        }
+    }
+
+    /// Tells the cast about a Cancel, only once.
+    pub fn take_files_cancel(&self) -> bool {
+        std::mem::take(&mut self.live().files.cancel)
+    }
+
+    pub fn set_file_send(&self, status: FileSend) {
+        self.live().files.status = status;
+    }
+
+    pub fn file_send(&self) -> FileSend {
+        self.live().files.status.clone()
+    }
+
+    /// Takes a result (sent, or why not) off the screen.
+    pub fn dismiss_file_send(&self) {
+        let mut live = self.live();
+        if !live.files.status.is_active() {
+            live.files.status = FileSend::Idle;
+        }
+    }
+
+    /// Set by the cast: whether files can be sent on it right now.
+    pub fn set_files_possible(&self, possible: bool) {
+        let mut live = self.live();
+        live.files.possible = possible;
+        if !possible {
+            live.files.request = None;
+        }
+    }
+
+    pub fn files_possible(&self) -> bool {
+        self.live().files.possible
+    }
+
     pub fn set_stats(&self, stats: Option<CastStats>) {
         self.live().stats = stats;
     }
@@ -175,6 +277,47 @@ mod tests {
         std::thread::sleep(Duration::from_millis(600));
         assert!(control.is_stopped());
         assert!(control.is_expired());
+    }
+
+    #[test]
+    fn files_are_taken_once_and_only_when_the_cast_can_carry_them() {
+        let control = CastControl::new(None);
+        let files = || vec![PathBuf::from("/tmp/a.txt")];
+
+        control.send_files(files());
+        assert_eq!(control.take_file_request(), None, "not possible yet");
+        assert_eq!(control.file_send(), FileSend::Idle);
+
+        control.set_files_possible(true);
+        control.send_files(Vec::new());
+        assert_eq!(control.take_file_request(), None, "nothing chosen");
+        control.send_files(files());
+        assert_eq!(control.file_send(), FileSend::Preparing);
+        // A second choice while one is under way is ignored.
+        control.send_files(vec![PathBuf::from("/tmp/other.txt")]);
+        assert_eq!(control.take_file_request(), Some(files()));
+        assert_eq!(control.take_file_request(), None);
+
+        // Cancel is seen once, and only while something is under way.
+        control.cancel_files();
+        assert!(control.take_files_cancel());
+        assert!(!control.take_files_cancel());
+        control.set_file_send(FileSend::Sent { files: 1 });
+        control.cancel_files();
+        assert!(!control.take_files_cancel());
+
+        // A result is dismissed; a running transfer is not.
+        control.dismiss_file_send();
+        assert_eq!(control.file_send(), FileSend::Idle);
+        control.set_file_send(FileSend::Sending { sent: 1, total: 2 });
+        control.dismiss_file_send();
+        assert_eq!(control.file_send(), FileSend::Sending { sent: 1, total: 2 });
+
+        // When the cast can no longer carry files, a waiting choice is dropped.
+        control.set_file_send(FileSend::Idle);
+        control.send_files(files());
+        control.set_files_possible(false);
+        assert_eq!(control.take_file_request(), None);
     }
 
     #[test]

@@ -3443,11 +3443,13 @@ name = "openplay-sender"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "ashpd",
  "clap",
  "eframe",
  "egui",
  "gstreamer",
  "gstreamer-app",
+ "openplay-abilities",
  "openplay-airplay",
  "openplay-capture",
  "openplay-common",
