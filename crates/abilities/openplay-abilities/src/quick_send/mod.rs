@@ -6,6 +6,13 @@
 //!   file name or an error. Hostile names are refused, never "repaired".
 //! - [`choose_destination`] and [`install`]: a place in a base directory that
 //!   never overwrites and never leaves that directory.
+//! - [`Frame`]: the messages on the `files` data channel and how they are
+//!   written (card #96, transfer slice 1). Read and written only; nothing
+//!   sends them yet.
+//! - [`Sender`] and [`Receiver`]: the two ends of a transfer over those
+//!   frames. They have no channel of their own; the caller carries the
+//!   frames, so both ends run against each other in the tests with no
+//!   network. No app calls them yet.
 //! - [`QuickSend`]: the one incoming transfer, `Offered -> (Accepted |
 //!   Declined) -> Receiving -> Verified | Failed`. Each transfer needs its own
 //!   Allow from a person, even under an "always" [`Ability::Files`] grant.
@@ -18,11 +25,22 @@
 //! [`Ability::Files`]: crate::Ability::Files
 
 mod dest;
+mod frame;
 mod name;
+mod receive;
+mod send;
 mod transfer;
 
-pub use dest::{choose_destination, create_temp, install, temp_path, DestError};
+pub use dest::{
+    choose_destination, create_folder_root, create_temp, ensure_subdir, install, temp_path,
+    DestError,
+};
+pub use frame::{
+    Control, FailCode, FileEntry, Frame, FrameError, FRAME_VERSION, MAX_DATA_BYTES, MAX_FRAME_BYTES,
+};
 pub use name::{sanitize_file_name, NameError, MAX_NAME_BYTES};
+pub use receive::{Receiver, ReceiverEvent, ACK_EVERY_BYTES, MAX_OFFER_BYTES};
+pub use send::{PlanError, SendError, SendPlan, Sender, SenderEvent, WINDOW_BYTES};
 pub use transfer::{
     Decision, FailReason, FileOffer, IncomingOffer, Limits, OfferError, QuickSend, ReceiveError,
     StartedFile, TransferId, TransferState, VerifiedFile,

@@ -99,6 +99,22 @@ ability, and a remembered sender skips the code at pairing. The owner should
 decide; it must never end up weaker than the roadmap. See
 [`docs/shared-input-threat-model.md`](../../../docs/shared-input-threat-model.md).
 
+## Quick Send (`quick_send/`)
+
+The rules for receiving files, and both ends of a transfer:
+
+- `name.rs`, `dest.rs`, `transfer.rs`: file-name rules, where a file or a
+  received folder is put (never over an existing one, never into an existing
+  folder), and the one incoming transfer with its limits and checksums.
+- `frame.rs`: the messages on the `files` data channel.
+- `send.rs` and `receive.rs`: `Sender` and `Receiver`. They have no channel of
+  their own: the caller carries the frames. `tests/quick_send_transfer.rs`
+  runs one against the other with no network.
+
+No app calls any of this yet, no real data channel has carried it, and no
+file has moved between two machines. Design and the remaining steps:
+[`docs/quick-send-design.md`](../../../docs/quick-send-design.md).
+
 ## Not built
 
 - "Always" grants are kept in memory only; saving them across restarts is

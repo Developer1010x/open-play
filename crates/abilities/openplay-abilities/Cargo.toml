@@ -9,6 +9,8 @@ description = "Abilities, per-device grants, the ability consent prompt and OS s
 
 [dependencies]
 serde = { workspace = true }
+# Control frames on the `files` data channel are JSON (quick_send/frame.rs).
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 sha2 = { workspace = true }
 url = { workspace = true }
@@ -23,6 +25,5 @@ ashpd = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]
-serde_json = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true }

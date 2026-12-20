@@ -60,6 +60,10 @@ pub struct Limits {
     pub max_files: usize,
     pub max_total_bytes: u64,
     pub max_name_bytes: usize,
+    /// Most names in one file's path: its folders plus the file name.
+    pub max_depth: usize,
+    /// Most bytes in one file's whole path, counting one byte between names.
+    pub max_path_bytes: usize,
     /// A file in progress with no byte for this long fails. It never accepts
     /// anything; an offer waiting for a person has no limit.
     pub stall_ms: u64,
@@ -71,14 +75,20 @@ impl Default for Limits {
             max_files: 100,
             max_total_bytes: 2 * 1024 * 1024 * 1024,
             max_name_bytes: MAX_NAME_BYTES,
+            max_depth: 8,
+            max_path_bytes: 1024,
             stall_ms: 60_000,
         }
     }
 }
 
-/// One file as announced: its name, exact size and SHA-256.
+/// One file as announced: where it goes, its exact size and SHA-256.
 #[derive(Clone, PartialEq, Eq)]
 pub struct FileOffer {
+    /// The folders the file sits in, from the top one down. Empty for a file
+    /// sent by itself. Each is one plain name and is checked like `name`; a
+    /// path with separators is not a folder list and is refused.
+    pub dir: Vec<String>,
     pub name: String,
     pub size: u64,
     pub sha256: [u8; 32],
@@ -96,7 +106,8 @@ pub struct IncomingOffer {
     pub id: TransferId,
     /// "<name> (name chosen by the sender) wants to send you 2 files (1500 bytes)".
     pub text: String,
-    /// The names that will be used (already sanitised) and their sizes.
+    /// The paths that will be used and their sizes. Every name in a path is
+    /// already sanitised; the names are joined with `/` for showing only.
     pub files: Vec<(String, u64)>,
     pub total_bytes: u64,
 }
@@ -126,6 +137,12 @@ pub enum OfferError {
     TooBig,
     #[error("a file name is not acceptable: {0}")]
     FileName(NameError),
+    /// A file sits in more folders than [`Limits::max_depth`] allows.
+    #[error("a file is in too many folders")]
+    TooDeep,
+    /// A file's whole path is longer than [`Limits::max_path_bytes`].
+    #[error("a file's path is too long")]
+    PathTooLong,
 }
 
 /// What a person's answer did.
@@ -156,6 +173,8 @@ pub enum ReceiveError {
 #[derive(Clone, PartialEq, Eq)]
 pub struct StartedFile {
     pub index: usize,
+    /// The folders to create, top one first. Already sanitised.
+    pub dir: Vec<String>,
     pub name: String,
     pub size: u64,
 }
@@ -175,6 +194,8 @@ impl std::fmt::Debug for StartedFile {
 #[derive(Clone, PartialEq, Eq)]
 pub struct VerifiedFile {
     pub index: usize,
+    /// The folders the file goes in, top one first. Already sanitised.
+    pub dir: Vec<String>,
     pub name: String,
     /// This was the last file: the transfer is `Verified` and the slot is free.
     pub transfer_done: bool,
@@ -190,6 +211,7 @@ impl std::fmt::Debug for VerifiedFile {
 }
 
 struct Entry {
+    dir: Vec<String>,
     name: String,
     size: u64,
     sha256: [u8; 32],
@@ -279,11 +301,22 @@ impl QuickSend {
             if total > self.limits.max_total_bytes {
                 return Err(OfferError::TooBig);
             }
-            let name = sanitize_file_name(&f.name).map_err(OfferError::FileName)?;
-            if name.len() > self.limits.max_name_bytes {
-                return Err(OfferError::FileName(NameError::TooLong));
+            let name = self.checked_name(&f.name)?;
+            if f.dir.len() >= self.limits.max_depth {
+                return Err(OfferError::TooDeep);
+            }
+            let dir = f
+                .dir
+                .iter()
+                .map(|folder| self.checked_name(folder))
+                .collect::<Result<Vec<_>, _>>()?;
+            // One byte between names, as a path would have.
+            let path_bytes = dir.iter().map(|d| d.len() + 1).sum::<usize>() + name.len();
+            if path_bytes > self.limits.max_path_bytes {
+                return Err(OfferError::PathTooLong);
             }
             entries.push(Entry {
+                dir,
                 name,
                 size: f.size,
                 sha256: f.sha256,
@@ -296,7 +329,17 @@ impl QuickSend {
             "{display_name} (name chosen by the sender) wants to send you {count} file{} ({total} bytes)",
             if count == 1 { "" } else { "s" }
         );
-        let shown = entries.iter().map(|e| (e.name.clone(), e.size)).collect();
+        let shown = entries
+            .iter()
+            .map(|e| {
+                let mut path = e.dir.join("/");
+                if !path.is_empty() {
+                    path.push('/');
+                }
+                path.push_str(&e.name);
+                (path, e.size)
+            })
+            .collect();
         self.active = Some(Active {
             id,
             device_id: device_id.to_string(),
@@ -349,6 +392,7 @@ impl QuickSend {
         let e = &a.files[a.next];
         let started = StartedFile {
             index: a.next,
+            dir: e.dir.clone(),
             name: e.name.clone(),
             size: e.size,
         };
@@ -396,6 +440,7 @@ impl QuickSend {
             return Err(self.fail(FailReason::BadChecksum));
         }
         let index = a.next;
+        let dir = e.dir.clone();
         let name = e.name.clone();
         a.next += 1;
         let transfer_done = a.next == a.files.len();
@@ -406,6 +451,7 @@ impl QuickSend {
         }
         Ok(VerifiedFile {
             index,
+            dir,
             name,
             transfer_done,
         })
@@ -447,6 +493,16 @@ impl QuickSend {
         };
         self.close(state);
         true
+    }
+
+    /// One name from the sender, a file's or a folder's: sanitised, and
+    /// within the length limit.
+    fn checked_name(&self, raw: &str) -> Result<String, OfferError> {
+        let name = sanitize_file_name(raw).map_err(OfferError::FileName)?;
+        if name.len() > self.limits.max_name_bytes {
+            return Err(OfferError::FileName(NameError::TooLong));
+        }
+        Ok(name)
     }
 
     fn get(&mut self, id: TransferId) -> Result<&mut Active, ReceiveError> {
@@ -491,9 +547,18 @@ mod tests {
 
     fn file(name: &str, data: &[u8]) -> FileOffer {
         FileOffer {
+            dir: Vec::new(),
             name: name.into(),
             size: data.len() as u64,
             sha256: sha(data),
+        }
+    }
+
+    /// The same, inside folders.
+    fn file_in(dir: &[&str], name: &str, data: &[u8]) -> FileOffer {
+        FileOffer {
+            dir: dir.iter().map(|d| d.to_string()).collect(),
+            ..file(name, data)
         }
     }
 
@@ -741,10 +806,18 @@ mod tests {
         assert!(!format!("{started:?}").contains("a.txt"));
         let v = VerifiedFile {
             index: 0,
+            dir: vec!["secret-folder".into()],
             name: "secret-name.txt".into(),
             transfer_done: true,
         };
-        assert!(!format!("{v:?}").contains("secret-name"));
+        assert!(!format!("{v:?}").contains("secret"));
+        let s = StartedFile {
+            index: 0,
+            dir: vec!["secret-folder".into()],
+            name: "secret-name.txt".into(),
+            size: 1,
+        };
+        assert!(!format!("{s:?}").contains("secret"));
     }
 
     #[test]
@@ -787,6 +860,7 @@ mod tests {
             OfferError::TooBig
         );
         let huge = |n: &str| FileOffer {
+            dir: Vec::new(),
             name: n.into(),
             size: u64::MAX,
             sha256: [0; 32],
@@ -874,5 +948,116 @@ mod tests {
             .unwrap();
         let shown = format!("{o:?} {qs:?} {:?}", file("secret-name.txt", b"x"));
         assert!(!shown.contains("secret"));
+    }
+
+    // ── Folders ──
+
+    #[test]
+    fn a_file_in_folders_keeps_its_place_from_offer_to_install() {
+        let (ab, clock) = (granted(), FakeClock(0));
+        let mut qs = QuickSend::new(Limits::default());
+        let files = [
+            file("top.txt", b"1"),
+            file_in(&["Photos", "2026"], "a.jpg", b"22"),
+        ];
+        let o = qs.offer(&ab, "dev", "Laptop", &files, clock.now()).unwrap();
+        assert_eq!(
+            o.files,
+            vec![
+                ("top.txt".to_string(), 1),
+                ("Photos/2026/a.jpg".to_string(), 2)
+            ]
+        );
+        qs.decide(&ab, o.id, true, clock.now());
+
+        let first = qs.begin_file(o.id, clock.now()).unwrap();
+        assert!(first.dir.is_empty());
+        qs.chunk(o.id, b"1", clock.now()).unwrap();
+        assert!(qs.end_file(o.id).unwrap().dir.is_empty());
+
+        let second = qs.begin_file(o.id, clock.now()).unwrap();
+        assert_eq!(second.dir, ["Photos", "2026"]);
+        assert_eq!(second.name, "a.jpg");
+        qs.chunk(o.id, b"22", clock.now()).unwrap();
+        let done = qs.end_file(o.id).unwrap();
+        assert_eq!(done.dir, ["Photos", "2026"]);
+        assert!(done.transfer_done);
+    }
+
+    /// A folder name is checked exactly like a file name. One bad folder
+    /// refuses the whole offer, before anyone is asked.
+    #[test]
+    fn a_hostile_folder_name_refuses_the_whole_offer() {
+        let (ab, clock) = (granted(), FakeClock(0));
+        let too_long = "a".repeat(MAX_NAME_BYTES + 1);
+        for bad in [
+            "..",
+            ".",
+            "",
+            "a/b",
+            "a\\b",
+            "C:",
+            "con",
+            "nul.txt",
+            "evil\u{202e}",
+            "x\0y",
+            too_long.as_str(),
+        ] {
+            let mut qs = QuickSend::new(Limits::default());
+            let offer = [
+                file("ok.txt", b"1"),
+                file_in(&["Photos", bad], "a.jpg", b"2"),
+            ];
+            let refused = qs.offer(&ab, "dev", "Laptop", &offer, clock.now());
+            assert!(
+                matches!(refused, Err(OfferError::FileName(_))),
+                "folder {bad:?} gave {refused:?}"
+            );
+            assert!(!qs.is_busy(), "a refused offer must not hold the slot");
+        }
+    }
+
+    #[test]
+    fn depth_and_whole_path_length_are_limited() {
+        let (ab, clock) = (granted(), FakeClock(0));
+        let limits = Limits::default();
+        let folders: Vec<String> = (0..limits.max_depth).map(|n| format!("d{n}")).collect();
+        let dirs = |count: usize| {
+            folders[..count]
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+        };
+
+        // Folders plus the file name may be max_depth names, and no more.
+        let mut qs = QuickSend::new(limits);
+        let deepest = [file_in(&dirs(limits.max_depth - 1), "f", b"1")];
+        assert!(qs
+            .offer(&ab, "dev", "Laptop", &deepest, clock.now())
+            .is_ok());
+        let mut qs = QuickSend::new(limits);
+        let too_deep = [file_in(&dirs(limits.max_depth), "f", b"1")];
+        assert_eq!(
+            qs.offer(&ab, "dev", "Laptop", &too_deep, clock.now())
+                .unwrap_err(),
+            OfferError::TooDeep
+        );
+
+        // Each name is within its own limit and the depth is allowed, but the
+        // whole path is too long: 6 x 200 bytes is over 1024.
+        let long = "n".repeat(MAX_NAME_BYTES);
+        let six = [long.as_str(); 6];
+        assert!(six.len() < limits.max_depth);
+        let mut qs = QuickSend::new(limits);
+        let too_long = [file_in(&six, "f.txt", b"1")];
+        assert_eq!(
+            qs.offer(&ab, "dev", "Laptop", &too_long, clock.now())
+                .unwrap_err(),
+            OfferError::PathTooLong
+        );
+        // One name fewer fits: 5 x 200 + 5 separators + 5 = 1010.
+        let mut qs = QuickSend::new(limits);
+        let fits = [file_in(&six[..5], "f.txt", b"1")];
+        assert!(qs.offer(&ab, "dev", "Laptop", &fits, clock.now()).is_ok());
     }
 }
