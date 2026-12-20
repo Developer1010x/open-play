@@ -67,7 +67,8 @@ fn listing(dir: &Path) -> Vec<String> {
                 .strip_prefix(root)
                 .unwrap()
                 .to_string_lossy()
-                .into_owned();
+                // Windows writes these with `\`; the tests compare with `/`.
+                .replace('\\', "/");
             if fs::symlink_metadata(&path).unwrap().is_dir() {
                 out.push(format!("{shown}/"));
                 walk(root, &path, out);
