@@ -390,17 +390,32 @@ WebRTC **data channel** on the peer connection the cast already has
 
 **Status.** The messages and the channels exist and are tested in-process
 (`tests/data_channel_loopback.rs`, `tests/protocol_test.rs`, the signaling
-loopback). **One ability uses them: Quick Send (`files`).** During a cast the
+loopback). **Two abilities use them: Quick Send (`files`) and Shared Clipboard
+(`clipboard`).** During a cast the
 sender asks for `files`; the receiver asks its user, answers `grant` or `deny`,
 and only after a grant keeps a `files` channel that sender opens
 (`crates/apps/openplay-receiver/src/net/files.rs`,
 `crates/apps/openplay-sender/src/casting/openplay/files.rs`). The sender opens
 one `files` channel per set of files and closes it when the receiver has
 answered `done`. The frames on that channel are in
-`docs/quick-send-design.md`, section 4. This has run only in tests, in one
-process; no file has been sent between two running apps or two machines. Every
-other ability request is answered with `unsupported`, and every other channel
-is closed. A real cast with the base channel has not been run on two
+`docs/quick-send-design.md`, section 4. Files have been sent between a running
+sender and receiver on one machine (20 December 2026); never between two
+machines.
+
+Shared Clipboard works the same way with the kind `clipboard`: the receiver
+asks "Share clipboards with this device?", and after a grant the sender opens
+one `clipboard` channel that stays open and carries text both ways
+(`crates/apps/openplay-receiver/src/net/clipboard.rs`,
+`crates/apps/openplay-sender/src/casting/openplay/clipboard.rs`). One item is a
+start frame (byte `0x01`, then JSON `{"t":"text","v":1,"bytes":N}`) followed by
+data frames (byte `0x02`, then up to 16383 bytes) until `N` bytes have come; at
+most 64 KiB, UTF-8 text only. It is on demand only: text leaves a machine when
+its user presses "Send clipboard". There is no automatic mode yet, and the mark
+a password manager puts on a secret copy is not read on this path. It has run
+only in tests, in one process.
+
+Every other ability request is answered with `unsupported`, and every other
+channel is closed. A real cast with the base channel has not been run on two
 machines.
 
 The sender lists `opus` in `audio_codecs` only when sound is shared, and the

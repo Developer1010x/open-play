@@ -67,8 +67,52 @@ struct Files {
     possible: bool,
 }
 
+/// How long a clipboard sentence stays on the cast card.
+const CLIPBOARD_NOTE_TIME: Duration = Duration::from_secs(6);
+
+/// Where sharing clipboards with this cast's receiver stands.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ClipboardShare {
+    #[default]
+    Off,
+    /// Waiting for "Share clipboards with this device?" on the receiver.
+    Asking,
+    On,
+    /// Not shared, with a sentence for the person.
+    NotShared(String),
+}
+
+#[derive(Default)]
+struct Clip {
+    status: ClipboardShare,
+    /// "Share clipboard" was pressed, until the cast takes it.
+    start: bool,
+    stop: bool,
+    /// Text the window read after "Send clipboard", until the cast takes it.
+    to_send: Option<String>,
+    /// Text from the receiver, until the window puts it on the clipboard.
+    arrived: Option<String>,
+    /// A sentence to show for a short while, and when it was set.
+    note: Option<(String, Instant)>,
+    /// "Send clipboard" was pressed and the window asked the system for the
+    /// clipboard's text, at this moment.
+    reading: Option<Instant>,
+}
+
+// By hand: two fields hold clipboard text.
+impl std::fmt::Debug for Clip {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Clip")
+            .field("status", &self.status)
+            .field("to_send", &self.to_send.is_some())
+            .field("arrived", &self.arrived.is_some())
+            .finish()
+    }
+}
+
 #[derive(Debug, Default)]
 struct Live {
+    clip: Clip,
     files: Files,
     code: Code,
     stats: Option<CastStats>,
@@ -238,6 +282,109 @@ impl CastControl {
         self.live().files.possible
     }
 
+    pub fn clipboard(&self) -> ClipboardShare {
+        self.live().clip.status.clone()
+    }
+
+    pub fn set_clipboard(&self, status: ClipboardShare) {
+        self.live().clip.status = status;
+    }
+
+    /// "Share clipboard" was pressed. Only where the cast can carry data.
+    pub fn start_clipboard(&self) {
+        let mut live = self.live();
+        if live.files.possible
+            && !matches!(
+                live.clip.status,
+                ClipboardShare::Asking | ClipboardShare::On
+            )
+        {
+            live.clip.start = true;
+        }
+    }
+
+    pub fn take_clipboard_start(&self) -> bool {
+        std::mem::take(&mut self.live().clip.start)
+    }
+
+    /// "Stop" was pressed on the clipboard line.
+    pub fn stop_clipboard(&self) {
+        self.live().clip.stop = true;
+    }
+
+    pub fn take_clipboard_stop(&self) -> bool {
+        std::mem::take(&mut self.live().clip.stop)
+    }
+
+    /// The window read this text because "Send clipboard" was pressed.
+    pub fn send_clipboard(&self, text: String) {
+        let mut live = self.live();
+        if live.clip.status == ClipboardShare::On {
+            live.clip.to_send = Some(text);
+        }
+    }
+
+    pub fn take_clipboard_to_send(&self) -> Option<String> {
+        self.live().clip.to_send.take()
+    }
+
+    pub fn set_clipboard_arrived(&self, text: String) {
+        self.live().clip.arrived = Some(text);
+    }
+
+    /// Text from the receiver to put on the clipboard, only once.
+    pub fn take_clipboard_arrived(&self) -> Option<String> {
+        self.live().clip.arrived.take()
+    }
+
+    pub fn set_clipboard_note(&self, note: String) {
+        self.live().clip.note = Some((note, Instant::now()));
+    }
+
+    /// The sentence to show, while it is fresh.
+    pub fn clipboard_note(&self) -> Option<String> {
+        let mut live = self.live();
+        if live
+            .clip
+            .note
+            .as_ref()
+            .is_some_and(|(_, since)| since.elapsed() >= CLIPBOARD_NOTE_TIME)
+        {
+            live.clip.note = None;
+        }
+        live.clip.note.as_ref().map(|(text, _)| text.clone())
+    }
+
+    /// The window asked the system for the clipboard's text.
+    pub fn begin_clipboard_read(&self) {
+        self.live().clip.reading = Some(Instant::now());
+    }
+
+    /// Since when the window waits for the clipboard's text, if it does.
+    pub fn clipboard_read_since(&self) -> Option<Instant> {
+        self.live().clip.reading
+    }
+
+    pub fn end_clipboard_read(&self) {
+        self.live().clip.reading = None;
+    }
+
+    /// The session is over: nothing is shared, and nothing waits.
+    pub fn clipboard_session_ended(&self) {
+        let mut live = self.live();
+        if matches!(
+            live.clip.status,
+            ClipboardShare::Asking | ClipboardShare::On
+        ) {
+            live.clip.status = ClipboardShare::Off;
+        }
+        live.clip.start = false;
+        live.clip.stop = false;
+        live.clip.to_send = None;
+        live.clip.arrived = None;
+        live.clip.reading = None;
+    }
+
     pub fn set_stats(&self, stats: Option<CastStats>) {
         self.live().stats = stats;
     }
@@ -318,6 +465,47 @@ mod tests {
         control.send_files(files());
         control.set_files_possible(false);
         assert_eq!(control.take_file_request(), None);
+    }
+
+    #[test]
+    fn the_clipboard_is_shared_only_where_the_cast_can_carry_it_and_text_is_taken_once() {
+        let control = CastControl::new(None);
+        control.start_clipboard();
+        assert!(!control.take_clipboard_start(), "this cast carries no data");
+
+        control.set_files_possible(true);
+        control.start_clipboard();
+        assert!(control.take_clipboard_start());
+        assert!(!control.take_clipboard_start());
+
+        // Text is taken for sending only while clipboards are shared.
+        control.send_clipboard("early".to_string());
+        assert_eq!(control.take_clipboard_to_send(), None);
+        control.set_clipboard(ClipboardShare::On);
+        control.start_clipboard();
+        assert!(!control.take_clipboard_start(), "already shared");
+        control.send_clipboard("copied".to_string());
+        assert_eq!(control.take_clipboard_to_send().as_deref(), Some("copied"));
+        assert_eq!(control.take_clipboard_to_send(), None);
+
+        control.set_clipboard_arrived("from the receiver".to_string());
+        assert_eq!(
+            control.take_clipboard_arrived().as_deref(),
+            Some("from the receiver")
+        );
+        assert_eq!(control.take_clipboard_arrived(), None);
+
+        // The end of the session leaves nothing waiting, and no text shows
+        // in Debug output on the way.
+        control.send_clipboard("secret".to_string());
+        control.set_clipboard_arrived("secret".to_string());
+        control.begin_clipboard_read();
+        assert!(!format!("{:?}", control.live()).contains("secret"));
+        control.clipboard_session_ended();
+        assert_eq!(control.clipboard(), ClipboardShare::Off);
+        assert_eq!(control.take_clipboard_to_send(), None);
+        assert_eq!(control.take_clipboard_arrived(), None);
+        assert_eq!(control.clipboard_read_since(), None);
     }
 
     #[test]

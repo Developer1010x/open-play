@@ -8,6 +8,7 @@
 mod add_dialog;
 mod cast_view;
 mod casts;
+mod clipboard;
 mod files;
 mod list;
 mod media;
@@ -267,6 +268,7 @@ impl eframe::App for SenderApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll();
         self.take_dropped_files(ctx);
+        self.move_clipboard_text(ctx);
         // A touch screen gets finger sized controls from its first touch on.
         theme::adapt_to_touch(ctx);
 
