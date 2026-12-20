@@ -314,21 +314,27 @@ impl Receiver {
         if u32::try_from(files.len()) != Ok(count) || announced != Some(total) {
             return self.fail(rules, FailCode::Offer);
         }
-        // Room for all of it, and some to spare, or nobody is even asked: a
+        let offer = match rules.offer(abilities, &self.device_id, &self.display_name, &files, now) {
+            Ok(offer) => offer,
+            Err(OfferError::Busy) => return self.fail(rules, FailCode::Busy),
+            Err(_) => return self.fail(rules, FailCode::Offer),
+        };
+        // From here the transfer holds the one slot; `fail` gives it back.
+        self.stage = Stage::Offered(offer.id);
+        // Room for all of it, and some to spare, or nobody is asked: a
         // transfer that cannot fit would fill the disk and then fail.
+        //
+        // Only now, after the rules let the offer through. The answer says
+        // something about this machine's disk, so it is given only to a
+        // device that holds the Files grant and offered something within
+        // the limits; anyone else got "offer" or "busy" above, whatever the
+        // disk looks like.
         if let Some(free) = (self.space)(&self.base) {
-            if free < total.saturating_add(FREE_SPACE_MARGIN) {
+            if free < offer.total_bytes.saturating_add(FREE_SPACE_MARGIN) {
                 return self.fail(rules, FailCode::NoSpace);
             }
         }
-        match rules.offer(abilities, &self.device_id, &self.display_name, &files, now) {
-            Ok(offer) => {
-                self.stage = Stage::Offered(offer.id);
-                ReceiverEvent::Offer(offer)
-            }
-            Err(OfferError::Busy) => self.fail(rules, FailCode::Busy),
-            Err(_) => self.fail(rules, FailCode::Offer),
-        }
+        ReceiverEvent::Offer(offer)
     }
 
     fn on_file_begin(&mut self, rules: &mut QuickSend, index: u32, now: Millis) -> ReceiverEvent {

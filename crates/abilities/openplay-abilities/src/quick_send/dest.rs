@@ -187,6 +187,9 @@ pub fn create_temp(
 /// temp name is removed. A file system with no hard links (FAT and exFAT, so
 /// most USB sticks and memory cards) refuses that, and there the file is
 /// renamed with "fail if the name is taken" instead (see [`rename_new`]).
+/// That is measured on Linux only. On Apple systems the same call exists,
+/// but whether their FAT and exFAT drivers honour it is not known; if not,
+/// such a disk is refused there as before.
 /// There is never a fallback to a rename that replaces: where neither way
 /// exists this fails and the temp file stays.
 pub fn install(temp: &Path, base: &Path, name: &str) -> Result<PathBuf, DestError> {
@@ -226,8 +229,20 @@ pub fn install(temp: &Path, base: &Path, name: &str) -> Result<PathBuf, DestErro
 #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
 pub fn free_space(dir: &Path) -> io::Result<u64> {
     let disk = rustix::fs::statvfs(dir).map_err(io::Error::from)?;
+    usable_bytes(disk.f_blocks, disk.f_bavail, disk.f_frsize)
+        .ok_or_else(|| io::Error::from(io::ErrorKind::Unsupported))
+}
+
+/// Free bytes from what the system reported, or `None` when the report says
+/// nothing. Some file systems (network and FUSE mounts among them) answer
+/// with all zeros: that is "not known", not "full", and must not make every
+/// transfer look too big.
+fn usable_bytes(blocks: u64, available: u64, block_size: u64) -> Option<u64> {
+    if blocks == 0 || block_size == 0 {
+        return None;
+    }
     // Blocks an ordinary user may use, times the size of one block.
-    Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
+    Some(available.saturating_mul(block_size))
 }
 
 /// This system is not asked.
@@ -478,6 +493,19 @@ mod tests {
         let made = create_folder_root(dir.path(), "Docs").unwrap();
         assert_eq!(made.file_name().unwrap(), "Docs (1)");
         assert!(fs::read_dir(outside.path()).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn a_disk_that_reports_nothing_is_unknown_not_full() {
+        // All zeros, as some network and FUSE mounts answer.
+        assert_eq!(usable_bytes(0, 0, 0), None);
+        assert_eq!(usable_bytes(0, 0, 4096), None);
+        assert_eq!(usable_bytes(1000, 10, 0), None);
+        // A real, full disk is known, and has no room.
+        assert_eq!(usable_bytes(1000, 0, 4096), Some(0));
+        assert_eq!(usable_bytes(1000, 10, 4096), Some(40_960));
+        // Numbers too big to multiply do not wrap around to "almost none".
+        assert_eq!(usable_bytes(u64::MAX, u64::MAX, 4096), Some(u64::MAX));
     }
 
     // ── A file system with no hard links ──
