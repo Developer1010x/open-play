@@ -1037,6 +1037,68 @@ fn deny_tells_the_sender_and_grants_nothing() {
         1,
         "a no to files does not end the cast"
     );
+
+    // A no stands for the rest of the cast. Asking again is answered at once
+    // and puts no question back on screen, however often it is tried.
+    for _ in 0..3 {
+        send_as_owner(&mut session, files_request());
+        assert_eq!(
+            rx.try_recv().ok(),
+            files_answer(AbilityAction::Deny {
+                reason: AbilityDenyReason::Denied
+            })
+        );
+        assert_eq!(files_view(&session).ask, None);
+    }
+    assert!(!flag.load(Ordering::SeqCst));
+}
+
+/// Two devices may send files. While the first one's offer waits for an
+/// answer, the second one's failed attempt must not take its place on screen.
+#[test]
+fn another_devices_failure_does_not_replace_the_offer_on_screen() {
+    let view = SharedFiles::default();
+    let transfer = |number: u64| Transfer {
+        connection: ConnectionId::for_test(number),
+        sender_name: format!("Device {number}"),
+        folder: std::env::temp_dir(),
+        rules: Arc::new(Rules {
+            abilities: Mutex::new(Abilities::new(security().paired)),
+            transfers: Mutex::new(QuickSend::new(Limits::default())),
+        }),
+        view: Arc::clone(&view),
+        started: std::time::Instant::now(),
+    };
+    let offered = TransferStage::Offered {
+        names: vec![("a.txt".to_string(), 1)],
+        count: 1,
+        total: 1,
+    };
+    let ended = || TransferStage::Ended {
+        text: "busy".to_string(),
+    };
+    let shown = || view.lock().unwrap().transfer.clone().unwrap();
+
+    transfer(1).show(offered.clone());
+    transfer(2).show(ended());
+    assert_eq!(shown().connection, ConnectionId::for_test(1));
+    assert_eq!(shown().stage, offered);
+
+    // The same while the first is receiving.
+    transfer(1).show(TransferStage::Receiving {
+        written: 1,
+        total: 2,
+    });
+    transfer(2).show(ended());
+    assert_eq!(shown().connection, ConnectionId::for_test(1));
+
+    // Once the first is over, the second may show its own.
+    transfer(1).show(TransferStage::Saved {
+        count: 1,
+        folder: "Downloads".to_string(),
+    });
+    transfer(2).show(ended());
+    assert_eq!(shown().connection, ConnectionId::for_test(2));
 }
 
 /// One question at a time. A second device is told "busy" and the question
@@ -1085,9 +1147,9 @@ fn the_files_permission_ends_with_the_session_and_with_stop() {
         session
             .files
             .rules
+            .abilities
             .lock()
             .unwrap()
-            .abilities
             .is_granted(&id.to_string(), Ability::Files)
     };
 
@@ -1169,7 +1231,7 @@ impl Frames for mpsc::UnboundedReceiver<Vec<u8>> {
 /// One receiving transfer task and the handles a test drives it with.
 struct Bench {
     view: SharedFiles,
-    rules: Arc<Mutex<Rules>>,
+    rules: Arc<Rules>,
     downloads: tempfile::TempDir,
     to_receiver: Option<mpsc::UnboundedSender<Vec<u8>>>,
     from_receiver: mpsc::UnboundedReceiver<Vec<u8>>,
@@ -1188,10 +1250,10 @@ fn bench(granted: bool) -> Bench {
             .id();
         abilities.decide(prompt, true);
     }
-    let rules = Arc::new(Mutex::new(Rules {
-        abilities,
-        transfers: QuickSend::new(Limits::default()),
-    }));
+    let rules = Arc::new(Rules {
+        abilities: Mutex::new(abilities),
+        transfers: Mutex::new(QuickSend::new(Limits::default())),
+    });
     let view = SharedFiles::default();
     let downloads = tempfile::tempdir().unwrap();
     let (to_receiver, frames) = mpsc::unbounded_channel();
@@ -1276,7 +1338,7 @@ impl Bench {
     }
 
     fn slot_is_free(&self) -> bool {
-        !self.rules.lock().unwrap().transfers.is_busy()
+        !self.rules.transfers.lock().unwrap().is_busy()
     }
 }
 
@@ -1421,4 +1483,65 @@ async fn garbage_on_the_files_channel_closes_it() {
     assert!(bench.closed.load(Ordering::SeqCst));
     assert_eq!(bench.stage(), None);
     assert!(bench.saved().is_empty());
+}
+
+/// Saving a file must not make the session loop wait. The transfer task
+/// holds the transfer rules while it writes; the session loop uses only the
+/// grants, and can take them the whole time.
+#[test]
+fn the_grants_stay_reachable_while_the_transfer_rules_are_held() {
+    let id = ConnectionId::for_test(1).to_string();
+    let mut abilities = Abilities::new(security().paired);
+    let prompt = abilities
+        .request(&id, "Guest", Ability::Files, Scope::Session)
+        .unwrap()
+        .id();
+    abilities.decide(prompt, true);
+    let rules = Arc::new(Rules {
+        abilities: Mutex::new(abilities),
+        transfers: Mutex::new(QuickSend::new(Limits::default())),
+    });
+
+    // Stands in for a transfer task in the middle of a slow disk write.
+    let held = rules.transfers.lock().unwrap();
+    let (done, answer) = std::sync::mpsc::channel();
+    let session_loop = Arc::clone(&rules);
+    std::thread::spawn(move || {
+        let mut abilities = session_loop.abilities.lock().unwrap();
+        abilities.end_session(&id);
+        let _ = done.send(abilities.is_granted(&id, Ability::Files));
+    });
+    let still_granted = answer
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .expect("the grants were blocked by a file being saved");
+    drop(held);
+    assert!(!still_granted);
+}
+
+/// Accept counts only if the permission still stands at that moment: one
+/// that was stopped while the offer was on screen accepts nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn accept_after_the_permission_was_stopped_writes_nothing() {
+    let mut bench = bench(true);
+    let (_source, plan, _big) = two_files();
+    let mut sender = Sender::new(plan);
+    bench
+        .carry(&mut sender, |b, _| {
+            matches!(b.stage(), Some(TransferStage::Offered { .. }))
+        })
+        .await;
+
+    bench
+        .rules
+        .abilities
+        .lock()
+        .unwrap()
+        .end_session(&ConnectionId::for_test(1).to_string());
+    bench.command(TransferCommand::Decide(true));
+    let events = bench
+        .carry(&mut sender, |_, events| !events.is_empty())
+        .await;
+    assert_eq!(events, [SenderEvent::Declined]);
+    assert!(bench.saved().is_empty());
+    assert!(bench.slot_is_free());
 }

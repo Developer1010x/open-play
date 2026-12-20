@@ -134,8 +134,29 @@ pub fn ensure_subdir(parent: &Path, name: &str) -> Result<PathBuf, DestError> {
 /// The temporary name for file `index` of a transfer, inside `base`. Hidden
 /// and ending in `.part`, so a half-written file is never mistaken for a
 /// finished one. The transfer id is receiver-minted, not from the sender.
+///
+/// The name also holds a value that differs from one run of the program to
+/// the next. Transfer ids start again at 1 in every run, so without it a
+/// half file left by a run that was killed would have the name of the first
+/// file of every later run, and that transfer would fail.
 pub fn temp_path(base: &Path, id: TransferId, index: usize) -> Result<PathBuf, DestError> {
-    Ok(real_base(base)?.join(format!(".openplay-{}-{index}.part", id.value())))
+    Ok(real_base(base)?.join(format!(
+        ".openplay-{:08x}-{}-{index}.part",
+        run_mark(),
+        id.value()
+    )))
+}
+
+/// A value chosen once per run of the program. It only has to differ between
+/// runs; it protects nothing.
+fn run_mark() -> u32 {
+    static MARK: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *MARK.get_or_init(|| {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos());
+        nanos ^ std::process::id().rotate_left(16)
+    })
 }
 
 /// Create the temporary file, failing if anything is already there (a link

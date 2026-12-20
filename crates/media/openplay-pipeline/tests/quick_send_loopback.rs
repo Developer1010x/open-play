@@ -49,6 +49,8 @@ struct Cast {
     receiver_events: DataChannelEvents,
     sender: SoundSenderPipeline,
     receiver: ReceiverPipeline,
+    /// Channels the sender opens later arrive here.
+    incoming: mpsc::UnboundedReceiver<OpenedChannel>,
     _peers: (WebRtcPeer, WebRtcPeer),
     _held: Vec<OpenedChannel>,
 }
@@ -169,6 +171,7 @@ async fn connect() -> Cast {
         receiver_events,
         sender,
         receiver,
+        incoming,
         _peers: (sender_peer, receiver_peer),
         _held: vec![(base, base_events), receiver_base],
     }
@@ -396,4 +399,79 @@ async fn a_channel_that_closes_mid_file_leaves_no_half_file() {
 
     cast.sender.stop().ok();
     cast.receiver.stop().ok();
+}
+
+/// What happens to the `files` label when the receiver closes the channel
+/// and the sender closes it a moment later, as "Stop files from this device"
+/// did on 20 Dec: can the sender open a `files` channel again?
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_files_channel_can_be_opened_again_after_both_ends_closed_it() {
+    let cast = connect().await;
+    let Cast {
+        sender_files,
+        sender_events,
+        receiver_files,
+        receiver_events,
+        sender,
+        receiver,
+        mut incoming,
+        _peers,
+        _held,
+    } = cast;
+    let mut ours = Some((sender_files, sender_events));
+    let mut theirs = Some((receiver_files, receiver_events));
+    for round in 0..6u64 {
+        // Round 0 uses the channel `connect` opened.
+        if round > 0 {
+            // The label is free only once the close has finished.
+            let mut tries = 0;
+            let (channel, mut events) = loop {
+                match create_data_channel(sender.webrtcbin(), FILES_CHANNEL_LABEL) {
+                    Ok(opened) => break opened,
+                    Err(e) if tries < 100 => {
+                        tries += 1;
+                        let _ = e;
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                    Err(e) => panic!("round {round}: the label never came free: {e}"),
+                }
+            };
+            if tries > 0 {
+                println!("round {round}: label free after {} ms", tries * 50);
+            }
+            let opened = timeout(Duration::from_secs(5), events.recv()).await;
+            assert_eq!(
+                opened.ok().flatten(),
+                Some(DataChannelEvent::Open),
+                "round {round}: `files` did not open again at the sender"
+            );
+            ours = Some((channel, events));
+            theirs = Some(
+                timeout(Duration::from_secs(5), incoming.recv())
+                    .await
+                    .unwrap_or_else(|_| panic!("round {round}: the receiver never saw `files`"))
+                    .expect("incoming stream ended"),
+            );
+        }
+        let (ours_channel, ours_events) = ours.take().unwrap();
+        let (theirs_channel, theirs_events) = theirs.take().unwrap();
+        ours_channel.send(&[0x02, 1, 2, 3]).ok();
+        let gap = Duration::from_micros(round % 20 * 250);
+        if round % 2 == 0 {
+            theirs_channel.close();
+            drop((theirs_channel, theirs_events));
+            tokio::time::sleep(gap).await;
+            ours_channel.close();
+            drop((ours_channel, ours_events));
+        } else {
+            ours_channel.close();
+            drop((ours_channel, ours_events));
+            tokio::time::sleep(gap).await;
+            theirs_channel.close();
+            drop((theirs_channel, theirs_events));
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    sender.stop().ok();
+    receiver.stop().ok();
 }

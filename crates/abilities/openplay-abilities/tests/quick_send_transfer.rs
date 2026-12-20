@@ -506,6 +506,27 @@ fn more_bytes_than_announced_fail_and_leave_nothing() {
     assert!(!desk.rules.is_busy());
 }
 
+/// A half file left in the folder by a run of the program that was killed
+/// must not stop the first transfer of a later run. Transfer ids start at 1
+/// in every run, so the old name `.openplay-1-0.part` would be met again.
+#[test]
+fn a_half_file_left_by_an_earlier_run_does_not_block_a_transfer() {
+    let mut desk = Desk::new();
+    let leftover = desk.dir.path().join(".openplay-1-0.part");
+    fs::write(&leftover, b"half a file from last time").unwrap();
+
+    let mut receiver = desk.receiver();
+    desk.accept_one(&mut receiver, &["a.bin"], 3, sha(b"abc"));
+    let begin = control(Control::FileBegin { index: 0 });
+    assert_eq!(desk.feed(&mut receiver, &begin), ReceiverEvent::Nothing);
+    desk.feed(&mut receiver, &data(b"abc"));
+    let done = desk.feed(&mut receiver, &control(Control::FileEnd { index: 0 }));
+    assert_eq!(done, ReceiverEvent::Done { files: 1 });
+    assert_eq!(fs::read(desk.dir.path().join("a.bin")).unwrap(), b"abc");
+    // The leftover is not ours to judge: it is left as it was.
+    assert_eq!(fs::read(&leftover).unwrap(), b"half a file from last time");
+}
+
 #[test]
 fn fewer_bytes_than_announced_fail_and_leave_nothing() {
     let mut desk = Desk::new();

@@ -38,6 +38,9 @@ const NAMES_SHOWN: usize = 8;
 /// before closing it itself.
 const CLOSE_AFTER: Duration = Duration::from_secs(5);
 
+/// The first byte of a frame that holds file bytes (`quick_send/frame.rs`).
+const DATA_FRAME: u8 = 0x02;
+
 /// How often a running transfer checks the clock and updates the progress.
 const TICK: Duration = Duration::from_millis(200);
 
@@ -105,9 +108,15 @@ pub type SharedFiles = Arc<Mutex<FilesView>>;
 
 /// The grants and the one-transfer-at-a-time rules. The session loop and the
 /// transfer tasks share them.
+///
+/// Two locks, on purpose. A transfer task holds `transfers` while it writes
+/// to disk, which can take seconds when a large file is synced. The session
+/// loop never takes that lock: it uses only `abilities`, which nobody holds
+/// for longer than one short call. So saving a file cannot make the session
+/// loop wait, and with it every cast's Stop, prompts and liveness checks.
 pub(super) struct Rules {
-    pub(super) abilities: Abilities,
-    pub(super) transfers: QuickSend,
+    pub(super) abilities: Mutex<Abilities>,
+    pub(super) transfers: Mutex<QuickSend>,
 }
 
 /// What the session loop tells a running transfer.
@@ -124,13 +133,17 @@ pub(super) enum TransferCommand {
 pub(super) struct FilesLink {
     /// Read by the data channel accept rule, on a GStreamer thread.
     pub(super) allowed: Arc<AtomicBool>,
+    /// The person said no to files from this device. It is not asked again
+    /// in this cast: a device must not be able to put the question back on
+    /// screen until someone presses Allow by mistake.
+    denied: bool,
     prompt: Option<PromptId>,
     transfer: Option<mpsc::UnboundedSender<TransferCommand>>,
 }
 
 /// Everything the session loop holds for Quick Send.
 pub(super) struct FilesHub {
-    pub(super) rules: Arc<Mutex<Rules>>,
+    pub(super) rules: Arc<Rules>,
     pub(super) view: SharedFiles,
     pub(super) links: HashMap<ConnectionId, FilesLink>,
     /// Where files are saved.
@@ -142,10 +155,10 @@ pub(super) struct FilesHub {
 impl FilesHub {
     pub(super) fn new(paired: PairedStore, folder: PathBuf) -> Self {
         Self {
-            rules: Arc::new(Mutex::new(Rules {
-                abilities: Abilities::new(paired),
-                transfers: QuickSend::new(Limits::default()),
-            })),
+            rules: Arc::new(Rules {
+                abilities: Mutex::new(Abilities::new(paired)),
+                transfers: Mutex::new(QuickSend::new(Limits::default())),
+            }),
             view: SharedFiles::default(),
             links: HashMap::new(),
             folder,
@@ -213,15 +226,23 @@ impl SessionLoop {
     }
 
     fn files_requested(&mut self, connection: ConnectionId, reply: &ConnectionHandle, name: &str) {
-        let Ok(mut rules) = self.files.rules.lock() else {
+        if self
+            .files
+            .links
+            .get(&connection)
+            .is_some_and(|link| link.denied)
+        {
+            deny(reply, AbilityDenyReason::Denied);
+            return;
+        }
+        let Ok(mut abilities) = self.files.rules.abilities.lock() else {
             deny(reply, AbilityDenyReason::Other);
             return;
         };
-        let asked = rules
-            .abilities
+        let asked = abilities
             .request(&grant_key(connection), name, Ability::Files, Scope::Session)
             .map(|prompt| prompt.id());
-        drop(rules);
+        drop(abilities);
         match asked {
             Ok(prompt) => {
                 info!(%connection, "Sender asks to send files; asking the user");
@@ -270,8 +291,8 @@ impl SessionLoop {
                 view.ask = None;
             }
         });
-        let outcome = match self.files.rules.lock() {
-            Ok(mut rules) => rules.abilities.decide(prompt, allow),
+        let outcome = match self.files.rules.abilities.lock() {
+            Ok(mut abilities) => abilities.decide(prompt, allow),
             Err(_) => Outcome::Stale,
         };
         let Some(active) = self.active.iter().find(|a| a.connection == connection) else {
@@ -286,6 +307,9 @@ impl SessionLoop {
                 answer(&active.reply, AbilityAction::Grant);
             }
             Outcome::Denied { .. } => {
+                if let Some(link) = self.files.links.get_mut(&connection) {
+                    link.denied = true;
+                }
                 info!(sender = %active.display_name, "User did not allow this device to send files");
                 deny(&active.reply, AbilityDenyReason::Denied);
             }
@@ -311,11 +335,10 @@ impl SessionLoop {
             channel.close();
             return;
         };
-        let granted = self.files.rules.lock().is_ok_and(|rules| {
-            rules
-                .abilities
-                .is_granted(&grant_key(connection), Ability::Files)
-        });
+        let granted =
+            self.files.rules.abilities.lock().is_ok_and(|abilities| {
+                abilities.is_granted(&grant_key(connection), Ability::Files)
+            });
         if !granted {
             // The accept rule already refuses this; checked again here because
             // the grant may have ended while the channel was opening.
@@ -365,8 +388,8 @@ impl SessionLoop {
             // removes its half file and frees the slot.
             link.transfer = None;
         }
-        if let Ok(mut rules) = self.files.rules.lock() {
-            rules.abilities.end_session(&grant_key(connection));
+        if let Ok(mut abilities) = self.files.rules.abilities.lock() {
+            abilities.end_session(&grant_key(connection));
         }
         edit_view(&self.files.view, |view| {
             if view
@@ -418,7 +441,7 @@ pub(super) struct Transfer {
     pub(super) connection: ConnectionId,
     pub(super) sender_name: String,
     pub(super) folder: PathBuf,
-    pub(super) rules: Arc<Mutex<Rules>>,
+    pub(super) rules: Arc<Rules>,
     pub(super) view: SharedFiles,
     pub(super) started: Instant,
 }
@@ -428,8 +451,21 @@ impl Transfer {
         Millis(self.started.elapsed().as_millis() as u64)
     }
 
-    fn show(&self, stage: TransferStage) {
+    /// Puts this transfer on screen. Never over another device's transfer
+    /// that is waiting for an answer or running: what the person is looking
+    /// at must not change under them, and its Accept must stay reachable.
+    pub(super) fn show(&self, stage: TransferStage) {
         edit_view(&self.view, |view| {
+            let taken_by_another = view.transfer.as_ref().is_some_and(|t| {
+                t.connection != self.connection
+                    && matches!(
+                        t.stage,
+                        TransferStage::Offered { .. } | TransferStage::Receiving { .. }
+                    )
+            });
+            if taken_by_another {
+                return;
+            }
             view.transfer = Some(TransferView {
                 connection: self.connection,
                 sender_name: self.sender_name.clone(),
@@ -484,6 +520,9 @@ impl Transfer {
         }
         let key = grant_key(self.connection);
         let mut receiver = Receiver::new(&self.folder, &key, &self.sender_name);
+        // A copy of the grants, renewed whenever the engine reads them.
+        let mut grants = Abilities::new(PairedStore::new(PathBuf::new()));
+        self.refresh(&mut grants);
         let mut outbox = Outbox::new();
         let mut total = 0u64;
         let mut over_since: Option<Instant> = None;
@@ -498,8 +537,14 @@ impl Transfer {
                         // Writing to disk: let the other tasks of the runtime
                         // carry on meanwhile.
                         tokio::task::block_in_place(|| {
-                            self.with_rules(|rules| {
-                                receiver.on_frame(&mut rules.transfers, &rules.abilities, &frame, now)
+                            // The grants are read when a control frame comes
+                            // (an offer is checked against them). File bytes
+                            // never need them.
+                            if frame.first() != Some(&DATA_FRAME) {
+                                self.refresh(&mut grants);
+                            }
+                            self.with_transfers(|transfers| {
+                                receiver.on_frame(transfers, &grants, &frame, now)
                             })
                         })
                     }
@@ -511,8 +556,10 @@ impl Transfer {
                 command = commands.recv() => match command {
                     Some(TransferCommand::Decide(allow)) => {
                         let now = self.now();
-                        let event = self.with_rules(|rules| {
-                            receiver.decide(&mut rules.transfers, &rules.abilities, allow, now)
+                        // Accept counts only if the grant still stands now.
+                        self.refresh(&mut grants);
+                        let event = self.with_transfers(|transfers| {
+                            receiver.decide(transfers, &grants, allow, now)
                         });
                         if allow && !receiver.is_over() {
                             self.show(TransferStage::Receiving { written: 0, total });
@@ -522,7 +569,7 @@ impl Transfer {
                     // Cancel on a transfer that is already over changes nothing.
                     Some(TransferCommand::Cancel) if receiver.is_over() => None,
                     Some(TransferCommand::Cancel) => {
-                        self.with_rules(|rules| receiver.cancel(&mut rules.transfers));
+                        self.with_transfers(|transfers| receiver.cancel(transfers));
                         Some(ReceiverEvent::Cancelled)
                     }
                     // Stop for this device, or its session ended.
@@ -538,7 +585,7 @@ impl Transfer {
                         return;
                     }
                     let now = self.now();
-                    self.with_rules(|rules| receiver.tick(&mut rules.transfers, now))
+                    self.with_transfers(|transfers| receiver.tick(transfers, now))
                 }
             };
 
@@ -601,11 +648,12 @@ impl Transfer {
         }
     }
 
-    /// Runs `f` with the shared rules. `None` if the lock is poisoned: then
+    /// Runs `f` with the transfer rules. This is the lock held while a file
+    /// is written; see [`Rules`]. `None` if the lock is poisoned: then
     /// nothing is decided and nothing is written.
-    fn with_rules<T>(&self, f: impl FnOnce(&mut Rules) -> T) -> Option<T> {
-        match self.rules.lock() {
-            Ok(mut rules) => Some(f(&mut rules)),
+    fn with_transfers<T>(&self, f: impl FnOnce(&mut QuickSend) -> T) -> Option<T> {
+        match self.rules.transfers.lock() {
+            Ok(mut transfers) => Some(f(&mut transfers)),
             Err(e) => {
                 warn!("Files rules lock poisoned: {e}");
                 None
@@ -613,12 +661,25 @@ impl Transfer {
         }
     }
 
+    /// Copies the grants as they are now into `grants`, holding their lock
+    /// only for the copy. With a poisoned lock the grants become empty, so
+    /// nothing new is accepted.
+    fn refresh(&self, grants: &mut Abilities) {
+        *grants = match self.rules.abilities.lock() {
+            Ok(abilities) => abilities.clone(),
+            Err(e) => {
+                warn!("Files grants lock poisoned: {e}");
+                Abilities::new(PairedStore::new(PathBuf::new()))
+            }
+        };
+    }
+
     /// The channel is gone or the transfer was stopped: remove the half file,
     /// free the slot, and say so if a transfer was really running.
     fn end(&self, receiver: &mut Receiver, text: &str) {
         let was_running = !receiver.is_over();
         let had_bytes = receiver.written() > 0;
-        self.with_rules(|rules| receiver.end(&mut rules.transfers));
+        self.with_transfers(|transfers| receiver.end(transfers));
         if was_running && had_bytes {
             self.show(TransferStage::Ended { text: text.into() });
         } else {
@@ -638,7 +699,10 @@ fn failure_text(code: FailCode) -> &'static str {
             "A file did not arrive as announced, so it was not kept."
         }
         FailCode::Stalled => "The sender went quiet, so the transfer was stopped.",
-        FailCode::Disk => "A file could not be saved. Check the free space in Downloads.",
+        FailCode::Disk => {
+            "A file could not be saved in Downloads. The disk may be full, or it may be \
+             a kind of disk (such as a USB stick) that OpenPlay cannot save to safely."
+        }
         FailCode::Protocol | FailCode::Other => "The transfer was stopped because of an error.",
     }
 }
