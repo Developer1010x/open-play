@@ -1,0 +1,109 @@
+//! Which question is on screen.
+//!
+//! The cast prompt, the code, "send you files?" and "accept these files?" all
+//! sit in the middle of the screen with buttons in the same place. So there is
+//! one slot for all of them: a question which is visible is never replaced by
+//! another one, and the buttons of a new question wait a moment, so that a tap
+//! meant for the last one does not answer it.
+
+use std::time::{Duration, Instant};
+
+use openplay_abilities::PromptId;
+use openplay_signaling::ConnectionId;
+
+use crate::net::{FilesView, Status, TransferStage};
+
+/// How long a new question's buttons stay off.
+const ARM_AFTER: Duration = Duration::from_millis(800);
+
+/// Names one question. Two different questions never compare equal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Question {
+    Cast(ConnectionId),
+    Code(ConnectionId),
+    FilesAsk(ConnectionId, PromptId),
+    Offer(ConnectionId, u64),
+}
+
+/// The questions waiting for a person, the one to show first at the front.
+/// Files come only from a device that is casting, so only over video.
+pub(super) fn pending(status: &Status, files: &FilesView, streaming: bool) -> Vec<Question> {
+    let mut waiting = Vec::new();
+    match status {
+        Status::PendingConsent { connection, .. } => waiting.push(Question::Cast(*connection)),
+        Status::ShowingCode { connection, .. } => waiting.push(Question::Code(*connection)),
+        Status::Waiting | Status::Failed { .. } => {}
+    }
+    if streaming {
+        if let Some(ask) = &files.ask {
+            waiting.push(Question::FilesAsk(ask.connection, ask.prompt));
+        }
+        if let Some(transfer) = &files.transfer {
+            if let TransferStage::Offered { offer, .. } = transfer.stage {
+                waiting.push(Question::Offer(transfer.connection, offer));
+            }
+        }
+    }
+    waiting
+}
+
+#[derive(Debug, Default)]
+pub(super) struct QuestionSlot {
+    shown: Option<(Question, Instant)>,
+}
+
+impl QuestionSlot {
+    /// The question to draw now: the one already shown for as long as it is
+    /// still waiting, otherwise the first of `waiting`.
+    pub(super) fn show(&mut self, waiting: &[Question], now: Instant) -> Option<Question> {
+        let kept = self.shown.filter(|(q, _)| waiting.contains(q));
+        self.shown = kept.or_else(|| waiting.first().map(|q| (*q, now)));
+        self.shown.map(|(q, _)| q)
+    }
+
+    /// Whether the shown question has been up long enough to be answered.
+    pub(super) fn armed(&self, now: Instant) -> bool {
+        self.shown
+            .is_some_and(|(_, since)| now.duration_since(since) >= ARM_AFTER)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(n: u64) -> ConnectionId {
+        ConnectionId::for_test(n)
+    }
+
+    #[test]
+    fn a_visible_question_is_not_replaced() {
+        let mut slot = QuestionSlot::default();
+        let now = Instant::now();
+        let offer = Question::Offer(id(1), 1);
+        let cast = Question::Cast(id(2));
+        assert_eq!(slot.show(&[offer], now), Some(offer));
+        // A cast request goes to the front of the list, but not on screen.
+        assert_eq!(slot.show(&[cast, offer], now), Some(offer));
+        assert_eq!(slot.show(&[cast], now), Some(cast));
+        assert_eq!(slot.show(&[], now), None);
+    }
+
+    #[test]
+    fn every_new_question_waits_before_it_can_be_answered() {
+        let mut slot = QuestionSlot::default();
+        let start = Instant::now();
+        assert!(!slot.armed(start));
+        slot.show(&[Question::Offer(id(1), 1)], start);
+        assert!(!slot.armed(start));
+        let later = start + ARM_AFTER;
+        assert!(slot.armed(later));
+        // The same connection offering other files is another question.
+        slot.show(&[Question::Offer(id(1), 2)], later);
+        assert!(!slot.armed(later));
+        // So is the code after Allow.
+        slot.show(&[Question::Cast(id(1))], later);
+        slot.show(&[Question::Code(id(1))], later + ARM_AFTER);
+        assert!(!slot.armed(later + ARM_AFTER));
+    }
+}

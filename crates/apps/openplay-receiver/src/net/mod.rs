@@ -31,6 +31,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
+use openplay_abilities::PromptId;
 use openplay_common::{AppConfig, PROTOCOL_VERSION};
 use openplay_crypto::pairing::{self, CodeExchange, PairedStore, Side};
 use openplay_crypto::CertificateManager;
@@ -120,6 +121,7 @@ enum Command {
     /// The answer to "Allow this device to send you files?".
     FilesDecide {
         connection: ConnectionId,
+        prompt: PromptId,
         allow: bool,
     },
     /// The answer to an offered transfer, or Cancel on a running one.
@@ -170,18 +172,23 @@ impl NetHandle {
         self.files.lock().map(|v| v.clone()).unwrap_or_default()
     }
 
-    /// Answers "Allow this device to send you files?". The connection comes
-    /// from the [`FilesAsk`] on screen, so the answer cannot reach another
-    /// device.
-    pub fn decide_files(&self, connection: ConnectionId, allow: bool) {
-        self.send(Command::FilesDecide { connection, allow });
+    /// Answers "Allow this device to send you files?". The connection and the
+    /// prompt come from the [`FilesAsk`] on screen, so the answer cannot reach
+    /// another device or a later question.
+    pub fn decide_files(&self, connection: ConnectionId, prompt: PromptId, allow: bool) {
+        self.send(Command::FilesDecide {
+            connection,
+            prompt,
+            allow,
+        });
     }
 
-    /// Accepts or declines the transfer offered by `connection`.
-    pub fn decide_transfer(&self, connection: ConnectionId, accept: bool) {
+    /// Accepts or declines the offer `offer` of `connection`, as named by the
+    /// [`TransferStage::Offered`] on screen.
+    pub fn decide_transfer(&self, connection: ConnectionId, offer: u64, allow: bool) {
         self.send(Command::Transfer(
             connection,
-            files::TransferCommand::Decide(accept),
+            files::TransferCommand::Decide { offer, allow },
         ));
     }
 

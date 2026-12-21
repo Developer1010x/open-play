@@ -64,9 +64,11 @@ impl SessionLoop {
                     Command::Disconnect(connection) => {
                         self.tear_down(connection, SessionEndReason::UserStopped);
                     }
-                    Command::FilesDecide { connection, allow } => {
-                        self.handle_files_decision(connection, allow);
-                    }
+                    Command::FilesDecide {
+                        connection,
+                        prompt,
+                        allow,
+                    } => self.handle_files_decision(connection, prompt, allow),
                     Command::Transfer(connection, command) => {
                         self.handle_transfer_command(connection, command);
                     }
