@@ -966,6 +966,17 @@ fn files_answer(action: AbilityAction) -> Option<SignalingMessage> {
     Some(ability("files", action))
 }
 
+/// The prompt id of the files question on screen.
+fn files_prompt(session: &SessionLoop) -> openplay_abilities::PromptId {
+    files_view(session).ask.expect("a files question").prompt
+}
+
+/// Answers the files question on screen.
+fn answer_files(session: &mut SessionLoop, connection: ConnectionId, allow: bool) {
+    let prompt = files_prompt(session);
+    session.handle_files_decision(connection, prompt, allow);
+}
+
 /// The accept rule's flag for connection 1, as `handle_offer` takes it.
 fn files_flag(session: &mut SessionLoop) -> Arc<std::sync::atomic::AtomicBool> {
     session.files_allowed_flag(ConnectionId::for_test(1))
@@ -989,6 +1000,7 @@ fn a_files_request_waits_for_a_person_and_allow_grants_it() {
         Some(FilesAsk {
             connection: id,
             sender_name: "Guest".to_string(),
+            prompt: files_prompt(&session),
         })
     );
     // The cast prompt's own status is untouched by a files question.
@@ -998,13 +1010,14 @@ fn a_files_request_waits_for_a_person_and_allow_grants_it() {
     send_as_owner(&mut session, files_request());
     assert!(rx.try_recv().is_err());
 
-    session.handle_files_decision(id, true);
+    let prompt = files_prompt(&session);
+    session.handle_files_decision(id, prompt, true);
     assert_eq!(rx.try_recv().ok(), files_answer(AbilityAction::Grant));
     assert!(flag.load(Ordering::SeqCst));
     assert_eq!(files_view(&session).ask, None);
 
     // A second answer to the same question does nothing.
-    session.handle_files_decision(id, false);
+    session.handle_files_decision(id, prompt, false);
     assert!(rx.try_recv().is_err());
     assert!(flag.load(Ordering::SeqCst));
 
@@ -1023,7 +1036,7 @@ fn deny_tells_the_sender_and_grants_nothing() {
     let flag = files_flag(&mut session);
 
     send_as_owner(&mut session, files_request());
-    session.handle_files_decision(ConnectionId::for_test(1), false);
+    answer_files(&mut session, ConnectionId::for_test(1), false);
     assert_eq!(
         rx.try_recv().ok(),
         files_answer(AbilityAction::Deny {
@@ -1053,6 +1066,28 @@ fn deny_tells_the_sender_and_grants_nothing() {
     assert!(!flag.load(Ordering::SeqCst));
 }
 
+/// An answer names one question. A click made for an earlier one, from the
+/// same connection, must not answer the question which followed it.
+#[test]
+fn an_answer_to_an_earlier_files_question_grants_nothing() {
+    let mut session = loop_under_test();
+    let mut rx = join(&mut session, 1);
+    drain(&mut rx);
+    let id = ConnectionId::for_test(1);
+    let flag = files_flag(&mut session);
+
+    send_as_owner(&mut session, files_request());
+    let earlier = files_prompt(&session);
+    send_as_owner(&mut session, ability("files", AbilityAction::Stop));
+    send_as_owner(&mut session, files_request());
+    drain(&mut rx);
+
+    session.handle_files_decision(id, earlier, true);
+    assert!(rx.try_recv().is_err());
+    assert!(!flag.load(Ordering::SeqCst));
+    assert_ne!(files_prompt(&session), earlier);
+}
+
 /// Two devices may send files. While the first one's offer waits for an
 /// answer, the second one's failed attempt must not take its place on screen.
 #[test]
@@ -1070,6 +1105,7 @@ fn another_devices_failure_does_not_replace_the_offer_on_screen() {
         started: std::time::Instant::now(),
     };
     let offered = TransferStage::Offered {
+        offer: 1,
         names: vec![("a.txt".to_string(), 1)],
         count: 1,
         total: 1,
@@ -1130,7 +1166,8 @@ fn a_second_device_cannot_replace_the_files_question_on_screen() {
         Some(ConnectionId::for_test(1))
     );
     // An answer aimed at the second device does not answer the first's question.
-    session.handle_files_decision(ConnectionId::for_test(2), true);
+    let prompt = files_prompt(&session);
+    session.handle_files_decision(ConnectionId::for_test(2), prompt, true);
     assert!(first.try_recv().is_err());
     assert!(files_view(&session).ask.is_some());
 }
@@ -1154,7 +1191,7 @@ fn the_files_permission_ends_with_the_session_and_with_stop() {
     };
 
     send_as_owner(&mut session, files_request());
-    session.handle_files_decision(id, true);
+    answer_files(&mut session, id, true);
     drain(&mut rx);
     assert!(granted(&session) && flag.load(Ordering::SeqCst));
 
@@ -1166,14 +1203,14 @@ fn the_files_permission_ends_with_the_session_and_with_stop() {
 
     // Granted again, then the sender itself says stop.
     send_as_owner(&mut session, files_request());
-    session.handle_files_decision(id, true);
+    answer_files(&mut session, id, true);
     assert!(granted(&session));
     send_as_owner(&mut session, ability("files", AbilityAction::Stop));
     assert!(!granted(&session) && !flag.load(Ordering::SeqCst));
 
     // Granted again, then the session ends.
     send_as_owner(&mut session, files_request());
-    session.handle_files_decision(id, true);
+    answer_files(&mut session, id, true);
     assert!(granted(&session));
     session.tear_down(id, SessionEndReason::UserStopped);
     assert!(!granted(&session) && !flag.load(Ordering::SeqCst));
@@ -1285,6 +1322,22 @@ fn bench(granted: bool) -> Bench {
 }
 
 impl Bench {
+    /// The number of the offer on screen.
+    fn offer(&self) -> u64 {
+        match self.stage() {
+            Some(TransferStage::Offered { offer, .. }) => offer,
+            other => panic!("no offer on screen: {other:?}"),
+        }
+    }
+
+    /// Accept or Decline, for the offer on screen.
+    fn answer(&self, allow: bool) {
+        self.command(TransferCommand::Decide {
+            offer: self.offer(),
+            allow,
+        });
+    }
+
     fn stage(&self) -> Option<TransferStage> {
         self.view.lock().unwrap().transfer.clone().map(|t| t.stage)
     }
@@ -1371,6 +1424,7 @@ async fn an_accepted_transfer_is_saved_and_shown_step_by_step() {
         names,
         count,
         total,
+        ..
     }) = bench.stage()
     else {
         unreachable!()
@@ -1380,7 +1434,16 @@ async fn an_accepted_transfer_is_saved_and_shown_step_by_step() {
     assert_eq!(names[0], ("big.bin".to_string(), 900_000));
     assert!(bench.saved().is_empty());
 
-    bench.command(TransferCommand::Decide(true));
+    // An Accept for some other offer changes nothing.
+    bench.command(TransferCommand::Decide {
+        offer: bench.offer() + 1_000_000,
+        allow: true,
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(matches!(bench.stage(), Some(TransferStage::Offered { .. })));
+    assert!(bench.saved().is_empty());
+
+    bench.answer(true);
     let events = bench
         .carry(&mut sender, |_, events| events.contains(&SenderEvent::Done))
         .await;
@@ -1411,7 +1474,7 @@ async fn a_declined_transfer_writes_nothing_and_leaves_the_screen() {
         })
         .await;
 
-    bench.command(TransferCommand::Decide(false));
+    bench.answer(false);
     let events = bench
         .carry(&mut sender, |_, events| !events.is_empty())
         .await;
@@ -1433,7 +1496,7 @@ async fn stopping_mid_file_removes_the_half_file_and_closes_the_channel() {
             matches!(b.stage(), Some(TransferStage::Offered { .. }))
         })
         .await;
-    bench.command(TransferCommand::Decide(true));
+    bench.answer(true);
     bench
         .carry(&mut sender, |b, _| {
             matches!(b.stage(), Some(TransferStage::Receiving { written, .. }) if written > 0)
@@ -1537,7 +1600,7 @@ async fn accept_after_the_permission_was_stopped_writes_nothing() {
         .lock()
         .unwrap()
         .end_session(&ConnectionId::for_test(1).to_string());
-    bench.command(TransferCommand::Decide(true));
+    bench.answer(true);
     let events = bench
         .carry(&mut sender, |_, events| !events.is_empty())
         .await;
@@ -1560,12 +1623,13 @@ fn a_withdrawn_files_request_takes_its_question_off_the_screen() {
 
     send_as_owner(&mut session, files_request());
     assert!(files_view(&session).ask.is_some());
+    let prompt = files_prompt(&session);
     send_as_owner(&mut session, ability("files", AbilityAction::Stop));
     assert_eq!(files_view(&session).ask, None);
     assert!(first.try_recv().is_err(), "a withdrawal needs no answer");
 
     // An Allow that was already on its way grants nothing.
-    session.handle_files_decision(ConnectionId::for_test(1), true);
+    session.handle_files_decision(ConnectionId::for_test(1), prompt, true);
     assert!(first.try_recv().is_err());
     assert!(!flag.load(Ordering::SeqCst));
 
@@ -1594,7 +1658,7 @@ async fn a_frame_after_the_transfer_is_over_does_not_make_the_receiver_close() {
             matches!(b.stage(), Some(TransferStage::Offered { .. }))
         })
         .await;
-    bench.command(TransferCommand::Decide(false));
+    bench.answer(false);
     bench
         .carry(&mut sender, |_, events| !events.is_empty())
         .await;

@@ -16,6 +16,7 @@ mod files;
 mod layout;
 mod netaddr;
 mod prompt;
+mod question;
 mod room;
 mod video;
 mod waiting;
@@ -52,6 +53,8 @@ pub struct ReceiverWindow {
     board: annotate::Board,
     /// "Remember this device" checkbox on the prompt.
     remember: bool,
+    /// The one question on screen.
+    questions: question::QuestionSlot,
     show_stats: bool,
     last_pointer_move: Instant,
     /// Address to type on a sender which cannot discover us.
@@ -107,6 +110,7 @@ impl ReceiverWindow {
             board: Default::default(),
             // Off: one quick Allow must not switch the code off for good.
             remember: false,
+            questions: Default::default(),
             show_stats: false,
             last_pointer_move: Instant::now(),
             local_address: local_address(),
@@ -369,6 +373,11 @@ impl eframe::App for ReceiverWindow {
             theme::BACKGROUND
         };
 
+        // Decided before anything is drawn, from one reading of the files.
+        let files = self.files_view();
+        let waiting = question::pending(&status, &files, streaming);
+        let question = self.questions.show(&waiting, Instant::now());
+
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(fill))
             .show(ctx, |ui| {
@@ -391,15 +400,16 @@ impl eframe::App for ReceiverWindow {
                 }
             });
 
-        let cast_question = matches!(
-            status,
-            Status::PendingConsent { .. } | Status::ShowingCode { .. }
-        );
-        if streaming && cast_question {
+        if streaming
+            && matches!(
+                question,
+                Some(question::Question::Cast(_) | question::Question::Code(_))
+            )
+        {
             self.floating_question(ctx, &status);
         }
         // Files come only from a device that is casting, so over the video.
-        self.files_overlay(ctx, cast_question);
+        self.files_overlay(ctx, &files, question);
 
         if dimmed {
             dim_overlay(ctx);

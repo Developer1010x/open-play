@@ -3,6 +3,8 @@
 //! These are the gates between a stranger on the network and this screen, so
 //! they live on their own: a change to them shows up by itself in review.
 
+use std::time::Instant;
+
 use egui::{RichText, Vec2};
 use openplay_signaling::ConnectionId;
 use openplay_ui as theme;
@@ -50,14 +52,15 @@ impl ReceiverWindow {
             "Remember this device (no code next time)",
         );
         ui.add_space(4.0);
+        let armed = self.questions.armed(Instant::now());
         ui.horizontal(|ui| {
             let button = Vec2::new(140.0, 42.0);
             ui.add_space(((ui.available_width() - 2.0 * button.x - 16.0) / 2.0).max(0.0));
-            if theme::primary_button(ui, "Allow", theme::SUCCESS, button, true).clicked() {
+            if theme::primary_button(ui, "Allow", theme::SUCCESS, button, armed).clicked() {
                 self.decide(connection, true);
             }
             ui.add_space(8.0);
-            if theme::primary_button(ui, "Deny", theme::DANGER, button, true).clicked() {
+            if theme::primary_button(ui, "Deny", theme::DANGER, button, armed).clicked() {
                 self.decide(connection, false);
             }
         });
