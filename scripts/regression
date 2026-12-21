@@ -1,0 +1,193 @@
+#!/bin/sh
+# Run the regression tests listed in docs/qa/regression-tests.txt, one by one,
+# and say which bug came back. Pure POSIX sh, no deps beyond cargo.
+#
+#   scripts/regression            build and run every listed test
+#   scripts/regression --no-gst   skip lines whose crate needs GStreamer
+#   scripts/regression --list     only check every listed test still exists (no build; CI runs this)
+#   scripts/regression --self-test  prove the checks fail when they should
+#
+# Why not just `cargo test`? Two reasons. A filter that matches nothing is GREEN
+# in cargo ("0 passed"), so a renamed or deleted test silently stops guarding
+# its bug; this script fails on that. And the output names the bug (RG11, #141),
+# not just a test function, which is what a release go/no-go needs.
+
+set -u
+cd "$(dirname "$0")/.." || exit 2
+
+LIST=docs/qa/regression-tests.txt
+MODE=run
+NO_GST=no
+for arg in "$@"; do
+    case "$arg" in
+        --list) MODE=list ;;
+        --no-gst) NO_GST=yes ;;
+        --self-test) MODE=self ;;
+        --file=*) LIST=${arg#--file=} ;;
+        -h | --help)
+            sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+            exit 0
+            ;;
+        *)
+            printf 'unknown argument: %s\n' "$arg" >&2
+            exit 2
+            ;;
+    esac
+done
+
+# Count `fn NAME(` in a crate's folder. Exactly one is the only good answer:
+# zero means the test is gone, two means the filter would be ambiguous.
+count_fn() {
+    dir=$1
+    name=$2
+    grep -rE "fn $name\(" "$dir" 2>/dev/null | wc -l | tr -d ' '
+}
+
+# Read the list, without comments and blank lines, as: id gst crate target test.
+lines() {
+    sed 's/#.*//' "$LIST" | awk 'NF >= 5 { print $1, $2, $3, $4, $5 }'
+}
+
+check_list() {
+    bad=0
+    if [ ! -f "$LIST" ]; then
+        printf 'FAIL  %s not found\n' "$LIST"
+        return 1
+    fi
+    seen=""
+    tmp=$(lines)
+    if [ -z "$tmp" ]; then
+        printf 'FAIL  %s lists no tests\n' "$LIST"
+        return 1
+    fi
+    while read -r id gst crate target test; do
+        case " $seen " in *" $id "*)
+            printf 'FAIL  %s: id used twice\n' "$id"
+            bad=1
+            ;;
+        esac
+        seen="$seen $id"
+        case "$gst" in yes | no) ;; *)
+            printf 'FAIL  %s: GST column must be yes or no, not %s\n' "$id" "$gst"
+            bad=1
+            ;;
+        esac
+        dir=$(ls -d crates/*/"$crate" 2>/dev/null | head -1)
+        if [ -z "$dir" ]; then
+            printf 'FAIL  %s: no crate %s under crates/\n' "$id" "$crate"
+            bad=1
+            continue
+        fi
+        if [ "$target" != lib ] && [ ! -f "$dir/tests/$target.rs" ]; then
+            printf 'FAIL  %s: %s/tests/%s.rs does not exist\n' "$id" "$dir" "$target"
+            bad=1
+            continue
+        fi
+        if [ "$target" = lib ]; then where="$dir/src"; else where="$dir/tests/$target.rs"; fi
+        n=$(count_fn "$where" "$test")
+        if [ "$n" != 1 ]; then
+            printf 'FAIL  %s: fn %s found %s times in %s (want exactly 1)\n' "$id" "$test" "$n" "$where"
+            bad=1
+        fi
+    done <<EOF
+$tmp
+EOF
+    return $bad
+}
+
+run_all() {
+    fails=""
+    passed=0
+    skipped=0
+    tmp=$(lines)
+    while read -r id gst crate target test; do
+        if [ "$NO_GST" = yes ] && [ "$gst" = yes ]; then
+            printf 'SKIP  %s %s (needs GStreamer)\n' "$id" "$test"
+            skipped=$((skipped + 1))
+            continue
+        fi
+        if [ "$target" = lib ]; then sel="--lib"; else sel="--test $target"; fi
+        # shellcheck disable=SC2086 # $sel is two words on purpose
+        out=$(cargo test --locked -q -p "$crate" $sel "$test" 2>&1 </dev/null)
+        code=$?
+        # Sum "N passed" over the result lines. A filter that matched nothing
+        # prints "0 passed" and exits 0: that is a FAIL here.
+        n=$(printf '%s\n' "$out" | sed -n 's/^test result: .* \([0-9][0-9]*\) passed.*/\1/p' |
+            awk '{ s += $1 } END { print s + 0 }')
+        if [ "$code" -eq 0 ] && [ "$n" -ge 1 ]; then
+            printf 'OK    %s %s\n' "$id" "$test"
+            passed=$((passed + 1))
+        else
+            why="exit $code, $n passed"
+            printf 'FAIL  %s %s (%s)\n' "$id" "$test" "$why"
+            printf '%s\n' "$out" | tail -20 | sed 's/^/        /'
+            fails="$fails $id"
+        fi
+    done <<EOF
+$tmp
+EOF
+    printf '\n%s passed, %s skipped' "$passed" "$skipped"
+    if [ -n "$fails" ]; then
+        printf ', FAILED:%s\n' "$fails"
+        printf 'Look up each id in %s to see which bug came back.\n' "$LIST"
+        return 1
+    fi
+    printf ', none failed\n'
+    return 0
+}
+
+self_test() {
+    st=0
+    dir=$(mktemp -d)
+    trap 'rm -rf "$dir"' EXIT
+    expect() { # expect <want: pass|fail> <label> <file content>
+        printf '%s\n' "$3" >"$dir/list.txt"
+        if (LIST="$dir/list.txt" check_list >/dev/null 2>&1); then got=pass; else got=fail; fi
+        if [ "$got" = "$1" ]; then
+            printf 'ok    %s\n' "$2"
+        else
+            printf 'WRONG %s: wanted %s, got %s\n' "$2" "$1" "$got"
+            st=1
+        fi
+    }
+    expect pass "a real test is found" \
+        "RG01 no openplay-crypto lib the_right_code_over_the_wrong_certificate_is_rejected"
+    expect fail "a renamed test is caught" \
+        "RG01 no openplay-crypto lib the_right_code_over_the_wrong_certificate_is_REJECTED"
+    expect fail "a missing crate is caught" \
+        "RG01 no openplay-nonesuch lib anything"
+    expect fail "a missing test file is caught" \
+        "RG01 no openplay-signaling nonesuch a_busy_sender_still_gets_the_last_message"
+    expect fail "a test in the wrong target is caught" \
+        "RG01 no openplay-signaling lib a_busy_sender_still_gets_the_last_message"
+    expect fail "a duplicate id is caught" \
+        "RG01 no openplay-crypto lib a_wrong_code_is_rejected
+RG01 no openplay-crypto lib codes_are_six_digits"
+    expect fail "a bad GST column is caught" \
+        "RG01 maybe openplay-crypto lib codes_are_six_digits"
+    expect fail "an empty list is caught" "# nothing here"
+    # The "0 passed is a failure" rule, on canned cargo output.
+    zero="test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 40 filtered out"
+    n=$(printf '%s\n' "$zero" | sed -n 's/^test result: .* \([0-9][0-9]*\) passed.*/\1/p' | awk '{ s += $1 } END { print s + 0 }')
+    if [ "$n" = 0 ]; then printf 'ok    "0 passed" counts as zero\n'; else
+        printf 'WRONG "0 passed" read as %s\n' "$n"
+        st=1
+    fi
+    [ "$st" = 0 ] && printf 'self-test passed\n'
+    return $st
+}
+
+case "$MODE" in
+    list)
+        if check_list; then
+            printf 'OK    every test in %s exists exactly once\n' "$LIST"
+        else
+            exit 1
+        fi
+        ;;
+    self) self_test || exit 1 ;;
+    run)
+        check_list || exit 1
+        run_all || exit 1
+        ;;
+esac
