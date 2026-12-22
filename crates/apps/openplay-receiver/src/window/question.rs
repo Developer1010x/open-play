@@ -118,6 +118,7 @@ mod tests {
                 connection: id(1),
                 sender_name: "Guest".into(),
                 prompt,
+                via_internet: false,
             }),
             ..Default::default()
         };
