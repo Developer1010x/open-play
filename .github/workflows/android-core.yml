@@ -1,10 +1,14 @@
 name: Android core
 
-# The plain-Kotlin part of the Android app: android/core-protocol (the wire
-# format and the receiver gate, replaying the shared vectors in fixtures/,
-# fixtures/README.md) and android/core-net (certificate, fingerprint and the TLS
-# WebSocket server, also run against the real Rust client by
-# scripts/android-net-interop). No Android SDK is needed. Not yet a required check.
+# The plain-Kotlin part of the Android app, no Android SDK needed:
+# android/core-protocol (the wire format and the receiver gate, replaying the
+# shared vectors in fixtures/, fixtures/README.md), android/core-net (certificate,
+# fingerprint, the TLS WebSocket server and the session loop, also run against
+# the real Rust client by scripts/android-net-interop), android/core-crypto (the
+# JNI pairing engine, run with a Rust sender by scripts/android-pairing-interop),
+# and android/core-abilities, core-links and core-notices (abilities, Shared
+# Clipboard and Quick Send, Notice Sync; each replays fixtures that
+# openplay-abilities writes). Not yet a required check.
 
 on:
   workflow_dispatch:
@@ -18,7 +22,14 @@ on:
       - "crates/net/openplay-signaling/**"
       - "crates/core/openplay-crypto/**"
       - "crates/core/openplay-protocol/**"
+      # core-abilities replays fixtures that openplay-abilities writes.
+      - "crates/abilities/openplay-abilities/**"
       - "scripts/android-net-interop"
+      - "crates/core/openplay-crypto-jni/**"
+      - "scripts/android-pairing-interop"
+      # android/core-notices replays the vectors notice_sync writes.
+      - "crates/abilities/openplay-abilities/src/notice_sync/**"
+      - "crates/abilities/openplay-abilities/tests/notice_fixtures.rs"
   pull_request:
     paths:
       - "android/**"
@@ -28,7 +39,14 @@ on:
       - "crates/net/openplay-signaling/**"
       - "crates/core/openplay-crypto/**"
       - "crates/core/openplay-protocol/**"
+      # core-abilities replays fixtures that openplay-abilities writes.
+      - "crates/abilities/openplay-abilities/**"
       - "scripts/android-net-interop"
+      - "crates/core/openplay-crypto-jni/**"
+      - "scripts/android-pairing-interop"
+      # android/core-notices replays the vectors notice_sync writes.
+      - "crates/abilities/openplay-abilities/src/notice_sync/**"
+      - "crates/abilities/openplay-abilities/tests/notice_fixtures.rs"
 
 permissions:
   contents: read
@@ -39,9 +57,15 @@ concurrency:
 
 jobs:
   test:
-    name: core-protocol and core-net tests (ubuntu-24.04, Java 17)
+    name: Android core module tests (ubuntu-24.04, Java 17)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    # The runner has an Android SDK, which would add :app to the build
+    # (android/settings.gradle.kts). This job tests the pure modules only, as on
+    # a machine without the SDK; the app has android-app.yml.
+    env:
+      ANDROID_HOME: ""
+      ANDROID_SDK_ROOT: ""
     steps:
       - uses: actions/checkout@v7
 
@@ -54,7 +78,7 @@ jobs:
           java-version: "17"
           cache: gradle
 
-      - name: Test core-protocol and core-net
+      - name: Test the Android core modules
         run: ./android/gradlew -p android test --console=plain
 
       # The real Rust client (`client_config_pinned`) against the Kotlin server:
@@ -63,3 +87,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Rust client against the Kotlin server
         run: sh scripts/android-net-interop
+
+      # The JNI library in the Kotlin gate, and a Rust sender's whole handshake
+      # (Allow, the code shown in Kotlin, the receiver's proof) against it.
+      - name: Rust sender against the Kotlin gate
+        run: sh scripts/android-pairing-interop

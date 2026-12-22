@@ -16,16 +16,28 @@ The Rust tests write the files. Never edit them by hand.
 | `crypto/code_exchange.json` | `crates/core/openplay-crypto/src/pairing/fixtures.rs` | SPAKE2 code exchanges with fixed randomness: the code, the fingerprint each side was given, both messages (`receiver_pub_ecdh`, `sender_pub_ecdh`), both keys, `pin_proof`, `confirm`, whether each side accepts the other's proof, the `remembered_secret`, how `verify` reads damaged proofs, and peer messages that `finish` must refuse. Cases: the right code, a code with leading zeros, a wrong code, and the right code over a relay's certificate. |
 | `crypto/certificate_fingerprint.json` | `crates/core/openplay-crypto/tests/fingerprint_fixtures.rs` | `certificate_fingerprint`: SHA-256 of DER bytes as upper-case hex pairs joined by `:` (the `fp` TXT value), with the normalised form. One case is a real `CertificateManager` certificate (public part only, PEM). A certificate cannot be made again from a seed, so the compare run recomputes the fingerprint of the saved certificate instead of a fresh one. Replayed by `android/core-net` (`ReceiverIdentityTest`). |
 | `crypto/remembered.json` | the same file | A remembered device: the secret, both nonces, both `auth_proof`s, and the checks that must pass or fail (replay, swapped nonces, another certificate, the wrong side). It also holds `sender_id_for` outputs and how a fingerprint is normalised. |
+| `abilities/abilities.json` | `crates/abilities/openplay-abilities/tests/fixtures.rs` | Every `Ability` in declaration order with its wire name, whether it `allows_always`, and its `prompt_text`; the `Scope` names and the default; names that are not an ability; and the full prompt sentence for several display names. Replayed by `android/core-abilities` (`AbilityFixturesTest`). |
+| `abilities/grants.json` | the same file | The grant and prompt decision table: scripted steps (`request`, `decide` naming the step whose prompt it answers, `withdraw`, `stop`, `end_session`, `forget_device`, `remember`/`unremember` a device, `is_granted`) run through the real `Abilities`. After each step: `expect` (the result, with Rust's error text for an invalid name), the open `prompt` and every grant in Rust's order. A port must give the same three after every step. |
+| `links/clipboard.json` | `crates/abilities/openplay-abilities/tests/links_fixtures.rs` | Shared Clipboard on the `clipboard` data channel: the frames a `ClipboardLink` writes for an item (or the `Refused` reason, for every mode, mime type, secret marker and size edge), what it makes of each frame it is given (text, refused, or close the channel, for every malformed start frame), the echo rule, and `SourceHints::from_mime_entries`. Replayed by `android/core-links` (`ClipboardFixturesTest`). |
+| `links/files_frames.json` | the same file | Quick Send frames on the `files` channel: every control written byte for byte, and `Frame::decode` of good and bad frames (JSON edge cases: repeated or unknown keys, numbers out of range, `-0`, floats, escapes, nesting, checksums), with the `FrameError`. |
+| `links/file_names.json` | the same file | `sanitize_file_name` (path traversal, hidden characters, Windows names, our own temporary names, lengths in bytes) and `QuickSend::offer` with the default limits (count, total size, depth, path length, the prompt text). |
+| `links/files_transfer.json` | the same file | Whole transfers between a real `Sender` and a real `Receiver`, every frame both ways and the files saved, and receiver scripts with frames a well-behaved sender never sends. |
+| `links/pickup.json` | `crates/abilities/openplay-abilities/tests/pickup_fixtures.rs` | Pick Up: `validate_link` for 210 inputs (benign, hostile schemes, IDN and punycode, IP literals, `@` tricks, backslashes, hidden characters, percent-encoding, lengths), each `ok` with the normalised url, shown host, `is_idn` and `is_local`, or the `error`; and scripted runs of `LinkPrompt` with real `link` grants. Replayed by `android/core-links` (`PickUpFixturesTest`), which may refuse more than Rust only for the cases it lists by name. |
+| `notices/sanitize.json` | `crates/abilities/openplay-abilities/tests/notice_fixtures.rs` | Notice Sync's `sanitize`: an untrusted notice in, the cleaned notice (`expect: ok`) or the refusal (`kind`, `field`) out, with every limit. Rust also checks that cleaning a cleaned notice changes nothing. Replayed by `android/core-notices` (`NoticeFixturesTest`). Notice Sync has no wire format yet, so these pin rules, not bytes. |
+| `notices/sync.json` | the same file | Scripted runs of `NoticeSync::handle` for one device: `grant`, `revoke`, `allow`, `disallow`, `post` (at a clock time) and `withdraw`, each with Rust's result. |
 
 ## Regenerate
 
 ```sh
 OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-protocol fixtures
 OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-crypto fixtures
+OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-abilities fixtures
+OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-abilities --test links_fixtures
+OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-abilities --test pickup_fixtures
 ```
 
 Without the variable the same tests compare. They fail, and print the command
-above, whenever `message.rs`, `pairing.rs` or `PROTOCOL_VERSION` changes what
+above, whenever `message.rs`, `pairing.rs`, the abilities' `ability.rs`/`grants.rs` or `PROTOCOL_VERSION` changes what
 Rust does. Then:
 
 1. Read the diff of the JSON. It is the change in behaviour that the Kotlin port
@@ -57,6 +69,8 @@ ability action does not compile until `tests/fixtures.rs` gives it a vector
   The Kotlin gate must do the same. Test that in the gate's own tests.
 - **Fingerprint normalisation** keeps only hex digits, in lower case. So
   `xyz:12` becomes `12`. That is Rust's behaviour, and it is recorded on purpose.
+- **Bytes in `links/`** are lower-case hex, or `{"prefix", "repeat", "length"}`
+  for long runs: `prefix`, then `length` bytes of `repeat` over and over.
 - **Hex case.** Rust writes lower case. `verify` and `verify_auth_proof` accept
   either case for the proof, but the remembered *secret* is used as raw key bytes
   of its hex text, so an upper-case secret is a different key.

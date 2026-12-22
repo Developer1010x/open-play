@@ -1,0 +1,269 @@
+{
+  "abilities": [
+    {
+      "allows_always": false,
+      "prompt_text": "show its screen here",
+      "wire": "cast"
+    },
+    {
+      "allows_always": false,
+      "prompt_text": "play sound here",
+      "wire": "audio"
+    },
+    {
+      "allows_always": false,
+      "prompt_text": "use this screen as a second screen",
+      "wire": "second_screen"
+    },
+    {
+      "allows_always": false,
+      "prompt_text": "use its keyboard and mouse to control this computer. It will be able to do anything you can do here",
+      "wire": "input"
+    },
+    {
+      "allows_always": false,
+      "prompt_text": "share your clipboard",
+      "wire": "clipboard"
+    },
+    {
+      "allows_always": true,
+      "prompt_text": "send you files",
+      "wire": "files"
+    },
+    {
+      "allows_always": true,
+      "prompt_text": "open links here",
+      "wire": "link"
+    },
+    {
+      "allows_always": false,
+      "prompt_text": "show its notifications here",
+      "wire": "notices"
+    },
+    {
+      "allows_always": false,
+      "prompt_text": "use this device's camera",
+      "wire": "camera"
+    },
+    {
+      "allows_always": false,
+      "prompt_text": "see and control this screen",
+      "wire": "remote_view"
+    }
+  ],
+  "default_scope": "session",
+  "not_abilities": [
+    "keyboard",
+    "Cast",
+    "remoteView",
+    "remote-view",
+    "",
+    "files "
+  ],
+  "prompt_text": [
+    {
+      "ability": "cast",
+      "display_name": "Laptop",
+      "text": "Laptop wants to show its screen here"
+    },
+    {
+      "ability": "audio",
+      "display_name": "Laptop",
+      "text": "Laptop wants to play sound here"
+    },
+    {
+      "ability": "second_screen",
+      "display_name": "Laptop",
+      "text": "Laptop wants to use this screen as a second screen"
+    },
+    {
+      "ability": "input",
+      "display_name": "Laptop",
+      "text": "Laptop (name chosen by the sender) wants to use its keyboard and mouse to control this computer. It will be able to do anything you can do here"
+    },
+    {
+      "ability": "clipboard",
+      "display_name": "Laptop",
+      "text": "Laptop wants to share your clipboard"
+    },
+    {
+      "ability": "files",
+      "display_name": "Laptop",
+      "text": "Laptop wants to send you files"
+    },
+    {
+      "ability": "link",
+      "display_name": "Laptop",
+      "text": "Laptop wants to open links here"
+    },
+    {
+      "ability": "notices",
+      "display_name": "Laptop",
+      "text": "Laptop wants to show its notifications here"
+    },
+    {
+      "ability": "camera",
+      "display_name": "Laptop",
+      "text": "Laptop wants to use this device's camera"
+    },
+    {
+      "ability": "remote_view",
+      "display_name": "Laptop",
+      "text": "Laptop wants to see and control this screen"
+    },
+    {
+      "ability": "cast",
+      "display_name": "Bhavana's laptop",
+      "text": "Bhavana's laptop wants to show its screen here"
+    },
+    {
+      "ability": "audio",
+      "display_name": "Bhavana's laptop",
+      "text": "Bhavana's laptop wants to play sound here"
+    },
+    {
+      "ability": "second_screen",
+      "display_name": "Bhavana's laptop",
+      "text": "Bhavana's laptop wants to use this screen as a second screen"
+    },
+    {
+      "ability": "input",
+      "display_name": "Bhavana's laptop",
+      "text": "Bhavana's laptop (name chosen by the sender) wants to use its keyboard and mouse to control this computer. It will be able to do anything you can do here"
+    },
+    {
+      "ability": "clipboard",
+      "display_name": "Bhavana's laptop",
+      "text": "Bhavana's laptop wants to share your clipboard"
+    },
+    {
+      "ability": "files",
+      "display_name": "Bhavana's laptop",
+      "text": "Bhavana's laptop wants to send you files"
+    },
+    {
+      "ability": "link",
+      "display_name": "Bhavana's laptop",
+      "text": "Bhavana's laptop wants to open links here"
+    },
+    {
+      "ability": "notices",
+      "display_name": "Bhavana's laptop",
+      "text": "Bhavana's laptop wants to show its notifications here"
+    },
+    {
+      "ability": "camera",
+      "display_name": "Bhavana's laptop",
+      "text": "Bhavana's laptop wants to use this device's camera"
+    },
+    {
+      "ability": "remote_view",
+      "display_name": "Bhavana's laptop",
+      "text": "Bhavana's laptop wants to see and control this screen"
+    },
+    {
+      "ability": "cast",
+      "display_name": "  spaced  ",
+      "text": "  spaced   wants to show its screen here"
+    },
+    {
+      "ability": "audio",
+      "display_name": "  spaced  ",
+      "text": "  spaced   wants to play sound here"
+    },
+    {
+      "ability": "second_screen",
+      "display_name": "  spaced  ",
+      "text": "  spaced   wants to use this screen as a second screen"
+    },
+    {
+      "ability": "input",
+      "display_name": "  spaced  ",
+      "text": "  spaced   (name chosen by the sender) wants to use its keyboard and mouse to control this computer. It will be able to do anything you can do here"
+    },
+    {
+      "ability": "clipboard",
+      "display_name": "  spaced  ",
+      "text": "  spaced   wants to share your clipboard"
+    },
+    {
+      "ability": "files",
+      "display_name": "  spaced  ",
+      "text": "  spaced   wants to send you files"
+    },
+    {
+      "ability": "link",
+      "display_name": "  spaced  ",
+      "text": "  spaced   wants to open links here"
+    },
+    {
+      "ability": "notices",
+      "display_name": "  spaced  ",
+      "text": "  spaced   wants to show its notifications here"
+    },
+    {
+      "ability": "camera",
+      "display_name": "  spaced  ",
+      "text": "  spaced   wants to use this device's camera"
+    },
+    {
+      "ability": "remote_view",
+      "display_name": "  spaced  ",
+      "text": "  spaced   wants to see and control this screen"
+    },
+    {
+      "ability": "cast",
+      "display_name": "日本語の電話",
+      "text": "日本語の電話 wants to show its screen here"
+    },
+    {
+      "ability": "audio",
+      "display_name": "日本語の電話",
+      "text": "日本語の電話 wants to play sound here"
+    },
+    {
+      "ability": "second_screen",
+      "display_name": "日本語の電話",
+      "text": "日本語の電話 wants to use this screen as a second screen"
+    },
+    {
+      "ability": "input",
+      "display_name": "日本語の電話",
+      "text": "日本語の電話 (name chosen by the sender) wants to use its keyboard and mouse to control this computer. It will be able to do anything you can do here"
+    },
+    {
+      "ability": "clipboard",
+      "display_name": "日本語の電話",
+      "text": "日本語の電話 wants to share your clipboard"
+    },
+    {
+      "ability": "files",
+      "display_name": "日本語の電話",
+      "text": "日本語の電話 wants to send you files"
+    },
+    {
+      "ability": "link",
+      "display_name": "日本語の電話",
+      "text": "日本語の電話 wants to open links here"
+    },
+    {
+      "ability": "notices",
+      "display_name": "日本語の電話",
+      "text": "日本語の電話 wants to show its notifications here"
+    },
+    {
+      "ability": "camera",
+      "display_name": "日本語の電話",
+      "text": "日本語の電話 wants to use this device's camera"
+    },
+    {
+      "ability": "remote_view",
+      "display_name": "日本語の電話",
+      "text": "日本語の電話 wants to see and control this screen"
+    }
+  ],
+  "scopes": [
+    "session",
+    "always"
+  ]
+}

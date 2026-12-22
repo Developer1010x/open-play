@@ -1,0 +1,72 @@
+name: Android app
+
+# Builds the two debug APKs of android/app, phone and board
+# (docs/android-receiver-design.md, section 9b), and checks that the board build
+# cannot capture: verifyBoardDebugNoCapture fails on a capture permission or any
+# foreground service in its merged manifest, or MediaProjection or Share code
+# (org.openplay.app.share) in its dex. Uses the Android SDK the runner already
+# has (ANDROID_HOME, with android-36 and build-tools 36.0.0). Debug builds only,
+# signed with a throwaway debug key: not for distribution. Not yet a required check.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - "android/**"
+      - ".github/workflows/android-app.yml"
+      - "scripts/android-api-check"
+  pull_request:
+    paths:
+      - "android/**"
+      - ".github/workflows/android-app.yml"
+      - "scripts/android-api-check"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-app-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  apk:
+    name: phone and board debug APKs (ubuntu-24.04, Java 17)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      # The wrapper jar is a binary in the repository; check it is Gradle's own.
+      - uses: gradle/actions/wrapper-validation@v6
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Build both APKs and check the board one cannot capture
+        run: >-
+          ./android/gradlew -p android --console=plain
+          :app:assemblePhoneDebug :app:assembleBoardDebug :app:verifyBoardDebugNoCapture
+
+      # The core modules are plain JVM code, which no compiler or lint checks
+      # against Android: check every Java API they call exists at the app's minSdk.
+      - name: Core modules use only Java APIs Android has at minSdk
+        run: |
+          ./android/gradlew -p android --console=plain \
+            :core-protocol:classes :core-net:classes :core-crypto:classes \
+            :core-abilities:classes :core-links:classes :core-notices:classes
+          min_sdk=$(sed -n 's/.*minSdk = \([0-9]*\).*/\1/p' android/app/build.gradle.kts)
+          scripts/android-api-check "$ANDROID_HOME/platforms/android-36/data/api-versions.xml" \
+            "$min_sdk" android/core-*/build/classes/kotlin/main
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: openplay-debug-apks
+          path: |
+            android/app/build/outputs/apk/phone/debug/*.apk
+            android/app/build/outputs/apk/board/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14

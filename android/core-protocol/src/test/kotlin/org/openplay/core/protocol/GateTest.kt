@@ -67,6 +67,17 @@ class GateTest {
     }
 
     @Test
+    fun `the status on screen never prints the code`() {
+        val g = gate()
+        g.onMessage(1, alice, request())
+        allow(g, 1)
+        val shown = shown(g)
+        assertEquals(6, shown.code.length)
+        assertFalse(shown.code in shown.toString(), "toString gives the code away")
+        assertTrue("Alice" in shown.toString())
+    }
+
+    @Test
     fun `the right code after Allow lets the sender in, confirm before accept`() {
         val g = gate()
         g.onMessage(1, alice, request(audio = true))
@@ -567,6 +578,50 @@ class GateTest {
         assertClean(g)
         g.decide(2, code.prompt, accept = false, remember = false) // a late tap on a gone code
         assertFalse(g.isAdmitted(2))
+    }
+
+    @Test
+    fun `a sender that withdraws is closed, and one connection never gets a second prompt`() {
+        val g = gate()
+        g.onMessage(1, alice, request())
+        g.onMessage(1, alice, SignalingMessage.SessionEnd(SessionEndReason.USER_STOPPED))
+        assertEquals(listOf(1L), transport.closed, "withdrawing closes the connection, as session.rs does")
+        // Asking again with another name on the same connection: busy and closed (gate.rs `prompted`).
+        g.onMessage(1, alice, request("Mallory"))
+        assertEquals(GateStatus.Waiting, g.status, "no second prompt on one connection")
+        assertEquals(listOf(reject(RejectReason.BUSY)), transport.to(1))
+        assertEquals(listOf(1L, 1L), transport.closed)
+        // Also after Deny or a wrong code the connection is done for good.
+        g.onMessage(2, bob, request("Bob", "openplay-bob"))
+        deny(g)
+        now += 1_000_000
+        g.onMessage(2, bob, request("Bob", "openplay-bob"))
+        assertEquals(GateStatus.Waiting, g.status)
+        assertEquals(reject(RejectReason.BUSY), transport.to(2).last())
+        // A gone connection is forgotten.
+        g.connectionClosed(1)
+        g.onMessage(1, alice, request())
+        assertTrue(g.status is GateStatus.PendingConsent)
+    }
+
+    @Test
+    fun `a closed gate frees every handle, forgets every session and ignores a reused connection id`() {
+        val g = gate(GateConfig("Room", maxScreens = 2))
+        ProtocolFixturesTest.admit(g, engine, transport, 1, alice)
+        g.onMessage(2, bob, request("Bob", "openplay-bob"))
+        allow(g, 2)
+        val code = shown(g)
+        g.close()
+        assertClean(g)
+        assertTrue(g.admitted.isEmpty())
+        // A new server's connection 1 and 2: nothing is inherited, nothing is answered.
+        val before = transport.sent.size
+        g.onMessage(2, bob, right(code.code))
+        g.decide(2, code.prompt, accept = true, remember = false)
+        g.onMessage(1, alice, request())
+        assertFalse(g.isAdmitted(1))
+        assertEquals(GateStatus.Waiting, g.status)
+        assertEquals(before, transport.sent.size)
     }
 
     @Test
