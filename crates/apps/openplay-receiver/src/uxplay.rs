@@ -803,12 +803,16 @@ fn pump(events: impl Read, tx: &SyncSender<Event>, watch: &Watch<'_>, kill: impl
         };
         match &event {
             Event::PairingFailed => {
-                let before = watch
-                    .failures
-                    .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
-                        Some(n.saturating_add(1))
-                    })
-                    .unwrap_or(u32::MAX);
+                // Add one, stopping at u32::MAX; `before` is the count before.
+                let mut before = watch.failures.load(Ordering::SeqCst);
+                while let Err(now) = watch.failures.compare_exchange_weak(
+                    before,
+                    before.saturating_add(1),
+                    Ordering::SeqCst,
+                    Ordering::SeqCst,
+                ) {
+                    before = now;
+                }
                 if before.saturating_add(1) == watch.kill_after {
                     warn!("Too many wrong codes: stopping UxPlay");
                     kill();
