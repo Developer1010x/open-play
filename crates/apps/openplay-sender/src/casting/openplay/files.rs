@@ -715,6 +715,21 @@ mod tests {
             .unwrap_or_else(|_| panic!("timed out at {:?}", control.file_send()));
     }
 
+    /// Waits for the receiver's end of a `files` channel to finish closing.
+    /// The next channel must wait for it, not only for ours: our `webrtcbin`
+    /// gives it the same SCTP stream id, and a receiver still closing its old
+    /// channel on that id feeds the new one into the old one and never reports
+    /// it (GStreamer 1.28, `_on_sctpdec_pad_added`). In use a person chooses
+    /// the next files, which takes far longer; the test does it at once.
+    async fn closed_at_the_receiver(events: &mut DataChannelEvents) {
+        let closing = async {
+            while !matches!(events.recv().await, Some(DataChannelEvent::Closed) | None) {}
+        };
+        timeout(DEADLINE, closing)
+            .await
+            .expect("the receiver's end of `files` never closed");
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn chosen_files_are_asked_for_offered_and_sent_over_a_real_channel() {
         let mut cast = connect().await;
@@ -773,6 +788,7 @@ mod tests {
         let mut received_done = false;
         let mut saw_waiting = false;
         let mut saw_sending = false;
+        let mut first_closed = false;
 
         drive(
             &mut files,
@@ -791,6 +807,7 @@ mod tests {
                 if let Some((data, events)) = &mut channel {
                     while let Some(event) = events.try_recv() {
                         let DataChannelEvent::Message(frame) = event else {
+                            first_closed |= event == DataChannelEvent::Closed;
                             continue;
                         };
                         let now = Millis(started.elapsed().as_millis() as u64);
@@ -826,6 +843,10 @@ mod tests {
 
         // 3. The channel was closed after "done", so the label is free: a
         //    second set goes with no new question, on a new channel.
+        let (_first, mut first_events) = channel.take().expect("the receiver had `files`");
+        if !first_closed {
+            closed_at_the_receiver(&mut first_events).await;
+        }
         let (_source2, paths2, _) = files_to_send();
         control.dismiss_file_send();
         control.send_files(paths2);
@@ -842,7 +863,7 @@ mod tests {
         // 4. The receiver stops files: the transfer ends and says so. The
         //    sender does not close the channel itself; it waits for the
         //    receiver's close, so the two closes cannot cross.
-        let (receiver_end, _receiver_events) = timeout(DEADLINE, cast.incoming.recv())
+        let (receiver_end, mut receiver_events) = timeout(DEADLINE, cast.incoming.recv())
             .await
             .expect("the receiver never saw the second `files` channel")
             .expect("incoming ended");
@@ -860,6 +881,7 @@ mod tests {
         )
         .await;
         assert!(matches!(control.file_send(), FileSend::NotSent(_)));
+        closed_at_the_receiver(&mut receiver_events).await;
 
         // 5. Allowed again: a new `files` channel opens and reaches the
         //    receiver. (In the real run of 20 Dec this is where it stuck.)
