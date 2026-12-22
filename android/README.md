@@ -1,17 +1,19 @@
 # OpenPlay for Android
 
 The Android app (design: [`docs/android-receiver-design.md`](../docs/android-receiver-design.md);
-issues #184 A1, #185 A2, #187 A4).
+issues #184 A1, #185 A2, #186 A3, #187 A4).
 
 > **Status: only the plain-Kotlin core exists.** It is unit-tested on a desktop
-> JVM. There is no app, no APK, and nothing has run on an Android device or
-> against a real sender.
+> JVM. There is no app, no APK, and nothing has run on an Android device. The
+> signaling server has been run against the real Rust client on one machine over
+> loopback (`scripts/android-net-interop`), never against a sender on the network.
 
 ## What is here
 
 | Module | What it holds |
 |---|---|
 | `core-protocol` | Pure Kotlin/JVM, no Android classes. Every `SignalingMessage` with a JSON codec that writes the same bytes as Rust, `validate()` with the same limits, `checkName`, and the receiver `Gate`: Allow, then the code or a remembered proof, one guess per Allow, `busy` for a second sender, cool-down, and the replies sent before Allow. |
+| `core-net` | Pure Kotlin/JVM, no library beyond the JDK. `ReceiverIdentity`: a self-signed ECDSA P-256 certificate and key, saved as `openplay.crt.pem` / `openplay.key.pem` (key 0600, directory 0700) and loaded again; `Fingerprint.of` in the exact Rust format. `SignalingServer`: the TLS WebSocket server with the limits of `server.rs` (table below), handing each validated message to the thread that runs the `Gate` and offering a `GateTransport` for its replies. `ReceiverAdvertiser`: an interface only (see "What is missing"). |
 
 The Rust originals: `crates/core/openplay-protocol/src/message.rs` (wire format and
 limits) and `crates/apps/openplay-receiver/src/net/gate.rs` (the gate).
@@ -27,13 +29,14 @@ Needs Java 17. Nothing else: Gradle comes from the wrapper.
 
 ```sh
 cd android
-./gradlew :core-protocol:test
+./gradlew test
 ```
 
 From the repository root, as CI runs it (`.github/workflows/android-core.yml`):
 
 ```sh
-./android/gradlew -p android :core-protocol:test
+./android/gradlew -p android test
+scripts/android-net-interop    # also needs cargo
 ```
 
 The tests read the shared vectors from `../fixtures` directly; they are never
@@ -52,6 +55,35 @@ What runs:
 - `CodecEdgeTest`: inputs not yet in the fixtures, with the answers of the real
   Rust code (see the class comment). They belong in
   `crates/core/openplay-protocol/tests/fixtures.rs`.
+- `ReceiverIdentityTest` (core-net): `Fingerprint.of` against
+  `fixtures/crypto/certificate_fingerprint.json` (written by
+  `cargo test -p openplay-crypto fixtures`, including a real `CertificateManager`
+  certificate), the certificate's fields (v3, P-256, ecdsa-with-SHA256, CN, DNS
+  name, validity, self-signature), saving and loading, file modes, a key readable
+  by others tightened, half an identity replaced, a key of another certificate
+  refused.
+- `SignalingServerTest` (core-net): every limit in the table below, against a
+  hand-written TLS WebSocket client with a pinned trust manager.
+- `SignalingServerHardeningTest` (core-net): one regression test per finding of
+  the security audit: a peer that stops reading cannot stall the timers or
+  `close()` (H1); trickling one TLS record through a slow relay does not stretch
+  the hello deadline (M1); an unbounded event queue is refused, and `close()`
+  with a stalled consumer leaves no connection threads (M2); a decoder exception
+  drops the message, not the connection (L1, with a throwing decoder put in:
+  no real input is known to cause one); a thread that cannot start does not stop
+  the server (L2); a CBC suite is refused (L3).
+- `SignalingLimitsTest` (core-net): reads the constants out of
+  `crates/net/openplay-signaling/src/server.rs` and `lib.rs` and compares them
+  with the Kotlin defaults, so the two cannot drift apart.
+- `RustClientInteropTest` (core-net): **skipped** unless
+  `-Popenplay.rustProbe=<path>` names the built
+  `crates/net/openplay-signaling/examples/pinned_probe.rs`;
+  `scripts/android-net-interop` builds it and runs this class. The real Rust
+  client (`SignalingClient` with `client_config_pinned`) connects pinned, its
+  `session_request` decodes in Kotlin and encodes back byte for byte as Rust sent
+  it, and the reply reaches Rust; the fingerprint in lower case without colons
+  works too; with a wrong fingerprint Rust refuses ("certificate fingerprint
+  mismatch") and nothing reaches the server's queue.
 - `CryptoFixturesTest`: **disabled**. `fixtures/crypto/*.json` need the real
   SPAKE2, so they are checked by `cargo test -p openplay-crypto-jni` and the JNI
   smoke script until a JVM test can load the library.
@@ -71,6 +103,52 @@ Kotlin refuses some text that serde accepts. No OpenPlay build sends any of it:
   serde refuses a repeated known field (`duplicate_field`), and Kotlin refuses
   a repeated key at any depth.
 
+## Signaling server limits (core-net)
+
+Each default is the Rust value (`SignalingLimitsTest` checks it) and each has a
+test in `SignalingServerTest`.
+
+| Rule (Rust constant) | Value | Where Kotlin enforces it |
+|---|---|---|
+| `HANDSHAKE_TIMEOUT`, TLS | 10 s | `Connection.run`: `within(...) { startHandshake() }`; the alarm kills the raw TCP socket |
+| `HANDSHAKE_TIMEOUT`, WebSocket upgrade | 10 s | `Connection.run`: `within(...) { acceptUpgrade }`; the request head is also capped at 8 KiB (`MAX_REQUEST_HEAD_BYTES`, Kotlin only) |
+| `HANDSHAKE_TIMEOUT`, each write | 10 s | `Connection.write`: a peer that stops reading is closed |
+| `MAX_CONNECTIONS` | 16 | `acceptLoop`: `Semaphore.tryAcquire`, refused by closing, never queued |
+| `MAX_CONNECTIONS_PER_IP` | 3 | `acceptLoop`: `takeIpSlot`, given back in `finally` |
+| `HELLO_DEADLINE` (a valid `session_request`) | 15 s | `readLoop`: each wait for a message has an alarm at the earlier of idle and hello, until a request passes `validate()` |
+| `IDLE_TIMEOUT` (no frame at all) | 120 s | `readLoop`: the same per-message alarm, so trickling bytes, even inside one TLS record, cannot stretch it |
+| `KEEPALIVE_INTERVAL` (server ping) | 30 s | `writeLoop` |
+| `MAX_MESSAGES_PER_SECOND` (messages and control frames, fixed 1 s window) | 50 | `readLoop` |
+| `MAX_MESSAGE_BYTES`, frame and reassembled message | 64 KiB | `WebSocket.Reader.next`: refused on the frame header, before the payload is read; closes with 1009 |
+| `validate()` before any state sees a message | all | `readLoop`: `SignalingCodec.read`; a bad message is dropped with no reply |
+| `CLOSE_TIMEOUT` after our close | 2 s | `writeLoop`: the socket goes 2 s after our close frame |
+| Reply queue, `ConnectionHandle.send` never blocks | 32 | `ConnectionHandle.send`: `offer`, false when full |
+| Bounded channel to the session loop (backpressure) | caller's | `bind` refuses an unbounded `events` queue; `deliver` waits while it is full, until `close()` |
+| `ACCEPT_BACKOFF`, `LISTEN_BACKLOG` | 100 ms, 1024 | `acceptLoop`, `bind` |
+
+Also as in Rust: a client frame must be masked, RSV bits must be clear, text
+must be UTF-8, a ping is answered with a pong; only TLS 1.3 and 1.2 are enabled,
+with rustls's suites (TLS 1.3 AES-GCM and ChaCha20, and for 1.2 only ECDHE-ECDSA
+with AES-GCM or ChaCha20, no CBC: `SignalingServer.CIPHER_SUITES`), and no client
+certificate is asked for (the code authenticates the sender).
+
+How deadlines end a connection: TLS runs on a raw TCP socket the server accepted
+itself, and every alarm, and `close()`, kills that raw socket with an RST (linger
+0). Nothing ever closes the `SSLSocket`: its `close()` waits for the TLS record
+lock, which a writer stuck on a peer that stopped reading holds, and that once
+blocked the one timer thread for good (audit H1). A connection that ends normally
+is closed with a FIN, so its last frame still arrives. No exception leaves a
+server thread (on Android that would end the app), and a thread that cannot be
+started gives its slots back and the server keeps accepting.
+
+Not ported: the relay feed (`StreamFeed`, `MAX_FED_CONNECTIONS`, the 100::/64
+address block), which belongs to Reach. The Rust server also has no
+connection-closed event; Kotlin adds `ServerEvent.Closed` for
+`Gate.connectionClosed`, which Rust gets from its liveness tick.
+
+The server only carries messages. Allow, the code and one guess per Allow stay in
+the `Gate`; nothing in `core-net` answers a `session_request` by itself.
+
 ## Gate rules worth knowing before wiring the app
 
 - `decide(connection, prompt, accept, remember)` takes the `PromptId` from the
@@ -87,10 +165,21 @@ Kotlin refuses some text that serde accepts. No OpenPlay build sends any of it:
 ## What is missing
 
 - **The `app` module** (phone and board flavours, the manifest, the Allow and code
-  screens, the TLS WebSocket server, mDNS, libwebrtc). It waits for the Android SDK,
-  which is not installed on the build machines yet.
-- `core-net`, `core-media` and `core-crypto` (the JNI binding and the `Pairing`
-  class), from the design note's layout.
+  screens, libwebrtc, and the `NsdManager` implementation of `ReceiverAdvertiser`).
+  It waits for the Android SDK, which is not installed on the build machines yet.
+- **mDNS.** Nothing advertises `_openplay._tcp` yet, so a Linux `openplay list`
+  cannot find a phone: issue #186's "done when" is **not** met. The order the app
+  must keep is in `ReceiverAdvertiser`: identity, then bind, then register with
+  `fp` and the real port.
+- Nothing in `core-net` has run on Android. It uses only `java.net`,
+  `java.nio.file`, `java.security` and `javax.net.ssl`, which Android has, but
+  whether Android's TLS provider and `KeyManagerFactory` accept the in-memory
+  PKCS12 key store as the JDK does is untested. The server ends connections by
+  closing the raw TCP socket and never closes the `SSLSocket` on top (closing it
+  can block); whether Conscrypt then frees its native TLS state promptly, or only
+  at garbage collection, has to be checked on a device.
+- `core-media` and `core-crypto` (the JNI binding and the `Pairing` class), from
+  the design note's layout.
 - A `PairingEngine` over the JNI library, and replaying `fixtures/crypto` through it.
 - Ping/pong, SDP and ICE handling. The gate leaves them to the media layer, which
   takes them only for a connection where `Gate.isAdmitted` is true.

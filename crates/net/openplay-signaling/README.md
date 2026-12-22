@@ -31,3 +31,16 @@ Messages are serialised to JSON text frames via `serde_json`. Binary frames and 
 ```bash
 cargo test -p openplay-signaling
 ```
+
+## Example: `pinned_probe`
+
+`examples/pinned_probe.rs` connects to a receiver as a sender does to a discovered
+one (`client_config_pinned`), sends one `SessionRequest` and prints the reply. It
+exists to test other implementations of the server against this client;
+`scripts/android-net-interop` runs it against the Kotlin server in
+`android/core-net`. Changing a limit in `server.rs` or `lib.rs` makes that
+module's `SignalingLimitsTest` fail until the Kotlin default follows.
+
+```bash
+cargo run -p openplay-signaling --example pinned_probe -- 127.0.0.1:7290 <fingerprint>
+```
