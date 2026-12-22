@@ -15,10 +15,10 @@ Runs still owed, all by a person on a real desktop (GNOME and KDE):
 | Pick Up, KDE | N6 | no: same |
 | Quick Send, GNOME and KDE | N6 | no: built (#179, #180) and in-process tests pass (22 Dec, below); no person's run on either desktop |
 | Clipboard, GNOME and KDE | N6 | no: not built (#97) |
-| Second Screen, GNOME and KDE | K7 | no |
-| Tray, GNOME and KDE | K7 | partly: GNOME driven over D-Bus on 2026-12-15 (see below); no person's click, no screenshot, KDE untried |
-| Tidy drawings, GNOME and KDE | K7 | no (needs a touch board or a mouse in drawing mode) |
-| Installer checks (`.deb` clean Ubuntu; macOS DMG, Windows EXE, Flatpak) | K7 | no: CI builds all four, nobody has installed one on a clean machine (see below) |
+| Second Screen, GNOME and KDE | K7 | no: on 23 Dec the GNOME probe waited for the portal's dialog, which needs a person ([test table](v0.3.0-beta-test-table.md), SS1) |
+| Tray, GNOME and KDE | K7 | partly: GNOME driven over D-Bus on 2026-12-15 (see below) and again on 2026-12-23 at `1c1e57d`, adding Receive off, Settings… and Open OpenPlay ([test table](v0.3.0-beta-test-table.md), TR1-TR5); no person's click, no screenshot, KDE untried |
+| Tidy drawings, GNOME and KDE | K7 | no (needs a touch board or a mouse in drawing mode); unit tests `23 passed` on the GNOME laptop, 23 Dec |
+| Installer checks (`.deb` clean Ubuntu; macOS DMG, Windows EXE, Flatpak) | K7 | no: CI builds all four, nobody has installed one on a clean machine (see below); the `.deb` was built and inspected on the GNOME laptop on 23 Dec, not installed (no sudo) |
 
 | Feature | Card | Label today | Evidence | Needed to move up |
 |---|---|---|---|---|

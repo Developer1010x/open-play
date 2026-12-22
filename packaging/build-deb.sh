@@ -14,6 +14,10 @@
 
 set -euo pipefail
 
+# Folders in the package take their mode from the umask; a 0002 umask gives
+# group-writable /usr folders. Pin what CI uses.
+umask 022
+
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 out_dir="${1:-$repo_root/dist}"
 mkdir -p "$out_dir"
