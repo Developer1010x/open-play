@@ -452,6 +452,11 @@ impl SessionLoop {
     /// Stop pressed on this device: the same, and the sender is told.
     pub(super) fn stop_files_and_tell(&mut self, connection: ConnectionId) {
         self.stop_files(connection);
+        // The person said stop: the sender may not ask again until a new
+        // session, or this would be a prompt that comes straight back.
+        if let Some(link) = self.files.links.get_mut(&connection) {
+            link.denied = true;
+        }
         if let Some(active) = self.active.iter().find(|a| a.connection == connection) {
             answer(&active.reply, AbilityAction::Stop);
         }

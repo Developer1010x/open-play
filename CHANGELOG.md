@@ -15,6 +15,14 @@ Everything below is on `master` and is **not in any release yet**. When the
 version is chosen, move these lines under `## [x.y.z] - date` (see
 `docs/releasing.md`).
 
+### Fixed
+- **Quick Send** (#96): a transfer of several files no longer fails with "the
+  sender went quiet" when the disk is slow to save one file (the time spent
+  saving is not the sender's silence); "Stop files from this device" now stays
+  stopped for the rest of the session instead of letting the sender ask again at
+  once; a very long file name is cut short on the Accept page so the buttons stay
+  on screen.
+
 ### Added
 - **Android: Camera Link rules on the phone (plain Kotlin, unit tested on a desktop JVM; no camera, no app screen, nothing on a device).** The new `android/core-camera` module checks the stream the phone offers (H.264, size, frame rate, bit rate) with the computer's limits, opens the phone's camera only after the person at the computer pressed Allow, drops frames the computer would refuse (empty, too large, faster than it accepts) before sending, keeps only the newest 8 frames when the network is slow, and closes the camera on every way out (Stop on either side, the permission taken away, the session gone, no frames for 3 seconds, the camera failing). A Rust test writes the computer's rules and scripted sessions to `fixtures/camera/`, and the Kotlin test replays every step, so a change on either side fails. How the camera's pictures travel to the computer is not decided yet, and the computer's virtual camera has never received a frame. Refs #191
 - **Android: presenter drawing's rules in Kotlin (built and unit tested on a desktop JVM; no drawing screen, nothing run on a phone or a touch board).** The new `android/core-drawing` module keeps the lines drawn over a cast as the computer's receiver does: five pens, undo of the last line on any sender, clear, the same limits, a finished line snapped to a clean line, arrow, box or ellipse, and lines that stay on the same spot of the picture when the view is resized, letterboxed or turned. Two fingers make no ink, and Draw does nothing without a sender. Drawing stays on the screen it was drawn on; nothing is sent or saved. A new Rust test writes the computer's answers to `fixtures/drawing/` and the Kotlin test replays them, so a change on either side fails. Refs #193

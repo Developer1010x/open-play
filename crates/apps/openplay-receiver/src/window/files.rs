@@ -122,9 +122,14 @@ impl ReceiverWindow {
         theme::card(ui, |ui| {
             for (name, size) in names {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(name).monospace());
+                    // The size is drawn first, on the right, so a very long
+                    // name is cut short instead of pushing the buttons away.
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(RichText::new(bytes_text(*size)).color(theme::MUTED));
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add(egui::Label::new(RichText::new(name).monospace()).truncate())
+                                .on_hover_text(name);
+                        });
                     });
                 });
             }

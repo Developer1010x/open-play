@@ -160,7 +160,7 @@ impl Receiver {
                 self.on_offer_end(rules, abilities, count, total, now)
             }
             Frame::Control(Control::FileBegin { index }) => self.on_file_begin(rules, index, now),
-            Frame::Control(Control::FileEnd { index }) => self.on_file_end(rules, index),
+            Frame::Control(Control::FileEnd { index }) => self.on_file_end(rules, index, now),
             Frame::Control(Control::Cancel) => {
                 if self.is_over() {
                     return self.close(rules);
@@ -359,7 +359,7 @@ impl Receiver {
         ReceiverEvent::Nothing
     }
 
-    fn on_file_end(&mut self, rules: &mut QuickSend, index: u32) -> ReceiverEvent {
+    fn on_file_end(&mut self, rules: &mut QuickSend, index: u32, now: Millis) -> ReceiverEvent {
         let Stage::Receiving(id) = self.stage else {
             return self.close(rules);
         };
@@ -390,6 +390,9 @@ impl Receiver {
             let _ = fs::remove_file(&temp);
             return self.fail(rules, FailCode::Disk);
         }
+        // Writing to disk took as long as it took. The sender cannot send the
+        // next file before it hears `FileOk`, so that wait is not its silence.
+        rules.file_saved(now);
         self.saved += 1;
         self.ack();
         self.send(Control::FileOk { index });
