@@ -3432,6 +3432,7 @@ dependencies = [
  "openplay-protocol",
  "openplay-signaling",
  "openplay-ui",
+ "rand 0.8.8",
  "serde_json",
  "tempfile",
  "tokio",
