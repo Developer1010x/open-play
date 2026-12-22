@@ -90,8 +90,8 @@ To build the bundle: `.github/workflows/flatpak.yml` (Actions, *Flatpak*, *Run
 workflow*, or `gh workflow run flatpak.yml --ref <branch>`). It generates the
 sources, runs `flatpak-builder`, writes `OpenPlay-<version>.flatpak` and its
 `.sha256`, installs it, and fails if `webrtcbin`, `nice`, `x264enc`,
-`rtph264pay`, `opusenc` or `pipewiresrc` is missing inside the sandbox. It can
-also be called from `release.yml` with `workflow_call`; that is not wired yet.
+`rtph264pay`, `opusenc` or `pipewiresrc` is missing inside the sandbox. A release
+tag also runs it, through `workflow_call` from `release.yml`.
 
 Locally:
 
@@ -152,9 +152,9 @@ build outputs for convenience, not a release channel.
 
 `packaging/build-dmg.sh` builds `OpenPlay.app` and
 `dist/OpenPlay-<version>-macos-<arch>.dmg`. `.github/workflows/macos-dmg.yml` runs
-it on `macos-15`, by hand only (`workflow_dispatch`), and uploads the `.dmg` and
-a log as a workflow artifact. It publishes nothing and `release.yml` does not
-build it.
+it on `macos-15`, by hand or from `release.yml` for a tag, and uploads the `.dmg`
+and a log as a workflow artifact. It publishes nothing itself; a tag's release
+attaches the `.dmg` (docs/releasing.md).
 
 **Status, plainly:** the workflow has run green on `macos-15`: the Rust build,
 the bundling, the ad-hoc signing and a smoke check that `openplay --help` starts

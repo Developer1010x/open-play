@@ -10,6 +10,25 @@ name: Android app
 
 on:
   workflow_dispatch:
+  # release.yml calls this with the version. It then also builds the files to
+  # attach (artifact `android-release-apks`): release APKs signed with the
+  # ANDROID_KEYSTORE_* secrets when they are set, otherwise the debug APKs,
+  # named `-debug` so nobody mistakes them for a signed release.
+  workflow_call:
+    inputs:
+      version:
+        description: Version for the file names, OpenPlay-<version>-android-<flavour>.apk
+        type: string
+        required: true
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
+      ANDROID_KEY_ALIAS:
+        required: false
+      ANDROID_KEY_PASSWORD:
+        required: false
   push:
     branches: [master]
     paths:
@@ -26,7 +45,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-app-${{ github.ref }}
+  # github.workflow is the caller's name when release.yml calls this.
+  group: android-app-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -61,6 +81,43 @@ jobs:
           min_sdk=$(sed -n 's/.*minSdk = \([0-9]*\).*/\1/p' android/app/build.gradle.kts)
           scripts/android-api-check "$ANDROID_HOME/platforms/android-36/data/api-versions.xml" \
             "$min_sdk" android/core-*/build/classes/kotlin/main
+
+      # Only when called by release.yml (inputs.version is empty otherwise).
+      - name: Release APKs (signed if the keystore secrets are set)
+        if: inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          OPENPLAY_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          OPENPLAY_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          OPENPLAY_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -eu
+          mkdir -p dist
+          out=android/app/build/outputs/apk
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            ks="$RUNNER_TEMP/openplay-release.jks"
+            trap 'rm -f "$ks"' EXIT
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$ks"
+            OPENPLAY_ANDROID_KEYSTORE="$ks" ./android/gradlew -p android --console=plain \
+              :app:assemblePhoneRelease :app:assembleBoardRelease :app:verifyBoardReleaseNoCapture
+            for f in phone board; do
+              cp "$out/$f/release/app-$f-release.apk" "dist/OpenPlay-${VERSION}-android-$f.apk"
+            done
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set: attaching debug-signed APKs (not for distribution)"
+            for f in phone board; do
+              cp "$out/$f/debug/app-$f-debug.apk" "dist/OpenPlay-${VERSION}-android-$f-debug.apk"
+            done
+          fi
+          ls -l dist
+
+      - uses: actions/upload-artifact@v7
+        if: inputs.version != ''
+        with:
+          name: android-release-apks
+          path: dist/*.apk
+          if-no-files-found: error
 
       - uses: actions/upload-artifact@v7
         with:

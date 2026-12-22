@@ -62,6 +62,7 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 - Shared Clipboard, first slice (#97): the rules only, in `openplay-abilities`. Off by default; text only with a size limit; copies marked secret by a password manager are never sent; text from the other device is not sent back; rate limited; asked for once per session. Built, not tried: it reads no real clipboard, has no screen and sends nothing over the network yet.
 
 ### Changed
+- **A release tag now builds every platform.** Pushing a `v*.*.*` tag first runs the checks on Linux (formatting, Clippy, the tests, the dependency audit and the Android core tests), then builds the Linux `.deb` and tarball, the macOS `.dmg`, the Windows installer, the Android phone and board APKs and the Flatpak in parallel, and attaches all of them with one `SHA256SUMS` to the draft release. The macOS and Windows files are unsigned; the APKs are signed only when the `ANDROID_KEYSTORE_*` secrets are set, and are otherwise debug builds named `-debug`. See `docs/releasing.md`.
 - **Quick Send: a device that takes back its "send you files?" question three times in one cast is not asked about again in that cast.** Built and unit tested. #96
 - **CI now builds and tests every crate on Windows**, with the same GStreamer
   version the Windows installer ships. Before, it only compiled the crates that

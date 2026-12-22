@@ -1,6 +1,9 @@
 name: Release
 
-# Pushing a tag like v0.2.0 or v0.3.0-beta builds the files and opens a DRAFT
+# Pushing a tag like v0.2.0 or v0.3.0-beta runs the checks on Linux (fmt, clippy,
+# tests, cargo-deny, the Android core modules), then builds every platform in
+# parallel (Linux .deb and tarball, macOS .dmg, Windows installer, Android APKs,
+# Flatpak), writes one SHA256SUMS over all of them and opens a DRAFT
 # GitHub Release. A draft is visible only to people with write access, so nothing
 # goes public until a person reads it and presses Publish. `scripts/release-check`
 # says whether a tag can be cut; docs/releasing.md has the whole routine.
@@ -70,8 +73,32 @@ jobs:
           echo "prerelease=$pre" >> "$GITHUB_OUTPUT"
           echo "Releasing $version (prerelease: $pre, event: $EVENT)"
 
-  # The release is tested at the tag, even though CI tested master: a tag can be
-  # cut some time after the last green run.
+  # ── Checks, on Linux, before anything is built ───────────────────────────
+  # The release is checked at the tag, even though CI checked master: a tag can
+  # be cut some time after the last green run. Same commands as ci.yml.
+  lint:
+    name: Format, Clippy, dependency audit
+    runs-on: ubuntu-24.04
+    # 45: the apt step's worst case is 39 minutes (see linux-deps/action.yml).
+    timeout-minutes: 45
+    needs: verify
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Install cargo-deny
+        uses: ./.github/actions/cargo-deny
+      - name: Dependency audit
+        run: cargo deny --locked check
+      - name: Install system dependencies
+        uses: ./.github/actions/linux-deps
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+
   test:
     name: Test
     runs-on: ubuntu-24.04
@@ -86,11 +113,18 @@ jobs:
       - name: Run tests
         run: cargo test --locked --all
 
-  build:
-    name: Build files
+  # The Android core modules (plain JVM, no SDK) and their Rust interop checks.
+  android-core:
+    name: Android core
+    needs: verify
+    uses: ./.github/workflows/android-core.yml
+
+  # ── Builds, in parallel, only after every check passed ──────────────────
+  linux:
+    name: Linux .deb and tarball
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    needs: [verify, test]
+    needs: [verify, lint, test, android-core]
     env:
       VERSION: ${{ needs.verify.outputs.version }}
     steps:
@@ -121,15 +155,70 @@ jobs:
           done
           tar -C stage -czf "dist/$dir.tar.gz" "$dir"
 
-      # Checksums of exactly the files that will be attached, so a download can
-      # be checked with `sha256sum -c SHA256SUMS`.
-      - name: Write SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-linux
+          path: |
+            dist/*.deb
+            dist/*.tar.gz
+          if-no-files-found: error
+
+  # The platform workflows are called as they are, so a tag builds exactly what
+  # their own dry runs build. Each uploads its file as an artifact of this run.
+  macos:
+    name: macOS
+    needs: [verify, lint, test, android-core]
+    uses: ./.github/workflows/macos-dmg.yml
+
+  windows:
+    name: Windows
+    needs: [verify, lint, test, android-core]
+    uses: ./.github/workflows/windows-installer.yml
+
+  android:
+    name: Android
+    needs: [verify, lint, test, android-core]
+    uses: ./.github/workflows/android-app.yml
+    with:
+      version: ${{ needs.verify.outputs.version }}
+    # Optional. Without them the release carries debug-signed APKs named -debug.
+    secrets:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+
+  flatpak:
+    name: Flatpak
+    needs: [verify, lint, test, android-core]
+    uses: ./.github/workflows/flatpak.yml
+
+  # Every platform's file in one place, with one SHA256SUMS over all of them.
+  # The per-file .sha256 and the build logs the platform workflows upload are
+  # left out: SHA256SUMS replaces the first, the second is not a release file.
+  collect:
+    name: Collect files and SHA256SUMS
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs: [linux, macos, windows, android, flatpak]
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: all
+      - name: Gather the release files
         run: |
           set -eu
+          mkdir dist
+          # Each glob must match, or cp fails: a platform with no file stops here.
+          cp all/release-linux/*.deb all/release-linux/*.tar.gz dist/
+          cp all/openplay-macos-dmg/*.dmg dist/
+          cp all/openplay-windows-installer-UNTESTED/*.exe dist/
+          cp all/android-release-apks/*.apk dist/
+          cp all/flatpak-bundle/*.flatpak dist/
           cd dist
-          sha256sum -- *.deb *.tar.gz > SHA256SUMS
+          sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
-
+          ls -l
       - uses: actions/upload-artifact@v7
         with:
           name: release-files
@@ -138,11 +227,11 @@ jobs:
 
   publish:
     name: Open the draft release
-    # Only for a pushed tag. A manual run is a dry run and stops after `build`.
+    # Only for a pushed tag. A manual run is a dry run and stops after `collect`.
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    needs: [verify, build]
+    needs: [verify, collect]
     permissions:
       contents: write
     env:
@@ -176,6 +265,8 @@ jobs:
             echo "---"
             echo "Built by CI from tag $TAG. Check the files with \`sha256sum -c SHA256SUMS\`."
             echo "What has and has not been tried on real hardware is in the README's Status table."
+            echo "The macOS .dmg and the Windows installer are unsigned and untested on a real machine;"
+            echo "Android APKs whose names end in -debug are debug-signed and not for distribution."
           } >> notes.md
 
       - name: Create the draft release

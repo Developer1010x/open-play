@@ -11,6 +11,9 @@ name: Windows installer (dry run)
 #   gh workflow run windows-installer.yml
 on:
   workflow_dispatch:
+  # release.yml calls this for a tag; the installer is the
+  # `openplay-windows-installer-UNTESTED` artifact.
+  workflow_call:
   pull_request:
     # Runs only when the packaging files themselves change, so the PR that adds or
     # edits them is its own dry run. Builds and uploads an artifact; publishes nothing.
