@@ -25,6 +25,7 @@ use openplay_pipeline::Crop;
 use openplay_ui as theme;
 use tracing::{info, warn};
 
+use crate::awake::StayAwake;
 use crate::control::CastControl;
 use crate::dnd::DoNotDisturb;
 use crate::receiver_list::{DiscoveredReceiver, Protocol};
@@ -62,6 +63,7 @@ pub struct SenderApp {
 
     /// Pauses notifications while casting, and restores them when dropped.
     dnd: DoNotDisturb,
+    awake: StayAwake,
 
     // Cast options
     quality: Quality,
@@ -218,6 +220,7 @@ impl SenderApp {
             #[cfg(target_os = "linux")]
             p2p_discovery_paused: false,
             dnd: DoNotDisturb::for_this_desktop(),
+            awake: StayAwake::for_this_system(),
             quality: Quality::Configured,
             // Off by default, since sound can carry private things.
             share_audio: false,

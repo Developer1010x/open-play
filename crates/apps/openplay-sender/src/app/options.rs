@@ -197,6 +197,13 @@ impl SenderApp {
             if let Some(note) = dnd_note {
                 ui.label(RichText::new(note).small().color(theme::MUTED));
             }
+            if self.awake.may_lock() {
+                ui.label(
+                    RichText::new("This computer may lock by itself, which can stop the cast")
+                        .small()
+                        .color(theme::MUTED),
+                );
+            }
 
             ui.horizontal(|ui| {
                 ui.checkbox(&mut self.limit_enabled, "Stop after");
