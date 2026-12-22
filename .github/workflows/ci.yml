@@ -105,6 +105,7 @@ jobs:
           sh scripts/check-beta-labels
           sh scripts/regression --self-test
           sh scripts/regression --list
+          sh scripts/test-two-machine-test
 
   # Every workspace member except openplay-pipeline, -sender and -receiver builds
   # without GStreamer or PipeWire, so it can be checked on macOS and Windows with

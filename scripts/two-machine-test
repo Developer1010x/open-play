@@ -87,7 +87,8 @@ fi
 
 commit=unknown
 dirty=unknown
-if have git && [ -d .git ]; then
+# Not `[ -d .git ]`: in a git worktree .git is a file, and the commit read "unknown".
+if have git && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     commit=$(git rev-parse --short HEAD 2>/dev/null || printf unknown)
     if [ -n "$(git status --porcelain 2>/dev/null)" ]; then
         dirty="yes (uncommitted changes)"
