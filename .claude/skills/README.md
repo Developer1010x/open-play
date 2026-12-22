@@ -41,5 +41,5 @@ Slash commands that drive OpenPlay's workflow. Most start [agents](../agents/REA
 |---|---|---|
 | `/op-threat-model` | STRIDE model for a change touching consent, pairing, signaling, capture or the network surface. | person-only |
 | `/op-crypto-audit` | Audit crypto and pairing constants against their specifications before a security release. | person-only |
-| `/op-license-check` | Check GPL compatibility, vendoring attribution, and the no-FairPlay / no-private-key rules before a release or a vendoring change. | person-only |
+| `/op-license-check` | Check GPL compatibility, vendoring attribution, and the FairPlay (receiver only, ported and credited) and no-private-key rules before a release or a vendoring change. | person-only |
 

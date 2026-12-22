@@ -1,10 +1,10 @@
 # Design: AirPlay receiver on Linux
 
-**Status: design only. No code written, and none planned.** This document was
-written so the FairPlay decision could be made before anyone started building.
-That decision has since been made — the answer is no, see
-[crypto.md](crypto.md#fairplay--not-fixed) — so what follows is kept for its
-protocol value, not as a roadmap.
+**Status: being built.** On 22 December 2026 the maintainer reversed the earlier
+"no" (see [crypto.md](crypto.md)): OpenPlay gets its own receiver in Rust, a port
+of UxPlay with its FairPlay code, so iPhone casts pass the Allow screen and code.
+The text below predates that decision; where it says FairPlay blocks the work,
+read it as the reason the port is needed.
 
 The goal is the direction OpenPlay does not currently support: an iPhone, iPad
 or Mac casts **to** a Linux machine, which decodes and displays the stream. That

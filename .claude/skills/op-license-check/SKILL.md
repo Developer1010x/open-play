@@ -1,6 +1,6 @@
 ---
 name: op-license-check
-description: Check GPL compatibility, vendoring attribution, and the no-FairPlay / no-private-key rules before a release or a vendoring change.
+description: Check GPL compatibility, vendoring attribution, and the FairPlay (receiver only, ported and credited) and no-private-key rules before a release or a vendoring change.
 disable-model-invocation: true
 ---
 

@@ -305,6 +305,28 @@ What changes and what does not:
 - The rule below still holds: nothing here is guessed. The vendored code is
   used as its authors ship it.
 
+### Revised 22 December 2026: OpenPlay's own AirPlay receiver, in Rust
+
+The maintainer decided to **replace UxPlay with OpenPlay's own receiver, written
+in Rust**, including the FairPlay handshake iPhones, iPads and Macs require for
+mirroring. UxPlay works, but it is a separate program with its own window and
+its own PIN, so iPhone casts never pass OpenPlay's Allow screen and code
+(`docs/uxplay-wiring.md`). This reverses, for receiving only, "FairPlay will not
+be implemented here" and the 13 December rule that UxPlay's FairPlay code is not
+rewritten. The circumvention concern above was put to the maintainer again
+before this decision.
+
+- **Receiving:** the Rust receiver is a port of UxPlay (GPL-3.0, credited in
+  `third_party/README.md` and the new crate's README). Its FairPlay code lives
+  in that crate, ported from `third_party/uxplay/lib/playfair`.
+- **Verification, not guessing:** every FairPlay function must give the same
+  bytes as UxPlay's C for the same input, checked by tests that run both. No
+  value is typed in from memory or derived by hand.
+- **Sending: unchanged.** `fairplay.rs` in `openplay-airplay` keeps its
+  placeholder keys and has no callers.
+- UxPlay stays in `third_party/` until the Rust receiver replaces it on a real
+  iPhone.
+
 ### Do not "fix" this by guessing
 
 The original bug was invented constants that looked plausible and passed their

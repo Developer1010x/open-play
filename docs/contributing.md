@@ -220,6 +220,7 @@ cast and report what happened.** Every protocol path in this repository is conne
   [airplay-receiver-design.md](airplay-receiver-design.md)
 - Packaging (Flatpak, Homebrew, Winget, AUR)
 
-**Not** useful: porting Apple's FairPlay key tables. That was considered and
-declined — see [crypto.md](crypto.md#fairplay--not-fixed). A PR adding them will
-be closed, so please do not spend time on it.
+FairPlay is ported from UxPlay for the Rust AirPlay receiver only (decision of
+22 December 2026 in [crypto.md](crypto.md)). Every value must match UxPlay's C
+byte for byte in a test; a PR with values typed in or derived by hand will be
+closed.

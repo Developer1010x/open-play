@@ -67,7 +67,7 @@ Areas where help goes furthest:
 | Sound on AirPlay and Miracast | Only OpenPlay carries sound today | Medium |
 | "Sound Only" casting and "Second Screen" (extend the desktop) | Planned, not built. See the [roadmap](docs/roadmap.md) | Hard |
 | macOS/Windows capture | Written, never verified | Medium |
-| [AirPlay receiver](docs/airplay-receiver-design.md) | Let iPhones cast *to* Linux. Design only; FairPlay has been ruled out, so Apple senders would refuse it | Hard |
+| [AirPlay receiver](docs/airplay-receiver-design.md) | Let iPhones cast *to* Linux. Being built in Rust as a port of UxPlay, FairPlay included (decision of 22 Dec 2026 in docs/crypto.md) | Hard |
 
 ## Ground rules
 

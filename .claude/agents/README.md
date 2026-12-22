@@ -42,7 +42,7 @@ Skills in [`../skills/`](../skills/README.md) start these agents; shapes in [`do
 | [protocol-reviewer](protocol-reviewer.md) | Review wire-format and state-machine changes for backward compatibility and PROTOCOL_VERSION correctness | no | inherit |
 | [pipeline-reviewer](pipeline-reviewer.md) | Review GStreamer pipeline and encoder changes for threading, leaks, caps and encoder-unit mistakes | no | inherit |
 | [portability-reviewer](portability-reviewer.md) | Review for platform gating, MSRV and cross-platform/clippy breakage | no | inherit |
-| [license-reviewer](license-reviewer.md) | Review for GPL compatibility, vendoring attribution, and the no-FairPlay / no-private-key rules | no | inherit |
+| [license-reviewer](license-reviewer.md) | Review for GPL compatibility, vendoring attribution, and the FairPlay (receiver only, ported and credited) and no-private-key rules | no | inherit |
 | [performance](performance.md) | Review for latency, unbounded buffers, blocked runtime/streaming threads and avoidable copies on the media path | no | inherit |
 | [ui-reviewer](ui-reviewer.md) | Review egui UI changes for accessibility, touch targets, and never showing secrets on screen | no | inherit |
 | [verifier](verifier.md) | Adversarially try to disprove one finding from another reviewer | no | inherit |

@@ -84,8 +84,9 @@ the full workflow. The floors:
 - No secret or private key in source, logs or git. Keys come from the data
   directory or the environment. The AirPlay **sender** has no FairPlay, and
   `crates/protocols/openplay-airplay/src/fairplay.rs` must never gain a caller.
-  Do not move FairPlay or any Apple key material from `third_party/` into
-  `crates/`. See the settled decision in `docs/crypto.md`.
+  The Rust AirPlay *receiver* ports UxPlay's FairPlay code (decision of
+  22 December 2026 in `docs/crypto.md`); every value must match UxPlay's C
+  byte for byte in a test, never typed in or guessed.
 - Never weaken the receiver's consent model: Allow, then the 6-digit code. No
   timeout that accepts. The sender's display name is security-relevant.
 
