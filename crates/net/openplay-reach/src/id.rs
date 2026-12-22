@@ -138,7 +138,7 @@ mod tests {
         let id = ReachId([0, 1, 10, 11, 0, 1, 12, 13, 0, 1]);
         let text = id.to_text();
         assert!(text.starts_with("01AB-01CD-01"), "{text}");
-        let typed = format!(" oi ab{} ", &text[4..].to_lowercase().replace('1', "l"));
+        let typed = format!(" oi ab{} ", text[4..].to_lowercase().replace('1', "l"));
         assert_eq!(typed.parse(), Ok(id), "{typed}");
     }
 
