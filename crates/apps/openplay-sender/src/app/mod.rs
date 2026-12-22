@@ -3,8 +3,9 @@
 //! The parts of the window live in their own files: `list` (discovery and the
 //! receiver list), `options` (quality and cast options), `casts` (starting and
 //! stopping casts), `cast_view` (running casts and the footer) and `add_dialog`
-//! (adding a receiver by address).
+//! (adding a receiver by address). `actions` is what shortcuts and the tray do.
 
+mod actions;
 mod add_dialog;
 mod cast_view;
 mod casts;
@@ -36,6 +37,8 @@ use options::{Quality, ScreenSize};
 pub struct SenderApp {
     // Config
     config: AppConfig,
+    /// Shortcuts, settings and opening animation; `None` inside the PC app.
+    shell: Option<theme::Shell>,
     // Tokio runtime for async networking
     tokio_rt: tokio::runtime::Runtime,
 
@@ -204,6 +207,7 @@ impl SenderApp {
         }
         Self {
             config,
+            shell: None,
             tokio_rt,
             event_rx,
             receivers,
@@ -253,7 +257,9 @@ impl SenderApp {
 impl SenderApp {
     fn header(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
+            theme::icon::picture(ui, 28.0);
             ui.label(RichText::new("OpenPlay").size(24.0).strong());
+            self.settings_button(ui);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 theme::badge(ui, &self.config.display_name, theme::MUTED);
             });
@@ -267,6 +273,7 @@ impl eframe::App for SenderApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll();
         self.take_dropped_files(ctx);
+        self.shell_actions(ctx);
         // A touch screen gets finger sized controls from its first touch on.
         theme::adapt_to_touch(ctx);
 
@@ -309,5 +316,6 @@ impl eframe::App for SenderApp {
         if self.show_add {
             self.add_dialog(ctx);
         }
+        self.show_shell(ctx);
     }
 }

@@ -4,6 +4,7 @@
 mod cli;
 mod remote_view;
 mod remote_view_model;
+mod shortcut_actions;
 #[cfg(target_os = "linux")]
 mod tray;
 mod tray_model;
@@ -47,6 +48,8 @@ enum Page {
 
 struct App {
     config: AppConfig,
+    /// Shortcuts, settings page and opening animation, around all pages.
+    shell: theme::Shell,
     page: Page,
     sender: SenderApp,
     /// `None` till the user starts receiving.
@@ -100,9 +103,34 @@ impl App {
         for command in commands {
             match command {
                 TrayCommand::OpenWindow => self.show_window(ctx),
-                TrayCommand::OpenToCast | TrayCommand::StopCasting | TrayCommand::OpenSettings => {
+                TrayCommand::OpenToCast => {
                     self.page = Page::Share;
                     self.show_window(ctx);
+                }
+                TrayCommand::OpenSettings => {
+                    self.shell.open_settings();
+                    self.show_window(ctx);
+                }
+                TrayCommand::ShowShortcuts => {
+                    self.shell.open_shortcuts();
+                    self.show_window(ctx);
+                }
+                TrayCommand::StopCast(key) => self.sender.stop_cast_to(&key),
+                TrayCommand::StopAllCasts => self.sender.stop_all_casts(),
+                TrayCommand::SetQuality(index) => self.sender.choose_quality(index),
+                TrayCommand::SetShareSound(on) => self.sender.set_shares_sound(on),
+                TrayCommand::SetPauseNotifications(on) => {
+                    self.sender.set_pauses_notifications(on);
+                }
+                TrayCommand::DisconnectSender(connection) => {
+                    if let Some(receiver) = &self.receiver {
+                        receiver.disconnect_sender(connection);
+                    }
+                }
+                TrayCommand::SetMuted(muted) => {
+                    if let Some(receiver) = &self.receiver {
+                        receiver.set_muted(muted);
+                    }
                 }
                 TrayCommand::SelectScreen(key) => {
                     self.sender.select_receiver(&key);
@@ -149,13 +177,23 @@ impl App {
 
     fn publish_tray_state(&mut self, ctx: &egui::Context) {
         let state = TrayState {
-            casting: self.sender.is_casting(),
+            casts: self.sender.running_casts(),
             receiving: self.receiver.is_some(),
             cast_request: self
                 .receiver
                 .as_ref()
                 .is_some_and(ReceiverWindow::wants_attention),
             screens: self.sender.receiver_choices(),
+            senders: self
+                .receiver
+                .as_ref()
+                .map(ReceiverWindow::senders)
+                .unwrap_or_default(),
+            muted: self.receiver.as_ref().and_then(ReceiverWindow::muted),
+            quality: self.sender.quality_choices(),
+            share_sound: self.sender.shares_sound(),
+            pause_notifications: self.sender.pauses_notifications(),
+            icon: self.shell.icon(),
         };
         if let Some(tray) = &mut self.tray {
             tray.publish(state);
@@ -165,10 +203,13 @@ impl App {
     }
 
     fn tabs(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.page, Page::Share, "Share my screen");
             ui.selectable_value(&mut self.page, Page::Receive, "Receive");
             ui.selectable_value(&mut self.page, Page::RemoteView, "Remote view");
+            if ui.button("Settings").clicked() {
+                self.shell.open_settings();
+            }
             if self.page == Page::Receive
                 && self.receiver.is_some()
                 && ui.button("Stop receiving").clicked()
@@ -217,8 +258,15 @@ impl App {
                 );
                 ui.add_space(12.0);
                 let size = egui::vec2(220.0, theme::TOUCH_TARGET);
-                if theme::primary_button(ui, "Start receiving", theme::SUCCESS, size, true)
-                    .clicked()
+                if theme::marked_button(
+                    ui,
+                    theme::Mark::Play,
+                    "Start receiving",
+                    theme::SUCCESS,
+                    size,
+                    true,
+                )
+                .clicked()
                 {
                     self.start_receiving(ctx);
                 }
@@ -238,6 +286,7 @@ impl eframe::App for App {
         self.sender.poll();
         // A remote screen being viewed is announced on every page.
         self.remote.poll(ctx);
+        self.handle_shortcuts(ctx);
 
         let fullscreen_video = self.page == Page::Receive
             && ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))
@@ -269,6 +318,7 @@ impl eframe::App for App {
                 None => self.start_page(ctx),
             },
         }
+        self.show_shell(ctx);
         self.publish_tray_state(ctx);
     }
 }
@@ -305,9 +355,11 @@ fn main() -> anyhow::Result<()> {
         return cli::run(command, config);
     }
 
+    let config_path = args.config.unwrap_or_else(AppConfig::default_path);
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("OpenPlay")
+            .with_icon(theme::window_icon(&config))
             .with_inner_size([560.0, 800.0])
             .with_min_inner_size([460.0, 560.0]),
         ..Default::default()
@@ -318,6 +370,7 @@ fn main() -> anyhow::Result<()> {
         Box::new(|cc| {
             let sender = SenderApp::new(cc, config.clone());
             theme::apply_touch_sizes(&cc.egui_ctx);
+            let shell = theme::Shell::new(&cc.egui_ctx, theme::Host::App, &config, config_path);
             #[cfg(target_os = "linux")]
             let tray = Some(tray::start(&cc.egui_ctx));
             #[cfg(not(target_os = "linux"))]
@@ -334,6 +387,7 @@ fn main() -> anyhow::Result<()> {
             }
             Ok(Box::new(App {
                 config,
+                shell,
                 page: Page::Share,
                 sender,
                 receiver: None,

@@ -9,3 +9,9 @@ description = "Theme and common widgets of the OpenPlay windows"
 
 [dependencies]
 egui = { workspace = true }
+openplay-common = { workspace = true }
+tracing = { workspace = true }
+sha2 = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

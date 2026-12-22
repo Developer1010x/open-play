@@ -29,6 +29,10 @@ openplay-receiver --config /path/to/config.toml
 - **Forget remembered devices** appears when something is remembered.
 - F11, F or double-click on the video for fullscreen; Esc to leave.
 - S shows the stats overlay (picture size, fps, video Mbps, audio kbps).
+- More keys: M mute, D drawing, Ctrl+Z undo, Ctrl+Backspace clear, N and P the
+  next and previous sender large, Ctrl+Comma settings, F1 the list. All can be
+  changed under **Settings** on the waiting page (`[shortcuts]` in the config).
+  No key answers Allow, the code or a files question.
 - With several senders: **Make large** puts one sender's tile large and the
   others in a strip below it; a tap on a strip tile swaps it in, **Even grid**
   goes back. **Disconnect** on a tile removes that sender.

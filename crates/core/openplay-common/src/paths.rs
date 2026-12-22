@@ -1,4 +1,4 @@
-use directories::{ProjectDirs, UserDirs};
+use directories::{BaseDirs, ProjectDirs, UserDirs};
 use std::path::PathBuf;
 
 const QUALIFIER: &str = "org";
@@ -31,6 +31,17 @@ pub fn downloads_dir() -> PathBuf {
             .unwrap_or_else(|| dirs.home_dir().join("Downloads")),
         None => data_dir().join("received"),
     }
+}
+
+/// Where a user's own copy of the launcher icon goes, which the desktop prefers
+/// to the installed one. `None` where there is no such place: not on Linux, or
+/// inside Flatpak, whose data folder the desktop does not look in.
+pub fn launcher_icon_path() -> Option<PathBuf> {
+    if !cfg!(target_os = "linux") || std::path::Path::new("/.flatpak-info").exists() {
+        return None;
+    }
+    let data = BaseDirs::new()?.data_dir().to_path_buf();
+    Some(data.join("icons/hicolor/scalable/apps/org.openplay.OpenPlay.svg"))
 }
 
 /// Creates config and data directories if they don't exist.

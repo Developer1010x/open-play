@@ -18,7 +18,7 @@ pub(super) enum Quality {
 }
 
 impl Quality {
-    const ALL: [Quality; 5] = [
+    pub(super) const ALL: [Quality; 5] = [
         Quality::Configured,
         Quality::Light,
         Quality::LowLatency,
@@ -26,7 +26,7 @@ impl Quality {
         Quality::Sharp,
     ];
 
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Quality::Configured => "My config",
             Quality::Light => "Light",
@@ -177,7 +177,7 @@ impl SenderApp {
                 })
                 .response
                 .on_hover_text(
-                    "Choose the receiver's screen size, so the picture is shown pixel for pixel. \
+                    "Choose the receiver's screen size, so the picture is shown sharp, at its own size. \
                      The receiver shows its size under Second screen in its controls.",
                 );
             }

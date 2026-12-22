@@ -11,6 +11,7 @@ mod error;
 mod logging;
 mod net;
 mod paths;
+mod ui_settings;
 
 pub use config::{
     AppConfig, DEFAULT_SCREENS, MAX_BITRATE_KBPS, MAX_FRAMERATE, MAX_SCREENS, MIN_BITRATE_KBPS,
@@ -19,7 +20,8 @@ pub use config::{
 pub use error::OpenPlayError;
 pub use logging::init_logging;
 pub use net::is_tailscale_range;
-pub use paths::{config_dir, data_dir, downloads_dir, ensure_dirs};
+pub use paths::{config_dir, data_dir, downloads_dir, ensure_dirs, launcher_icon_path};
+pub use ui_settings::{save_ui_settings, UiSettings};
 
 /// Default signaling port for OpenPlay receivers.
 pub const DEFAULT_PORT: u16 = 7290;

@@ -43,6 +43,9 @@ pub(super) struct RoomLock {
     /// Shown under the pad after a wrong PIN or during the lockout.
     message: Option<&'static str>,
     last_activity: Instant,
+    /// Enter was pressed for the pad while a question is on screen, see
+    /// [`ReceiverWindow::block_answer_keys`].
+    enter: bool,
 }
 
 impl RoomLock {
@@ -57,6 +60,7 @@ impl RoomLock {
             locked_out_until: None,
             message: None,
             last_activity: now,
+            enter: false,
         }
     }
 
@@ -79,6 +83,10 @@ impl RoomLock {
             self.entry = Some(String::new());
             self.message = None;
         }
+    }
+
+    pub(super) fn keep_enter(&mut self, enter: bool) {
+        self.enter = enter && self.pad_is_open();
     }
 
     fn close_pad(&mut self) {
@@ -183,7 +191,7 @@ impl ReceiverWindow {
             )
         });
         let mut pressed: Option<char> = None;
-        let mut submit = enter;
+        let mut submit = enter | std::mem::take(&mut room.enter);
         let mut close = cancel;
         let mut back = back;
 

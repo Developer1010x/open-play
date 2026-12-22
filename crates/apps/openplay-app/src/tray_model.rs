@@ -7,16 +7,57 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 
+use openplay_receiver::ConnectionId;
+use openplay_ui::icon::IconColour;
+
 /// The state of the app that the tray shows. The app sends a fresh copy when it
 /// changes; the tray never reads the app directly.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TrayState {
-    pub casting: bool,
+    /// The casts running from this computer, as `(receiver key, name)`.
+    pub casts: Vec<(String, String)>,
     pub receiving: bool,
     /// Somebody is waiting for this computer's answer to a cast.
     pub cast_request: bool,
     /// Screens found on the network, as `(key, label)`, for the "Cast to" list.
     pub screens: Vec<(String, String)>,
+    /// The senders shown on this computer.
+    pub senders: Vec<(ConnectionId, String)>,
+    /// Whether their sound is muted; `None` if none of them sends any.
+    pub muted: Option<bool>,
+    /// The quality presets, and which one the next cast uses.
+    pub quality: Vec<(&'static str, bool)>,
+    pub share_sound: bool,
+    pub pause_notifications: bool,
+    pub icon: IconColour,
+}
+
+/// The longest name from the network shown in the menu.
+const MAX_NAME_CHARS: usize = 40;
+
+/// A name from the network, safe to stand in the menu: one short line, in quotes
+/// so that it cannot pass for the menu's own words.
+fn quoted(name: &str) -> String {
+    let name = openplay_sender::clean_name(name);
+    let mut short: String = name.chars().take(MAX_NAME_CHARS).collect();
+    if name.chars().count() > MAX_NAME_CHARS {
+        short.push('\u{2026}');
+    }
+    format!("\u{201c}{short}\u{201d}")
+}
+
+/// Turns red, green, blue, alpha into the alpha, red, green, blue of the tray.
+pub fn argb(mut rgba: Vec<u8>) -> Vec<u8> {
+    for pixel in rgba.chunks_exact_mut(4) {
+        pixel.rotate_right(1);
+    }
+    rgba
+}
+
+/// A label as the tray's menu protocol wants it: there a single `_` is not shown
+/// and marks the next letter as a key to press.
+pub fn escape_label(label: &str) -> String {
+    label.replace('_', "__")
 }
 
 /// The most screens listed in the menu; the rest are in the window.
@@ -37,13 +78,23 @@ pub enum TrayCommand {
     /// Show the window on the Share page with this screen selected. It does
     /// not start a cast: Start, and the code if asked, stay in the window.
     SelectScreen(String),
-    /// Show the window on the Share page, where the cast options are.
+    /// Show the window with the settings page.
     OpenSettings,
+    /// Show the window with the list of keyboard shortcuts.
+    ShowShortcuts,
     /// Show the window on the Receive page, where the prompt is.
     ShowCastPrompt,
-    /// Show the window on the Share page, where each cast has its Stop button.
-    StopCasting,
+    /// Stop the cast to the receiver with this key.
+    StopCast(String),
+    StopAllCasts,
+    /// Choose the preset at this place in [`TrayState::quality`].
+    SetQuality(usize),
+    SetShareSound(bool),
+    SetPauseNotifications(bool),
     SetReceiving(bool),
+    /// End this sender's cast to this computer.
+    DisconnectSender(ConnectionId),
+    SetMuted(bool),
     Quit,
 }
 
@@ -63,6 +114,14 @@ pub enum MenuEntry {
         entries: Vec<MenuEntry>,
     },
     Separator,
+}
+
+fn toggle(label: &str, checked: bool, command: fn(bool) -> TrayCommand) -> MenuEntry {
+    MenuEntry::Toggle {
+        label: label.to_string(),
+        checked,
+        command: command(!checked),
+    }
 }
 
 fn action(label: &str, command: TrayCommand) -> MenuEntry {
@@ -98,16 +157,63 @@ pub fn menu(state: &TrayState) -> Vec<MenuEntry> {
         label: "Cast to".to_string(),
         entries: cast_to,
     });
-    if state.casting {
-        entries.push(action("Stop casting…", TrayCommand::StopCasting));
+    for (key, name) in &state.casts {
+        entries.push(action(
+            &format!("Stop casting to {}", quoted(name)),
+            TrayCommand::StopCast(key.clone()),
+        ));
     }
-    entries.push(MenuEntry::Toggle {
-        label: "Receive".to_string(),
-        checked: state.receiving,
-        command: TrayCommand::SetReceiving(!state.receiving),
+    if state.casts.len() > 1 {
+        entries.push(action("Stop all", TrayCommand::StopAllCasts));
+    }
+    entries.push(MenuEntry::Separator);
+    entries.push(toggle(
+        "Receive",
+        state.receiving,
+        TrayCommand::SetReceiving,
+    ));
+    for (connection, name) in &state.senders {
+        entries.push(action(
+            &format!("Disconnect {}", quoted(name)),
+            TrayCommand::DisconnectSender(*connection),
+        ));
+    }
+    if let Some(muted) = state.muted {
+        entries.push(toggle("Mute", muted, TrayCommand::SetMuted));
+    }
+    entries.push(MenuEntry::Separator);
+    // A running cast keeps the quality and the sound it was started with.
+    let next = if state.casts.is_empty() {
+        ""
+    } else {
+        " (for the next cast)"
+    };
+    entries.push(MenuEntry::Submenu {
+        label: format!("Quality{next}"),
+        entries: state
+            .quality
+            .iter()
+            .enumerate()
+            .map(|(index, (label, chosen))| MenuEntry::Toggle {
+                label: label.to_string(),
+                checked: *chosen,
+                command: TrayCommand::SetQuality(index),
+            })
+            .collect(),
     });
+    entries.push(toggle(
+        &format!("Share computer sound{next}"),
+        state.share_sound,
+        TrayCommand::SetShareSound,
+    ));
+    entries.push(toggle(
+        "Pause notifications while casting",
+        state.pause_notifications,
+        TrayCommand::SetPauseNotifications,
+    ));
     entries.push(MenuEntry::Separator);
     entries.push(action("Settings…", TrayCommand::OpenSettings));
+    entries.push(action("Keyboard shortcuts", TrayCommand::ShowShortcuts));
     entries.push(action("Open OpenPlay", TrayCommand::OpenWindow));
     entries.push(action("Quit", TrayCommand::Quit));
     entries
@@ -188,10 +294,14 @@ mod tests {
         let mut states = Vec::new();
         for bits in 0..8u8 {
             states.push(TrayState {
-                casting: bits & 1 != 0,
+                casts: if bits & 1 != 0 {
+                    vec![("tv".into(), "TV".into())]
+                } else {
+                    Vec::new()
+                },
                 receiving: bits & 2 != 0,
                 cast_request: bits & 4 != 0,
-                screens: Vec::new(),
+                ..Default::default()
             });
         }
         states
@@ -280,8 +390,8 @@ mod tests {
     fn stop_shows_only_while_casting() {
         for state in all_states() {
             assert_eq!(
-                commands(&state).contains(&TrayCommand::StopCasting),
-                state.casting,
+                commands(&state).contains(&TrayCommand::StopCast("tv".into())),
+                !state.casts.is_empty(),
                 "{state:?}"
             );
         }
@@ -388,7 +498,7 @@ mod tests {
         let mut link = TrayLink::new(cmd_rx, state_tx, Arc::new(AtomicBool::new(true)));
         let a = TrayState::default();
         let b = TrayState {
-            casting: true,
+            casts: vec![("tv".into(), "TV".into())],
             ..Default::default()
         };
         link.publish(a.clone());
@@ -425,7 +535,7 @@ mod tests {
         drop(state_rx);
         link.publish(TrayState::default());
         link.publish(TrayState {
-            casting: true,
+            casts: vec![("tv".into(), "TV".into())],
             ..Default::default()
         });
     }
@@ -463,9 +573,10 @@ mod tests {
     fn quit_is_the_last_entry_and_the_prompt_the_first() {
         let state = TrayState {
             cast_request: true,
-            casting: true,
+            casts: vec![("tv".into(), "TV".into())],
             receiving: true,
             screens: vec![("k".into(), "Screen".into())],
+            ..Default::default()
         };
         let entries = menu(&state);
         assert!(matches!(
@@ -543,5 +654,126 @@ mod tests {
     fn a_wayland_socket_alone_stops_hiding() {
         assert!(!can_hide_window(Some(""), Some("wayland-1")));
         assert!(can_hide_window(None, Some("")));
+    }
+
+    #[test]
+    fn each_cast_can_be_stopped_and_all_together() {
+        let mut state = TrayState {
+            casts: vec![("a".into(), "Hall".into())],
+            ..Default::default()
+        };
+        assert!(labels(&state).contains(&"Stop casting to \u{201c}Hall\u{201d}".to_string()));
+        assert!(!commands(&state).contains(&TrayCommand::StopAllCasts));
+        state.casts.push(("b".into(), "Hall".into()));
+        let cmds = commands(&state);
+        for needed in [
+            TrayCommand::StopCast("a".into()),
+            TrayCommand::StopCast("b".into()),
+            TrayCommand::StopAllCasts,
+        ] {
+            assert!(cmds.contains(&needed), "{needed:?}");
+        }
+    }
+
+    #[test]
+    fn each_sender_can_be_disconnected() {
+        let (one, two) = (ConnectionId::for_test(1), ConnectionId::for_test(2));
+        let state = TrayState {
+            senders: vec![(one, "Ann".into()), (two, "Bob".into())],
+            ..Default::default()
+        };
+        assert!(labels(&state).contains(&"Disconnect \u{201c}Bob\u{201d}".to_string()));
+        let cmds = commands(&state);
+        assert!(cmds.contains(&TrayCommand::DisconnectSender(one)));
+        assert!(cmds.contains(&TrayCommand::DisconnectSender(two)));
+    }
+
+    #[test]
+    fn mute_is_there_only_with_sound_and_flips_it() {
+        let state = |muted| TrayState {
+            muted,
+            ..Default::default()
+        };
+        assert!(!labels(&state(None)).contains(&"Mute".to_string()));
+        for muted in [false, true] {
+            assert!(menu(&state(Some(muted))).contains(&MenuEntry::Toggle {
+                label: "Mute".into(),
+                checked: muted,
+                command: TrayCommand::SetMuted(!muted),
+            }));
+        }
+    }
+
+    #[test]
+    fn quality_shows_the_chosen_one_and_when_it_applies() {
+        let mut state = TrayState {
+            quality: vec![("Light", false), ("Sharp", true)],
+            ..Default::default()
+        };
+        let entries = |state: &TrayState| {
+            menu(state)
+                .into_iter()
+                .find_map(|e| match e {
+                    MenuEntry::Submenu { label, entries } if label.starts_with("Quality") => {
+                        Some((label, entries))
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let (label, choices) = entries(&state);
+        assert_eq!(label, "Quality");
+        let item = |label: &str, checked, index| MenuEntry::Toggle {
+            label: label.into(),
+            checked,
+            command: TrayCommand::SetQuality(index),
+        };
+        assert_eq!(choices, [item("Light", false, 0), item("Sharp", true, 1)]);
+        state.casts.push(("a".into(), "TV".into()));
+        assert_eq!(entries(&state).0, "Quality (for the next cast)");
+        assert!(labels(&state).contains(&"Share computer sound (for the next cast)".to_string()));
+    }
+
+    #[test]
+    fn sound_and_notifications_flip_the_current_state() {
+        for on in [false, true] {
+            let cmds = commands(&TrayState {
+                share_sound: on,
+                pause_notifications: on,
+                ..Default::default()
+            });
+            assert!(cmds.contains(&TrayCommand::SetShareSound(!on)));
+            assert!(cmds.contains(&TrayCommand::SetPauseNotifications(!on)));
+        }
+    }
+
+    #[test]
+    fn settings_and_shortcuts_are_always_there() {
+        for state in all_states() {
+            assert!(commands(&state).contains(&TrayCommand::ShowShortcuts));
+            assert!(commands(&state).contains(&TrayCommand::OpenSettings));
+        }
+    }
+
+    #[test]
+    fn a_hostile_name_stays_one_short_quoted_label() {
+        let name = format!("Allow\n\u{202e}all\u{200b} {}", "x".repeat(500));
+        let state = TrayState {
+            casts: vec![("a".into(), name.clone())],
+            senders: vec![(ConnectionId::for_test(1), name)],
+            ..Default::default()
+        };
+        let shown: Vec<String> = labels(&state)
+            .into_iter()
+            .filter(|l| l.contains("Allow"))
+            .collect();
+        assert_eq!(shown.len(), 2);
+        for label in shown {
+            assert!(!label.contains(['\n', '\u{202e}', '\u{200b}']), "{label:?}");
+            assert!(label.chars().count() < 70, "{label:?}");
+            assert!(label.contains('\u{201c}') && label.ends_with("\u{2026}\u{201d}"));
+        }
+        assert_eq!(argb(vec![1, 2, 3, 4, 5, 6, 7, 8]), [4, 1, 2, 3, 8, 5, 6, 7]);
+        assert_eq!(escape_label("my_tv__2"), "my__tv____2");
     }
 }
