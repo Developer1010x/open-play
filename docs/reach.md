@@ -5,8 +5,8 @@ discovery or add-by-address, Allow, the 6-digit code, the same TLS — reaching 
 receiver that is not on your LAN. It is not a cloud service and not a video call.
 Nothing here is confirmed across real networks yet.
 
-The plan has three steps. R0 and R1 work over a VPN today; R2 (a relay, so no VPN
-is needed) is planned, in `docs/features-map.md`.
+There are three ways. R0 and R1 use a VPN and are the recommended ones. R2 (a relay,
+so no VPN is needed) is EXPERIMENTAL and has never been tried between two networks.
 
 ## R0 — over a VPN, no code needed
 
@@ -42,11 +42,28 @@ address is found.
 Still to do for R1: the sender could label a receiver that was added by a VPN
 address as "via VPN". Not built yet.
 
-## R2 — no VPN (planned)
+## R2 — no VPN, through a relay (EXPERIMENTAL)
 
-A small rendezvous server (`tools/openplay-relay`, planned) pairs the two
-machines by a short Reach ID and forwards bytes it cannot read; the existing TLS,
-Allow and code run unchanged inside that pipe, so the relay cannot read or
-impersonate the receiver. STUN finds public addresses; TURN relays media only
-when both ends are behind strict NATs. See `docs/features-map.md` for the design
-and the cost notes.
+A small server which you run yourself, `openplay-relay`, connects the two computers
+by a short Reach ID. It passes on bytes it cannot read: TLS, Allow and the code run
+inside, as on a LAN. There is no built-in relay. **Built and tested inside one
+computer only. No cast between two networks has been tried.**
+
+1. Run the relay on a server both sides can reach:
+   `openplay-relay --listen 0.0.0.0:8443 --tls-cert cert.pem --tls-key key.pem`.
+   See section 19 of [relay-design.md](relay-design.md) for the limits, and for what
+   you must ensure behind a reverse proxy.
+2. On the receiver's waiting page press **Reach (EXPERIMENTAL): receive over the
+   internet**. Read the notice, type the relay (`relay.example.org:8443`) and, for
+   most home networks, a STUN server (`stun://host:port`). Press **Turn Reach on**.
+3. Tell the other person the ID on the screen, by phone for example. It works for one
+   cast and for 15 minutes; then a new one shows.
+4. On the sender press **Reach ID...**, type the ID, the relay and the STUN server,
+   and press **Cast once**.
+5. On the receiver press **Allow**. The prompt says that the request came through a
+   relay. Then type the code from the receiver's screen on the sender. The code is
+   needed every time.
+
+The relay does not carry video. If the two computers find no direct way to each
+other, the cast ends and says so. Use a VPN then (R0). When the connection is lost,
+the sender does not reconnect: ask for a new ID.

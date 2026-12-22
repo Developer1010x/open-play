@@ -73,6 +73,13 @@ pub struct AppConfig {
     /// room mode refuses to start rather than lock everyone out.
     pub room_admin_pin: String,
 
+    /// Reach (EXPERIMENTAL): the relay to fill in when Reach is turned on, such as
+    /// `relay.example.org`. Empty by default. It never turns Reach on by itself.
+    pub reach_relay: String,
+
+    /// Reach only: STUN server to fill in, as `stun://host:port`. Empty by default.
+    /// It learns this computer's public address. Never used for a cast on the LAN.
+    pub reach_stun_server: String,
     /// No opening animation and no moving widgets.
     #[serde(deserialize_with = "lenient")]
     pub reduce_motion: bool,
@@ -135,6 +142,8 @@ impl Default for AppConfig {
             do_not_disturb_while_casting: true,
             room_mode: false,
             room_admin_pin: String::new(),
+            reach_relay: String::new(),
+            reach_stun_server: String::new(),
             reduce_motion: false,
             icon_colour: "indigo".to_string(),
             shortcuts: BTreeMap::new(),
@@ -273,6 +282,14 @@ impl AppConfig {
                 ROOM_PIN_DIGITS.end()
             )));
         }
+
+        if self.reach_relay.chars().any(char::is_whitespace) {
+            return Err(OpenPlayError::Config(
+                "reach_relay must be the name of a relay, such as relay.example.org".to_string(),
+            ));
+        }
+        stun_uri(&self.reach_stun_server)
+            .map_err(|e| OpenPlayError::Config(format!("reach_stun_server {e}")))?;
         Ok(())
     }
 
@@ -342,6 +359,36 @@ impl AppConfig {
         let contents = toml::to_string_pretty(self)?;
         std::fs::write(path, contents)?;
         Ok(())
+    }
+}
+
+/// Checks a STUN server typed by the user, and writes it the way `webrtcbin` wants
+/// it: `stun://host:port`. Empty means none. The port is 3478 if not given.
+///
+/// `webrtcbin` only logs a server it cannot read and goes on without it, so a typing
+/// mistake has to be caught here.
+pub fn stun_uri(text: &str) -> Result<Option<String>, &'static str> {
+    const DEFAULT_STUN_PORT: u16 = 3478;
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    // Browsers write `stun:host`, without the slashes.
+    let server = ["stun://", "stun:"]
+        .iter()
+        .find_map(|scheme| text.strip_prefix(scheme))
+        .unwrap_or(text);
+    let (host, port) = match server.split_once(':') {
+        Some((host, port)) => (host, port.parse().ok().filter(|port| *port != 0)),
+        None => (server, Some(DEFAULT_STUN_PORT)),
+    };
+    let host_ok = host.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+    match port {
+        Some(port) if host_ok => Ok(Some(format!("stun://{host}:{port}"))),
+        _ => Err("must look like stun://host:port"),
     }
 }
 

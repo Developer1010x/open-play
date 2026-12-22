@@ -9,6 +9,7 @@ members = [
     "crates/media/openplay-pipeline",
     "crates/media/openplay-captions",
     "crates/net/openplay-signaling",
+    "crates/net/openplay-reach",
     "crates/protocols/openplay-airplay",
     "crates/protocols/openplay-miracast",
     "crates/protocols/openplay-dlna",
@@ -18,6 +19,7 @@ members = [
     "crates/apps/openplay-receiver",
     "crates/apps/openplay-app",
     "crates/abilities/openplay-abilities",
+    "tools/openplay-relay",
 ]
 resolver = "2"
 
@@ -43,6 +45,8 @@ openplay-crypto-jni = { path = "crates/core/openplay-crypto-jni" }
 openplay-capture = { path = "crates/media/openplay-capture" }
 openplay-pipeline = { path = "crates/media/openplay-pipeline" }
 openplay-signaling = { path = "crates/net/openplay-signaling" }
+openplay-reach = { path = "crates/net/openplay-reach" }
+openplay-relay = { path = "tools/openplay-relay" }
 openplay-airplay = { path = "crates/protocols/openplay-airplay" }
 openplay-miracast = { path = "crates/protocols/openplay-miracast" }
 openplay-dlna = { path = "crates/protocols/openplay-dlna" }

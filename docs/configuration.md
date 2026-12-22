@@ -52,6 +52,8 @@ mute = "F9"
 | `max_screens` | integer | 4 | 1–5 |
 | `room_mode` | boolean | false | — (receiver only; see the receiver README) |
 | `room_admin_pin` | string | "" (not set) | empty, or 4–12 digits |
+| `reach_relay` | string | "" (none) | a relay such as `relay.example.org:8443` |
+| `reach_stun_server` | string | "" (none) | empty, or `stun://host:port` |
 | `reduce_motion` | boolean | false | — |
 | `icon_colour` | string | "indigo" | `indigo`, `blue`, `teal`, `lime`, `sunset`, `violet`, `coral` |
 | `shortcuts` | table | empty | action name = keys, see below |
@@ -79,6 +81,11 @@ A key set in `/etc/openplay/receiver.toml` is shown on the receiver's settings
 page but cannot be changed there.
 
 ### Notes on individual keys
+
+**`reach_relay` and `reach_stun_server`** (EXPERIMENTAL, see [reach.md](reach.md))
+only fill in the fields of the Reach dialogs, on both ends. They never turn Reach on.
+Without them no relay and no STUN server is ever contacted, and a cast on the local
+network does not use them at all.
 
 **`display_name`** matters on both ends, and on the sender it is a security
 setting rather than a cosmetic one. On the receiver it is the window title and
@@ -210,7 +217,9 @@ RUST_LOG=openplay_pipeline=debug,openplay_airplay=trace openplay-sender
 RUST_LOG=openplay_airplay=debug openplay-sender     # AirPlay handshake detail
 ```
 
-Target names use underscores, matching the crate names.
+Target names use underscores, matching the crate names. One thing cannot be switched
+on: the WebSocket library's own messages below `info`, because they contain the Reach
+ID and the pairing messages.
 
 ## Data directory
 

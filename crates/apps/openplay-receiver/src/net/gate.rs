@@ -11,6 +11,7 @@ impl SessionLoop {
         &mut self,
         connection: ConnectionId,
         peer: SocketAddr,
+        via_relay: bool,
         reply: ConnectionHandle,
         display_name: String,
         protocol_version: u32,
@@ -49,6 +50,27 @@ impl SessionLoop {
         // The first request's data stays.
         if self.pending.contains_key(&connection) {
             debug!(%connection, "Ignoring a repeated request; the first one is pending");
+            return;
+        }
+
+        // One prompt for each connection. Else a sender could withdraw its request and
+        // ask again, with another name, till somebody presses Deny.
+        if self.prompted.contains_key(&connection) {
+            debug!(%connection, "Refusing a second request on one connection");
+            reply.send(SignalingMessage::SessionReject {
+                reason: RejectReason::Busy,
+            });
+            reply.close();
+            return;
+        }
+
+        // A pipe which the relay handed over just before Reach was turned off.
+        if via_relay && !self.reach.is_on() {
+            info!(%connection, "Refusing a request through the relay: Reach is off");
+            reply.send(SignalingMessage::SessionReject {
+                reason: RejectReason::Busy,
+            });
+            reply.close();
             return;
         }
 
@@ -114,14 +136,17 @@ impl SessionLoop {
             Status::PendingConsent {
                 sender_name: display_name.clone(),
                 connection,
+                via_relay,
             },
         );
+        self.prompted.insert(connection, reply.clone());
 
         self.pending.insert(
             connection,
             Pending {
                 reply,
                 peer_ip: peer.ip(),
+                via_relay,
                 display_name,
                 framerate,
                 audio: capabilities.audio_codecs.iter().any(|c| c == "opus"),
@@ -150,10 +175,19 @@ impl SessionLoop {
             debug!(%connection, "Already approved");
             return;
         }
-        pending.remember = decision.remember;
+        // Reach was turned off while the prompt was up; `Command::ReachOff` may not
+        // have come yet.
+        if pending.via_relay && !self.reach.is_on() {
+            info!(%connection, "Reach is off: refusing the request from the relay");
+            self.reject(connection, RejectReason::Denied);
+            return;
+        }
+        // Over a relay nothing is remembered and nothing remembered is used, whatever
+        // the sender or the window says. A copy of a remembered secret plus a Reach ID
+        // must not skip the code.
+        pending.remember = decision.remember && !pending.via_relay;
 
-        let remembered = pending
-            .paired
+        let remembered = (pending.paired && !pending.via_relay)
             .then(|| self.security.paired.secret(&pending.sender_id))
             .flatten();
         if let Some(secret) = remembered {
@@ -181,6 +215,7 @@ impl SessionLoop {
                 sender_name: pending.display_name.clone(),
                 code: code.clone(),
                 connection,
+                via_relay: pending.via_relay,
             },
         );
         pending.stage = Stage::Code(exchange);
@@ -221,6 +256,15 @@ impl SessionLoop {
             self.reject(connection, RejectReason::WrongCode);
             return;
         };
+
+        // As in `handle_decision`: the right code is no reason to let in a sender from
+        // the relay once Reach is off.
+        if pending.via_relay && !self.reach.is_on() {
+            info!(%connection, "Reach is off: refusing the request from the relay");
+            self.pending.insert(connection, pending);
+            self.reject(connection, RejectReason::Denied);
+            return;
+        }
 
         pending.reply.send(SignalingMessage::PairingConfirm {
             confirm: key.proof(Side::Receiver),
@@ -295,9 +339,27 @@ impl SessionLoop {
                 .reply
                 .send(SignalingMessage::SessionReject { reason });
             pending.reply.close();
-            self.start_cooldown(pending.peer_ip);
+            // A relayed sender's address is its own and never comes back. The wait
+            // before the next Reach ID does this job (`reach.rs`).
+            if !pending.via_relay {
+                self.start_cooldown(pending.peer_ip);
+            }
         }
         self.reset_status();
+    }
+
+    /// Reach was turned off: a request which came through the relay is refused.
+    pub(super) fn reach_turned_off(&mut self) {
+        let relayed: Vec<ConnectionId> = self
+            .pending
+            .iter()
+            .filter(|(_, pending)| pending.via_relay)
+            .map(|(connection, _)| *connection)
+            .collect();
+        for connection in relayed {
+            info!(%connection, "Reach is off: taking away its prompt");
+            self.reject(connection, RejectReason::Denied);
+        }
     }
 
     fn in_cooldown(&self, ip: IpAddr) -> bool {
@@ -363,6 +425,8 @@ impl SessionLoop {
             media: None,
             frame: SharedFrame::default(),
             connected: false,
+            via_relay: pending.via_relay,
+            direct_by: None,
             disconnected_since: None,
         });
         self.reset_status();

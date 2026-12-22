@@ -7,12 +7,16 @@
 //!
 //! The server is hosted from the `net` module of `openplay-receiver`, and the
 //! sender connects to it from the `casting` module of `openplay-sender`.
+//!
+//! Both ends can also use a stream which is already connected, such as a pipe
+//! through a relay: [`SignalingServer::stream_feed`] and
+//! [`SignalingClient::connect_over`]. TLS and everything inside it stay the same.
 
 mod client;
 mod server;
 
 pub use client::SignalingClient;
-pub use server::{ConnectionHandle, ConnectionId, IncomingMessage, SignalingServer};
+pub use server::{ConnectionHandle, ConnectionId, IncomingMessage, SignalingServer, StreamFeed};
 
 use thiserror::Error;
 

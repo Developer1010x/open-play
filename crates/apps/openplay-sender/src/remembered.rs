@@ -251,6 +251,24 @@ mod tests {
         assert_eq!(loaded[0].fingerprint(), None);
     }
 
+    /// A Reach ID works once and is nobody else's business.
+    #[test]
+    fn a_reach_id_is_never_saved_nor_read_from_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("r.json");
+        let target =
+            crate::casting::ReachTarget::typed("relay.example.org", "0000-0000-000", "").unwrap();
+        save(&path, &[DiscoveredReceiver::reach(target)]).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("0000") && !text.contains("relay"), "{text}");
+        std::fs::write(
+            &path,
+            r#"{"receivers":[{"name":"X","protocol":"reach","address":"0000-0000-000"}]}"#,
+        )
+        .unwrap();
+        assert!(load(&path).is_empty());
+    }
+
     #[test]
     fn only_receivers_added_by_hand_are_saved() {
         let dir = tempfile::tempdir().unwrap();

@@ -18,7 +18,7 @@ the same change as its first real code, never as an empty placeholder.
 | `openplay-platform` | folded into `openplay-abilities` as its `platform` module (#83) | One small trait per OS service (`InputCapture`, `InputInjector`, `Clipboard`, `Notifier`, `VirtualDisplay`, `UrlOpener`), each with a Linux implementation and a test fake. All `#[cfg(target_os)]` for these services lives here. A trait exists only once it has two implementations (Linux plus the fake) |
 | `openplay-abilities` | `crates/abilities/openplay-abilities` (**built, no caller yet**) | The `Ability` enum, grants of (paired device id, ability, scope) with "always" only for Link and Files, and the exclusive ability consent prompt (`Busy` for a second asker, names checked with `openplay_protocol::check_name`), reusing `PairedStore`. Its `platform` module holds the OS service traits (`UrlOpener`, `Clipboard`, `Notifier`, `InputInjector`, `InputCapture`, `VirtualDisplay`), each with a fake; only `UrlOpener` has a real one (Linux, OpenURI portal). Tier 1/2 tests only. One module per ability will be added here; an ability moves to its own crate only when it brings a heavy dependency the others should not pay for |
 | `openplay-camera-link` | `crates/abilities/openplay-camera-link` (*planned*) | The one ability with its own crate, because of video-device dependencies |
-| `openplay-relay` | `tools/openplay-relay` (*planned*) | Reach rendezvous server: a separate binary with no database |
+| `openplay-relay` | `tools/openplay-relay` | Reach rendezvous server: a separate binary with no database |
 
 Shared rules that every row below depends on:
 
@@ -74,7 +74,7 @@ elsewhere, or the store pages.
 | Sound Only | AirPlay audio | to AirPlay: `openplay-airplay/src/raop/` + pipeline + sender (built); to OpenPlay: `SoundSenderPipeline`, sender and receiver crates (built, never tried between two machines) | tier 2 (fake receiver; in-process loopback); tier 4 not done |
 | Notice Sync | iPhone notifications | `openplay-abilities` (notices module) + `openplay-platform` | tier 2, then 4 |
 | Remote View | Screen Sharing | `openplay-abilities` (remote view module), reusing input | tier 4b |
-| Reach | (none) | `tools/openplay-relay` + ICE config in the pipeline | tier 4b |
+| Reach | (none) | `tools/openplay-relay`, `crates/net/openplay-reach` | tier 4b |
 | Menu bar / tray | (none) | the app crates and `openplay-ui` | tier 3 on each OS |
 | Board: presenter control and drawing | (none) | `crates/apps/openplay-receiver/src/window/` (`layout.rs`, `annotate.rs`, `video.rs`); receiver-local, no protocol change | tier 1 (layout, strokes) done; tier 3 on a real touch board not done |
 | Present from a browser | (none) | `openplay-signaling` (page on the same port), receiver, a wasm build of `pairing.rs`; design and spike in [browser-sender.md](browser-sender.md) | tier 3 per browser, then 4 |
@@ -312,9 +312,12 @@ The same OpenPlay session carried across the internet.
   it on the waiting page (`window/waiting.rs`). Not confirmed across real
   networks. Still to do: label a VPN-reached receiver in
   `crates/apps/openplay-sender`. See [reach.md](reach.md).
-- **R2 will live in:** `tools/openplay-relay` (*planned*) for the rendezvous;
-  STUN and TURN in Reach mode only, through `WebRtcPeer::set_stun_server` in
-  `crates/media/openplay-pipeline/src/webrtc.rs` and TURN alongside it.
+- **R2** is **built, EXPERIMENTAL**, and never tried between two networks:
+  `tools/openplay-relay` and `crates/net/openplay-reach` for the rendezvous,
+  `net/reach.rs` in the receiver, `casting/openplay/reach.rs` in the sender. STUN
+  in Reach mode only, and only a server the user names, through
+  `WebRtcPeer::set_stun_server`. TURN is not built. See
+  [relay-design.md](relay-design.md).
 - **Must not touch:** the trust model. TLS, the certificate, Allow and the
   6-digit code run unchanged inside the relay's pipe, so the relay cannot read
   or impersonate. LAN casts stay host-candidate only (no STUN). The relay has

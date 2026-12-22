@@ -339,6 +339,7 @@ mod tests {
         Status::PendingConsent {
             sender_name: "Ann".to_string(),
             connection: ConnectionId::for_test(1),
+            via_relay: false,
         }
     }
 
@@ -347,6 +348,7 @@ mod tests {
             sender_name: "Ann".to_string(),
             code: "123456".to_string(),
             connection: ConnectionId::for_test(1),
+            via_relay: false,
         }
     }
 

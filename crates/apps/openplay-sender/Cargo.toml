@@ -24,6 +24,8 @@ openplay-airplay = { workspace = true }
 openplay-miracast = { workspace = true }
 openplay-dlna = { workspace = true }
 openplay-signaling = { workspace = true }
+# Reach: reaching a receiver on another network through a relay.
+openplay-reach = { workspace = true }
 openplay-protocol = { workspace = true }
 openplay-crypto = { workspace = true }
 # Quick Send: the sending engine and its frames.
@@ -47,4 +49,6 @@ zbus = { workspace = true }
 ashpd = { workspace = true }
 
 [dev-dependencies]
+# The Reach tests run the real relay in-process.
+openplay-relay = { workspace = true }
 tempfile = { workspace = true }

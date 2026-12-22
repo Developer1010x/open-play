@@ -4,10 +4,11 @@ use openplay_protocol::SignalingMessage;
 use rustls::ServerConfig;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, Notify, Semaphore};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
@@ -50,6 +51,12 @@ const MAX_CONNECTIONS: usize = 16;
 ///
 /// Without it, one host which opens 16 silent sockets locks every other sender out.
 const MAX_CONNECTIONS_PER_IP: usize = 3;
+
+/// How many of the connections may come through a [`StreamFeed`].
+///
+/// The per-address limit cannot hold those back, because each gets an address of
+/// its own. This keeps slots free for senders on the network, whatever the feed does.
+const MAX_FED_CONNECTIONS: usize = 8;
 
 /// A connection which has not sent a valid `SessionRequest` this long after the
 /// WebSocket upgrade is closed. A real sender asks at once.
@@ -187,7 +194,72 @@ pub struct IncomingMessage {
     /// SDP answer or trickle ICE later.
     pub reply: ConnectionHandle,
     pub connection: ConnectionId,
+    /// For a connection from a [`StreamFeed`], an address of its own which no real
+    /// peer has. Use it to tell connections apart, never to decide where one came
+    /// from: that is [`Self::via_feed`].
     pub peer: SocketAddr,
+    /// The connection came through a [`StreamFeed`] (for the receiver: a relay), not
+    /// from the TCP listener.
+    pub via_feed: bool,
+}
+
+/// What the server needs from a connection. TCP sockets and relay pipes both have it.
+trait ByteStream: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> ByteStream for T {}
+
+/// Gives a running [`SignalingServer`] connections it did not accept itself, such
+/// as a pipe through a relay. Made by [`SignalingServer::stream_feed`].
+///
+/// They get the same TLS, limits and timers as a TCP connection.
+#[derive(Clone)]
+pub struct StreamFeed {
+    tx: mpsc::Sender<Box<dyn ByteStream>>,
+}
+
+impl StreamFeed {
+    /// Hands over a connected stream, on which the peer speaks first (TLS client).
+    ///
+    /// Fails if the server has stopped or is too far behind, and the stream is then
+    /// dropped. `Ok` means handed over, not served: like a TCP connection, it is
+    /// closed without a word when the server is at its limits.
+    pub fn offer<S>(&self, stream: S) -> Result<(), SignalingError>
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        self.tx.try_send(Box::new(stream)).map_err(|e| {
+            SignalingError::Connection(match e {
+                mpsc::error::TrySendError::Full(_) => "The server is busy".to_string(),
+                mpsc::error::TrySendError::Closed(_) => "The server has stopped".to_string(),
+            })
+        })
+    }
+
+    /// A feed with no server behind it: every `offer` fails with "The server has
+    /// stopped". For tests of code that holds a feed but never uses it. Not part
+    /// of the supported API.
+    #[doc(hidden)]
+    pub fn unconnected_for_test() -> Self {
+        let (tx, _) = mpsc::channel(1);
+        Self { tx }
+    }
+}
+
+/// The address we show for a connection from a [`StreamFeed`].
+///
+/// All pipes of a relay come from the relay's address. If we reported that one, a
+/// single refused sender would put the cooldown and the per-address limit on every
+/// other sender behind the relay. So each connection gets its own address, in
+/// 100::/64. That block is reserved for discarding (RFC 6666), no real peer uses it.
+fn fed_peer(id: ConnectionId) -> SocketAddr {
+    let ip = u128::from(Ipv6Addr::new(0x100, 0, 0, 0, 0, 0, 0, 0)) | u128::from(id.0);
+    SocketAddr::from((Ipv6Addr::from(ip), 0))
+}
+
+/// Whether `peer` is in the block of [`fed_peer`]. A host on the network can take
+/// such an address too, so it is refused: else it would share the counting of
+/// relayed connections.
+fn in_fed_block(peer: &SocketAddr) -> bool {
+    matches!(peer.ip(), IpAddr::V6(ip) if ip.segments()[..4] == [0x100, 0, 0, 0])
 }
 
 /// WebSocket signaling server embedded in the receiver.
@@ -201,6 +273,7 @@ pub struct SignalingServer {
     hello_deadline: Duration,
     max_connections: usize,
     max_per_ip: usize,
+    feed: Option<mpsc::Receiver<Box<dyn ByteStream>>>,
 }
 
 impl SignalingServer {
@@ -219,7 +292,18 @@ impl SignalingServer {
             hello_deadline: HELLO_DEADLINE,
             max_connections: MAX_CONNECTIONS,
             max_per_ip: MAX_CONNECTIONS_PER_IP,
+            feed: None,
         })
+    }
+
+    /// Opens a second way in, for streams which are already connected.
+    ///
+    /// Clone the result if more than one is needed: a second call replaces the first
+    /// feed. The TCP listener works as before.
+    pub fn stream_feed(&mut self) -> StreamFeed {
+        let (tx, rx) = mpsc::channel(MAX_FED_CONNECTIONS);
+        self.feed = Some(rx);
+        StreamFeed { tx }
     }
 
     /// Makes the keepalive and idle timers shorter, so that a test does not take
@@ -260,6 +344,7 @@ impl SignalingServer {
     /// dropping the receiving half.
     pub async fn run(self, incoming_tx: mpsc::Sender<IncomingMessage>) -> Result<()> {
         let listener = self.listener;
+        let mut feed = self.feed;
         let (keepalive_interval, idle_timeout) = (self.keepalive_interval, self.idle_timeout);
         let local_addr = listener
             .local_addr()
@@ -268,11 +353,18 @@ impl SignalingServer {
 
         let tls_acceptor = tokio_rustls::TlsAcceptor::from(self.tls_config.clone());
         let connections = Arc::new(Semaphore::new(self.max_connections));
+        let fed_connections = Arc::new(Semaphore::new(MAX_FED_CONNECTIONS));
         let per_ip: Arc<Mutex<HashMap<IpAddr, usize>>> = Arc::default();
         let (hello_deadline, max_per_ip) = (self.hello_deadline, self.max_per_ip);
         let next_id = Arc::new(AtomicU64::new(1));
 
         loop {
+            let next_fed = async {
+                match feed.as_mut() {
+                    Some(feed) => feed.recv().await,
+                    None => None,
+                }
+            };
             let accepted = tokio::select! {
                 // A closed receiving half means shut down. Stop accepting, instead of doing TLS
                 // handshakes for peers whose messages have nowhere to go.
@@ -280,10 +372,13 @@ impl SignalingServer {
                     info!("Incoming channel closed — signaling server stopping");
                     return Ok(());
                 }
-                accepted = listener.accept() => accepted,
+                // No feed, or all its handles dropped: this branch is then off.
+                Some(stream) = next_fed => Ok((stream, None)),
+                accepted = listener.accept() => accepted
+                    .map(|(stream, peer)| (Box::new(stream) as Box<dyn ByteStream>, Some(peer))),
             };
 
-            let (tcp_stream, peer_addr) = match accepted {
+            let (stream, tcp_peer) = match accepted {
                 Ok(conn) => conn,
                 Err(e) => {
                     warn!("Failed to accept TCP connection: {e}");
@@ -291,24 +386,41 @@ impl SignalingServer {
                     continue;
                 }
             };
+            if tcp_peer.as_ref().is_some_and(in_fed_block) {
+                warn!("A connection from the address block of relayed ones — refusing");
+                continue;
+            }
+            let id = ConnectionId(next_id.fetch_add(1, Ordering::Relaxed));
+            let peer_addr = tcp_peer.unwrap_or_else(|| fed_peer(id));
+            let via_feed = tcp_peer.is_none();
 
             // Refuse, do not queue. An unlimited backlog of half-open connections is the
             // cheapest denial of service against a receiver.
             let Ok(permit) = Arc::clone(&connections).try_acquire_owned() else {
                 warn!(peer = %peer_addr, "Connection limit reached — refusing");
-                drop(tcp_stream);
+                drop(stream);
                 continue;
+            };
+
+            let fed_permit = match tcp_peer {
+                Some(_) => None,
+                None => match Arc::clone(&fed_connections).try_acquire_owned() {
+                    Ok(permit) => Some(permit),
+                    Err(_) => {
+                        warn!(peer = %peer_addr, "Too many relayed connections — refusing");
+                        continue;
+                    }
+                },
             };
 
             // The guard gives the slot back when dropped, so every exit path of the
             // task releases it. Keyed by IP only, the port differs for each socket.
             let Some(ip_slot) = IpSlot::take(&per_ip, peer_addr.ip(), max_per_ip) else {
                 warn!(peer = %peer_addr, "Too many connections from this address — refusing");
-                drop(tcp_stream);
+                drop(stream);
                 continue;
             };
 
-            let id = ConnectionId(next_id.fetch_add(1, Ordering::Relaxed));
             info!(peer = %peer_addr, connection = %id, "Incoming connection");
 
             let tls_acceptor = tls_acceptor.clone();
@@ -316,12 +428,13 @@ impl SignalingServer {
 
             tokio::spawn(async move {
                 // The permit is released when this task ends, in whatever way it ends.
-                let _permit = permit;
+                let _permits = (permit, fed_permit);
                 let _ip_slot = ip_slot;
                 serve_connection(
                     tls_acceptor,
-                    tcp_stream,
+                    stream,
                     peer_addr,
+                    via_feed,
                     id,
                     incoming_tx,
                     keepalive_interval,
@@ -392,8 +505,9 @@ impl Drop for IpSlot {
 #[allow(clippy::too_many_arguments)]
 async fn serve_connection(
     tls_acceptor: tokio_rustls::TlsAcceptor,
-    tcp_stream: tokio::net::TcpStream,
+    stream: Box<dyn ByteStream>,
     peer_addr: SocketAddr,
+    via_feed: bool,
     id: ConnectionId,
     incoming_tx: mpsc::Sender<IncomingMessage>,
     keepalive_interval: Duration,
@@ -401,7 +515,7 @@ async fn serve_connection(
     hello_deadline: Duration,
 ) {
     let tls_stream =
-        match tokio::time::timeout(HANDSHAKE_TIMEOUT, tls_acceptor.accept(tcp_stream)).await {
+        match tokio::time::timeout(HANDSHAKE_TIMEOUT, tls_acceptor.accept(stream)).await {
             Ok(Ok(stream)) => stream,
             Ok(Err(e)) => {
                 warn!(peer = %peer_addr, "TLS handshake failed: {e}");
@@ -445,6 +559,8 @@ async fn serve_connection(
         tx: response_tx,
         close: Arc::clone(&close),
     };
+    // The send task takes `close`; the read loop below looks at it too.
+    let closed = Arc::clone(&close);
 
     let (mut ws_sink, mut ws_stream_read) = ws_stream.split();
 
@@ -544,6 +660,13 @@ async fn serve_connection(
             break;
         }
 
+        // We have closed this connection, but the last replies may still be on their
+        // way out, so the loop goes on. What the peer says now is not passed on: for
+        // the receiver the connection is over.
+        if closed.requested.load(Ordering::SeqCst) {
+            continue;
+        }
+
         match next {
             Ok(Message::Text(text)) => match serde_json::from_str::<SignalingMessage>(&text) {
                 Ok(message) => {
@@ -566,6 +689,7 @@ async fn serve_connection(
                         reply: handle.clone(),
                         connection: id,
                         peer: peer_addr,
+                        via_feed,
                     };
                     if incoming_tx.send(incoming).await.is_err() {
                         debug!("Incoming message channel closed");
@@ -590,4 +714,20 @@ async fn serve_connection(
 
     send_task.abort();
     info!(peer = %peer_addr, connection = %id, "Connection closed");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_addresses_given_to_fed_connections_are_recognised_and_distinct() {
+        let (one, two) = (fed_peer(ConnectionId(1)), fed_peer(ConnectionId(2)));
+        assert_ne!(one.ip(), two.ip());
+        assert!(in_fed_block(&one) && in_fed_block(&two));
+        for lan in ["192.0.2.1:7290", "[2001:db8::1]:7290", "[101::1]:7290"] {
+            assert!(!in_fed_block(&lan.parse().unwrap()), "{lan}");
+        }
+        assert!(in_fed_block(&"[100::5]:7290".parse().unwrap()));
+    }
 }

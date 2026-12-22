@@ -49,7 +49,7 @@ pub use airplay_audio::{start_airplay_audio_cast, AirPlayAudioTarget};
 pub use miracast::start_miracast_cast;
 #[cfg(target_os = "linux")]
 pub use miracast::start_miracast_p2p_cast;
-pub use openplay::{start_openplay_cast, OpenPlayTarget};
+pub use openplay::{start_openplay_cast, CastRoute, OpenPlayTarget, ReachTarget};
 
 /// Config values needed for an AirPlay cast. The UI fills it from `AppConfig`,
 /// so we need not add a new function parameter for every new config field.

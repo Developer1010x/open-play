@@ -12,6 +12,14 @@ use openplay_ui::{self as theme, Mark};
 use super::ReceiverWindow;
 use crate::net::Status;
 
+/// Shown on the prompt for a sender which came through a relay.
+pub(super) const VIA_RELAY: &str =
+    "This request came over the internet, through a relay. It is NOT from this network. \
+     Allow it only if you gave someone the Reach ID.";
+
+/// Shown with the code for a sender which came through a relay.
+const CODE_VIA_RELAY: &str = "This device is on the internet and came through a relay.";
+
 impl ReceiverWindow {
     /// Approval prompt.
     ///
@@ -24,6 +32,7 @@ impl ReceiverWindow {
         ui: &mut egui::Ui,
         sender_name: &str,
         connection: ConnectionId,
+        via_relay: bool,
     ) {
         ui.label(
             RichText::new("Allow this device to cast?")
@@ -50,10 +59,19 @@ impl ReceiverWindow {
                 ui.label(warning.color(theme::MUTED));
             });
         });
-        ui.checkbox(
-            &mut self.remember,
-            "Remember this device (no code next time)",
-        );
+        if via_relay {
+            // On this network, being here says a little about who asks. Over a relay
+            // it can be anyone who has the ID.
+            ui.label(RichText::new(VIA_RELAY).strong().color(theme::WARNING));
+            // A sender over Reach never keeps a secret, so there is nothing to
+            // remember it by: it needs the code each time.
+            self.remember = false;
+        } else {
+            ui.checkbox(
+                &mut self.remember,
+                "Remember this device (no code next time)",
+            );
+        }
         ui.add_space(4.0);
         let armed = self.questions.armed(Instant::now());
         ui.horizontal(|ui| {
@@ -78,8 +96,12 @@ impl ReceiverWindow {
         sender_name: &str,
         code: &str,
         connection: ConnectionId,
+        via_relay: bool,
     ) {
         ui.label(RichText::new(format!("Type this code on {sender_name}")).size(20.0));
+        if via_relay {
+            ui.label(RichText::new(CODE_VIA_RELAY).color(theme::WARNING));
+        }
         theme::card(ui, |ui| {
             ui.vertical_centered(|ui| {
                 // Space in the middle so the code is easy to read from a distance.
@@ -128,12 +150,14 @@ impl ReceiverWindow {
                     Status::PendingConsent {
                         sender_name,
                         connection,
-                    } => self.consent(ui, sender_name, *connection),
+                        via_relay,
+                    } => self.consent(ui, sender_name, *connection, *via_relay),
                     Status::ShowingCode {
                         sender_name,
                         code,
                         connection,
-                    } => self.code(ui, sender_name, code, *connection),
+                        via_relay,
+                    } => self.code(ui, sender_name, code, *connection, *via_relay),
                     _ => {}
                 });
             });

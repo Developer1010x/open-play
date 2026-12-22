@@ -1,6 +1,7 @@
 # Architecture
 
-OpenPlay is a flat Cargo workspace of eighteen crates. Three are programs and each
+OpenPlay is a flat Cargo workspace of twenty crates. Four are programs (one of
+them, `openplay-relay` in `tools/`, is a relay you host yourself) and each
 library is used by at least one of them, except `openplay-crypto-jni`, which
 is for the Android app. `openplay-app` (binary `openplay`, the PC
 app) uses `openplay-sender` and `openplay-receiver` as libraries.
@@ -47,6 +48,8 @@ receiver displays one, so the receiver does not depend on it.
 | `openplay-dlna` | Play a file on a UPnP/DLNA TV: SSDP search, device description, AVTransport SOAP, and a one-file HTTP server with Range support. Used by the sender's `app/media.rs`. Not tried on a real TV |
 | `openplay-pipeline` | GStreamer pipeline construction, encoder probing, and `webrtc.rs` — SDP and trickle ICE over `webrtcbin` |
 | `openplay-signaling` | TLS WebSocket signalling client and server |
+| `openplay-reach` | Reach (EXPERIMENTAL): pairing with a receiver on another network through a relay. Reach ID, relay messages, `ReachClient` |
+| `openplay-relay` | In `tools/`: the self-hosted Reach relay. Pairs by ID and copies bytes it cannot read. See `docs/relay-design.md` |
 | `openplay-discovery` | mDNS advertisement and browsing |
 | `openplay-protocol` | `SignalingMessage` wire format and connection state machines. The messages are used; **the state machines still have no callers** |
 | `openplay-crypto` | Certificate lifecycle, `tls.rs` (server, pinned and unpinned client configs) and `pairing.rs` (SPAKE2 code, remembered devices) |
@@ -280,7 +283,8 @@ There is no time limit on a cast unless the user sets one in the sender.
   produced.
 
 No STUN or TURN server is configured, so only host candidates are gathered. This
-is on purpose. `WebRtcPeer::set_stun_server` exists if needed.
+is on purpose. Only a Reach cast through a relay calls
+`WebRtcPeer::set_stun_server`, and only with a server the user typed.
 
 ### `webrtcbin` needs the `nice` plugin
 

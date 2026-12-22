@@ -8,7 +8,7 @@ use tracing::warn;
 use super::{Cast, SenderApp};
 use crate::casting::{
     start_airplay_audio_cast, start_airplay_cast, start_miracast_cast, start_openplay_cast,
-    AirPlayAudioTarget, CastSettings, OpenPlayTarget,
+    AirPlayAudioTarget, CastRoute, CastSettings, OpenPlayTarget,
 };
 use crate::control::CastControl;
 use crate::receiver_list::{DiscoveredReceiver, Protocol};
@@ -32,6 +32,31 @@ pub(super) fn why_not(
         return Some("Only one AirPlay and one Miracast cast can run at a time");
     }
     None
+}
+
+/// How to get to an OpenPlay receiver, or why we cannot.
+fn openplay_route(receiver: &DiscoveredReceiver) -> Result<CastRoute, &'static str> {
+    if let DiscoveredReceiver::ReachOpenPlay { target, .. } = receiver {
+        return Ok(target.clone().into());
+    }
+    let addrs = receiver.addrs();
+    if addrs.is_empty() {
+        return Err("Receiver has no reachable address");
+    }
+    // A discovered receiver must publish its fingerprint. Only one added by hand can
+    // connect without pinning.
+    let fingerprint = match receiver {
+        DiscoveredReceiver::ManualOpenPlay { .. } => None,
+        _ => match receiver.fingerprint().filter(|f| !f.is_empty()) {
+            Some(fingerprint) => Some(fingerprint.to_string()),
+            None => {
+                return Err(
+                    "Receiver did not publish a certificate fingerprint, cannot connect safely",
+                )
+            }
+        },
+    };
+    Ok(OpenPlayTarget { addrs, fingerprint }.into())
 }
 
 /// Takes in the status messages of one cast. Returns `true` when it is over.
@@ -237,26 +262,13 @@ impl SenderApp {
                 }
             }
             Protocol::OpenPlay => {
-                let addrs = receiver.addrs();
-                if addrs.is_empty() {
-                    self.fail_cast("Receiver has no reachable address");
-                    return;
-                }
-                // A discovered receiver must publish its fingerprint. Only one added by
-                // hand can connect without pinning.
-                let fingerprint = match &receiver {
-                    DiscoveredReceiver::ManualOpenPlay { .. } => None,
-                    _ => match receiver.fingerprint().filter(|f| !f.is_empty()) {
-                        Some(fingerprint) => Some(fingerprint.to_string()),
-                        None => {
-                            self.fail_cast(
-                                "Receiver did not publish a certificate fingerprint, cannot connect safely",
-                            );
-                            return;
-                        }
-                    },
+                let target = match openplay_route(&receiver) {
+                    Ok(target) => target,
+                    Err(reason) => {
+                        self.fail_cast(reason);
+                        return;
+                    }
                 };
-                let target = OpenPlayTarget { addrs, fingerprint };
                 let rt_handle = handle.clone();
                 std::thread::spawn(move || {
                     rt_handle.block_on(start_openplay_cast(
@@ -305,6 +317,31 @@ mod tests {
             .map(|k| (k, Protocol::OpenPlay))
             .to_vec();
         assert!(why_not(&full, "6", Protocol::OpenPlay).is_some());
+    }
+
+    /// What the network says must never lead to an unpinned connection.
+    #[test]
+    fn a_receiver_found_on_the_network_is_pinned_or_refused() {
+        let found = |fingerprint: &str| {
+            let info = openplay_discovery::ReceiverInfo {
+                name: "reach-1".into(),
+                display_name: "Screen over Reach".into(),
+                addresses: vec!["192.168.1.5".parse().unwrap()],
+                port: 7290,
+                fingerprint: fingerprint.into(),
+                video_codecs: vec![],
+                resolution: String::new(),
+                max_fps: 60,
+            };
+            openplay_route(&DiscoveredReceiver::OpenPlay(info).cleaned())
+        };
+        assert!(found("").is_err());
+        let route = found("aabb").unwrap();
+        assert!(!route.is_reach());
+        assert!(matches!(
+            route,
+            CastRoute::Direct(OpenPlayTarget { fingerprint: Some(f), .. }) if f == "aabb"
+        ));
     }
 
     fn cast_with(rx: std_mpsc::Receiver<String>) -> Cast {

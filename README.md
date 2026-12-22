@@ -204,7 +204,7 @@ The code itself is never sent over the network. It is used in a SPAKE2 key excha
 - A receiver added by IP has no fingerprint to pin; the code does that checking. A discovered receiver is always pinned, with no fallback.
 - **This design has not been reviewed by an outside security expert.**
 - AirPlay and Miracast have their own rules. The above is for OpenPlay only.
-- **No STUN or TURN server is configured.** Casts stay on the local network, so that nobody learns that a cast is happening.
+- **No STUN or TURN server is configured.** Casts stay on the local network, so that nobody learns that a cast is happening. The one exception is Reach (EXPERIMENTAL, off by default), and only with a STUN server you name yourself.
 - **Old and new builds do not work together.** The OpenPlay protocol version is 3. Update both ends.
 
 How the cryptography works, and what is not protected, is in [docs/crypto.md](docs/crypto.md). There is no `SECURITY.md` yet. If you find a vulnerability, please contact the maintainer through the GitHub profile linked at the bottom rather than opening a public issue.

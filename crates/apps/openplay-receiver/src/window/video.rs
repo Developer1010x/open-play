@@ -13,7 +13,7 @@ use super::{is_fullscreen, layout, overlay, toggle_fullscreen, ReceiverWindow};
 use crate::net::Tile;
 
 /// Controls stay over the video for this long after the mouse stops.
-const CONTROLS_TIMEOUT: Duration = Duration::from_secs(5);
+pub(super) const CONTROLS_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Live numbers of one incoming cast.
 #[derive(Default)]

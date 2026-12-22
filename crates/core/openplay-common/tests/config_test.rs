@@ -1,4 +1,6 @@
-use openplay_common::{save_ui_settings, AppConfig, OpenPlayError, UiSettings, DEFAULT_PORT};
+use openplay_common::{
+    save_ui_settings, stun_uri, AppConfig, OpenPlayError, UiSettings, DEFAULT_PORT,
+};
 use std::fs;
 
 #[test]
@@ -30,6 +32,8 @@ fn save_and_load_roundtrip() {
         do_not_disturb_while_casting: false,
         room_mode: true,
         room_admin_pin: "2468".to_string(),
+        reach_relay: "relay.example.org".into(),
+        reach_stun_server: "stun://stun.example.org:3478".into(),
         reduce_motion: true,
         icon_colour: "coral".to_string(),
         shortcuts: [("mute".to_string(), "Ctrl+J".to_string())].into(),
@@ -428,6 +432,45 @@ fn system_receiver_config_path_is_etc_on_linux_only() {
     }
 }
 
+#[test]
+fn reach_names_no_server_by_default() {
+    let cfg = AppConfig::default();
+    assert_eq!(cfg.reach_relay, "");
+    assert_eq!(cfg.reach_stun_server, "");
+    assert_eq!(stun_uri(&cfg.reach_stun_server), Ok(None));
+}
+
+/// The form is the one `gst-inspect-1.0 webrtcbin` documents for `stun-server`.
+#[test]
+fn a_stun_server_is_written_the_way_webrtcbin_reads_it() {
+    for (typed, uri) in [
+        (
+            "stun://stun.example.org:19302",
+            "stun://stun.example.org:19302",
+        ),
+        ("stun:192.0.2.7:3478", "stun://192.0.2.7:3478"),
+        (" stun.example.org ", "stun://stun.example.org:3478"),
+    ] {
+        assert_eq!(stun_uri(typed), Ok(Some(uri.to_string())), "{typed}");
+    }
+    for bad in [
+        "turn://stun.example.org",
+        "stun://",
+        "stun://host:0",
+        "stun://host:99999",
+        "stun://user@host",
+        "stun://host/path",
+        "two words",
+        "stun://[::1]:3478",
+    ] {
+        assert!(stun_uri(bad).is_err(), "{bad}");
+        let cfg = AppConfig {
+            reach_stun_server: bad.into(),
+            ..AppConfig::default()
+        };
+        assert!(cfg.validate().is_err(), "{bad}");
+    }
+}
 fn ui_settings(shortcuts: Vec<(&'static str, Option<String>)>) -> UiSettings<'static> {
     UiSettings {
         reduce_motion: Some(true),

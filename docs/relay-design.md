@@ -1,11 +1,16 @@
 # Reach relay (R2): design and threat model
 
-Card #99. **Design only, no code.** EXPERIMENTAL, off by default. Nothing here
-has run; every number marked "proposed" is a choice made in this note, not a
-measurement. Background: [reach.md](reach.md), the R2 entry in
+Card #99. EXPERIMENTAL, off by default. **Slices 2, 3 and 4 are built** (22 Dec
+2026): the relay (`tools/openplay-relay`), the client side
+(`crates/net/openplay-reach`), and Reach in the receiver and the sender. All of it
+is tested in one process on 127.0.0.1 only. It was **never tried between two
+networks**, and no video has been sent this way. What was built, and where it
+differs from this note, is in [section 19](#19-the-relay-as-built) and
+[section 20](#20-reach-in-the-apps-as-built). Every number marked "proposed" is a
+choice, not a measurement. Background: [reach.md](reach.md), the R2 entry in
 [features-map.md](features-map.md) (lines 296-319), and
-[crypto.md](crypto.md) ("The approval code"). Written before any code, as the
-card asks (`/op-threat-model` first).
+[crypto.md](crypto.md) ("The approval code"). Sections 1 to 18 were written
+before any code, as the card asks (`/op-threat-model` first).
 
 ## 1. The problem, and the premise
 
@@ -118,9 +123,11 @@ must say the request came over the internet via a relay, not from the LAN.
 
 - **Assigned by the relay, never chosen by a client.** This kills squatting and
   vanity IDs.
-- **Format (proposed):** 10 random characters plus 1 check character, from a
-  32-symbol alphabet with no `0 O 1 I L U`, shown as `XXXX-XXXX-XXX`, typed
-  case-insensitively with dashes and spaces ignored. 10 random characters is
+- **Format:** 10 random characters plus 1 check character, shown as
+  `XXXX-XXXX-XXX`, typed case-insensitively with dashes and spaces ignored. The
+  alphabet is Crockford's base 32: the digits and letters without `I L O U`. A
+  typed `O` is read as `0`, and `I` or `L` as `1`. (This note first asked for 32
+  symbols without `0 O 1 I L U`. That cannot be: only 30 are left.) 10 random characters is
   50 bits (arithmetic, not read from anywhere). The check character exists so a
   typo is rejected locally and does not count as a guess against the sender's
   rate limit.
@@ -161,7 +168,8 @@ binary and opaque. Names below are proposals.
 The relay never parses the inner bytes. It does not know the protocol version,
 the sender's name or whether Allow was pressed.
 
-**Seams this needs in existing code** (neither exists today):
+**Seams this needs in existing code** (both built in slice 2, see section 19;
+the line numbers are from before):
 
 - `SignalingServer` holds a `TcpListener` (`crates/net/openplay-signaling/src/server.rs:197`)
   and `run` calls `listener.accept()` (`run` starts at line 261, the `accept()` call is at line 283). It needs a source of
@@ -176,8 +184,7 @@ the sender's name or whether Allow was pressed.
   (`crates/net/openplay-signaling/src/client.rs:46`). It needs a way to run the
   same TLS and WebSocket over a stream it is given.
 
-The exact shape is UNKNOWN until slice 2. Neither change may touch `gate.rs`
-decisions.
+Neither change touches `gate.rs` decisions.
 
 ## 7. Byte forwarding
 
@@ -249,7 +256,7 @@ Signaling crosses the relay; media does not. After the offer and answer,
 
 | Threat | Control |
 |---|---|
-| ID guessing or enumeration to pop prompts on receivers | 50-bit random IDs; identical, delayed answer for every failure; per-IP failure budget with doubling back-off; global failure rate; check character so typos do not count; receiver-side cooldown still applies after any refusal |
+| ID guessing or enumeration to pop prompts on receivers | 50-bit random IDs; identical, delayed answer for every failure; per-IP failure budget with doubling back-off; global failure rate; check character so typos do not count. The receiver-side cooldown does **not** help here, see section 19 |
 | Squatting or ID hoarding | IDs assigned by relay; parked connections per IP capped; TTL and re-park; unauthenticated connections must say what they are within a deadline |
 | Amplification or reflection | TCP only, no UDP in the relay; replies not larger than requests before pairing; no STUN in the relay |
 | Resource exhaustion (sockets, memory, bandwidth) | limits in section 7; bounded buffers; refuse rather than queue; handshake and idle deadlines; byte cap per pipe |
@@ -390,5 +397,158 @@ photo (`AGENTS.md`, "Verify").
 - How often STUN-only ICE fails in the field: UNKNOWN.
 - Whether the sender can remain unpinned without the receiver's prompt changing
   (the prompt text lives with the receiver window, not read for this note).
-- Exact seams needed in `openplay-signaling` and the receiver: designed at slice
-  2, not read through in full.
+
+## 19. The relay as built
+
+Messages, one JSON text frame each. `/park`: the relay sends
+`{"parked":{"id":"XXXX-XXXX-XXX","ttl_secs":900}}`. `/connect`: the sender sends
+`{"id":"..."}`. Then `{"paired":true}` goes to **both** sides, because the sender
+too must know when the pipe starts, and everything after it is binary. Otherwise
+`{"error":...}`:
+
+- `"no"`: the ID is unknown, used, expired or malformed. One answer, always the
+  same time after the request.
+- `"busy"`: a limit or the back-off. Decided **before** the ID is looked up, so it
+  tells nothing about the ID and does not use it up.
+- `"expired"`: only to a parked receiver whose time is over. It has to park again.
+
+**Seams.** `SignalingServer::stream_feed` gives a `StreamFeed`, and
+`SignalingClient::connect_over` takes a stream. A message from a fed connection has
+`IncomingMessage::via_feed` set; that flag, and never an address, says that it came
+through the relay. Each fed connection also gets an address of its own from 100::/64
+(RFC 6666), only so that connections are counted apart. A host on the LAN can take
+such an address, so a TCP connection from that block is refused. At most 8 of the 16
+connections can be fed ones, so a hostile relay cannot lock out the LAN.
+
+**What that costs.** An address of its own per session means the receiver's
+cooldown never hits a relayed sender twice. Section 20 says what takes its place.
+
+**Limits.** All are options of the binary (`--help`), with defaults which are
+choices. "Per address" is an IPv4 address or an IPv6 /64. Things to know:
+
+- A customer can have a whole IPv6 /56 or /48, so all /64s of one /48 together have
+  a limit too: `--ipv6-site-factor` (4) times the one per address. It covers
+  connections, new connections, parked receivers, pipes and wrong IDs. Someone with
+  many /48s, or many IPv4 addresses, can still fill the relay.
+- Very many wrong IDs in a minute, from everyone together, only log a warning and
+  count in `guessing_alarms`. Section 10 asked for a global limit. That would be a
+  switch with which anyone can turn the relay off for all others. The waiting time
+  per address stays.
+- An upgrade with an `Origin` header gets 403. Only browsers send one, and a web
+  page could use its visitors' browsers to guess IDs.
+- An ID is valid for a day at most. A client refuses a relay which says more.
+- Only frames count as life, and each side must be heard within the idle limit.
+- The byte cap of a pipe (1 MiB) also counts 6 bytes per frame. By arithmetic, not
+  by measurement, the keepalive pings alone use it up in about 68 hours. The cast
+  then loses its signaling connection. Raise `--max-pipe-kib` for longer casts.
+- "Never reused" (section 5) is by chance, not by a list: a new ID is checked only
+  against live ones, and a repeat among 2^50 is next to impossible. A list of all
+  used IDs would grow without end.
+- Over the total byte rate pipes get slower, they are not closed.
+
+**TLS.** With `--tls-cert` and `--tls-key`. The files are read at the start only:
+after renewing the certificate restart the relay, which ends the casts running
+through it. Without TLS the relay starts only on a loopback address or with
+`--trusted-proxy`. Clients check the relay's certificate against the system's
+trusted ones, and take `ws://` only for a loopback IP address.
+
+**Behind a reverse proxy.** `X-Forwarded-For` is ignored unless `--trusted-proxy IP`
+names the proxy. Then connections from any other address are refused, and the
+**last** address of the header is the client. The operator must ensure that:
+
+1. The proxy itself adds the address it sees as the last entry, or replaces the
+   header, on every request. If it passes on what the client sent, clients choose
+   their own address and all limits per address are void. If there is no header,
+   the relay refuses the request with 400.
+2. There is exactly one proxy. With two in a row the last entry is the inner proxy,
+   and all users share one limit.
+3. Nobody else can use the proxy's address, such as other programs on the same host
+   when it is 127.0.0.1.
+4. The path from proxy to relay is private if it is not TLS. Whoever reads it sees
+   IDs and addresses, not what is cast.
+5. The proxy forwards WebSocket upgrades, does not close idle connections before
+   the relay does (90 s), and does not log client addresses if you promise that.
+
+**Logging.** Counters every five minutes. `--verbose` adds events with the first two
+characters of an ID. No address is logged at any level (this note allowed a masked
+one). `RUST_LOG` is not read, because the WebSocket library prints whole frames at
+trace level.
+
+**Open points.** The fingerprint prefix (decision 6) is not built. A client behind an
+HTTP proxy which it must use cannot connect.
+
+## 20. Reach in the apps, as built
+
+**Receiver** (`crates/apps/openplay-receiver/src/net/reach.rs`, `window/reach.rs`).
+Off at every start. The button on the waiting page opens the notice of section 9
+with two empty fields, relay and STUN server; `reach_relay` and
+`reach_stun_server` in `config.toml` only fill them in. It is not offered in room
+mode, where a passer-by could press it.
+
+- It holds **one** place at the relay, not `max_screens`. Several IDs on the screen
+  are confusing, and there is one prompt at a time anyway. None while the screen is
+  full.
+- After an ID is used, no new one is asked for until that sender is let in, refused
+  or gone (or two minutes passed). After a refusal, or a fault, the next ID comes
+  after 10 s, and the wait doubles up to 2 minutes. A cast which was let in, or an ID
+  which expired unused, starts it again. So a relay which hands out our ID cannot
+  bring the prompt back at once after every Deny, and senders on the LAN get their
+  turn. `gate.rs` decides as before.
+- The prompt and the code page say that the request came over the internet through
+  a relay and not from this network. The prompt has no "Remember this device".
+- **Nothing remembered over Reach, on the receiver too** (`gate.rs`,
+  `handle_decision`): a relayed request always gets a new code, even if it says it
+  is remembered and a secret is stored for its id, and Remember is forced off. So a
+  copied `paired-receivers.json` plus a Reach ID does not skip the code.
+- While Reach is off, a request through the relay is refused with `Busy`, also from
+  a pipe handed over just before. Turning it off refuses a relayed request on screen.
+- **For every sender, on the LAN too:** a connection raises one prompt in its life.
+  Withdrawing a request (`SessionEnd`) closes the connection, as a refusal does, and
+  once the receiver has closed a connection nothing more from it is passed on.
+  What this buys differs:
+  - A **relayed** sender cannot ask again on the same pipe. A new request needs a new
+    ID, which comes only after a wait that grows with each refusal (see above).
+  - A sender **on the LAN** can still withdraw and ask again, under another name, by
+    opening a new connection; there is no wait after a withdrawal, only after a
+    refusal (the cooldown). Adding one would change LAN behaviour and is left to the
+    owner to decide. A LAN sender is also limited by being on the same network.
+- A refused relayed sender gets no cooldown entry: its address never comes back,
+  and the entries would push out the ones of LAN senders.
+- If Reach is turned off while a relayed request is waiting, Allow and even the
+  right code refuse it (`handle_decision`, `handle_code_answer`). The flag goes
+  first, the command that clears the prompt follows, so the order does not matter.
+- Turning Reach off gives up the ID and forgets the STUN server. A cast which came
+  through the relay carries on, and the window says so.
+
+**Sender** (`crates/apps/openplay-sender/src/casting/openplay/reach.rs`,
+`app/reach_dialog.rs`). "Reach ID..." asks for the ID, the relay and optionally a
+STUN server, and casts once. A typing mistake is found before anything is sent.
+
+- `CastRoute::Reach` is a type of its own, made only from typed text. It has no
+  fingerprint, and the direct route has no STUN server, so neither can turn into the
+  other because of something the network says.
+- **Remembered devices:** over Reach nothing remembered is used and nothing is
+  remembered. Allow and the code are asked for every time. The proof with a
+  remembered secret would be safe here too, but a cast from another network should
+  need somebody who reads the code from the screen.
+- No reconnect. The ID is used up, so any end is final and says to ask for a new one.
+- The name check (`SignalingMessage::validate`, `check_name`) runs for relayed
+  connections as for any other: both go through the same `serve_connection`.
+- The ID is not saved, not in the list of receivers, and not in the log. Below the
+  level info the apps never log what the WebSocket library prints, whatever
+  `RUST_LOG` says.
+
+**STUN.** Only for a relayed session and only what the user typed. The form is
+`stun://host:port`, as `gst-inspect-1.0 webrtcbin` says and GStreamer's `nice.c`
+checks; port 3478 if there is none. `webrtcbin` hands the host to libnice. libnice
+0.1.21 looks up names, 0.1.18 and 0.1.19 do not (read in their sources): there, give
+an IP address. IPv6 addresses are not accepted. **Without a STUN server only the
+addresses of the computers themselves are tried, so two homes behind ordinary
+routers will most likely not connect.**
+
+**No direct way.** If the video has no connection 30 s after the sender was let in
+(40 s at the receiver), the cast ends, says that it could not connect directly, and
+points to the VPN way (R0).
+
+**Not built:** a command line option for the ID, which would put it in the shell's
+history.

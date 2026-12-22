@@ -103,13 +103,7 @@ impl From<ProtocolArg> for Protocol {
 /// Logs go to stderr, so that stdout has only what a script reads. Quieter than
 /// the window's default: warnings only, unless `RUST_LOG` says otherwise.
 pub fn init_logging() {
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn"));
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_writer(std::io::stderr)
-        .compact()
-        .init();
+    openplay_common::init_logging_to_stderr("warn");
 }
 
 pub fn run(command: Command, config: AppConfig) -> anyhow::Result<()> {

@@ -3283,7 +3283,6 @@ dependencies = [
  "openplay-vnc",
  "tokio",
  "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -3433,6 +3432,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "openplay-reach"
+version = "0.2.0"
+dependencies = [
+ "futures-util",
+ "rand 0.8.8",
+ "rustls",
+ "rustls-native-certs",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
+ "url",
+]
+
+[[package]]
 name = "openplay-receiver"
 version = "0.2.0"
 dependencies = [
@@ -3449,6 +3464,8 @@ dependencies = [
  "openplay-discovery",
  "openplay-pipeline",
  "openplay-protocol",
+ "openplay-reach",
+ "openplay-relay",
  "openplay-signaling",
  "openplay-ui",
  "rand 0.8.8",
@@ -3456,6 +3473,28 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "openplay-relay"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "futures-util",
+ "openplay-crypto",
+ "openplay-protocol",
+ "openplay-reach",
+ "openplay-signaling",
+ "rcgen",
+ "rustls",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -3479,6 +3518,8 @@ dependencies = [
  "openplay-miracast",
  "openplay-pipeline",
  "openplay-protocol",
+ "openplay-reach",
+ "openplay-relay",
  "openplay-signaling",
  "openplay-ui",
  "serde",

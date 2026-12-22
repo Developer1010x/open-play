@@ -22,7 +22,8 @@ pub(super) struct Handshake<'a> {
     pub(super) fingerprint: &'a str,
     /// Secret remembered from an earlier cast to this receiver.
     pub(super) secret: Option<String>,
-    pub(super) store: &'a PairedStore,
+    /// Where to remember this receiver. `None` remembers nothing.
+    pub(super) store: Option<&'a PairedStore>,
     pub(super) control: &'a CastControl,
     pub(super) status: &'a mpsc::UnboundedSender<&'static str>,
 }
@@ -116,8 +117,10 @@ pub(super) async fn wait_for_session_accept(
                 if !key.verify(Side::Receiver, &confirm) {
                     anyhow::bail!("The receiver could not prove it knows the code");
                 }
-                if let Err(e) = store.remember(fingerprint, &key.remembered_secret()) {
-                    warn!(%e, "Could not remember this receiver");
+                if let Some(store) = store {
+                    if let Err(e) = store.remember(fingerprint, &key.remembered_secret()) {
+                        warn!(%e, "Could not remember this receiver");
+                    }
                 }
                 proof = Proof::Verified;
             }
@@ -179,7 +182,7 @@ pub(super) async fn wait_for_session_accept(
             } => return Ok(Admission::NotNow(describe_rejection(&RejectReason::Busy))),
             SignalingMessage::SessionReject { reason } => {
                 // The secret is useless now. Next cast will ask for a code.
-                if reason == RejectReason::NotPaired {
+                if let (RejectReason::NotPaired, Some(store)) = (&reason, store) {
                     if let Err(e) = store.forget(fingerprint) {
                         warn!(%e, "Could not forget the old pairing");
                     }
@@ -226,7 +229,7 @@ mod tests {
         let handshake = Handshake {
             fingerprint: "aabb",
             secret: None,
-            store: &PairedStore::new(dir.path().join("paired.json")),
+            store: Some(&PairedStore::new(dir.path().join("paired.json"))),
             control: &CastControl::new(None),
             status: &status,
         };
@@ -301,7 +304,7 @@ mod tests {
         let handshake = |secret| Handshake {
             fingerprint: "aabb",
             secret,
-            store: &store,
+            store: Some(&store),
             control: &control,
             status: &status,
         };

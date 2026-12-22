@@ -4,6 +4,7 @@
 //! - `handshake`: the Allow wait and the code / remembered-device proof
 //! - `session`: the media pipeline and the WebRTC offer/ICE loop
 //! - `files`: Quick Send, sending files to the receiver of a live cast
+//! - `reach`: a receiver on another network, through a relay (EXPERIMENTAL)
 //! - `clipboard`: Shared Clipboard with the receiver of a live cast
 //! - `identity`: this sender's name and id, and where pairings are remembered
 //!
@@ -14,11 +15,14 @@ mod connect;
 mod files;
 mod handshake;
 mod identity;
+mod reach;
 mod session;
 
 use super::*;
 
 use session::run_openplay_pipeline;
+
+pub use reach::{CastRoute, ReachTarget};
 
 // ─── OpenPlay (WebRTC) ────────────────────────────────────────────────────────
 
@@ -58,6 +62,8 @@ enum SessionOutcome {
     /// Could not reach the receiver, or it was busy. Media pipeline was not built,
     /// so the screen capture is still unused.
     NotStarted(String),
+    /// Reach only: the relay did not connect us. No receiver has heard of us.
+    NotReached(String),
     /// Session was approved and then lost. The capture is already used up.
     Lost(String),
     /// A Sound Only session was approved and then lost before any sound had
@@ -112,13 +118,17 @@ async fn sleep_unless_stopped(delay: std::time::Duration, control: &CastControl)
 /// A reconnect is a new session request, so Allow has to be pressed again on the
 /// receiver. This is intentional. A remembered device skips only the code, never
 /// the prompt.
+///
+/// A cast through a relay ([`ReachTarget`]) is never reconnected, because its ID
+/// worked only once.
 pub async fn start_openplay_cast(
-    target: OpenPlayTarget,
+    target: impl Into<CastRoute>,
     settings: CastSettings,
     tokio_handle: TokioHandle,
     control: CastControl,
     status_callback: impl Fn(&str) + 'static,
 ) {
+    let target = target.into();
     let settings = settings.effective();
     // Sound Only reads the sound from PulseAudio or PipeWire, which is Linux only.
     if settings.sound_only && !cfg!(target_os = "linux") {
@@ -180,7 +190,12 @@ pub async fn start_openplay_cast(
             status_callback(status);
         }
 
-        let capture_used = match task.await {
+        let outcome = match task.await {
+            Ok(outcome) => Ok(target.last_word(outcome)),
+            Err(e) => Err(e),
+        };
+        let capture_used = match outcome {
+            Ok(Ok(SessionOutcome::NotReached(reason))) => break Err(anyhow::anyhow!(reason)),
             Ok(Ok(SessionOutcome::Ended)) => break Ok(()),
             Ok(Ok(SessionOutcome::NotStarted(reason))) if !reconnecting => {
                 break Err(anyhow::anyhow!(reason))
