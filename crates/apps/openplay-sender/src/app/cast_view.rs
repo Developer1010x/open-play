@@ -100,14 +100,31 @@ impl SenderApp {
         let blocked = selected
             .as_ref()
             .and_then(|r| why_not(&active, &r.key(), r.protocol()));
-        let text = match (&selected, blocked) {
-            (None, _) => "Select a receiver",
-            (Some(_), Some(reason)) => reason,
-            (Some(_), None) if active.is_empty() => "Start casting",
-            (Some(_), None) => "Cast to this one also",
+        // Why it cannot start is said in a line of its own, readable, and not
+        // in the greyed out button.
+        let why = match (&selected, blocked) {
+            (None, _) => Some("Select a receiver first"),
+            (Some(_), reason) => reason,
         };
-        let ready = selected.is_some() && blocked.is_none();
-        if theme::primary_button(ui, text, theme::SUCCESS, full_width, ready).clicked() {
+        if let Some(why) = why {
+            ui.label(RichText::new(why).color(theme::MUTED));
+        }
+        let text = if active.is_empty() {
+            "Start casting"
+        } else {
+            "Cast to this one also"
+        };
+        let ready = why.is_none();
+        if theme::marked_button(
+            ui,
+            theme::Mark::Play,
+            text,
+            theme::SUCCESS,
+            full_width,
+            ready,
+        )
+        .clicked()
+        {
             if let Some(receiver) = selected {
                 self.start_cast(receiver);
             }
@@ -117,10 +134,17 @@ impl SenderApp {
             1 => "Stop casting",
             _ => "Stop all",
         };
-        if theme::primary_button(ui, stop_all, theme::DANGER, full_width, true).clicked() {
-            for index in 0..self.casts.len() {
-                self.stop_cast(index);
-            }
+        if theme::marked_button(
+            ui,
+            theme::Mark::Stop,
+            stop_all,
+            theme::DANGER,
+            full_width,
+            true,
+        )
+        .clicked()
+        {
+            self.stop_all_casts();
         }
     }
 }
@@ -129,22 +153,42 @@ fn stats_row(ui: &mut egui::Ui, stats: &CastStats) {
     theme::card(ui, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 22.0;
-            theme::stat(ui, &format!("{:.0}", stats.fps), "frames / s");
+            theme::stat(ui, &format!("{:.0}", stats.fps), "pictures a second");
             theme::stat(
                 ui,
                 &format!("{:.1}", stats.video_kbps / 1000.0),
-                "video Mbps",
+                "Mbit/s for the picture",
             );
             if stats.audio_kbps > 0.0 {
-                theme::stat(ui, &format!("{:.0}", stats.audio_kbps), "audio kbps");
+                theme::stat(
+                    ui,
+                    &format!("{:.0}", stats.audio_kbps),
+                    "kbit/s for the sound",
+                );
             }
             let round_trip = stats
                 .round_trip_ms
                 .map_or_else(|| "-".to_string(), |ms| format!("{ms} ms"));
-            theme::stat(ui, &round_trip, "round trip");
+            theme::stat(ui, &round_trip, "delay");
         });
-        ui.label(RichText::new(stats.encoder).small().color(theme::MUTED));
+        ui.label(
+            RichText::new(encoder_words(stats.encoder))
+                .small()
+                .color(theme::MUTED),
+        )
+        .on_hover_text(stats.encoder);
     });
+}
+
+/// What makes the picture, in plain words; the technical name is the hover text.
+fn encoder_words(label: &str) -> &str {
+    if label.ends_with("(Hardware)") {
+        "Picture made by the graphics chip"
+    } else if label.ends_with("(Software)") {
+        "Picture made by the processor"
+    } else {
+        label
+    }
 }
 
 /// `1:05:09` or `4:30`.
@@ -162,6 +206,19 @@ const CODE_DIGITS: usize = openplay_crypto::pairing::CODE_DIGITS;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_encoder_is_named_in_plain_words() {
+        assert_eq!(
+            encoder_words("VA-API H.264 (Hardware)"),
+            "Picture made by the graphics chip"
+        );
+        assert_eq!(
+            encoder_words("x264 (Software)"),
+            "Picture made by the processor"
+        );
+        assert_eq!(encoder_words("Sound only"), "Sound only");
+    }
 
     #[test]
     fn time_left_reads_like_a_clock() {

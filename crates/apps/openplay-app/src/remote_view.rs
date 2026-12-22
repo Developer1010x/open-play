@@ -389,8 +389,15 @@ impl RemoteView {
                     ui.label(RichText::new(state_text(&self.phase)).color(Color32::BLACK));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let size = theme::touch_size(ui, egui::vec2(130.0, theme::TOUCH_TARGET));
-                        if theme::primary_button(ui, "Disconnect", theme::DANGER, size, true)
-                            .clicked()
+                        if theme::marked_button(
+                            ui,
+                            theme::Mark::Stop,
+                            "Disconnect",
+                            theme::DANGER,
+                            size,
+                            true,
+                        )
+                        .clicked()
                         {
                             self.disconnect();
                         }

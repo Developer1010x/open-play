@@ -1,0 +1,35 @@
+[package]
+name = "openplay-crypto-jni"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "JNI bridge to the OpenPlay approval-code exchange, for the Android app"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# pairing.rs is compiled in with #[path], not through openplay-crypto: that crate
+# also brings rustls and rcgen, which pull ring and aws-lc-sys (C builds) into
+# an Android build that needs none of them. These are pairing.rs's own imports.
+[dependencies]
+anyhow = { workspace = true }
+hmac = { workspace = true }
+jni = { workspace = true }
+rand = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+spake2 = { workspace = true }
+tracing = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+# pairing.rs's own tests use it.
+tempfile = { workspace = true }
+
+# The desktop crate, to check the copy compiled in here against it. Host only:
+# a dev-dependency is never in the cdylib, but on an Android test build this
+# would bring ring and aws-lc-sys back.
+[target.'cfg(not(target_os = "android"))'.dev-dependencies]
+openplay-crypto = { workspace = true }

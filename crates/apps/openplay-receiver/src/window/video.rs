@@ -6,9 +6,9 @@ use std::time::{Duration, Instant};
 
 use egui::{Color32, RichText, Vec2};
 use openplay_signaling::ConnectionId;
-use openplay_ui as theme;
+use openplay_ui::{self as theme, Action};
 
-use super::annotate::PENS;
+use super::annotate::{PENS, PEN_NAMES};
 use super::{is_fullscreen, layout, overlay, toggle_fullscreen, ReceiverWindow};
 use crate::net::Tile;
 
@@ -364,10 +364,12 @@ impl ReceiverWindow {
                     }
                     ui.separator();
                     self.second_screen_button(ui, tiles);
-                    if ui.button("Fullscreen (F11)").clicked() {
+                    let fullscreen = theme::with_key(ui.ctx(), "Fullscreen", Action::Fullscreen);
+                    if ui.button(fullscreen).clicked() {
                         toggle_fullscreen(ui.ctx());
                     }
-                    if ui.selectable_label(self.show_stats, "Stats (S)").clicked() {
+                    let stats = theme::with_key(ui.ctx(), "Stats", Action::Stats);
+                    if ui.selectable_label(self.show_stats, stats).clicked() {
                         self.show_stats = !self.show_stats;
                     }
                 });
@@ -375,11 +377,18 @@ impl ReceiverWindow {
         );
     }
 
-    /// One round swatch per pen colour, the chosen one ringed.
+    /// One round swatch per pen colour, the chosen one ringed. Each has its
+    /// name, for a mouse pointer and for a screen reader.
     fn pens(&mut self, ui: &mut egui::Ui) {
         for (i, colour) in PENS.iter().enumerate() {
             let (rect, response) =
                 ui.allocate_exact_size(Vec2::splat(theme::TOUCH_TARGET), egui::Sense::click());
+            let name = PEN_NAMES[i];
+            let chosen = self.board.pen == i;
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, chosen, name)
+            });
+            let response = response.on_hover_text(name);
             let radius = theme::TOUCH_TARGET * 0.3;
             ui.painter().circle_filled(rect.center(), radius, *colour);
             if self.board.pen == i {
@@ -406,7 +415,7 @@ impl ReceiverWindow {
         let clicked = ui
             .selectable_label(on, "Second screen")
             .on_hover_text(
-                "Show this sender full screen, pixel for pixel, as an extra monitor. \
+                "Show this sender full screen and sharp, at its own size, as an extra monitor. \
                  For a sender casting with Second Screen on. Esc ends it.",
             )
             .clicked();
@@ -858,7 +867,7 @@ mod tests {
             events: vec![esc()],
             ..Default::default()
         };
-        let _ = ctx.run(input, |ctx| w.handle_keys(ctx));
+        let _ = ctx.run(input, |ctx| w.handle_keys(ctx, None));
         assert_eq!(w.second_screen, None);
     }
 
@@ -867,7 +876,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut w = window(&ctx);
         w.second_screen = Some(ConnectionId::for_test(1));
-        let _ = ctx.run(egui::RawInput::default(), |ctx| w.handle_keys(ctx));
+        let _ = ctx.run(egui::RawInput::default(), |ctx| w.handle_keys(ctx, None));
         assert_eq!(w.second_screen, Some(ConnectionId::for_test(1)));
     }
 

@@ -1,7 +1,9 @@
 # openplay-ui
 
-Common look of the two OpenPlay windows: colours, theme, cards, buttons and the
-small number tiles used for live stats. Only egui, no networking and no media,
+Common look of the OpenPlay windows: colours, theme, cards, buttons and the
+small number tiles used for live stats, plus what every window has around its
+pages (shortcuts, settings, opening animation, the app icon). Only egui and
+`openplay-common` (to read and save the settings), no networking and no media,
 so sender and receiver stay looking the same.
 
 | Item | Use |
@@ -12,6 +14,10 @@ so sender and receiver stay looking the same.
 | `primary_button` | The one main action of a screen |
 | `badge` | Small coloured label, for example the protocol name |
 | `stat` | A number with its caption |
+| `marked_button` | A button with a tick, cross, triangle or square; tick and cross ones cannot be pressed from the keyboard |
+| `Shell` | Shortcuts, the Settings page and the opening animation around a window's pages |
+| `Action`, `Host` | The one table of shortcut actions, and which program has which |
+| `icon` | The app icon in seven colours: drawn with egui shapes, as pixels, and the launcher file |
 
 The colour constants (`BACKGROUND`, `ACCENT`, `SUCCESS` and so on) are also
 public. Used by `openplay-sender` and `openplay-receiver`.

@@ -13,7 +13,7 @@ Runs still owed, all by a person on a real desktop (GNOME and KDE):
 |---|---|---|
 | Pick Up, GNOME | N6 | no: the feature has no transport or window yet (#84, #93) |
 | Pick Up, KDE | N6 | no: same |
-| Quick Send, GNOME and KDE | N6 | no: not built (#96) |
+| Quick Send, GNOME and KDE | N6 | no: built (#179, #180) and in-process tests pass (22 Dec, below); no person's run on either desktop |
 | Clipboard, GNOME and KDE | N6 | no: not built (#97) |
 | Second Screen, GNOME and KDE | K7 | no |
 | Tray, GNOME and KDE | K7 | partly: GNOME driven over D-Bus on 2026-12-15 (see below); no person's click, no screenshot, KDE untried |
@@ -23,7 +23,7 @@ Runs still owed, all by a person on a real desktop (GNOME and KDE):
 | Feature | Card | Label today | Evidence | Needed to move up |
 |---|---|---|---|---|
 | Pick Up | #84 | NOT BUILT (logic only) | `link.rs` + 18 tests; no transport, no UI | #93 transport, window prompt, two-machine run |
-| Quick Send | #96 | NOT BUILT | none | everything |
+| Quick Send | #96 | TESTED | Linux GNOME laptop, `d97d4b0`, 22 Dec: `quick_send_loopback` `test result: ok. 3 passed; 0 failed`; `quick_send_transfer` `test result: ok. 30 passed; 0 failed`; RG22 and RG23 OK in `scripts/regression` | Q1-Q8 on two machines, GNOME and KDE |
 | Shared Clipboard | #97 | NOT BUILT | none | everything |
 | Shared Keyboard and Mouse | #90 | EXPERIMENTAL (logic only) | threat model; 70 + 3 tests on the fake; no portal, no transport | portals, transport, two GNOME machines |
 | Sound Only (OpenPlay) | #114 | TESTED | in-process loopback (#131 merged); `SoundSenderPipeline` has no lifecycle test | two machines, real audio |

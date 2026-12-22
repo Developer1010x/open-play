@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use tracing::{info, warn};
 
@@ -71,6 +72,53 @@ pub struct AppConfig {
     /// Digits that unlock a receiver in room mode. Empty means not set, and then
     /// room mode refuses to start rather than lock everyone out.
     pub room_admin_pin: String,
+
+    /// No opening animation and no moving widgets.
+    #[serde(deserialize_with = "lenient")]
+    pub reduce_motion: bool,
+
+    /// Colour of the app icon, by name. `openplay-ui` knows the names; an unknown
+    /// one means the default there, so it is not checked here.
+    #[serde(deserialize_with = "lenient")]
+    pub icon_colour: String,
+
+    /// Keyboard shortcuts that differ from the defaults: action name to keys.
+    /// Checked by `openplay-ui`, where a bad entry falls back to its default.
+    /// Last, as a TOML table must come after the plain keys.
+    #[serde(deserialize_with = "lenient_table")]
+    pub shortcuts: BTreeMap<String, String>,
+}
+
+/// Reads a setting which only changes the look. A value of the wrong type is
+/// logged and left at its default, rather than stop the app from starting.
+fn lenient<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
+    let value = toml::Value::deserialize(deserializer)?;
+    Ok(value.clone().try_into().unwrap_or_else(|_| {
+        warn!(%value, "Setting of the wrong type in the config, ignored");
+        T::default()
+    }))
+}
+
+/// [`lenient`] for `shortcuts`: one bad entry does not take the others with it.
+fn lenient_table<'de, D>(deserializer: D) -> Result<BTreeMap<String, String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let table: toml::Table = lenient(deserializer)?;
+    let mut shortcuts = BTreeMap::new();
+    for (name, value) in table {
+        match value {
+            toml::Value::String(keys) => {
+                shortcuts.insert(name, keys);
+            }
+            other => warn!(%name, value = %other, "Shortcut is not a text, ignored"),
+        }
+    }
+    Ok(shortcuts)
 }
 
 impl Default for AppConfig {
@@ -87,11 +135,19 @@ impl Default for AppConfig {
             do_not_disturb_while_casting: true,
             room_mode: false,
             room_admin_pin: String::new(),
+            reduce_motion: false,
+            icon_colour: "indigo".to_string(),
+            shortcuts: BTreeMap::new(),
         }
     }
 }
 
 impl AppConfig {
+    /// `config.toml` in [`config_dir`], used when no other file is asked for.
+    pub fn default_path() -> PathBuf {
+        config_dir().join("config.toml")
+    }
+
     /// Loads config from `$XDG_CONFIG_HOME/openplay/config.toml`.
     /// Returns default config if the file doesn't exist.
     pub fn load() -> anyhow::Result<Self> {

@@ -1,4 +1,4 @@
-use openplay_common::{AppConfig, OpenPlayError, DEFAULT_PORT};
+use openplay_common::{save_ui_settings, AppConfig, OpenPlayError, UiSettings, DEFAULT_PORT};
 use std::fs;
 
 #[test]
@@ -30,6 +30,9 @@ fn save_and_load_roundtrip() {
         do_not_disturb_while_casting: false,
         room_mode: true,
         room_admin_pin: "2468".to_string(),
+        reduce_motion: true,
+        icon_colour: "coral".to_string(),
+        shortcuts: [("mute".to_string(), "Ctrl+J".to_string())].into(),
     };
 
     original.save_to(&path).unwrap();
@@ -44,6 +47,9 @@ fn save_and_load_roundtrip() {
     assert!(!loaded.airplay_enabled);
     assert!(!loaded.miracast_enabled);
     assert!(!loaded.do_not_disturb_while_casting);
+    assert!(loaded.reduce_motion);
+    assert_eq!(loaded.icon_colour, "coral");
+    assert_eq!(loaded.shortcuts, original.shortcuts);
 }
 
 #[test]
@@ -420,4 +426,248 @@ fn system_receiver_config_path_is_etc_on_linux_only() {
     } else {
         assert!(path.is_none());
     }
+}
+
+fn ui_settings(shortcuts: Vec<(&'static str, Option<String>)>) -> UiSettings<'static> {
+    UiSettings {
+        reduce_motion: Some(true),
+        icon_colour: Some("teal"),
+        shortcuts,
+    }
+}
+
+#[test]
+fn a_bad_look_setting_never_stops_the_app_from_starting() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    fs::write(
+        &path,
+        "port = 7300\nreduce_motion = \"maybe\"\nicon_colour = 7\n\
+         [shortcuts]\nmute = 5\nstats = \"T\"\n",
+    )
+    .unwrap();
+    let cfg = AppConfig::load_or_create_at(&path).unwrap();
+    assert_eq!(cfg.port, 7300);
+    assert!(!cfg.reduce_motion);
+    assert_eq!(cfg.shortcuts.len(), 1, "the good entry stays");
+    assert_eq!(cfg.shortcuts["stats"], "T");
+
+    fs::write(&path, "shortcuts = \"F1\"\n").unwrap();
+    assert!(AppConfig::load_or_create_at(&path)
+        .unwrap()
+        .shortcuts
+        .is_empty());
+}
+
+#[test]
+fn saving_ui_settings_keeps_the_rest_of_the_file_and_its_comments() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    fs::write(
+        &path,
+        "# my file\ndisplay_name = \"Desk\" # the name\n\n# motion\nreduce_motion = false # off\n\
+         \n[shortcuts]\n# mine\nmute = \"Q\"\nstats = \"T\"\nfrom_the_future = \"J\"\n",
+    )
+    .unwrap();
+    save_ui_settings(
+        &path,
+        &ui_settings(vec![("mute", Some("F9".into())), ("stats", None)]),
+    )
+    .unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    for kept in ["# my file", "# the name", "# motion", "# off", "# mine"] {
+        assert!(text.contains(kept), "{kept:?} lost:\n{text}");
+    }
+    let cfg = AppConfig::load_validated_from(&path).unwrap();
+    assert_eq!(cfg.display_name, "Desk");
+    assert!(cfg.reduce_motion);
+    assert_eq!(cfg.icon_colour, "teal");
+    assert_eq!(cfg.shortcuts["mute"], "F9");
+    assert!(!cfg.shortcuts.contains_key("stats"));
+    assert_eq!(cfg.shortcuts["from_the_future"], "J");
+}
+
+#[test]
+fn ui_settings_go_into_a_default_file_and_into_no_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    AppConfig::load_or_create_at(&path).unwrap();
+    let new = dir.path().join("sub").join("new.toml");
+    for path in [path, new] {
+        save_ui_settings(&path, &ui_settings(vec![("mute", Some("F9".into()))])).unwrap();
+        let cfg = AppConfig::load_validated_from(&path).unwrap();
+        assert_eq!(cfg.shortcuts["mute"], "F9");
+        assert_eq!(cfg.port, DEFAULT_PORT);
+    }
+}
+
+#[test]
+fn a_broken_file_is_not_overwritten_by_ui_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    fs::write(&path, "not toml = = =").unwrap();
+    assert!(save_ui_settings(&path, &ui_settings(vec![])).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "not toml = = =");
+}
+
+#[test]
+fn system_overlay_can_set_shortcuts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("receiver.toml");
+    fs::write(&path, "[shortcuts]\nmute = \"F9\"\n").unwrap();
+    let (cfg, locked) = user_config().with_system_overlay(&path).unwrap();
+    assert_eq!(cfg.shortcuts["mute"], "F9");
+    assert_eq!(locked, ["shortcuts"]);
+}
+
+#[test]
+fn ui_settings_leave_alone_what_was_not_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let before = "reduce_motion = true\nicon_colour = \"lime\"\n\n[shortcuts]\n\
+                  stats = \"Enter\" # does not parse\nmute = \"F9\"\nundo = \"F9\"\n";
+    fs::write(&path, before).unwrap();
+    // Nothing changed: the file is the same, byte for byte.
+    save_ui_settings(&path, &UiSettings::default()).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), before);
+    // One shortcut changed: only its line.
+    let only_draw = UiSettings {
+        shortcuts: vec![("drawing", Some("F2".into()))],
+        ..UiSettings::default()
+    };
+    save_ui_settings(&path, &only_draw).unwrap();
+    let cfg = AppConfig::load_from(&path).unwrap();
+    assert!(cfg.reduce_motion);
+    assert_eq!(cfg.icon_colour, "lime");
+    assert_eq!(cfg.shortcuts.len(), 4);
+    assert_eq!(cfg.shortcuts["stats"], "Enter");
+}
+
+#[cfg(unix)]
+#[test]
+fn saving_keeps_a_link_and_the_permissions_and_leaves_no_temporary_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("dotfiles").join("openplay.toml");
+    fs::create_dir_all(real.parent().unwrap()).unwrap();
+    fs::write(&real, "room_admin_pin = \"2468\"\n").unwrap();
+    fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
+    let link = dir.path().join("config.toml");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+
+    save_ui_settings(&link, &ui_settings(vec![("mute", Some("F9".into()))])).unwrap();
+    assert!(fs::symlink_metadata(&link)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    let mode = fs::metadata(&real).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+    let cfg = AppConfig::load_from(&real).unwrap();
+    assert_eq!(cfg.room_admin_pin, "2468");
+    assert_eq!(cfg.shortcuts["mute"], "F9");
+    for folder in [dir.path(), real.parent().unwrap()] {
+        let names: Vec<_> = fs::read_dir(folder)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert!(
+            names.iter().all(|n| !n.to_string_lossy().ends_with(".new")),
+            "{names:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_dangling_link_is_followed_not_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let dotfiles = dir.path().join("dotfiles");
+    fs::create_dir(&dotfiles).unwrap();
+    let link = dir.path().join("config.toml");
+    // Relative, as dotfiles managers make them.
+    std::os::unix::fs::symlink("dotfiles/openplay.toml", &link).unwrap();
+    save_ui_settings(&link, &ui_settings(vec![("mute", Some("F9".into()))])).unwrap();
+    assert!(fs::symlink_metadata(&link)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    let cfg = AppConfig::load_from(&dotfiles.join("openplay.toml")).unwrap();
+    assert_eq!(cfg.shortcuts["mute"], "F9");
+}
+
+#[test]
+fn saves_at_the_same_time_lose_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    const NAMES: [&str; 8] = [
+        "start_stop_cast",
+        "stop_all_casts",
+        "toggle_sound",
+        "switch_page",
+        "mute",
+        "stats",
+        "drawing",
+        "undo",
+    ];
+    std::thread::scope(|scope| {
+        for (i, name) in NAMES.into_iter().enumerate() {
+            let path = &path;
+            scope.spawn(move || {
+                let settings = UiSettings {
+                    shortcuts: vec![(name, Some(format!("F{}", i + 1)))],
+                    ..UiSettings::default()
+                };
+                save_ui_settings(path, &settings).unwrap();
+            });
+        }
+    });
+    let cfg = AppConfig::load_from(&path).unwrap();
+    assert_eq!(cfg.shortcuts.len(), NAMES.len(), "{:?}", cfg.shortcuts);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_new_file_is_never_readable_by_others() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    // No old file: owner only from the start.
+    save_ui_settings(&path, &ui_settings(vec![])).unwrap();
+    assert_eq!(
+        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}
+
+#[test]
+fn a_temporary_file_left_by_a_crash_is_cleaned_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let stale = dir.path().join(".config.toml.openplay-save-99999.tmp");
+    fs::write(&stale, "room_admin_pin = \"2468\"\n").unwrap();
+    let theirs = dir.path().join(".config.toml.swp");
+    fs::write(&theirs, "x").unwrap();
+    save_ui_settings(&path, &ui_settings(vec![])).unwrap();
+    assert!(
+        !stale.exists(),
+        "the stale copy with the PIN is still there"
+    );
+    assert!(theirs.exists(), "a file that is not ours was removed");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_read_only_config_is_not_replaced() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    fs::write(&path, "port = 7300\n").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
+    let err = save_ui_settings(&path, &ui_settings(vec![("mute", Some("F9".into()))]))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("read only"), "{err}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "port = 7300\n");
+    let names: Vec<_> = fs::read_dir(dir.path()).unwrap().collect();
+    assert_eq!(names.len(), 1, "a temporary file was left");
 }
