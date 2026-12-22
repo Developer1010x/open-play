@@ -17,6 +17,7 @@ issues #184 A1, #185 A2, #186 A3, #187 A4).
 | `core-protocol` | Pure Kotlin/JVM, no Android classes. Every `SignalingMessage` with a JSON codec that writes the same bytes as Rust, `validate()` with the same limits, `checkName`, and the receiver `Gate`: Allow, then the code or a remembered proof, one guess per Allow, `busy` for a second sender, cool-down, and the replies sent before Allow. |
 | `core-crypto` | Pure Kotlin/JVM. `Pairing`: the native methods of `crates/core/openplay-crypto-jni`, loaded only by `Pairing.load(<absolute path>)`. `JniPairingEngine`: the gate's `PairingEngine` over them, one call per method, so the real `pairing.rs` keeps every handle rule. `PairedSendersFile`: the remembered senders in Rust's `PairedStore` format (`paired-senders.json`, keys without colons in lower case, sorted; file 0600, directory 0700; a damaged file is moved aside and is an error, never read as empty). |
 | `core-net` | Pure Kotlin/JVM, no library beyond the JDK. `ReceiverIdentity`: a self-signed ECDSA P-256 certificate and key, saved as `openplay.crt.pem` / `openplay.key.pem` (key 0600, directory 0700) and loaded again; `Fingerprint.of` in the exact Rust format. `SignalingServer`: the TLS WebSocket server with the limits of `server.rs` (table below), handing each validated message to the thread that runs the `Gate` and offering a `GateTransport` for its replies. `ReceiverAdvertiser`: an interface only (see "What is missing"). `ReceiverSession`: the session loop joining the server's events to the `Gate` on one thread, with the person's taps (`decide`, `endSession`) posted to the same thread; messages other than the gate's go to the media layer only for a sender let in. It never logs a status or a message. |
+| `core-abilities` | Pure Kotlin/JVM, depends on `core-protocol` only. The ability rules of `crates/abilities/openplay-abilities` (`ability.rs`, `grants.rs`, the traits of `platform/mod.rs`), shared by Quick Send, Shared Clipboard, Pick Up, Notice Sync and touch control (#195-#199): `Ability` and its wire names, per-device grants (session by default, "always" only for `LINK` and `FILES` and only for a remembered device), and the one ability consent prompt (see "Ability rules" below). |
 
 The Rust originals: `crates/core/openplay-protocol/src/message.rs` (wire format and
 limits) and `crates/apps/openplay-receiver/src/net/gate.rs` (the gate).
@@ -193,6 +194,31 @@ the `Gate`; nothing in `core-net` answers a `session_request` by itself.
   right code still gets in, and the sender is asked for the code next time.
 - Not ported: the 800 ms arming delay on new questions (`window/question.rs`).
   That belongs to the app's UI.
+
+## Ability rules (core-abilities)
+
+`Abilities` is the Rust type of the same name, rule for rule; `fixtures/abilities/grants.json`
+(written by `cargo test -p openplay-abilities fixtures`) is replayed step by step by
+`AbilityFixturesTest`, comparing the result, the open prompt and every grant after each step.
+`AbilitiesTest` ports the grant and prompt tests of Rust's `tests/consent.rs`.
+
+- `request` checks, in Rust's order: the name and the device id (`checkName`), "always"
+  (`AlwaysNotOffered`, `NotRemembered`), `AlreadyGranted`, then `Busy`. Only then is a prompt
+  opened. Nothing is granted until `decide` gets a person's answer, and nothing times out.
+- `decide(promptId, allow)` applies only to the prompt that is open; any other id is `Stale`.
+  An "always" prompt whose device was forgotten meanwhile grants the session only.
+- `withdraw`, `endSession` and `forgetDevice` touch one device. `endSession` keeps "always".
+- The app answers on the wire itself, as `net/files.rs` does: `AlreadyGranted` → `grant`,
+  `Busy` → `deny`/`busy`, other refusals → `deny`/`other`, an unknown `kind`
+  (`AbilityMessage.ability == null`) → `unsupportedReply()`, and nothing at all on a connection
+  the gate has not admitted.
+- `RememberedDevices.of(store)` reads the gate's `RememberedSenders`, wiping the secret copy.
+- The OS services (`UrlOpener`, `Clipboard`, `Notifier`, `InputInjector`, `InputCapture`,
+  `VirtualDisplay`) are interfaces with no implementation; `Notice` and `InputEvent` print no
+  content.
+
+Not ported here: Pick Up's link check and pending-link prompt (`link.rs`, left to `core-links`), and
+the per-ability modules (`quick_send`, `clipboard`, `notice_sync`, `input`, `camera_link`).
 
 ## What is missing
 
