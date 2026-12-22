@@ -5,8 +5,10 @@
 //!   crosses before reaching this screen;
 //! - `video` — the grid of senders' tiles, the controls over them and stats;
 //! - `captions` — the caption toggle and band (feature `captions`, no engine yet);
+//! - `actions` — what shortcuts and the tray do here;
 //! - `room` — room mode: the admin PIN lock and the idle dimming.
 
+mod actions;
 mod annotate;
 #[cfg(target_os = "linux")]
 mod apple;
@@ -53,6 +55,9 @@ pub struct ReceiverWindow {
     second_screen: Option<ConnectionId>,
     /// Spotlight and drawing, set by the person at the board.
     board: annotate::Board,
+    /// Every Allow or Deny given, for the tests.
+    #[cfg(test)]
+    decisions: Vec<(ConnectionId, bool)>,
     /// "Remember this device" checkbox on the prompt.
     remember: bool,
     /// Shared Clipboard: a pending "Send clipboard" and what to tell the person.
@@ -67,6 +72,8 @@ pub struct ReceiverWindow {
     local_address: Option<std::net::IpAddr>,
     /// A VPN address (Tailscale/WireGuard), for a sender on another network.
     vpn_address: Option<std::net::IpAddr>,
+    /// Shortcuts, settings and opening animation; `None` inside the PC app.
+    shell: Option<theme::Shell>,
     /// Room mode, when it is on and has a PIN.
     room: Option<RoomLock>,
     /// Why room mode was asked for and not started.
@@ -114,6 +121,8 @@ impl ReceiverWindow {
             focused: None,
             second_screen: None,
             board: Default::default(),
+            #[cfg(test)]
+            decisions: Vec::new(),
             // Off: one quick Allow must not switch the code off for good.
             remember: false,
             clipboard: Default::default(),
@@ -123,6 +132,7 @@ impl ReceiverWindow {
             last_pointer_move: Instant::now(),
             local_address: local_address(),
             vpn_address: netaddr::vpn_address(),
+            shell: None,
             room: None,
             room_refused: None,
             #[cfg(target_os = "linux")]
@@ -145,7 +155,7 @@ impl ReceiverWindow {
         }
         if self.config.room_admin_pin.is_empty() {
             error!("room_mode is on but room_admin_pin is not set: room mode is off");
-            self.room_refused = Some("Room mode is off: no room_admin_pin is set.");
+            self.room_refused = Some("Room mode is off: no admin PIN is set in the settings file.");
             return self;
         }
         info!("Room mode on");
@@ -173,11 +183,13 @@ impl ReceiverWindow {
         }
     }
 
-    /// F11 or F toggles fullscreen, Esc exits it, S shows stats. In locked room
-    /// mode the fullscreen keys open the PIN pad instead. Esc on a second
+    /// The shortcuts, and Esc. Esc says no to the `question` on screen; with
+    /// none it leaves fullscreen. In locked room mode Esc, F11 and F open the
+    /// PIN pad instead. Esc on a second
     /// screen also ends that cast: the sender's windows on it come back only
     /// when its virtual monitor goes away.
-    fn handle_keys(&mut self, ctx: &egui::Context) {
+    fn handle_keys(&mut self, ctx: &egui::Context, question: Option<question::Question>) {
+        let locked = self.room.as_ref().is_some_and(RoomLock::is_locked);
         if let Some(room) = &mut self.room {
             if room.pad_is_open() {
                 return; // the pad takes the keys
@@ -191,19 +203,21 @@ impl ReceiverWindow {
                 });
                 if wants_out {
                     room.open_pad();
+                    return;
                 }
             }
         }
-        let (toggle, leave, stats) = ctx.input(|i| {
-            (
-                i.key_pressed(egui::Key::F11) || i.key_pressed(egui::Key::F),
-                i.key_pressed(egui::Key::Escape),
-                i.key_pressed(egui::Key::S),
-            )
-        });
-        if toggle {
-            toggle_fullscreen(ctx);
+        if let Some(question) = question {
+            let esc = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+            // Not in the first moment, when Esc may have been meant for the page
+            // before; and never "yes".
+            if esc && self.questions.armed(Instant::now()) {
+                info!("Esc pressed: saying no to the question on screen");
+                self.refuse(question);
+            }
         }
+        self.shell_actions(ctx, locked);
+        let leave = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         if leave {
             if let Some(connection) = self.second_screen.take() {
                 info!("Esc pressed: ending the second screen");
@@ -212,9 +226,6 @@ impl ReceiverWindow {
         }
         if leave && is_fullscreen(ctx) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
-        }
-        if stats {
-            self.show_stats = !self.show_stats;
         }
     }
 
@@ -355,10 +366,16 @@ fn dim_overlay(ctx: &egui::Context) {
 
 impl eframe::App for ReceiverWindow {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.draw(ctx);
+    }
+}
+
+impl ReceiverWindow {
+    /// One frame of the whole window.
+    fn draw(&mut self, ctx: &egui::Context) {
         let status = self.current_status();
         let tiles = self.net.as_ref().map(NetHandle::tiles).unwrap_or_default();
         let dimmed = self.room_frame(ctx, &status, !tiles.is_empty());
-        self.handle_keys(ctx);
 
         self.views.retain(|id, _| tiles.iter().any(|t| t.id == *id));
         self.board.retain(&tiles);
@@ -386,7 +403,13 @@ impl eframe::App for ReceiverWindow {
         let clipboard = self.clipboard_view();
         let waiting = question::pending(&status, &files, &clipboard, streaming);
         let question = self.questions.show(&waiting, Instant::now());
+        self.handle_keys(ctx, question);
+        if question.is_some() {
+            self.block_answer_keys(ctx);
+        }
 
+        // The room's code is large, to be read from across the room.
+        let code_width = if self.room.is_some() { 900.0 } else { 520.0 };
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(fill))
             .show(ctx, |ui| {
@@ -408,8 +431,8 @@ impl eframe::App for ReceiverWindow {
                         code,
                         connection,
                         via_relay,
-                    } => centred_column(ui, |ui| {
-                        self.code(ui, sender_name, code, *connection, *via_relay)
+                    } => centred_column_width(ui, code_width, |ui| {
+                        self.code(ui, sender_name, code, *connection, *via_relay);
                     }),
                     Status::Failed { reason } => self.failed_page(ui, reason),
                 }
@@ -436,6 +459,7 @@ impl eframe::App for ReceiverWindow {
         #[cfg(feature = "captions")]
         self.model_panel(ctx, &tiles);
         self.room_pin_pad(ctx);
+        self.show_shell(ctx);
 
         // Status and frames are written from signaling and GStreamer threads,
         // which cannot wake the UI. So repaint on a timer: fast while video is

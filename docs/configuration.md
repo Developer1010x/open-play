@@ -33,6 +33,11 @@ force_sw_encode  = false         # skip hardware encoder probing
 airplay_enabled  = true          # enable AirPlay support
 miracast_enabled = true          # enable Miracast support
 max_screens      = 4             # senders a receiver shows together
+reduce_motion    = false         # no opening animation
+icon_colour      = "indigo"      # colour of the app icon
+
+[shortcuts]                      # only the keys you changed; see below
+mute = "F9"
 ```
 
 | Key | Type | Default | Valid range |
@@ -49,6 +54,9 @@ max_screens      = 4             # senders a receiver shows together
 | `room_admin_pin` | string | "" (not set) | empty, or 4–12 digits |
 | `reach_relay` | string | "" (none) | a relay such as `relay.example.org:8443` |
 | `reach_stun_server` | string | "" (none) | empty, or `stun://host:port` |
+| `reduce_motion` | boolean | false | — |
+| `icon_colour` | string | "indigo" | `indigo`, `blue`, `teal`, `lime`, `sunset`, `violet`, `coral` |
+| `shortcuts` | table | empty | action name = keys, see below |
 
 On Linux the receiver also reads `/etc/openplay/receiver.toml`, if it exists:
 the same keys, validated the same way, and every key it sets wins over the
@@ -59,6 +67,18 @@ that kind of receiver. You can still add one by address.
 
 Missing keys take their default because the struct is `#[serde(default)]`, and
 unknown keys are ignored because it does not set `#[serde(deny_unknown_fields)]`.
+
+`reduce_motion`, `icon_colour` and `shortcuts` only change the look and the
+keys, so a bad value there never stops the app: it is logged, shown at the top
+of the settings page, and the default is used. They are also the only keys the
+app writes itself, from its **Settings** page. It writes only what you changed
+there in that session, so two OpenPlay programs open at once do not undo each
+other, and an entry it could not read stays as you wrote it. The rest of the
+file, comments too, is kept; a `--name` given on the command line is never
+written. The file is replaced in one step (a new file beside it with the same
+permissions, renamed over it), and a `config.toml` that is a link stays a link.
+A key set in `/etc/openplay/receiver.toml` is shown on the receiver's settings
+page but cannot be changed there.
 
 ### Notes on individual keys
 
@@ -103,6 +123,56 @@ were confused for kilobits.
 and use x264. It exists for debugging hardware-encoder problems — if casting
 works with this set and fails without it, the fault is in the hardware encoder
 or its driver, not in OpenPlay's pipeline construction.
+
+**`reduce_motion`** turns off the opening animation and egui's own small
+movements. The desktop's reduced-motion setting is not read yet.
+
+**`icon_colour`** chooses one of the seven pictures in `data/icons/variants/`.
+It changes the picture in the window, the opening animation, the window icon
+(at once in a title bar on X11 and Windows; the macOS Dock and the Windows task
+bar take it at the next start) and the Linux tray icon. Choosing a colour other
+than indigo on the settings page also writes the same SVG to
+`~/.local/share/icons/hicolor/scalable/apps/org.openplay.OpenPlay.svg`, which
+the Linux launcher prefers to the installed icon. That file is removed again on
+going back to indigo, and only if it is exactly one of OpenPlay's own pictures:
+a file of yours there is never changed. Not inside Flatpak. Editing the key by
+hand changes the app but not the launcher.
+
+**`shortcuts`** holds the keys you changed, by action:
+
+| Action | Default | In |
+|---|---|---|
+| `start_stop_cast` | Ctrl+Shift+S | PC app, sender |
+| `stop_all_casts` | Ctrl+Shift+E | PC app, sender |
+| `toggle_sound` | Ctrl+Shift+A | PC app, sender (for the next cast) |
+| `switch_page` | Ctrl+P | PC app |
+| `toggle_receiving` | Ctrl+Shift+R | PC app |
+| `mute` | M | PC app, receiver |
+| `fullscreen` | F11, F | PC app, receiver |
+| `stats` | S | PC app, receiver |
+| `drawing` | D | PC app, receiver |
+| `undo` | Ctrl+Z | PC app, receiver |
+| `clear` | Ctrl+Backspace | PC app, receiver |
+| `next_spotlight` | N | PC app, receiver |
+| `previous_spotlight` | P | PC app, receiver |
+| `settings` | Ctrl+Comma | all |
+| `shortcut_list` | F1 | all |
+
+Keys are written like `"Ctrl+Shift+S"`; `Ctrl` is Cmd on a Mac. Several keys
+are separated by commas (`"F11, F"`), and `"none"` means no key. Enter, Space,
+Tab, Esc, the arrows and the copy, paste and zoom keys cannot be used. An entry
+that cannot be read, names no action, or takes a key another action has, falls
+back to its default. Shortcuts work only while the window is in front, never
+while a text field, a code box or the PIN pad has the keyboard, and not at all
+for Allow, Accept, "Remember this device" or a code: there is no such action.
+While such a question is on screen, Esc says no to it (Deny, Cancel or Decline),
+Tab reaches the no button, and Enter and Space press only that; nothing on the
+keyboard says yes or ticks "Remember this device". With no question, Esc leaves
+fullscreen and ends a second screen. In the PC app the keys for the picture
+(fullscreen, mute, stats, drawing, spotlight) work on the Receive page only.
+"Reset all" asks first, and resets only the shortcuts of the program it is
+pressed in. A locked room screen keeps its own
+keys and lets through only mute, stats, drawing and the spotlight.
 
 ## Validation
 

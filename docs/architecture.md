@@ -1,7 +1,9 @@
 # Architecture
 
-OpenPlay is a flat Cargo workspace of fifteen crates. Three are programs and each
-library is used by at least one of them. `openplay-app` (binary `openplay`, the PC
+OpenPlay is a flat Cargo workspace of twenty crates. Four are programs (one of
+them, `openplay-relay` in `tools/`, is a relay you host yourself) and each
+library is used by at least one of them, except `openplay-crypto-jni`, which
+is for the Android app. `openplay-app` (binary `openplay`, the PC
 app) uses `openplay-sender` and `openplay-receiver` as libraries.
 
 For what actually works today versus what is merely connected, see the Status
@@ -40,15 +42,18 @@ receiver displays one, so the receiver does not depend on it.
 | `openplay-app` | Program `openplay`. The PC app: Share and Receive pages in one window |
 | `openplay-sender` | Program and library. egui UI, receiver list, `casting/` for all three protocols (one file each; `openplay/` split by concern), `control.rs` (stop, time limit, code, live numbers) |
 | `openplay-receiver` | Program and library. egui window (waiting, prompt, code, video) plus `net/` — advertisement, signalling server, session loop |
-| `openplay-ui` | Theme and widgets of both windows. egui only |
+| `openplay-ui` | Theme and widgets of the windows, shortcuts, settings page, opening animation and app icon. egui and `openplay-common` |
 | `openplay-airplay` | AirPlay: HAP pairing, SRP, NTP, mirror stream, TLV8. Also `fairplay.rs`, which has no callers |
 | `openplay-miracast` | Miracast/WFD: RTSP, WFD params, Wi-Fi Direct (Linux) |
 | `openplay-dlna` | Play a file on a UPnP/DLNA TV: SSDP search, device description, AVTransport SOAP, and a one-file HTTP server with Range support. Used by the sender's `app/media.rs`. Not tried on a real TV |
 | `openplay-pipeline` | GStreamer pipeline construction, encoder probing, and `webrtc.rs` — SDP and trickle ICE over `webrtcbin` |
 | `openplay-signaling` | TLS WebSocket signalling client and server |
+| `openplay-reach` | Reach (EXPERIMENTAL): pairing with a receiver on another network through a relay. Reach ID, relay messages, `ReachClient` |
+| `openplay-relay` | In `tools/`: the self-hosted Reach relay. Pairs by ID and copies bytes it cannot read. See `docs/relay-design.md` |
 | `openplay-discovery` | mDNS advertisement and browsing |
 | `openplay-protocol` | `SignalingMessage` wire format and connection state machines. The messages are used; **the state machines still have no callers** |
 | `openplay-crypto` | Certificate lifecycle, `tls.rs` (server, pinned and unpinned client configs) and `pairing.rs` (SPAKE2 code, remembered devices) |
+| `openplay-crypto-jni` | `pairing.rs` compiled in with `#[path]`, a handle-based facade and JNI functions for the Android app (#184). Host-tested and called from a desktop JVM; never built for Android |
 | `openplay-capture` | Screen capture abstraction |
 | `openplay-common` | `AppConfig`, XDG paths, logging, shared constants |
 | `openplay-abilities` | Abilities, grants and the ability consent prompt; OS service traits with fakes. No caller yet |

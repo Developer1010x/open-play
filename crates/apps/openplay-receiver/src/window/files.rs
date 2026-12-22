@@ -146,12 +146,10 @@ impl ReceiverWindow {
         let armed = self.questions.armed(Instant::now());
         let (accept, decline) = two_buttons(ui, "Accept", "Decline", armed);
         let stop = ui
-            .add_enabled(
-                armed,
-                egui::Button::new("Stop files from this device").small(),
-            )
-            .on_hover_text("Declines these files and ends the permission. The cast carries on.")
-            .clicked();
+            .add_enabled(armed, egui::Button::new("Stop files from this device"))
+            .on_hover_text("Declines these files and ends the permission. The cast carries on.");
+        theme::refusal(&stop);
+        let stop = stop.clicked();
         if let Some(net) = &self.net {
             if accept {
                 net.decide_transfer(transfer.connection, offer, true);
@@ -253,11 +251,15 @@ pub(super) fn question_window(ctx: &egui::Context, id: &str, contents: impl FnOn
 pub(super) fn two_buttons(ui: &mut egui::Ui, yes: &str, no: &str, enabled: bool) -> (bool, bool) {
     let mut clicked = (false, false);
     ui.horizontal(|ui| {
-        let button = Vec2::new(140.0, 42.0);
+        let button = Vec2::new(140.0, theme::TOUCH_TARGET);
         ui.add_space(((ui.available_width() - 2.0 * button.x - 16.0) / 2.0).max(0.0));
-        clicked.0 = theme::primary_button(ui, yes, theme::SUCCESS, button, enabled).clicked();
+        clicked.0 =
+            theme::marked_button(ui, theme::Mark::Check, yes, theme::SUCCESS, button, enabled)
+                .clicked();
         ui.add_space(8.0);
-        clicked.1 = theme::primary_button(ui, no, theme::DANGER, button, enabled).clicked();
+        clicked.1 =
+            theme::marked_button(ui, theme::Mark::Cross, no, theme::DANGER, button, enabled)
+                .clicked();
     });
     clicked
 }

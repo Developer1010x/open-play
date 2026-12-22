@@ -27,4 +27,5 @@ pub use captions_model::ModelInstaller;
 #[cfg(feature = "captions-whisper")]
 pub use captions_whisper::WhisperProvider;
 pub use net::{start, NetHandle, ReachSettings, ReachView};
+pub use openplay_signaling::ConnectionId;
 pub use window::ReceiverWindow;

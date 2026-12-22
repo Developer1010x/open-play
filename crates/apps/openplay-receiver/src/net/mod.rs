@@ -201,6 +201,9 @@ impl NetHandle {
         };
         let next = move || match sent.try_recv() {
             Ok(Command::ClipboardSend(connection, text)) => Some((connection, text.0)),
+            Ok(Command::ClipboardDecide {
+                connection, allow, ..
+            }) => Some((connection, format!("decide {allow}"))),
             _ => None,
         };
         (net, next)

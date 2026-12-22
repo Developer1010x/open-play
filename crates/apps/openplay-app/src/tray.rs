@@ -15,13 +15,17 @@ use std::sync::{mpsc, Arc};
 use ksni::blocking::TrayMethods;
 use tracing::{info, warn};
 
-use crate::tray_model::{self, MenuEntry, TrayCommand, TrayLink, TrayState};
+use openplay_ui::icon;
+
+use crate::tray_model::{self, escape_label, MenuEntry, TrayCommand, TrayLink, TrayState};
 
 /// The installed icon name, from `data/icons/hicolor/scalable/apps`.
 const ICON_NAME: &str = "org.openplay.OpenPlay";
 
 struct OpenPlayTray {
     state: TrayState,
+    /// The icon in the colour of `state`, in the sizes trays use.
+    pixmap: Vec<ksni::Icon>,
     commands: mpsc::Sender<TrayCommand>,
     ctx: egui::Context,
     visible: Arc<AtomicBool>,
@@ -35,11 +39,22 @@ impl OpenPlayTray {
     }
 }
 
+fn pixmap(colour: icon::IconColour) -> Vec<ksni::Icon> {
+    [22, 32, 64]
+        .into_iter()
+        .map(|side| ksni::Icon {
+            width: side as i32,
+            height: side as i32,
+            data: tray_model::argb(icon::pixels(colour, side)),
+        })
+        .collect()
+}
+
 fn to_ksni(entry: MenuEntry) -> ksni::MenuItem<OpenPlayTray> {
     use ksni::menu::{CheckmarkItem, StandardItem, SubMenu};
     match entry {
         MenuEntry::Action { label, command } => StandardItem {
-            label,
+            label: escape_label(&label),
             activate: Box::new(move |tray: &mut OpenPlayTray| tray.send(command.clone())),
             ..Default::default()
         }
@@ -49,14 +64,14 @@ fn to_ksni(entry: MenuEntry) -> ksni::MenuItem<OpenPlayTray> {
             checked,
             command,
         } => CheckmarkItem {
-            label,
+            label: escape_label(&label),
             checked,
             activate: Box::new(move |tray: &mut OpenPlayTray| tray.send(command.clone())),
             ..Default::default()
         }
         .into(),
         MenuEntry::Submenu { label, entries } => SubMenu {
-            label,
+            label: escape_label(&label),
             submenu: entries.into_iter().map(to_ksni).collect(),
             ..Default::default()
         }
@@ -74,8 +89,18 @@ impl ksni::Tray for OpenPlayTray {
         "OpenPlay".into()
     }
 
+    /// The installed icon has the default colour. For another one the name is
+    /// left out, as a tray that finds the name does not look at the pixels.
     fn icon_name(&self) -> String {
-        ICON_NAME.into()
+        if self.state.icon == icon::IconColour::default() {
+            ICON_NAME.into()
+        } else {
+            String::new()
+        }
+    }
+
+    fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+        self.pixmap.clone()
     }
 
     fn status(&self) -> ksni::Status {
@@ -89,7 +114,7 @@ impl ksni::Tray for OpenPlayTray {
     fn tool_tip(&self) -> ksni::ToolTip {
         let description = if self.state.cast_request {
             "A device is waiting for an answer"
-        } else if self.state.casting {
+        } else if !self.state.casts.is_empty() {
             "Sharing your screen"
         } else if self.state.receiving {
             "Receiving is on"
@@ -97,10 +122,10 @@ impl ksni::Tray for OpenPlayTray {
             ""
         };
         ksni::ToolTip {
-            icon_name: ICON_NAME.into(),
+            icon_name: ksni::Tray::icon_name(self),
+            icon_pixmap: self.pixmap.clone(),
             title: "OpenPlay".into(),
             description: description.into(),
-            ..Default::default()
         }
     }
 
@@ -138,6 +163,7 @@ pub fn start(ctx: &egui::Context) -> TrayLink {
     let visible = Arc::new(AtomicBool::new(false));
     let tray = OpenPlayTray {
         state: TrayState::default(),
+        pixmap: pixmap(icon::IconColour::default()),
         commands: cmd_tx,
         ctx: ctx.clone(),
         visible: Arc::clone(&visible),
@@ -176,7 +202,13 @@ fn run(tray: OpenPlayTray, states: mpsc::Receiver<TrayState>, visible: Arc<Atomi
 
     // Ends when the app drops its `TrayLink`.
     for state in states {
-        if handle.update(|tray| tray.state = state).is_none() {
+        let update = |tray: &mut OpenPlayTray| {
+            if tray.state.icon != state.icon {
+                tray.pixmap = pixmap(state.icon);
+            }
+            tray.state = state;
+        };
+        if handle.update(update).is_none() {
             break;
         }
     }

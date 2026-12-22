@@ -1,4 +1,13 @@
-//! Common look for both OpenPlay windows.
+//! Common look for both OpenPlay windows, and what they all have around their
+//! pages: shortcuts, settings, the opening animation ([`Shell`]) and the icon.
+
+pub mod icon;
+mod shell;
+mod shortcuts;
+mod splash;
+
+pub use shell::{window_icon, Shell};
+pub use shortcuts::{block_button_keys, refusal, with_key, Action, Host};
 
 use std::time::{Duration, Instant};
 
@@ -9,10 +18,17 @@ pub const SURFACE: Color32 = Color32::from_rgb(25, 28, 37);
 pub const BORDER: Color32 = Color32::from_rgb(45, 50, 64);
 pub const TEXT: Color32 = Color32::from_rgb(232, 234, 240);
 pub const MUTED: Color32 = Color32::from_rgb(143, 150, 168);
-pub const ACCENT: Color32 = Color32::from_rgb(88, 140, 255);
-pub const SUCCESS: Color32 = Color32::from_rgb(52, 168, 110);
-pub const WARNING: Color32 = Color32::from_rgb(240, 175, 70);
-pub const DANGER: Color32 = Color32::from_rgb(214, 74, 82);
+// Chosen so that every pair can be told apart with any kind of colour blindness
+// (`status_colours_survive_colour_blindness` checks it). Even so, never let a
+// colour alone carry a meaning: give it a word or a [`Mark`] as well.
+pub const ACCENT: Color32 = Color32::from_rgb(61, 132, 255);
+/// Yes, on, done. Cyan and not green, which looks like red to many people.
+pub const SUCCESS: Color32 = Color32::from_rgb(117, 240, 232);
+pub const WARNING: Color32 = Color32::from_rgb(253, 222, 110);
+/// No, stop, wrong. An orange red, much darker than [`SUCCESS`].
+pub const DANGER: Color32 = Color32::from_rgb(255, 79, 26);
+/// The edge of a checkbox or button, clear enough to see where it is.
+pub const OUTLINE: Color32 = Color32::from_rgb(112, 120, 142);
 
 /// Applies the dark theme. Both apps are always dark as video looks best that way.
 pub fn apply_theme(ctx: &egui::Context) {
@@ -21,6 +37,10 @@ pub fn apply_theme(ctx: &egui::Context) {
         style.spacing.item_spacing = Vec2::new(8.0, 8.0);
         style.spacing.button_padding = Vec2::new(12.0, 6.0);
         style.spacing.interact_size.y = 28.0;
+        // egui's own small text is 9 points, too small for many people.
+        if let Some(small) = style.text_styles.get_mut(&egui::TextStyle::Small) {
+            small.size = 12.0;
+        }
 
         let visuals = &mut style.visuals;
         visuals.panel_fill = BACKGROUND;
@@ -29,7 +49,8 @@ pub fn apply_theme(ctx: &egui::Context) {
         visuals.window_rounding = Rounding::same(12.0);
         visuals.extreme_bg_color = Color32::from_rgb(11, 12, 17);
         visuals.selection.bg_fill = ACCENT.gamma_multiply(0.55);
-        visuals.selection.stroke = Stroke::new(1.0_f32, TEXT);
+        // A wide light edge: a button that is on must not differ by colour only.
+        visuals.selection.stroke = Stroke::new(2.0_f32, TEXT);
         visuals.override_text_color = Some(TEXT);
         for widget in [
             &mut visuals.widgets.inactive,
@@ -39,6 +60,7 @@ pub fn apply_theme(ctx: &egui::Context) {
         ] {
             widget.rounding = Rounding::same(8.0);
         }
+        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, OUTLINE);
         visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(38, 43, 56);
         visuals.widgets.inactive.bg_fill = Color32::from_rgb(38, 43, 56);
         visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(52, 59, 77);
@@ -116,6 +138,100 @@ pub fn card<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
         .inner
 }
 
+/// Black or white, whichever reads better on `fill`.
+pub fn text_on(fill: Color32) -> Color32 {
+    let lin = |v: u8| (f32::from(v) / 255.0).powf(2.2);
+    let light = 0.2126 * lin(fill.r()) + 0.7152 * lin(fill.g()) + 0.0722 * lin(fill.b());
+    // Where contrast with black and with white is the same.
+    if light > 0.179 {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    }
+}
+
+/// A small sign beside a button's text, so that it is known by its shape too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    /// A tick: yes.
+    Check,
+    /// A cross: no.
+    Cross,
+    /// A triangle: start.
+    Play,
+    /// A square: stop.
+    Stop,
+}
+
+/// Draws `mark` in the square `rect`.
+fn paint_mark(painter: &egui::Painter, rect: egui::Rect, mark: Mark, colour: Color32) {
+    let at = |x: f32, y: f32| rect.min + rect.size() * Vec2::new(x, y);
+    let line = Stroke::new(rect.width() * 0.17, colour);
+    match mark {
+        Mark::Check => {
+            painter.add(egui::Shape::line(
+                vec![at(0.08, 0.55), at(0.38, 0.84), at(0.92, 0.18)],
+                line,
+            ));
+        }
+        Mark::Cross => {
+            painter.line_segment([at(0.14, 0.14), at(0.86, 0.86)], line);
+            painter.line_segment([at(0.86, 0.14), at(0.14, 0.86)], line);
+        }
+        Mark::Play => {
+            painter.add(egui::Shape::convex_polygon(
+                vec![at(0.16, 0.06), at(0.94, 0.5), at(0.16, 0.94)],
+                colour,
+                Stroke::NONE,
+            ));
+        }
+        Mark::Stop => {
+            painter.rect_filled(rect.shrink(rect.width() * 0.12), 1.5, colour);
+        }
+    }
+}
+
+const MARK_SIZE: f32 = 14.0;
+const MARK_GAP: f32 = 8.0;
+
+/// [`primary_button`] with a [`Mark`] left of its text. For every pair of
+/// answers, and for start and stop.
+pub fn marked_button(
+    ui: &mut Ui,
+    mark: Mark,
+    text: &str,
+    fill: Color32,
+    size: Vec2,
+    enabled: bool,
+) -> Response {
+    // Yes is never given by the keyboard: Tab does not reach a tick button.
+    // Saying no must always work, so a cross button is focusable, and during
+    // a question it is the only thing Enter and Space can press. (A screen
+    // reader's own "press" still works on a tick button: that is a person's
+    // choice through the assistive tool on this computer, and intended.)
+    let sense = egui::Sense {
+        focusable: mark != Mark::Check,
+        ..egui::Sense::click()
+    };
+    let response = filled_button(ui, text, fill, size, enabled, sense);
+    if mark == Mark::Cross {
+        shortcuts::refusal(&response);
+    }
+    let colour = if enabled { text_on(fill) } else { MUTED };
+    let width = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), egui::FontId::proportional(16.0), colour)
+        .size()
+        .x;
+    let centre = response.rect.center() - Vec2::new(width / 2.0 + MARK_GAP + MARK_SIZE / 2.0, 0.0);
+    let rect = egui::Rect::from_center_size(centre, Vec2::splat(MARK_SIZE));
+    // Left out where there is no room, rather than drawn over the edge.
+    if rect.left() >= response.rect.left() + 4.0 {
+        paint_mark(ui.painter(), rect, mark, colour);
+    }
+    response
+}
+
 /// Big filled button for the main action.
 pub fn primary_button(
     ui: &mut Ui,
@@ -124,13 +240,24 @@ pub fn primary_button(
     size: Vec2,
     enabled: bool,
 ) -> Response {
-    let button = egui::Button::new(
-        RichText::new(text)
-            .size(16.0)
-            .strong()
-            .color(Color32::WHITE),
-    )
+    filled_button(ui, text, fill, size, enabled, egui::Sense::click())
+}
+
+fn filled_button(
+    ui: &mut Ui,
+    text: &str,
+    fill: Color32,
+    size: Vec2,
+    enabled: bool,
+    sense: egui::Sense,
+) -> Response {
+    let button = egui::Button::new(RichText::new(text).size(16.0).strong().color(if enabled {
+        text_on(fill)
+    } else {
+        MUTED
+    }))
     .fill(if enabled { fill } else { BORDER })
+    .sense(sense)
     .rounding(10.0);
     // `add_sized` keeps the text centred, `min_size` does not.
     ui.add_enabled_ui(enabled, |ui| ui.add_sized(size, button))
@@ -194,11 +321,57 @@ pub fn digit_pad(ui: &mut Ui, text: &mut String, max: usize) -> Vec<(char, egui:
 pub fn badge(ui: &mut Ui, text: &str, colour: Color32) {
     egui::Frame::none()
         .fill(colour.gamma_multiply(0.18))
+        .stroke(Stroke::new(1.0_f32, colour.gamma_multiply(0.6)))
         .rounding(6.0)
         .inner_margin(Margin::symmetric(8.0, 3.0))
         .show(ui, |ui| {
-            ui.label(RichText::new(text).size(11.0).strong().color(colour));
+            let tint = blend(colour.gamma_multiply(0.18), SURFACE);
+            ui.label(
+                RichText::new(text)
+                    .size(12.0)
+                    .strong()
+                    .color(readable(colour, tint)),
+            );
         });
+}
+
+/// `over`, which may be see-through, laid over the opaque `under`.
+fn blend(over: Color32, under: Color32) -> Color32 {
+    let keep = 1.0 - f32::from(over.a()) / 255.0;
+    let ch = |o: u8, u: u8| (f32::from(o) + f32::from(u) * keep).round().min(255.0) as u8;
+    Color32::from_rgb(
+        ch(over.r(), under.r()),
+        ch(over.g(), under.g()),
+        ch(over.b(), under.b()),
+    )
+}
+
+/// WCAG relative luminance of an sRGB colour.
+fn luminance(c: Color32) -> f64 {
+    let lin = |v: u8| {
+        let v = f64::from(v) / 255.0;
+        if v <= 0.03928 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+}
+
+/// WCAG contrast ratio, 1 to 21.
+fn contrast(a: Color32, b: Color32) -> f64 {
+    let (la, lb) = (luminance(a), luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// `colour`, made lighter as far as needed to be read on the dark `background`
+/// (contrast 4.5 or more).
+fn readable(colour: Color32, background: Color32) -> Color32 {
+    (0..=10)
+        .map(|step| colour.lerp_to_gamma(Color32::WHITE, step as f32 / 10.0))
+        .find(|c| contrast(*c, background) >= 4.5)
+        .unwrap_or(Color32::WHITE)
 }
 
 /// A number with a caption below it.
@@ -295,24 +468,6 @@ mod tests {
         ctx
     }
 
-    /// WCAG relative luminance of an sRGB colour.
-    fn luminance(c: Color32) -> f64 {
-        let lin = |v: u8| {
-            let v = f64::from(v) / 255.0;
-            if v <= 0.03928 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
-    }
-
-    fn contrast(a: Color32, b: Color32) -> f64 {
-        let (la, lb) = (luminance(a), luminance(b));
-        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
-    }
-
     /// Lays out a primary button, then presses and releases on its centre.
     /// Returns whether any frame reported a click.
     fn press_primary_button(enabled: bool) -> bool {
@@ -357,8 +512,152 @@ mod tests {
             assert!(contrast(MUTED, bg) >= 4.5, "MUTED on {bg:?}");
         }
         for colour in [ACCENT, SUCCESS, WARNING, DANGER] {
-            assert!(contrast(colour, SURFACE) >= 3.0, "{colour:?} on SURFACE");
+            assert!(contrast(colour, SURFACE) >= 4.5, "{colour:?} on SURFACE");
         }
+    }
+
+    /// `colour` as seen with a full colour blindness (Machado and others, 2009,
+    /// severity 1), in CIE Lab.
+    fn seen_as(colour: Color32, m: [[f64; 3]; 3]) -> [f64; 3] {
+        let lin = |v: u8| (f64::from(v) / 255.0).powf(2.2);
+        let c = [lin(colour.r()), lin(colour.g()), lin(colour.b())];
+        let [r, g, b] =
+            m.map(|row| (row[0] * c[0] + row[1] * c[1] + row[2] * c[2]).clamp(0.0, 1.0));
+        let f = |t: f64| {
+            if t > 0.008856 {
+                t.cbrt()
+            } else {
+                7.787 * t + 16.0 / 116.0
+            }
+        };
+        let x = f((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047);
+        let y = f(0.2126 * r + 0.7152 * g + 0.0722 * b);
+        let z = f((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883);
+        [116.0 * y - 16.0, 500.0 * (x - y), 200.0 * (y - z)]
+    }
+
+    /// The smallest difference between two colours over normal sight and the
+    /// three kinds of colour blindness. Under about 20 is hard to tell apart.
+    fn least_difference(a: Color32, b: Color32) -> f64 {
+        const SIGHTS: [[[f64; 3]; 3]; 4] = [
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            // Protanopia, deuteranopia, tritanopia.
+            [
+                [0.152286, 1.052583, -0.204868],
+                [0.114503, 0.786281, 0.099216],
+                [-0.003882, -0.048116, 1.051998],
+            ],
+            [
+                [0.367322, 0.860646, -0.227968],
+                [0.280085, 0.672501, 0.047413],
+                [-0.011820, 0.042940, 0.968881],
+            ],
+            [
+                [1.255528, -0.076749, -0.178779],
+                [-0.078411, 0.930809, 0.147602],
+                [0.004733, 0.691367, 0.303900],
+            ],
+        ];
+        SIGHTS
+            .into_iter()
+            .map(|m| {
+                let (a, b) = (seen_as(a, m), seen_as(b, m));
+                (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()
+            })
+            .fold(f64::MAX, f64::min)
+    }
+
+    #[test]
+    fn status_colours_survive_colour_blindness() {
+        let colours = [ACCENT, SUCCESS, WARNING, DANGER];
+        for (i, a) in colours.iter().enumerate() {
+            for b in &colours[i + 1..] {
+                let d = least_difference(*a, *b);
+                assert!(d >= 25.0, "{a:?} and {b:?} look alike: {d:.0}");
+            }
+        }
+        // Allow and Deny: far apart, and one clearly lighter than the other.
+        assert!(least_difference(SUCCESS, DANGER) >= 60.0);
+        assert!(contrast(SUCCESS, DANGER) >= 2.0);
+        // The check is worth something: the old green and red fail it.
+        let old = least_difference(
+            Color32::from_rgb(52, 168, 110),
+            Color32::from_rgb(214, 74, 82),
+        );
+        assert!(old < 20.0, "{old:.0}");
+    }
+
+    #[test]
+    fn button_text_and_edges_can_be_read() {
+        for fill in [ACCENT, SUCCESS, WARNING, DANGER] {
+            assert!(contrast(text_on(fill), fill) >= 4.5, "text on {fill:?}");
+        }
+        assert!(contrast(OUTLINE, SURFACE) >= 3.0);
+        assert!(contrast(OUTLINE, BACKGROUND) >= 3.0);
+        assert!(themed().style().text_styles[&egui::TextStyle::Small].size >= 12.0);
+    }
+
+    #[test]
+    fn a_marked_button_draws_its_mark_and_keeps_its_size() {
+        let size = Vec2::new(140.0, 42.0);
+        let shapes = |mark: Option<Mark>| {
+            let ctx = themed();
+            let mut got = Vec2::ZERO;
+            let out = frame(&ctx, vec![], |ui| {
+                got = match mark {
+                    Some(mark) => marked_button(ui, mark, "Allow", SUCCESS, size, true),
+                    None => primary_button(ui, "Allow", SUCCESS, size, true),
+                }
+                .rect
+                .size();
+            });
+            assert_eq!(got, size);
+            out.shapes.len()
+        };
+        let plain = shapes(None);
+        for mark in [Mark::Check, Mark::Cross, Mark::Play, Mark::Stop] {
+            assert!(shapes(Some(mark)) > plain, "{mark:?} is not drawn");
+        }
+    }
+
+    #[test]
+    fn an_answer_button_cannot_be_reached_with_the_keyboard() {
+        let press = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        let clicks = |mark: Mark| {
+            let ctx = themed();
+            let size = Vec2::new(140.0, 42.0);
+            let mut clicked = false;
+            for key in [egui::Key::Tab, egui::Key::Tab, egui::Key::Space] {
+                frame(&ctx, vec![press(key)], |ui| {
+                    clicked |= marked_button(ui, mark, "Go", SUCCESS, size, true).clicked();
+                });
+            }
+            clicked
+        };
+        assert!(!clicks(Mark::Check));
+        // The same keys do press a button that says no, or any other.
+        assert!(clicks(Mark::Cross) && clicks(Mark::Play));
+    }
+
+    #[test]
+    fn badge_text_can_be_read_on_its_own_tint() {
+        for colour in [ACCENT, SUCCESS, WARNING, DANGER, MUTED, TEXT, OUTLINE] {
+            let tint = blend(colour.gamma_multiply(0.18), SURFACE);
+            let text = readable(colour, tint);
+            assert!(contrast(text, tint) >= 4.5, "{colour:?}");
+        }
+        // The colour itself where it is readable already.
+        let tint = blend(SUCCESS.gamma_multiply(0.18), SURFACE);
+        assert_eq!(readable(SUCCESS, tint), SUCCESS);
+        // MUTED ("via VPN") was 4.3 before.
+        let tint = blend(MUTED.gamma_multiply(0.18), SURFACE);
+        assert!(contrast(MUTED, tint) < 4.5);
     }
 
     #[test]

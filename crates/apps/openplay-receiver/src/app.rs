@@ -5,7 +5,14 @@ use openplay_receiver as net;
 use openplay_receiver::ReceiverWindow;
 
 /// Runs the receiver app.
-pub fn run(config: AppConfig, fullscreen: bool) -> anyhow::Result<()> {
+/// Changed settings are written to `config_path`. `locked` are the config keys
+/// the administrator's file set, which the settings page shows but cannot change.
+pub fn run(
+    config: AppConfig,
+    config_path: std::path::PathBuf,
+    locked: Vec<String>,
+    fullscreen: bool,
+) -> anyhow::Result<()> {
     // Start discovery and signaling before the window, so mDNS is registered by
     // the time the "waiting" page shows. If it fails, we do not abort. The window
     // shows the error, because even then it is useful to tell why.
@@ -20,6 +27,7 @@ pub fn run(config: AppConfig, fullscreen: bool) -> anyhow::Result<()> {
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("OpenPlay Receiver")
+            .with_icon(openplay_ui::window_icon(&config))
             .with_inner_size([800.0, 600.0])
             .with_min_inner_size([480.0, 360.0]),
         ..Default::default()
@@ -29,8 +37,12 @@ pub fn run(config: AppConfig, fullscreen: bool) -> anyhow::Result<()> {
         "OpenPlay Receiver",
         native_options,
         Box::new(|cc| {
+            let host = openplay_ui::Host::Receiver;
+            let shell = openplay_ui::Shell::new(&cc.egui_ctx, host, &config, config_path)
+                .with_locked(locked);
             let window = ReceiverWindow::new(&cc.egui_ctx, config, net, fullscreen)
-                .with_room_mode(&cc.egui_ctx);
+                .with_room_mode(&cc.egui_ctx)
+                .with_shell(shell);
             // Captions are in a build only if a packager asked for them.
             #[cfg(feature = "captions-whisper")]
             let window = window.with_whisper_captions(&cc.egui_ctx);

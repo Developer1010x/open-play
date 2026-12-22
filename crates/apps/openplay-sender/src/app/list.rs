@@ -219,7 +219,10 @@ fn receiver_row(
 
     let row = egui::Frame::none()
         .fill(fill)
-        .stroke(egui::Stroke::new(1.0_f32, border))
+        .stroke(egui::Stroke::new(
+            if selected { 2.5_f32 } else { 1.0 },
+            border,
+        ))
         .rounding(10.0)
         .inner_margin(egui::Margin::symmetric(14.0, 10.0))
         .show(ui, |ui| {
@@ -236,6 +239,9 @@ fn receiver_row(
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     theme::badge(ui, label, colour);
+                    if selected {
+                        theme::badge(ui, "Selected", theme::TEXT);
+                    }
                     if via_vpn(receiver) {
                         theme::badge(ui, "via VPN", theme::MUTED);
                     }
@@ -261,9 +267,9 @@ fn via_vpn(receiver: &DiscoveredReceiver) -> bool {
 
 fn protocol_badge(protocol: Protocol) -> (&'static str, Color32) {
     let color = match protocol {
-        Protocol::OpenPlay => Color32::from_rgb(80, 160, 255),
-        Protocol::AirPlay => Color32::from_rgb(80, 200, 120),
-        Protocol::Miracast => Color32::from_rgb(255, 180, 60),
+        Protocol::OpenPlay => Color32::from_rgb(112, 164, 255),
+        Protocol::AirPlay => Color32::from_rgb(190, 235, 225),
+        Protocol::Miracast => Color32::from_rgb(255, 160, 60),
     };
     (protocol.label(), color)
 }

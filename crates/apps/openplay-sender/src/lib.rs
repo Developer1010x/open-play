@@ -17,4 +17,4 @@ pub use casting::{
     OpenPlayTarget, ReachTarget,
 };
 pub use control::CastControl;
-pub use receiver_list::{DiscoveredReceiver, MiracastMode, MiracastReceiver, Protocol};
+pub use receiver_list::{clean_name, DiscoveredReceiver, MiracastMode, MiracastReceiver, Protocol};

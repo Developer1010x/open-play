@@ -21,9 +21,13 @@ pub(super) const PENS: [Color32; 5] = [
     Color32::WHITE,
     theme::WARNING,
     theme::DANGER,
-    theme::SUCCESS,
+    // Not `theme::SUCCESS`: that is so light that it looks like the white pen.
+    Color32::from_rgb(0, 158, 115),
     theme::ACCENT,
 ];
+
+/// The pens' names, in the order of [`PENS`].
+pub(super) const PEN_NAMES: [&str; 5] = ["White", "Yellow", "Red", "Green", "Blue"];
 
 const PEN_WIDTH: f32 = 4.0;
 /// Limits, because every stroke is rebuilt and painted on every frame. The

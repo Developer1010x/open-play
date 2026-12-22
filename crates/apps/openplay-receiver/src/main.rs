@@ -49,12 +49,14 @@ fn main() -> anyhow::Result<()> {
 
     // The system-wide file IT deploys goes last, so it wins over the user's
     // config and over the command line alike.
+    let mut locked = Vec::new();
     if let Some(path) = openplay_common::AppConfig::system_receiver_config_path() {
-        let (merged, locked) = config.with_system_overlay(&path)?;
+        let (merged, keys) = config.with_system_overlay(&path)?;
         config = merged;
-        if !locked.is_empty() {
-            info!(path = %path.display(), keys = ?locked, "System config applied");
+        if !keys.is_empty() {
+            info!(path = %path.display(), keys = ?keys, "System config applied");
         }
+        locked = keys;
     }
 
     // Validate again after CLI overrides. `--port 0` and `--name ""` are as invalid
@@ -67,5 +69,8 @@ fn main() -> anyhow::Result<()> {
     // soon as a sender's offer comes.
     openplay_pipeline::init().map_err(|e| anyhow::anyhow!("GStreamer init failed: {e}"))?;
 
-    app::run(config, args.fullscreen)
+    let config_path = args
+        .config
+        .unwrap_or_else(openplay_common::AppConfig::default_path);
+    app::run(config, config_path, locked, args.fullscreen)
 }

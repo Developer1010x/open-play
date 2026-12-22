@@ -3323,6 +3323,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml 0.8.23",
+ "toml_edit 0.22.27",
  "tracing",
  "tracing-subscriber",
 ]
@@ -3343,6 +3344,23 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tracing",
+]
+
+[[package]]
+name = "openplay-crypto-jni"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "hmac",
+ "jni",
+ "openplay-crypto",
+ "rand 0.8.8",
+ "serde_json",
+ "sha2",
+ "spake2",
+ "tempfile",
+ "tracing",
+ "zeroize",
 ]
 
 [[package]]
@@ -3536,6 +3554,10 @@ name = "openplay-ui"
 version = "0.2.0"
 dependencies = [
  "egui",
+ "openplay-common",
+ "sha2",
+ "tempfile",
+ "tracing",
 ]
 
 [[package]]

@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use egui::{RichText, Vec2};
 use openplay_signaling::ConnectionId;
-use openplay_ui as theme;
+use openplay_ui::{self as theme, Mark};
 
 use super::ReceiverWindow;
 use crate::net::Status;
@@ -47,13 +47,16 @@ impl ReceiverWindow {
                         .strong()
                         .color(theme::ACCENT),
                 );
-                ui.label(
-                    RichText::new(
-                        "The name is chosen by the sender. Allow only a device you know.",
-                    )
-                    .small()
-                    .color(theme::MUTED),
+                // Read from across a meeting room in room mode.
+                let warning = RichText::new(
+                    "The name is chosen by the sender. Allow only a device you know.",
                 );
+                let warning = if self.room.is_some() {
+                    warning.size(20.0)
+                } else {
+                    warning.small()
+                };
+                ui.label(warning.color(theme::MUTED));
             });
         });
         if via_relay {
@@ -72,13 +75,16 @@ impl ReceiverWindow {
         ui.add_space(4.0);
         let armed = self.questions.armed(Instant::now());
         ui.horizontal(|ui| {
-            let button = Vec2::new(140.0, 42.0);
+            let button = Vec2::new(140.0, theme::TOUCH_TARGET);
             ui.add_space(((ui.available_width() - 2.0 * button.x - 16.0) / 2.0).max(0.0));
-            if theme::primary_button(ui, "Allow", theme::SUCCESS, button, armed).clicked() {
+            if theme::marked_button(ui, Mark::Check, "Allow", theme::SUCCESS, button, armed)
+                .clicked()
+            {
                 self.decide(connection, true);
             }
             ui.add_space(8.0);
-            if theme::primary_button(ui, "Deny", theme::DANGER, button, armed).clicked() {
+            if theme::marked_button(ui, Mark::Cross, "Deny", theme::DANGER, button, armed).clicked()
+            {
                 self.decide(connection, false);
             }
         });
@@ -100,20 +106,29 @@ impl ReceiverWindow {
             ui.vertical_centered(|ui| {
                 // Space in the middle so the code is easy to read from a distance.
                 let (first, second) = code.split_at(code.len() / 2);
+                let size = if self.room.is_some() { 128.0 } else { 64.0 };
                 ui.label(
                     RichText::new(format!("{first} {second}"))
                         .monospace()
-                        .size(64.0)
+                        .size(size)
                         .strong(),
                 );
             });
         });
-        if ui.button("Cancel").clicked() {
+        let cancel = ui.add_sized(
+            Vec2::new(140.0, theme::TOUCH_TARGET),
+            egui::Button::new("Cancel"),
+        );
+        // Saying no works from the keyboard too.
+        theme::refusal(&cancel);
+        if cancel.clicked() {
             self.decide(connection, false);
         }
     }
 
     pub(super) fn decide(&mut self, connection: ConnectionId, accept: bool) {
+        #[cfg(test)]
+        self.decisions.push((connection, accept));
         if let Some(net) = &self.net {
             net.decide(connection, accept, self.remember);
         }
@@ -129,7 +144,8 @@ impl ReceiverWindow {
             .collapsible(false)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
-                ui.set_width(460.0);
+                // Room for the large code of room mode.
+                ui.set_width(if self.room.is_some() { 640.0 } else { 460.0 });
                 ui.vertical_centered(|ui| match status {
                     Status::PendingConsent {
                         sender_name,

@@ -51,9 +51,13 @@ fn main() -> anyhow::Result<()> {
         }
     }
 
+    let config_path = args
+        .config
+        .unwrap_or_else(openplay_common::AppConfig::default_path);
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("OpenPlay")
+            .with_icon(openplay_ui::window_icon(&config))
             .with_inner_size([480.0, 760.0])
             .with_min_inner_size([420.0, 560.0]),
         ..Default::default()
@@ -62,7 +66,12 @@ fn main() -> anyhow::Result<()> {
     eframe::run_native(
         "OpenPlay",
         native_options,
-        Box::new(|cc| Ok(Box::new(openplay_sender::SenderApp::new(cc, config)))),
+        Box::new(|cc| {
+            let host = openplay_ui::Host::Sender;
+            let shell = openplay_ui::Shell::new(&cc.egui_ctx, host, &config, config_path);
+            let app = openplay_sender::SenderApp::new(cc, config).with_shell(shell);
+            Ok(Box::new(app))
+        }),
     )
     .map_err(|e| anyhow::anyhow!("GUI error: {e}"))
 }
