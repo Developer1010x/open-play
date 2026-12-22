@@ -18,7 +18,7 @@ use tracing::warn;
 
 use anyhow::{anyhow, Result};
 use hmac::{Hmac, Mac};
-use rand::{rngs::OsRng, Rng, RngCore};
+use rand::{rngs::OsRng, CryptoRng, Rng, RngCore};
 use sha2::Sha256;
 use spake2::{Ed25519Group, Identity, Password, Spake2};
 
@@ -65,13 +65,29 @@ pub struct CodeExchange {
 impl CodeExchange {
     /// Starts an exchange and returns the message to be sent to the other end.
     pub fn start(side: Side, code: &str, receiver_fingerprint: &str) -> (Self, String) {
+        Self::start_with_rng(side, code, receiver_fingerprint, OsRng)
+    }
+
+    /// [`Self::start`] with the randomness passed in. Private: production always
+    /// gets `OsRng` (which is what `spake2`'s own `start_a`/`start_b` use); the
+    /// fixed-seed vectors in `pairing/fixtures.rs` are the only other caller.
+    fn start_with_rng(
+        side: Side,
+        code: &str,
+        receiver_fingerprint: &str,
+        rng: impl CryptoRng + RngCore,
+    ) -> (Self, String) {
         let fingerprint = normalise(receiver_fingerprint);
         let password = Password::new(code.as_bytes());
         let sender = Identity::new(b"openplay-sender");
         let receiver = Identity::new(format!("openplay-receiver:{fingerprint}").as_bytes());
         let (state, message) = match side {
-            Side::Sender => Spake2::<Ed25519Group>::start_a(&password, &sender, &receiver),
-            Side::Receiver => Spake2::<Ed25519Group>::start_b(&password, &sender, &receiver),
+            Side::Sender => {
+                Spake2::<Ed25519Group>::start_a_with_rng(&password, &sender, &receiver, rng)
+            }
+            Side::Receiver => {
+                Spake2::<Ed25519Group>::start_b_with_rng(&password, &sender, &receiver, rng)
+            }
         };
         (Self { state, fingerprint }, to_hex(&message))
     }
@@ -352,6 +368,12 @@ fn write_private(path: &Path, contents: &[u8]) -> io::Result<()> {
     drop(file);
     std::fs::rename(&temporary, path)
 }
+
+// A path from this file, not from the module: openplay-crypto-jni compiles this
+// file in with `#[path]`, and there the module directory would be wrong.
+#[cfg(all(test, not(target_os = "android")))]
+#[path = "pairing/fixtures.rs"]
+mod fixtures;
 
 #[cfg(test)]
 mod tests {

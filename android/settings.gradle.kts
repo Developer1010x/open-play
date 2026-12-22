@@ -1,0 +1,19 @@
+// The OpenPlay Android project (docs/android-receiver-design.md, section 13).
+// Only the plain-Kotlin module exists so far; `app` waits for the Android SDK.
+rootProject.name = "openplay-android"
+
+pluginManagement {
+    repositories {
+        gradlePluginPortal()
+        mavenCentral()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        mavenCentral()
+    }
+}
+
+include(":core-protocol")
