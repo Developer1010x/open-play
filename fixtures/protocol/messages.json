@@ -1,0 +1,196 @@
+{
+  "about": "Every SignalingMessage as Rust sends it. `wire` is the exact text (serde_json::to_string). Each must parse back to the same message and pass validate().",
+  "cases": [
+    {
+      "family": "session",
+      "name": "session_request",
+      "wire": "{\"type\":\"session_request\",\"sender_id\":\"openplay-0123456789abcdef0123456789abcdef\",\"display_name\":\"Alice's Laptop\",\"protocol_version\":3,\"capabilities\":{\"video_codecs\":[\"h264\"],\"audio_codecs\":[\"opus\"],\"max_resolution\":null,\"max_framerate\":60,\"supports_cursor\":true},\"paired\":false}"
+    },
+    {
+      "family": "session",
+      "name": "session_request_paired_video_only",
+      "wire": "{\"type\":\"session_request\",\"sender_id\":\"openplay-fedcba9876543210fedcba9876543210\",\"display_name\":\"山田 😀\",\"protocol_version\":3,\"capabilities\":{\"video_codecs\":[\"h264\"],\"audio_codecs\":[],\"max_resolution\":{\"width\":1920,\"height\":1080},\"max_framerate\":null,\"supports_cursor\":false},\"paired\":true}"
+    },
+    {
+      "family": "session",
+      "name": "session_accept_with_sound_and_data_channels",
+      "wire": "{\"type\":\"session_accept\",\"receiver_id\":\"Meeting Room\",\"negotiated\":{\"video_codec\":\"h264\",\"audio_codec\":\"opus\",\"max_bitrate_kbps\":8000,\"framerate\":30},\"data_channels\":true}"
+    },
+    {
+      "family": "session",
+      "name": "session_accept_video_only",
+      "wire": "{\"type\":\"session_accept\",\"receiver_id\":\"Meeting Room\",\"negotiated\":{\"video_codec\":\"h264\",\"audio_codec\":null,\"max_bitrate_kbps\":4000,\"framerate\":60},\"data_channels\":false}"
+    },
+    {
+      "family": "session",
+      "name": "pairing_challenge",
+      "wire": "{\"type\":\"pairing_challenge\",\"receiver_pub_ecdh\":\"42abababababababababababababababababababababababababababababababab\"}"
+    },
+    {
+      "family": "session",
+      "name": "pairing_response",
+      "wire": "{\"type\":\"pairing_response\",\"sender_pub_ecdh\":\"41cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\",\"pin_proof\":\"0101010101010101010101010101010101010101010101010101010101010101\"}"
+    },
+    {
+      "family": "session",
+      "name": "pairing_confirm",
+      "wire": "{\"type\":\"pairing_confirm\",\"confirm\":\"0202020202020202020202020202020202020202020202020202020202020202\",\"receiver_cert_fingerprint\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"}"
+    },
+    {
+      "family": "session",
+      "name": "auth_challenge",
+      "wire": "{\"type\":\"auth_challenge\",\"nonce\":\"3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c\"}"
+    },
+    {
+      "family": "session",
+      "name": "auth_response",
+      "wire": "{\"type\":\"auth_response\",\"nonce\":\"5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e\",\"proof\":\"0707070707070707070707070707070707070707070707070707070707070707\"}"
+    },
+    {
+      "family": "session",
+      "name": "auth_confirm",
+      "wire": "{\"type\":\"auth_confirm\",\"proof\":\"0808080808080808080808080808080808080808080808080808080808080808\"}"
+    },
+    {
+      "family": "session",
+      "name": "sdp_offer",
+      "wire": "{\"type\":\"sdp_offer\",\"sdp\":\"v=0\\r\\no=- 1 0 IN IP4 0.0.0.0\\r\\ns=-\\r\\nt=0 0\\r\\n\"}"
+    },
+    {
+      "family": "session",
+      "name": "sdp_answer",
+      "wire": "{\"type\":\"sdp_answer\",\"sdp\":\"v=0\\r\\no=- 2 0 IN IP4 0.0.0.0\\r\\ns=-\\r\\nt=0 0\\r\\n\"}"
+    },
+    {
+      "family": "session",
+      "name": "ice_candidate",
+      "wire": "{\"type\":\"ice_candidate\",\"candidate\":\"candidate:1 1 UDP 2122252543 192.168.1.5 50000 typ host\",\"sdp_mid\":\"video0\",\"sdp_mline_index\":0}"
+    },
+    {
+      "family": "session",
+      "name": "ice_candidate_without_mid_or_index",
+      "wire": "{\"type\":\"ice_candidate\",\"candidate\":\"candidate:2 1 UDP 2122187007 fe80::1 50001 typ host\",\"sdp_mid\":null,\"sdp_mline_index\":null}"
+    },
+    {
+      "family": "session",
+      "name": "sdp_offer_string_escaping",
+      "wire": "{\"type\":\"sdp_offer\",\"sdp\":\"a\\u001fbcd e\\\"f\\\\g\\nh\\ti\\u0000j/k\\rl\\bm\\fn\"}"
+    },
+    {
+      "family": "session",
+      "name": "ice_complete",
+      "wire": "{\"type\":\"ice_complete\"}"
+    },
+    {
+      "family": "session",
+      "name": "ping",
+      "wire": "{\"type\":\"ping\",\"timestamp_ms\":1700000000123}"
+    },
+    {
+      "family": "session",
+      "name": "pong",
+      "wire": "{\"type\":\"pong\",\"timestamp_ms\":1700000000123,\"receiver_timestamp_ms\":1700000000456}"
+    },
+    {
+      "family": "ability",
+      "name": "ability_request",
+      "wire": "{\"type\":\"ability\",\"kind\":\"files\",\"action\":\"request\"}"
+    },
+    {
+      "family": "ability",
+      "name": "ability_grant",
+      "wire": "{\"type\":\"ability\",\"kind\":\"files\",\"action\":\"grant\"}"
+    },
+    {
+      "family": "ability",
+      "name": "ability_stop",
+      "wire": "{\"type\":\"ability\",\"kind\":\"files\",\"action\":\"stop\"}"
+    },
+    {
+      "family": "session",
+      "name": "session_reject_busy",
+      "wire": "{\"type\":\"session_reject\",\"reason\":\"busy\"}"
+    },
+    {
+      "family": "session",
+      "name": "session_reject_version_mismatch",
+      "wire": "{\"type\":\"session_reject\",\"reason\":\"version_mismatch\"}"
+    },
+    {
+      "family": "session",
+      "name": "session_reject_no_compatible_codecs",
+      "wire": "{\"type\":\"session_reject\",\"reason\":\"no_compatible_codecs\"}"
+    },
+    {
+      "family": "session",
+      "name": "session_reject_not_paired",
+      "wire": "{\"type\":\"session_reject\",\"reason\":\"not_paired\"}"
+    },
+    {
+      "family": "session",
+      "name": "session_reject_denied",
+      "wire": "{\"type\":\"session_reject\",\"reason\":\"denied\"}"
+    },
+    {
+      "family": "session",
+      "name": "session_reject_wrong_code",
+      "wire": "{\"type\":\"session_reject\",\"reason\":\"wrong_code\"}"
+    },
+    {
+      "family": "session",
+      "name": "bitrate_hint_packet_loss",
+      "wire": "{\"type\":\"bitrate_hint\",\"target_kbps\":2500,\"reason\":\"packet_loss\"}"
+    },
+    {
+      "family": "session",
+      "name": "bitrate_hint_high_rtt",
+      "wire": "{\"type\":\"bitrate_hint\",\"target_kbps\":2500,\"reason\":\"high_rtt\"}"
+    },
+    {
+      "family": "session",
+      "name": "bitrate_hint_recovery",
+      "wire": "{\"type\":\"bitrate_hint\",\"target_kbps\":2500,\"reason\":\"recovery\"}"
+    },
+    {
+      "family": "session",
+      "name": "session_end_user_stopped",
+      "wire": "{\"type\":\"session_end\",\"reason\":\"user_stopped\"}"
+    },
+    {
+      "family": "session",
+      "name": "session_end_error",
+      "wire": "{\"type\":\"session_end\",\"reason\":\"error\"}"
+    },
+    {
+      "family": "session",
+      "name": "session_end_timeout",
+      "wire": "{\"type\":\"session_end\",\"reason\":\"timeout\"}"
+    },
+    {
+      "family": "session",
+      "name": "session_end_network_lost",
+      "wire": "{\"type\":\"session_end\",\"reason\":\"network_lost\"}"
+    },
+    {
+      "family": "ability",
+      "name": "ability_deny_denied",
+      "wire": "{\"type\":\"ability\",\"kind\":\"files\",\"action\":\"deny\",\"reason\":\"denied\"}"
+    },
+    {
+      "family": "ability",
+      "name": "ability_deny_busy",
+      "wire": "{\"type\":\"ability\",\"kind\":\"files\",\"action\":\"deny\",\"reason\":\"busy\"}"
+    },
+    {
+      "family": "ability",
+      "name": "ability_deny_unsupported",
+      "wire": "{\"type\":\"ability\",\"kind\":\"files\",\"action\":\"deny\",\"reason\":\"unsupported\"}"
+    },
+    {
+      "family": "ability",
+      "name": "ability_deny_other",
+      "wire": "{\"type\":\"ability\",\"kind\":\"files\",\"action\":\"deny\",\"reason\":\"other\"}"
+    }
+  ],
+  "protocol_version": 3
+}

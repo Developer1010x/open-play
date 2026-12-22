@@ -1,0 +1,154 @@
+{
+  "about": "A remembered device skips the code, never Allow. Receiver sends auth_challenge{nonce: receiver_nonce}; sender answers auth_response{nonce: sender_nonce, proof: sender_proof}; receiver answers auth_confirm{proof: receiver_proof}. The secret is the remembered_secret of code_exchange.json's right_code case.",
+  "cases": [
+    {
+      "accepted": true,
+      "claimed_side": "sender",
+      "fingerprint": "D2:12:7A:0D:3C:42:F6:A7:E6:74:33:4F:B9:3E:2D:A1:69:7E:60:ED:65:E9:07:B0:DA:73:AA:3A:53:CE:58:5C",
+      "proof": "f6e755f05a321869dd4af09d98e7700f2241ac28a16cda1524f313ce3d5c2b32",
+      "receiver_nonce": "ecd9c4a53ea15f18447b08fb96a13c5ab7dc7d24067b102fcbaaf7b39ca52e6d",
+      "secret": "c10a955b05cb6844d6babe0d5e29768bbb3b1d92b0c0d7349105063298249e83",
+      "sender_nonce": "e463bcb1a6e57288ffd4671503082fa8656e3eacb78fb1925f8a7c76400e8e95",
+      "what": "the sender's proof"
+    },
+    {
+      "accepted": true,
+      "claimed_side": "receiver",
+      "fingerprint": "D2:12:7A:0D:3C:42:F6:A7:E6:74:33:4F:B9:3E:2D:A1:69:7E:60:ED:65:E9:07:B0:DA:73:AA:3A:53:CE:58:5C",
+      "proof": "bb158acf12853fbff7b571965e83e2f8e97d89eace37ad8b90f967be1b097c43",
+      "receiver_nonce": "ecd9c4a53ea15f18447b08fb96a13c5ab7dc7d24067b102fcbaaf7b39ca52e6d",
+      "secret": "c10a955b05cb6844d6babe0d5e29768bbb3b1d92b0c0d7349105063298249e83",
+      "sender_nonce": "e463bcb1a6e57288ffd4671503082fa8656e3eacb78fb1925f8a7c76400e8e95",
+      "what": "the receiver's proof"
+    },
+    {
+      "accepted": true,
+      "claimed_side": "sender",
+      "fingerprint": "d2127a0d3c42f6a7e674334fb93e2da1697e60ed65e907b0da73aa3a53ce585c",
+      "proof": "f6e755f05a321869dd4af09d98e7700f2241ac28a16cda1524f313ce3d5c2b32",
+      "receiver_nonce": "ecd9c4a53ea15f18447b08fb96a13c5ab7dc7d24067b102fcbaaf7b39ca52e6d",
+      "secret": "c10a955b05cb6844d6babe0d5e29768bbb3b1d92b0c0d7349105063298249e83",
+      "sender_nonce": "e463bcb1a6e57288ffd4671503082fa8656e3eacb78fb1925f8a7c76400e8e95",
+      "what": "fingerprint without colons, lower case"
+    },
+    {
+      "accepted": true,
+      "claimed_side": "sender",
+      "fingerprint": "D2:12:7A:0D:3C:42:F6:A7:E6:74:33:4F:B9:3E:2D:A1:69:7E:60:ED:65:E9:07:B0:DA:73:AA:3A:53:CE:58:5C",
+      "proof": "F6E755F05A321869DD4AF09D98E7700F2241AC28A16CDA1524F313CE3D5C2B32",
+      "receiver_nonce": "ecd9c4a53ea15f18447b08fb96a13c5ab7dc7d24067b102fcbaaf7b39ca52e6d",
+      "secret": "c10a955b05cb6844d6babe0d5e29768bbb3b1d92b0c0d7349105063298249e83",
+      "sender_nonce": "e463bcb1a6e57288ffd4671503082fa8656e3eacb78fb1925f8a7c76400e8e95",
+      "what": "proof in upper case"
+    },
+    {
+      "accepted": false,
+      "claimed_side": "receiver",
+      "fingerprint": "D2:12:7A:0D:3C:42:F6:A7:E6:74:33:4F:B9:3E:2D:A1:69:7E:60:ED:65:E9:07:B0:DA:73:AA:3A:53:CE:58:5C",
+      "proof": "f6e755f05a321869dd4af09d98e7700f2241ac28a16cda1524f313ce3d5c2b32",
+      "receiver_nonce": "ecd9c4a53ea15f18447b08fb96a13c5ab7dc7d24067b102fcbaaf7b39ca52e6d",
+      "secret": "c10a955b05cb6844d6babe0d5e29768bbb3b1d92b0c0d7349105063298249e83",
+      "sender_nonce": "e463bcb1a6e57288ffd4671503082fa8656e3eacb78fb1925f8a7c76400e8e95",
+      "what": "the sender's proof sent back as the receiver's"
+    },
+    {
+      "accepted": false,
+      "claimed_side": "sender",
+      "fingerprint": "D2:12:7A:0D:3C:42:F6:A7:E6:74:33:4F:B9:3E:2D:A1:69:7E:60:ED:65:E9:07:B0:DA:73:AA:3A:53:CE:58:5C",
+      "proof": "f6e755f05a321869dd4af09d98e7700f2241ac28a16cda1524f313ce3d5c2b32",
+      "receiver_nonce": "e463bcb1a6e57288ffd4671503082fa8656e3eacb78fb1925f8a7c76400e8e95",
+      "secret": "c10a955b05cb6844d6babe0d5e29768bbb3b1d92b0c0d7349105063298249e83",
+      "sender_nonce": "ecd9c4a53ea15f18447b08fb96a13c5ab7dc7d24067b102fcbaaf7b39ca52e6d",
+      "what": "nonces swapped"
+    },
+    {
+      "accepted": false,
+      "claimed_side": "sender",
+      "fingerprint": "D2:12:7A:0D:3C:42:F6:A7:E6:74:33:4F:B9:3E:2D:A1:69:7E:60:ED:65:E9:07:B0:DA:73:AA:3A:53:CE:58:5C",
+      "proof": "f6e755f05a321869dd4af09d98e7700f2241ac28a16cda1524f313ce3d5c2b32",
+      "receiver_nonce": "7a19fb2d099a9557f7c10c2efbb8b101d9e0ec85610d5c74a887d1d4fb8d28a7",
+      "secret": "c10a955b05cb6844d6babe0d5e29768bbb3b1d92b0c0d7349105063298249e83",
+      "sender_nonce": "e463bcb1a6e57288ffd4671503082fa8656e3eacb78fb1925f8a7c76400e8e95",
+      "what": "a fresh receiver nonce (replay)"
+    },
+    {
+      "accepted": false,
+      "claimed_side": "sender",
+      "fingerprint": "5B:75:1E:CA:CF:0A:93:39:83:69:09:37:FF:C0:81:18:D2:05:58:BF:94:FA:20:0F:C3:5D:B3:F8:FD:A3:61:1E",
+      "proof": "f6e755f05a321869dd4af09d98e7700f2241ac28a16cda1524f313ce3d5c2b32",
+      "receiver_nonce": "ecd9c4a53ea15f18447b08fb96a13c5ab7dc7d24067b102fcbaaf7b39ca52e6d",
+      "secret": "c10a955b05cb6844d6babe0d5e29768bbb3b1d92b0c0d7349105063298249e83",
+      "sender_nonce": "e463bcb1a6e57288ffd4671503082fa8656e3eacb78fb1925f8a7c76400e8e95",
+      "what": "another certificate"
+    },
+    {
+      "accepted": false,
+      "claimed_side": "sender",
+      "fingerprint": "D2:12:7A:0D:3C:42:F6:A7:E6:74:33:4F:B9:3E:2D:A1:69:7E:60:ED:65:E9:07:B0:DA:73:AA:3A:53:CE:58:5C",
+      "proof": "f6e755f05a321869dd4af09d98e7700f2241ac28a16cda1524f313ce3d5c2b32",
+      "receiver_nonce": "ecd9c4a53ea15f18447b08fb96a13c5ab7dc7d24067b102fcbaaf7b39ca52e6d",
+      "secret": "4dbad51eb408af559dd91bbbed8dbeae0a2c89e0e05f0cce87c98652a8437fdf",
+      "sender_nonce": "e463bcb1a6e57288ffd4671503082fa8656e3eacb78fb1925f8a7c76400e8e95",
+      "what": "another secret"
+    },
+    {
+      "accepted": false,
+      "claimed_side": "sender",
+      "fingerprint": "D2:12:7A:0D:3C:42:F6:A7:E6:74:33:4F:B9:3E:2D:A1:69:7E:60:ED:65:E9:07:B0:DA:73:AA:3A:53:CE:58:5C",
+      "proof": "f6e755f05a321869dd4af09d98e7700f2241ac28a16cda1524f313ce3d5c2b32",
+      "receiver_nonce": "ecd9c4a53ea15f18447b08fb96a13c5ab7dc7d24067b102fcbaaf7b39ca52e6d",
+      "secret": "C10A955B05CB6844D6BABE0D5E29768BBB3B1D92B0C0D7349105063298249E83",
+      "sender_nonce": "e463bcb1a6e57288ffd4671503082fa8656e3eacb78fb1925f8a7c76400e8e95",
+      "what": "secret in upper case (it is HMAC key bytes, not hex-decoded)"
+    }
+  ],
+  "fingerprint": "D2:12:7A:0D:3C:42:F6:A7:E6:74:33:4F:B9:3E:2D:A1:69:7E:60:ED:65:E9:07:B0:DA:73:AA:3A:53:CE:58:5C",
+  "fingerprint_normalisation": [
+    {
+      "given": "D2:12:7A:0D:3C:42:F6:A7:E6:74:33:4F:B9:3E:2D:A1:69:7E:60:ED:65:E9:07:B0:DA:73:AA:3A:53:CE:58:5C",
+      "normalised": "d2127a0d3c42f6a7e674334fb93e2da1697e60ed65e907b0da73aa3a53ce585c"
+    },
+    {
+      "given": "AB:CD:EF",
+      "normalised": "abcdef"
+    },
+    {
+      "given": "abcdef",
+      "normalised": "abcdef"
+    },
+    {
+      "given": "ab cd-ef",
+      "normalised": "abcdef"
+    },
+    {
+      "given": "AbCdEf:",
+      "normalised": "abcdef"
+    },
+    {
+      "given": "xyz:12",
+      "normalised": "12"
+    }
+  ],
+  "receiver_nonce": "ecd9c4a53ea15f18447b08fb96a13c5ab7dc7d24067b102fcbaaf7b39ca52e6d",
+  "receiver_proof": "bb158acf12853fbff7b571965e83e2f8e97d89eace37ad8b90f967be1b097c43",
+  "secret": "c10a955b05cb6844d6babe0d5e29768bbb3b1d92b0c0d7349105063298249e83",
+  "sender_ids": [
+    {
+      "fingerprint": "D2:12:7A:0D:3C:42:F6:A7:E6:74:33:4F:B9:3E:2D:A1:69:7E:60:ED:65:E9:07:B0:DA:73:AA:3A:53:CE:58:5C",
+      "install_id": "fixture-install-id",
+      "sender_id": "openplay-93672acb0a56f2d93e6f86dbafc516d6"
+    },
+    {
+      "fingerprint": "d2127a0d3c42f6a7e674334fb93e2da1697e60ed65e907b0da73aa3a53ce585c",
+      "install_id": "fixture-install-id",
+      "sender_id": "openplay-93672acb0a56f2d93e6f86dbafc516d6"
+    },
+    {
+      "fingerprint": "5B:75:1E:CA:CF:0A:93:39:83:69:09:37:FF:C0:81:18:D2:05:58:BF:94:FA:20:0F:C3:5D:B3:F8:FD:A3:61:1E",
+      "install_id": "fixture-install-id",
+      "sender_id": "openplay-d7d5894d5b3aca087d2bfcc76940e598"
+    }
+  ],
+  "sender_nonce": "e463bcb1a6e57288ffd4671503082fa8656e3eacb78fb1925f8a7c76400e8e95",
+  "sender_proof": "f6e755f05a321869dd4af09d98e7700f2241ac28a16cda1524f313ce3d5c2b32"
+}

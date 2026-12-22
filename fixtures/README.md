@@ -1,0 +1,102 @@
+# Shared wire and pairing vectors
+
+These JSON files are the answers that the Rust code gives today and that any
+other implementation of OpenPlay must also give. The first such implementation is
+the Android app (`docs/android-receiver-design.md`, sections 6 and 12). **The
+Kotlin JVM unit tests must replay every file here**: parse each input, run it
+through the Kotlin code, and compare the result with the one recorded.
+
+The Rust tests write the files. Never edit them by hand.
+
+| File | Written by | What it holds |
+|---|---|---|
+| `protocol/messages.json` | `crates/core/openplay-protocol/tests/fixtures.rs` | Every `SignalingMessage` variant and every reason or action value, as the exact text Rust sends (`wire`). Each one must parse back to the same message and pass `validate()`. `sdp_offer_string_escaping` pins serde_json's string escaping (see below). |
+| `protocol/inputs.json` | the same file | Raw WebSocket text. `expect` is `refused` or `accepted`. A refused input is dropped with no reply: `refused_by` is `parse` (the JSON shape is wrong) or `validate` (a limit is broken, with Rust's `error`). An accepted input is `read_as` the canonical wire text. `receiver_reply` is what the receiver answers by itself, and `receiver_reply_when` says when (see below). Also pins serde_json's edge cases: duplicate keys, enum values as an index or null, `-0`/`1.0`/`1e3` for integers, `null` for a defaulted bool, a lone surrogate escape. |
+| `protocol/check_name.json` | the same file | `check_name("display_name", input)` with `ok` and `error`. `chars` (code points) is the length that counts, not `utf16_units`. Every entry of `is_hidden_or_misleading` is covered at both ends of its range. |
+| `crypto/code_exchange.json` | `crates/core/openplay-crypto/src/pairing/fixtures.rs` | SPAKE2 code exchanges with fixed randomness: the code, the fingerprint each side was given, both messages (`receiver_pub_ecdh`, `sender_pub_ecdh`), both keys, `pin_proof`, `confirm`, whether each side accepts the other's proof, the `remembered_secret`, how `verify` reads damaged proofs, and peer messages that `finish` must refuse. Cases: the right code, a code with leading zeros, a wrong code, and the right code over a relay's certificate. |
+| `crypto/remembered.json` | the same file | A remembered device: the secret, both nonces, both `auth_proof`s, and the checks that must pass or fail (replay, swapped nonces, another certificate, the wrong side). It also holds `sender_id_for` outputs and how a fingerprint is normalised. |
+
+## Regenerate
+
+```sh
+OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-protocol fixtures
+OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-crypto fixtures
+```
+
+Without the variable the same tests compare. They fail, and print the command
+above, whenever `message.rs`, `pairing.rs` or `PROTOCOL_VERSION` changes what
+Rust does. Then:
+
+1. Read the diff of the JSON. It is the change in behaviour that the Kotlin port
+   now has to copy.
+2. Commit the new files in the same PR as the code change
+   (`docs/android-receiver-design.md`, "Process rule").
+
+A new `SignalingMessage` variant, reject reason, bitrate or end reason, or
+ability action does not compile until `tests/fixtures.rs` gives it a vector
+(the matches there have no `_` arm).
+
+## Reading the vectors
+
+- **Compare JSON values, not strings,** except where a field is itself wire text
+  (`wire`, `read_as`, `receiver_reply`). Those strings are exactly what Rust puts
+  on the wire. Kotlin may order the keys differently, so compare them parsed.
+- **SPAKE2 randomness.** Each side draws 64 bytes (`rng_bytes`) and reduces them
+  modulo the Ed25519 group order, read little-endian, to get its scalar. This is
+  what `curve25519-dalek`'s `Scalar::random` does. The seeds are those of Rust's
+  `StdRng`; a port only needs `rng_bytes`. The sender is SPAKE2 side A, the
+  receiver side B. The identities are `openplay-sender` and
+  `openplay-receiver:<normalised fingerprint>`. The messages are 33 bytes: the
+  side byte (`0x41` or `0x42`) followed by the point.
+- **Keys in these files are test values**, made from fixed seeds. Never use them
+  as real secrets.
+- **One guess per Allow is not in these files.** The receiver uses up the
+  exchange on the first `pairing_response` and answers `wrong_code`
+  (`crates/apps/openplay-receiver/src/net/gate.rs`, `handle_code_answer`, gate.rs:189-222).
+  The Kotlin gate must do the same. Test that in the gate's own tests.
+- **Fingerprint normalisation** keeps only hex digits, in lower case. So
+  `xyz:12` becomes `12`. That is Rust's behaviour, and it is recorded on purpose.
+- **Hex case.** Rust writes lower case. `verify` and `verify_auth_proof` accept
+  either case for the proof, but the remembered *secret* is used as raw key bytes
+  of its hex text, so an upper-case secret is a different key.
+
+- **When `receiver_reply` applies** (`receiver_reply_when`):
+  - `before_allow`: the gate's own checks on a `session_request`, made before any
+    prompt: `version_mismatch`, then `no_compatible_codecs`
+    (`crates/apps/openplay-receiver/src/net/gate.rs:21-40`).
+  - `after_admit`: an ability `request` for any kind other than `files` is
+    answered `deny`/`unsupported`, but only on a connection whose session was
+    admitted. On any other connection **every** ability message is ignored with
+    no reply, so a stranger cannot learn what the receiver can do
+    (`crates/apps/openplay-receiver/src/net/files.rs:210-220`). A `files` request
+    asks the receiver's user, so it has no fixed reply here, and `grant`, `deny`,
+    `stop` and unknown actions are never answered.
+- **String escaping on output** (`messages.json`, `sdp_offer_string_escaping`):
+  serde_json writes `\"`, `\\`, `\n`, `\t` (and `\r`, `\b`, `\f`), other C0
+  controls as lower-case `\u00XX` (`\u001f`, `\u0000`), and leaves DEL (0x7F),
+  U+0085, U+2028 and `/` raw. A receiver must accept any valid escaping. This
+  matters only if a port compares `wire` byte for byte.
+
+## Known Rust leniency that Kotlin need not copy
+
+Cases whose name ends in `_rust_quirk` are inputs serde accepts that no OpenPlay
+build sends. A Kotlin receiver that refuses them loses nothing, so its test may
+skip them **by that suffix**. Every other case must match.
+
+- `array_form_rust_quirk`: an internally tagged enum read from a JSON array
+  (`["ping",1]` is `ping` with `timestamp_ms: 1`).
+- `enum_action_as_index_rust_quirk`: `"action":1` reads as `grant` (serde
+  accepts a variant index there). An index for a plain enum such as
+  `session_end`'s `reason` is refused (`enum_reason_as_index`), and that one
+  must match.
+- `struct_as_array_rust_quirk`: a struct read from an array of its fields in
+  order (`"capabilities":[["h264"],[],null,null,true]`).
+
+## Not covered here (UNKNOWN or out of scope)
+
+- The sender's display-name cleaner (`sanitise_display_name` in
+  `crates/apps/openplay-sender/src/casting/openplay/identity.rs`) is not part of
+  the wire and has no vectors. The Android sender (slice 5) will need them, and
+  they belong to that slice.
+- The SDP that libwebrtc produces, and whether it fits in 16 KiB, is UNKNOWN
+  until slice 0.
