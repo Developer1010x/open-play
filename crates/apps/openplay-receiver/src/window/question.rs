@@ -1,7 +1,7 @@
 //! Which question is on screen.
 //!
-//! The cast prompt, the code, "send you files?" and "accept these files?" all
-//! sit in the middle of the screen with buttons in the same place. So there is
+//! The cast prompt, the code, "send you files?", "accept these files?" and
+//! "share clipboards?" all sit in the middle of the screen with buttons in the same place. So there is
 //! one slot for all of them: a question which is visible is never replaced by
 //! another one, and the buttons of a new question wait a moment, so that a tap
 //! meant for the last one does not answer it.
@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use openplay_abilities::PromptId;
 use openplay_signaling::ConnectionId;
 
-use crate::net::{FilesView, Status, TransferStage};
+use crate::net::{ClipboardView, FilesView, Status, TransferStage};
 
 /// How long a new question's buttons stay off.
 const ARM_AFTER: Duration = Duration::from_millis(800);
@@ -23,11 +23,18 @@ pub(super) enum Question {
     Code(ConnectionId),
     FilesAsk(ConnectionId, PromptId),
     Offer(ConnectionId, u64),
+    ClipboardAsk(ConnectionId, PromptId),
 }
 
 /// The questions waiting for a person, the one to show first at the front.
-/// Files come only from a device that is casting, so only over video.
-pub(super) fn pending(status: &Status, files: &FilesView, streaming: bool) -> Vec<Question> {
+/// Files and clipboards come only from a device that is casting, so only over
+/// video.
+pub(super) fn pending(
+    status: &Status,
+    files: &FilesView,
+    clipboard: &ClipboardView,
+    streaming: bool,
+) -> Vec<Question> {
     let mut waiting = Vec::new();
     match status {
         Status::PendingConsent { connection, .. } => waiting.push(Question::Cast(*connection)),
@@ -42,6 +49,9 @@ pub(super) fn pending(status: &Status, files: &FilesView, streaming: bool) -> Ve
             if let TransferStage::Offered { offer, .. } = transfer.stage {
                 waiting.push(Question::Offer(transfer.connection, offer));
             }
+        }
+        if let Some(ask) = &clipboard.ask {
+            waiting.push(Question::ClipboardAsk(ask.connection, ask.prompt));
         }
     }
     waiting
@@ -87,6 +97,49 @@ mod tests {
         assert_eq!(slot.show(&[cast, offer], now), Some(offer));
         assert_eq!(slot.show(&[cast], now), Some(cast));
         assert_eq!(slot.show(&[], now), None);
+    }
+
+    #[test]
+    fn a_clipboard_question_takes_its_turn_and_waits_before_it_can_be_answered() {
+        // A real prompt id: they are only made by asking.
+        let dir = tempfile::tempdir().unwrap();
+        let store = openplay_crypto::pairing::PairedStore::new(dir.path().join("paired.json"));
+        let prompt = openplay_abilities::Abilities::new(store)
+            .request(
+                "1",
+                "Guest",
+                openplay_abilities::Ability::Clipboard,
+                openplay_abilities::Scope::Session,
+            )
+            .unwrap()
+            .id();
+        let clipboard = ClipboardView {
+            ask: Some(crate::net::ClipboardAsk {
+                connection: id(1),
+                sender_name: "Guest".into(),
+                prompt,
+            }),
+            ..Default::default()
+        };
+        let files = FilesView::default();
+        let question = Question::ClipboardAsk(id(1), prompt);
+        assert_eq!(
+            pending(&Status::Waiting, &files, &clipboard, true),
+            [question]
+        );
+        // Only a device that is casting can ask.
+        assert!(pending(&Status::Waiting, &files, &clipboard, false).is_empty());
+
+        // Behind an offer on screen, then up, with its buttons off at first.
+        let mut slot = QuestionSlot::default();
+        let start = Instant::now();
+        let offer = Question::Offer(id(2), 1);
+        slot.show(&[offer], start);
+        assert_eq!(slot.show(&[question, offer], start), Some(offer));
+        let later = start + ARM_AFTER;
+        assert_eq!(slot.show(&[question], later), Some(question));
+        assert!(!slot.armed(later));
+        assert!(slot.armed(later + ARM_AFTER));
     }
 
     #[test]
