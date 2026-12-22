@@ -19,6 +19,7 @@ issues #184 A1, #185 A2, #186 A3, #187 A4).
 | `core-net` | Pure Kotlin/JVM, no library beyond the JDK. `ReceiverIdentity`: a self-signed ECDSA P-256 certificate and key, saved as `openplay.crt.pem` / `openplay.key.pem` (key 0600, directory 0700) and loaded again; `Fingerprint.of` in the exact Rust format. `SignalingServer`: the TLS WebSocket server with the limits of `server.rs` (table below), handing each validated message to the thread that runs the `Gate` and offering a `GateTransport` for its replies. `ReceiverAdvertiser`: an interface only (see "What is missing"). `ReceiverSession`: the session loop joining the server's events to the `Gate` on one thread, with the person's taps (`decide`, `endSession`) posted to the same thread; messages other than the gate's go to the media layer only for a sender let in. It never logs a status or a message. |
 | `core-abilities` | Pure Kotlin/JVM, depends on `core-protocol` only. The ability rules of `crates/abilities/openplay-abilities` (`ability.rs`, `grants.rs`, the traits of `platform/mod.rs`), shared by Quick Send, Shared Clipboard, Pick Up, Notice Sync and touch control (#195-#199): `Ability` and its wire names, per-device grants (session by default, "always" only for `LINK` and `FILES` and only for a remembered device), and the one ability consent prompt (see "Ability rules" below). |
 | `core-links` | Pure Kotlin/JVM, no library beyond the JDK (and `core-protocol` for `checkName`). Shared Clipboard and Quick Send on their data channels: every frame of the `clipboard` and `files` channels, both ends of each, the same limits, refusals and timeouts as Rust, file name sanitising, and `DirectorySink` (a folder that is never overwritten or left). Driven through `DataChannel`, which the app implements over its WebRTC library; WebRTC itself is not here. See "Shared Clipboard and Quick Send (core-links)" below. |
+| `core-notices` | Pure Kotlin/JVM, no Android classes (issue #198). The phone side of Notice Sync, ported from `crates/abilities/openplay-abilities/src/notice_sync`: `sanitize` with the same cleaning and limits, `AppAllowList` (empty by default), and `NoticeSource`, which applies the computer's checks in its order (grant, shape, allow list, per-app and global rate limits on an injected clock) so that nothing is sent for an app the person did not allow. Section "Notice Sync (core-notices)" below. |
 
 The Rust originals: `crates/core/openplay-protocol/src/message.rs` (wire format and
 limits) and `crates/apps/openplay-receiver/src/net/gate.rs` (the gate).
@@ -250,6 +251,29 @@ the `Gate`; nothing in `core-net` answers a `session_request` by itself.
 
 Not ported here: Pick Up's link check and pending-link prompt (`link.rs`, left to `core-links`), and
 the per-ability modules (`quick_send`, `clipboard`, `notice_sync`, `input`, `camera_link`).
+
+## Notice Sync (core-notices)
+
+The Rust side is the computer's (`notice_sync`, unit-tested, not wired); it has
+**no wire format yet**, so this module produces `NoticeMessage.Post` /
+`NoticeMessage.Withdraw` objects, not bytes. `fixtures/notices/` pins
+`sanitize` and scripted runs of `NoticeSync::handle`; `NoticeFixturesTest`
+replays them. Rules the phone adds, not in Rust:
+
+- The listener's `key` is never sent: the id is the first 128 bits of
+  HMAC-SHA256(per-session random key, `key`), 32 hex characters, because a key
+  can break Rust's id rule (over 64 characters, a space in the tag).
+- An app not on the list is turned away before its text is read; a notice with
+  `VISIBILITY_SECRET` is never sent. Whether `VISIBILITY_PRIVATE` notices should
+  send their public version instead is not decided.
+- A dismissal is sent only for an id this session sent, and at most
+  `MAX_SHOWN_TRACKED + MAX_QUEUE` (84) ids are remembered.
+- The text sent is already cleaned and cut; Rust's `sanitize` leaves it
+  unchanged (checked for every fixture on both sides).
+
+Not built: the `NotificationListenerService`, the allow-list screen and its
+storage, the transport (a data channel and a message format, which need a
+`PROTOCOL_VERSION` decision), and anything on a device.
 
 ## What is missing
 

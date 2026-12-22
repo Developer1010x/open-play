@@ -22,6 +22,8 @@ The Rust tests write the files. Never edit them by hand.
 | `links/files_frames.json` | the same file | Quick Send frames on the `files` channel: every control written byte for byte, and `Frame::decode` of good and bad frames (JSON edge cases: repeated or unknown keys, numbers out of range, `-0`, floats, escapes, nesting, checksums), with the `FrameError`. |
 | `links/file_names.json` | the same file | `sanitize_file_name` (path traversal, hidden characters, Windows names, our own temporary names, lengths in bytes) and `QuickSend::offer` with the default limits (count, total size, depth, path length, the prompt text). |
 | `links/files_transfer.json` | the same file | Whole transfers between a real `Sender` and a real `Receiver`, every frame both ways and the files saved, and receiver scripts with frames a well-behaved sender never sends. |
+| `notices/sanitize.json` | `crates/abilities/openplay-abilities/tests/notice_fixtures.rs` | Notice Sync's `sanitize`: an untrusted notice in, the cleaned notice (`expect: ok`) or the refusal (`kind`, `field`) out, with every limit. Rust also checks that cleaning a cleaned notice changes nothing. Replayed by `android/core-notices` (`NoticeFixturesTest`). Notice Sync has no wire format yet, so these pin rules, not bytes. |
+| `notices/sync.json` | the same file | Scripted runs of `NoticeSync::handle` for one device: `grant`, `revoke`, `allow`, `disallow`, `post` (at a clock time) and `withdraw`, each with Rust's result. |
 
 ## Regenerate
 
