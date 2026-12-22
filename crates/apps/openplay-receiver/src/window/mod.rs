@@ -12,6 +12,7 @@ mod actions;
 mod annotate;
 #[cfg(target_os = "linux")]
 mod apple;
+mod apple_rx;
 #[cfg(feature = "captions")]
 mod captions;
 mod clipboard;
@@ -81,6 +82,8 @@ pub struct ReceiverWindow {
     /// Off until the person ticks "Receive from iPhone or Mac".
     #[cfg(target_os = "linux")]
     apple: apple::ApplePanel,
+    /// Off until the person ticks OpenPlay's own iPhone and Mac receiver.
+    apple_rx: apple_rx::AppleRxPanel,
     /// Live captions. `None` unless the app gave a provider, which it does not
     /// yet: there is no speech engine. Session only.
     #[cfg(feature = "captions")]
@@ -112,6 +115,7 @@ impl ReceiverWindow {
         }
 
         let status = net.as_ref().map(|n| n.status());
+        let apple_rx = apple_rx::AppleRxPanel::new(net.as_ref());
 
         Self {
             config,
@@ -137,6 +141,7 @@ impl ReceiverWindow {
             room_refused: None,
             #[cfg(target_os = "linux")]
             apple: apple::ApplePanel::new(),
+            apple_rx,
             #[cfg(feature = "captions")]
             captions: None,
             #[cfg(feature = "captions")]
@@ -238,6 +243,7 @@ impl ReceiverWindow {
             self.clipboard_view(),
         );
         !question::pending(&status, &files, &clipboard, self.is_showing_video()).is_empty()
+            || question::apple(&self.apple_rx.view()).is_some()
     }
 
     /// Work which may not wait for a page to be drawn: the iPhone and Mac
@@ -263,7 +269,7 @@ impl ReceiverWindow {
         let showing = self.apple.showing_code();
         #[cfg(not(target_os = "linux"))]
         let showing = false;
-        showing
+        showing || self.apple_rx.view().code.is_some()
     }
 
     /// Tells if anybody's screen is being shown now.
@@ -407,7 +413,11 @@ impl ReceiverWindow {
         self.poll_background(ctx);
         let status = self.current_status();
         let tiles = self.net.as_ref().map(NetHandle::tiles).unwrap_or_default();
-        let dimmed = self.room_frame(ctx, &status, !tiles.is_empty());
+        let apple = self.apple_rx.view();
+        // An Apple device's picture, when no OpenPlay sender is on screen
+        // (the two never cast at once: `crate::airplay_rx`).
+        let apple_casting = tiles.is_empty() && apple.casting.is_some();
+        let dimmed = self.room_frame(ctx, &status, !tiles.is_empty() || apple_casting);
 
         self.views.retain(|id, _| tiles.iter().any(|t| t.id == *id));
         self.board.retain(&tiles);
@@ -423,7 +433,7 @@ impl ReceiverWindow {
         let streaming = !tiles.is_empty();
         // Black behind video, so that the side bars of a non-16:9 stream do not
         // glow on a TV.
-        let fill = if streaming {
+        let fill = if streaming || apple_casting {
             Color32::BLACK
         } else {
             theme::BACKGROUND
@@ -433,7 +443,8 @@ impl ReceiverWindow {
         // the clipboard.
         let files = self.files_view();
         let clipboard = self.clipboard_view();
-        let waiting = question::pending(&status, &files, &clipboard, streaming);
+        let mut waiting = question::pending(&status, &files, &clipboard, streaming);
+        waiting.extend(question::apple(&apple));
         let question = self.questions.show(&waiting, Instant::now());
         self.handle_keys(ctx, question);
         if question.is_some() {
@@ -447,6 +458,24 @@ impl ReceiverWindow {
             .show(ctx, |ui| {
                 if streaming {
                     self.video_page(ui, &tiles);
+                    return;
+                }
+                // An Apple device's prompt or code: each named by its id.
+                match (question, &apple.ask, &apple.code) {
+                    (Some(question::Question::AppleCast(t)), Some(ask), _) if ask.id == t => {
+                        let ask = ask.clone();
+                        centred_column(ui, |ui| self.apple_consent(ui, &ask));
+                        return;
+                    }
+                    (Some(question::Question::AppleCode(t)), _, Some((id, code))) if *id == t => {
+                        let code = code.clone();
+                        centred_column_width(ui, code_width, |ui| self.apple_code(ui, t, &code));
+                        return;
+                    }
+                    _ => {}
+                }
+                if let Some(name) = apple.casting.as_deref().filter(|_| apple_casting) {
+                    self.apple_video_page(ui, name);
                     return;
                 }
                 match &status {
@@ -503,7 +532,7 @@ impl ReceiverWindow {
         // which cannot wake the UI. So repaint on a timer: fast while video is
         // coming, slow when idle, so a waiting receiver does not keep a core of
         // a TV box busy.
-        let interval = if streaming {
+        let interval = if streaming || apple_casting {
             Duration::from_millis(16)
         } else {
             Duration::from_millis(250)

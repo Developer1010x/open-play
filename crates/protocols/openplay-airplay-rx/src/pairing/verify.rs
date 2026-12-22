@@ -157,7 +157,7 @@ impl PairVerify {
 }
 
 /// The device's side, for tests.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-client"))]
 pub(crate) mod client {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};

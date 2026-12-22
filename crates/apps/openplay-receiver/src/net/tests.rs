@@ -3113,3 +3113,51 @@ fn reach_gate_fixtures() {
         "the gate's rules for a relayed sender changed: OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-receiver fixtures, then change android/core-protocol's Gate to match"
     );
 }
+
+/// An Apple device's prompt, code or cast has the screen: an OpenPlay sender
+/// gets `Busy` and no prompt (`crate::airplay_rx`).
+#[test]
+fn an_apple_device_on_screen_makes_a_sender_busy() {
+    let mut session = loop_under_test();
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    session.apple.set_casting_for_test(Some("Phone"));
+
+    let id = ConnectionId::for_test(1);
+    let (reply, mut rx) = ConnectionHandle::for_test(id, 8);
+    session.handle_message(incoming(request("Alice"), &reply, id), &webrtc_tx);
+    assert_eq!(status_of(&session), Status::Waiting);
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(SignalingMessage::SessionReject {
+            reason: RejectReason::Busy
+        })
+    ));
+    assert!(!session.pending.contains_key(&id));
+
+    // Once it is gone, the same sender is asked about as usual.
+    session.apple.set_casting_for_test(None);
+    let id = ConnectionId::for_test(2);
+    let (reply, _rx) = ConnectionHandle::for_test(id, 8);
+    session.handle_message(incoming(request("Alice"), &reply, id), &webrtc_tx);
+    assert!(matches!(status_of(&session), Status::PendingConsent { .. }));
+}
+
+/// Consent review 1: a remembered sender after Allow shows nothing (status
+/// `Waiting`, no tile) while it proves its secret, but it is on its way in:
+/// the Apple side is told it is pending.
+#[test]
+fn a_remembered_sender_waiting_for_its_proof_counts_as_pending() {
+    let mut session = loop_under_test();
+    session
+        .security
+        .paired
+        .remember("sender-1", "secret")
+        .unwrap();
+    let (_reply, _rx) = request_from(&mut session, CONNECTION, remembered_request());
+    allow(&mut session, false);
+    assert_eq!(status_of(&session), Status::Waiting);
+    assert!(session.tiles.lock().unwrap().is_empty());
+    assert!(session
+        .has_pending
+        .load(std::sync::atomic::Ordering::SeqCst));
+}

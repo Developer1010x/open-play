@@ -243,8 +243,15 @@ async fn connection(
                 let reply = match outcome {
                     Outcome::Reply(r) => r,
                     Outcome::ReplyThenAsk(r, ask) => {
-                        let (tx, rx_) = oneshot::channel();
                         send(&mut stream, &r, &req.protocol, cseq).await?;
+                        // The gate may have moved while the reply was sent
+                        // (another connection of the same device verified):
+                        // then there is nothing to ask about.
+                        if !conn.holds_gate() {
+                            let _ = conn.decided(false);
+                            continue;
+                        }
+                        let (tx, rx_) = oneshot::channel();
                         rx.gate.admission().ask(ask, tx);
                         pending = Some(rx_);
                         continue;
@@ -315,7 +322,15 @@ async fn connection(
             tokio::select! {
                 d = async { pending.as_mut().expect("guarded").await }, if pending.is_some() => {
                     pending = None;
-                    let _ = conn.decided(d.unwrap_or(false));
+                    let allowed = d.unwrap_or(false);
+                    let _ = conn.decided(allowed);
+                    // Deny (or no prompt) for a connection that had paired
+                    // or was casting: its attempt released the gate, so it
+                    // must not carry on casting without it. Close it, which
+                    // ends its cast.
+                    if !allowed && conn.is_verified() {
+                        return Ok(());
+                    }
                 }
                 n = tokio::time::timeout(idle, stream.read(&mut chunk)) => {
                     let Ok(n) = n else { return Ok(()) };

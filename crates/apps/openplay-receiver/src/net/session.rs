@@ -36,6 +36,8 @@ impl SessionLoop {
             clipboard: clipboard::ClipboardHub::default(),
             channels_tx,
             channels_rx: Some(channels_rx),
+            apple: Default::default(),
+            has_pending: Default::default(),
         }
     }
 
@@ -102,6 +104,7 @@ impl SessionLoop {
                 }
                 else => break,
             }
+            self.sync_pending();
         }
 
         debug!("Signaling message loop ended");
@@ -562,6 +565,17 @@ impl SessionLoop {
         if let Ok(mut shared) = self.tiles.lock() {
             *shared = tiles;
         }
+    }
+
+    /// Tells the Apple side whether a sender is in `pending`. Set before the
+    /// status goes back to `Waiting` with a sender still pending (a
+    /// remembered one waiting for its proof), and after every message, so
+    /// after `admit` it goes false only once the tile is published.
+    pub(super) fn sync_pending(&self) {
+        self.has_pending.store(
+            !self.pending.is_empty(),
+            std::sync::atomic::Ordering::SeqCst,
+        );
     }
 
     /// Goes back to `Waiting`, but keeps the startup failure if there was one.

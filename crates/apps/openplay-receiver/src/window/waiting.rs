@@ -81,8 +81,18 @@ impl ReceiverWindow {
                     }
                     self.forget_button(ui);
                     self.reach_ui(ui);
+                    // Two AirPlay receivers: only one of them may be on.
                     #[cfg(target_os = "linux")]
-                    self.apple.ui(ui, &self.config.display_name);
+                    let uxplay_on = self.apple.is_on();
+                    #[cfg(not(target_os = "linux"))]
+                    let uxplay_on = false;
+                    #[cfg(target_os = "linux")]
+                    {
+                        let rust_on = self.apple_rx.is_on();
+                        let name = self.config.display_name.clone();
+                        ui.add_enabled_ui(!rust_on, |ui| self.apple.ui(ui, &name));
+                    }
+                    self.apple_rx.ui(ui, &self.config.display_name, uxplay_on);
                 });
             });
     }

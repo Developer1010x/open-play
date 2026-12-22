@@ -132,6 +132,7 @@ impl ReceiverWindow {
                     net.decide_clipboard(connection, prompt, false);
                 }
             }
+            Question::AppleCast(id) | Question::AppleCode(id) => self.refuse_apple(id),
         }
     }
 

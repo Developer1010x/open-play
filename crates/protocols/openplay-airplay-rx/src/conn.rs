@@ -185,6 +185,11 @@ impl Conn {
         }
     }
 
+    /// This connection holds the gate.
+    pub fn holds_gate(&self) -> bool {
+        self.gate.owns(self.id)
+    }
+
     pub fn is_verified(&self) -> bool {
         self.verified
     }
@@ -277,7 +282,7 @@ impl Conn {
     pub fn closed(&mut self) {
         if self.casting {
             self.casting = false;
-            self.gate.admission().cast_ended();
+            self.gate.admission().cast_ended(self.id);
         }
         self.gate.release(self.id);
     }
@@ -558,7 +563,7 @@ impl Conn {
             }
             if !self.casting {
                 self.casting = true;
-                self.gate.admission().cast_started(&name);
+                self.gate.admission().cast_started(self.id, &name);
             }
             let Ok(timing) = ports.timing() else {
                 return Outcome::Reply(Response::new(500));

@@ -612,6 +612,8 @@ fn reach_off_through_the_net_handle_refuses_a_sender_at_the_code() {
         files: SharedFiles::default(),
         reach,
         clipboard: SharedClipboardView::default(),
+        apple: Default::default(),
+        has_pending: Default::default(),
     };
 
     net.reach_off();

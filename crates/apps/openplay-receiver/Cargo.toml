@@ -39,6 +39,8 @@ openplay-signaling = { workspace = true }
 openplay-reach = { workspace = true }
 # Quick Send: the files grant, the transfer rules and the receiving engine.
 openplay-abilities = { workspace = true }
+# Receiving from iPhones, iPads and Macs with OpenPlay's own AirPlay receiver.
+openplay-airplay-rx = { workspace = true }
 openplay-captions = { workspace = true, optional = true }
 egui = { workspace = true }
 eframe = { workspace = true }
@@ -54,8 +56,12 @@ if-addrs = { workspace = true }
 rand = { workspace = true }
 
 [dev-dependencies]
+# A test AirPlay device for the loopback test of the Apple receiver.
+openplay-airplay-rx = { workspace = true, features = ["test-client"] }
 # The captions loopback test starts a real receiver pipeline.
 gstreamer = { workspace = true }
+# The Apple receiver's loopback test reads x264's output from an appsink.
+gstreamer-app = { workspace = true }
 # The Reach tests run the real relay in-process.
 openplay-relay = { workspace = true }
 tempfile = { workspace = true }

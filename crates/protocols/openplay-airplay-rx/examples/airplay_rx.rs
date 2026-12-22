@@ -89,10 +89,10 @@ impl Admission for Terminal {
     fn remember(&self, k: &[u8; 32], name: &str) {
         self.remembered.lock().unwrap().insert(*k, name.to_string());
     }
-    fn cast_started(&self, name: &str) {
+    fn cast_started(&self, _ticket: u64, name: &str) {
         println!(">>> Cast from {name} started");
     }
-    fn cast_ended(&self) {
+    fn cast_ended(&self, _ticket: u64) {
         println!(">>> Cast ended");
     }
 }

@@ -24,6 +24,19 @@ pub(super) enum Question {
     FilesAsk(ConnectionId, PromptId),
     Offer(ConnectionId, u64),
     ClipboardAsk(ConnectionId, PromptId),
+    /// An Apple device's Allow prompt and code, by their ids on this screen.
+    AppleCast(u64),
+    AppleCode(u64),
+}
+
+/// The Apple receiver's question, if one is up. It and an OpenPlay prompt
+/// are never up together (`crate::airplay_rx`).
+pub(super) fn apple(view: &crate::airplay_rx::AppleView) -> Option<Question> {
+    match (&view.ask, &view.code) {
+        (Some(ask), _) => Some(Question::AppleCast(ask.id)),
+        (None, Some((id, _))) => Some(Question::AppleCode(*id)),
+        (None, None) => None,
+    }
 }
 
 /// The questions waiting for a person, the one to show first at the front.

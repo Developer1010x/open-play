@@ -131,14 +131,28 @@ impl SessionLoop {
             "Session requested — waiting for the user to approve it"
         );
 
-        set_status(
-            &self.status,
-            Status::PendingConsent {
-                sender_name: display_name.clone(),
-                connection,
-                via_relay,
-            },
-        );
+        // An Apple device's prompt, code or cast has the screen. Checked and
+        // raised under the status lock, which the Apple side also takes
+        // first (`crate::airplay_rx`), so the two prompts are never both up.
+        let raised = {
+            let mut status = self.status.lock().unwrap_or_else(|e| e.into_inner());
+            let free = !self.apple.busy();
+            if free {
+                *status = Status::PendingConsent {
+                    sender_name: display_name.clone(),
+                    connection,
+                    via_relay,
+                };
+            }
+            free
+        };
+        if !raised {
+            warn!(sender = %display_name, "Rejecting session: an Apple device has the screen");
+            reply.send(SignalingMessage::SessionReject {
+                reason: RejectReason::Busy,
+            });
+            return;
+        }
         self.prompted.insert(connection, reply.clone());
 
         self.pending.insert(
@@ -197,7 +211,10 @@ impl SessionLoop {
                 nonce: nonce.clone(),
             });
             pending.stage = Stage::Remembered { secret, nonce };
-            // Prompt is answered. Nothing more to show till the proof comes.
+            // Prompt is answered. Nothing more to show till the proof comes,
+            // but the sender is still on its way in: the Apple side must
+            // know before the status says `Waiting`.
+            self.sync_pending();
             set_status(&self.status, idle_status(self.undiscoverable.as_deref()));
             return;
         }

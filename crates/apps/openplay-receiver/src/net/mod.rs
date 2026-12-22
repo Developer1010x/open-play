@@ -172,6 +172,8 @@ pub struct NetHandle {
     files: SharedFiles,
     reach: reach::ReachControl,
     clipboard: SharedClipboardView,
+    apple: crate::airplay_rx::AppleScreen,
+    has_pending: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[cfg(test)]
@@ -198,6 +200,8 @@ impl NetHandle {
                 SharedTiles::default(),
             ),
             clipboard,
+            apple: Default::default(),
+            has_pending: Default::default(),
         };
         let next = move || match sent.try_recv() {
             Ok(Command::ClipboardSend(connection, text)) => Some((connection, text.0)),
@@ -358,6 +362,21 @@ impl NetHandle {
         &self.paired
     }
 
+    /// The Apple receiver's prompt, code and cast, which this side checks
+    /// before it raises a prompt of its own.
+    pub(crate) fn apple_screen(&self) -> crate::airplay_rx::AppleScreen {
+        self.apple.clone()
+    }
+
+    /// What an Apple device must not interrupt.
+    pub(crate) fn openplay_side(&self) -> crate::airplay_rx::OpenPlaySide {
+        crate::airplay_rx::OpenPlaySide {
+            status: Arc::clone(&self.status),
+            tiles: Arc::clone(&self.tiles),
+            pending: Arc::clone(&self.has_pending),
+        }
+    }
+
     /// Answers a pending consent prompt. Refusing also cancels a code which is
     /// on screen.
     ///
@@ -484,8 +503,14 @@ pub fn start(config: &AppConfig) -> Result<NetHandle> {
     let loop_reach = reach.shared();
     let clipboard = SharedClipboardView::default();
     let loop_clipboard = Arc::clone(&clipboard);
+    let apple = crate::airplay_rx::AppleScreen::default();
+    let loop_apple = apple.clone();
+    let has_pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let loop_has_pending = Arc::clone(&has_pending);
     runtime.spawn(async move {
         let mut session = SessionLoop::new(loop_config, loop_status, undiscoverable, security);
+        session.apple = loop_apple;
+        session.has_pending = loop_has_pending;
         session.tiles = loop_tiles;
         session.files.view = loop_files;
         session.reach = loop_reach;
@@ -505,6 +530,8 @@ pub fn start(config: &AppConfig) -> Result<NetHandle> {
         files,
         reach,
         clipboard,
+        apple,
+        has_pending,
     })
 }
 
@@ -621,6 +648,11 @@ struct SessionLoop {
     /// The sending end is cloned into each session's forwarding task.
     channels_tx: mpsc::UnboundedSender<(ConnectionId, OpenedChannel)>,
     channels_rx: Option<mpsc::UnboundedReceiver<(ConnectionId, OpenedChannel)>>,
+    /// An Apple device's prompt, code or cast: while one is up, a sender gets
+    /// `Busy`. See `gate.rs` and `crate::airplay_rx`.
+    apple: crate::airplay_rx::AppleScreen,
+    /// `pending` is not empty, for the Apple side (`sync_pending`).
+    has_pending: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// A source which was turned down by the user or failed the code. Its requests

@@ -1,6 +1,7 @@
 //! The receiving side of OpenPlay: network sessions and the screen which shows
 //! them. The `openplay-receiver` binary (smart boards) and the PC app use it.
 
+mod airplay_rx;
 #[cfg(feature = "captions")]
 mod captions;
 #[cfg(feature = "captions-download")]

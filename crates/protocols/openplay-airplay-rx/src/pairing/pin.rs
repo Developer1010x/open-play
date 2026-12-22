@@ -213,7 +213,7 @@ pub(crate) fn setup_key_iv(session_key: &[u8]) -> ([u8; 16], [u8; 16]) {
 }
 
 /// The device's half of step 3, for tests.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-client"))]
 pub(crate) fn client_step3(session_key: &[u8], device_key: &[u8; 32]) -> ([u8; 32], [u8; 16]) {
     let (key, mut iv) = setup_key_iv(session_key);
     iv[15] = iv[15].wrapping_add(1);

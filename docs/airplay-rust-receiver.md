@@ -123,8 +123,8 @@ yourself to be sure a local run compared with the C.
 5. Mirror stream: decrypt, SPS/PPS, Annex B access units; NTP client.
 6. mDNS advertisement of `_airplay._tcp` and `_raop._tcp`.
 7. Playback through `openplay-pipeline` (appsrc, H.264 decoder, the window).
-8. Wiring into `openplay-receiver` behind "Receive from Apple devices",
-   replacing the UxPlay process, behind Allow.
+8. Wiring into `openplay-receiver` beside the UxPlay process (which stays the
+   default until an iPhone has been tried), behind Allow.
 
 ## "More efficient", measured by
 
@@ -287,37 +287,173 @@ lookup, and the busy check. Each made a test fail.
 port. Interfaces are not filtered (openplay-discovery leaves Docker bridges
 out; this does not yet).
 
-### Where this stops (22 Dec 2026)
+### Slice 7: playback (23 Dec 2026)
 
-Done and tested without an Apple device: slices 1 to 6, and the mirror half of
+`openplay-pipeline`'s `AirPlayReceiverPipeline`
+(`src/airplay_receiver_pipeline.rs`): appsrc (H.264 byte-stream, one access
+unit per buffer, at most `MAX_QUEUED_FRAMES` (6) queued, then the oldest is
+dropped) →
+`h264parse` → the decoder `build_decoder_element` picks (the same choice as
+the OpenPlay receiver; nothing hardcoded) → `videoconvert` → RGBA appsink,
+`sync=false`, no clock. `tests/airplay_receive.rs` pushes 30 access units
+from x264 and gets 320x240 RGBA frames: macOS arm64 (`vtdec_hw`) and the
+Ubuntu laptop (GStreamer 1.28.2, `vah264dec`). The first Linux run failed:
+left to choose, x264 there encoded High 4:4:4 10-bit, and `vah264dec`
+refused it (not-negotiated, no frame). The tests now ask for 8-bit 4:2:0,
+which is what iPhones are expected to send (not checked with one).
+
+After review (same day):
+
+- **A refused stream.** A bus handler logs every error and warning (element
+  name and GStreamer's text, never content). On an error the chain is built
+  again once with `avdec_h264`, the last keyframe is replayed and units are
+  discarded until the next one. If that fails too, `undecodable()` is true and
+  the window says "This device's picture can't be decoded here." instead of
+  waiting for ever. `with_decoders` (hidden) lets a test pass a decoder that
+  refuses for certain.
+- **Drops.** The crate's `keyframe` is true only on the first frame after a
+  codec packet, so the pipeline reads NAL types itself (5 IDR, 7 SPS, 8 PPS).
+  After any drop (the appsrc's `dropped` count), units are discarded until the
+  next IDR; the last SPS/PPS are kept and put in front of an IDR that lacks
+  them. A keyframe is queued even when the queue is full.
+- **Lag.** At most 6 access units queued (with a byte cap as a backstop),
+  not 8 MiB. Buffers carry a rising time (VideoToolbox holds frames that have
+  none); the appsink does not sync. A `warn!` if the appsrc lacks
+  `leaky-type` (GStreamer before 1.20).
+- **Threads.** The receiver builds, rebuilds and drops the pipeline through
+  `block_in_place` on its multi-thread runtime, and the frame callback checks
+  the receiver's epoch.
+
+Tests (`tests/airplay_receive.rs`, 7): frames out, a full queue drops until
+the next keyframe and the picture comes back, a keyframe always queues, a
+size change, teardown with frames queued does not hang, a refusing decoder
+(caps for 7-pixel-wide H.264, so not-negotiated for certain) is replaced by
+the software one, and with both refusing it says undecodable.
+
+### Slice 8: wiring into openplay-receiver (23 Dec 2026)
+
+`crates/apps/openplay-receiver/src/airplay_rx.rs` and
+`src/window/apple_rx.rs`. A second switch on the waiting page, "Receive from
+iPhone, iPad or Mac with OpenPlay's own receiver (beta)", off at every start,
+on every platform. The UxPlay switch (Linux) stays the default; only one of
+the two can be on. On: the control port is 7000, or any free port if 7000 is
+taken (macOS's own AirPlay Receiver holds it), advertised over mDNS under the
+receiver's display name.
+
+- **`Admission`** is the window's prompt: Allow and Deny (buttons armed after
+  the same 800 ms as every question), then the 4-digit code in the middle of
+  the screen. Every call only changes a shared `AppleScreen`; `clear` is
+  called with the crate's gate locked and touches nothing else. A prompt or
+  code is named by an id that is never reused, also across a restart of the
+  receiver (the crate's tickets start again at 1), so a tap cannot reach a
+  later prompt.
+- **One device on screen.** A second Apple device gets 409 from the crate's
+  gate. An Apple device is refused (its reply dropped, which is Deny) while
+  an OpenPlay sender has a prompt, a code or a tile up, or is in the session
+  loop's `pending` at all: a remembered sender after Allow shows nothing
+  while it proves its secret (`OpenPlaySide::pending`, set by
+  `sync_pending` before the status goes back to Waiting and after every
+  message). An OpenPlay sender gets `Busy` while an Apple device has a
+  prompt, a code or a cast up, or holds the crate's gate at all (between
+  Allow or the code and SETUP: `Gate::held`). Both sides check and raise
+  under the OpenPlay status lock, taken first (`net/gate.rs`,
+  `AppleAdmission::ask`).
+- **Per ticket.** `cast_started` and `cast_ended` name the crate's ticket; a
+  cast ends only for the ticket that started it, and a casting device cannot
+  raise a prompt. `clear` and `remember` from a stopped receiver do nothing
+  (the epoch). After the 200 of a `ReplyThenAsk`, the server asks only if
+  the connection still holds the gate. **Deny for a connection that has
+  paired or is casting closes it** (`server.rs`), which ends its cast: its
+  attempt released the gate, so it must not cast on without it.
+- **Remembered devices**: `paired-apple-devices.json` in the data directory
+  (0600, through `PairedStore`): the device's Ed25519 key and the name it
+  gave at SETUP. "Forget remembered Apple devices (N)" under the switch. The
+  receiver's own key is kept in `airplay-receiver-key.json` (0600), so a
+  remembered iPhone still knows it after a restart; forgetting devices keeps
+  it.
+- **Video**: the crate's `VideoSink` builds an `AirPlayReceiverPipeline` on
+  the first codec packet or frame and writes decoded frames to the frame slot
+  the window paints, full window, letterboxed, with the device's name and
+  Stop. Stop (and Cancel on the code page) starts the receiver again, which
+  closes the device's connections: the crate has no call to end one attempt.
+- **Turning it off** drops the server, every cast and the advertisement, and
+  takes down its prompt, code and picture; calls from its tasks still running
+  are ignored (an epoch).
+
+Tests (`cargo test -p openplay-receiver --lib airplay_rx`, plus
+`an_apple_device_on_screen_makes_a_sender_busy` and
+`an_apple_prompt_is_drawn_asks_for_attention_and_esc_is_deny`): the whole
+receiver over loopback with the crate's test device (feature `test-client`,
+`src/test_client.rs`): unknown device, pin-start, the prompt in
+`AppleScreen`, a second device 409, Allow, the code, pairing, pair-verify,
+FairPlay, SETUP, an x264 stream as `avcC` plus length-prefixed frames,
+encrypted; 320x240 RGBA frames reach the window's frame slot (macOS and the
+Ubuntu laptop). Then the same
+device again: remembered, Allow asked, Deny refuses, no code. Unit tests for
+the cross-protocol refusals, clear by ticket, the epoch, the ids and the 0600
+files. Mutation check (`~/scripts/airplay-wire-mutate.sh`, not committed):
+14 mutants, all killed: the OpenPlay side ignoring the Apple screen, the
+Apple side ignoring OpenPlay or a pending sender, no sync before Waiting,
+`busy` ignoring the held gate, a casting device asking, `cast_ended`
+ignoring the ticket, `clear` and `remember` without the epoch, `clear`
+ignoring the ticket (prompt, code), `decide` ignoring the id, a stopped
+receiver still asking, a second prompt replacing the first. Plus
+`deny_for_a_casting_connection_ends_its_cast` in the crate, which fails
+when the close is taken out.
+Each made a test fail.
+
+The consent re-review's low follow-up is fixed in the crate: `Gate::transfer`
+clears what the old connection showed (`clear(from)`, under the lock), with
+`moving_the_gate_takes_down_what_the_old_connection_showed`, which failed
+before the change.
+
+### Where this stops (23 Dec 2026)
+
+Done and tested without an Apple device: slices 1 to 8, and the mirror half of
 5. Not done:
 
+- **No Apple device has connected to any of this**, so whether an iPhone
+  pairs, verifies, and plays, and how long it waits on Allow, is unknown.
 - **NTP client** (UxPlay's `raop_ntp.c`): not needed for showing frames as
   they arrive; needed if audio is ever played in sync.
 - **Audio** (type 96 streams): ports are opened and packets dropped.
-- **Slice 7, playback through `openplay-pipeline`**: `VideoSink` receives
-  Annex B access units; an appsrc, H.264 decoder and the window are not built.
-- **Slice 8, wiring into `openplay-receiver`**: the receiver still starts the
-  UxPlay process (`docs/uxplay-wiring.md`); `Admission` has no implementation
-  in the app yet, and remembered Apple devices have no file of their own.
 - **HEVC**, and Bluetooth LE discovery `/info`.
-- **No Apple device has connected to any of this.**
-- **Follow-ups from the consent re-review (low, not blocking):** a prompt or
-  code can stay on screen when the same device pairs on connection A, asks
-  again on A with `/pair-pin-start` within 30 s, then pair-verifies on B
-  (`transfer` moves the gate, and `release(A)` no longer owns it, so it never
-  calls `clear(A)`). The leftover prompt is inert (`decided` and
-  `pair_setup_pin` need `owns`). Fix: clear `fresh` in `pin_start`, or
-  `clear(from)` in `transfer`. Also, the app's `Admission::clear` is called
-  with the gate locked, so it must post to the UI thread and never call back
-  into `Gate`. And an iPhone that closes the pairing connection before it
-  pair-verifies on a new one is asked for the code again; whether real
-  iPhones do that is unknown.
+- **The pause** a device signals is not shown (the last picture stays).
+- **mDNS interfaces are not filtered** (Docker bridges are advertised too).
+- **An Apple prompt hidden behind OpenPlay video**: not drawn over a cast, and
+  refused before it is raised in every order found; if one were ever up
+  behind a cast it would be inert (no timeout accepts) and keep other
+  senders `Busy` until the device gives up.
+- The consent re-review's open question stays open: an iPhone that closes the
+  pairing connection before it pair-verifies on a new one is asked for the
+  code again; whether real iPhones do that is unknown.
+- The `consent-reviewer` agent was not run on the wiring (the agent that built
+  it had no Agent tool); a self-review against its invariants was done.
 
 ### Trying it with an iPhone
 
-On the Linux laptop, on the same Wi-Fi as the iPhone, with port 7000 and
-mDNS (5353/udp) open:
+**In the receiver (slice 8).** On the Linux laptop or the Mac, on the same
+Wi-Fi as the iPhone, with TCP 7000 (or the port the switch shows) and mDNS
+(5353/udp) open:
+
+1. `cargo run -p openplay-receiver` (or the PC app's Receive page). On Linux,
+   leave the UxPlay switch off.
+2. Tick "Receive from iPhone, iPad or Mac with OpenPlay's own receiver
+   (beta)". The text under it names the port.
+3. On the iPhone: Control Centre, Screen Mirroring, the receiver's name.
+4. Press Allow on the receiver, then type the 4-digit code it shows into the
+   iPhone. The picture should fill the window; Stop ends it.
+5. Stop on the iPhone, mirror again: Allow is asked, no code. Then "Forget
+   remembered Apple devices", mirror again: the code is asked.
+
+Note where it fails: no prompt means discovery or `/pair-pin-start`; a
+refused code means pairing; "Waiting for the picture" with no picture means
+FairPlay, the stream key or the decoder (run with `RUST_LOG=debug`). On a
+Mac, if the name does not appear on the iPhone, turn off System Settings,
+General, AirDrop & Handoff, AirPlay Receiver and switch the receiver off and
+on.
+
+**Without the window.** The example writes the stream to a file:
 
     cargo run -p openplay-airplay-rx --example airplay_rx -- "OpenPlay Rust" out.h264
 
@@ -325,6 +461,4 @@ On the iPhone: Control Centre, Screen Mirroring, "OpenPlay Rust". Type `y`
 and Enter in the terminal to Allow, then type the 4-digit code the terminal
 shows into the phone. Stop with Ctrl-C and play the file:
 `ffplay -f h264 out.h264`. The terminal prints frames per second every five
-seconds. Note what fails and where: no "wants to cast" line means discovery
-or `/pair-pin-start`; a code that is refused means pairing; a cast that starts
-but gives no frames means FairPlay, the stream key or the mirror port.
+seconds.

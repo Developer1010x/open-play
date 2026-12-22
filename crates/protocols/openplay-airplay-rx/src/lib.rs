@@ -25,4 +25,6 @@ pub mod rtsp;
 pub mod server;
 #[cfg(test)]
 mod server_tests;
+#[cfg(any(test, feature = "test-client"))]
+pub mod test_client;
 pub mod txt;
