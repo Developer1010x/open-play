@@ -145,6 +145,13 @@ class Gate(
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     /** Told about every failure the gate handled by refusing or carrying on, for the log. */
     private val onFailure: (Throwable) -> Unit = {},
+    /**
+     * Where an ability message from an admitted sender goes (the app's Quick
+     * Send, Shared Clipboard and Pick Up), on the gate thread. Never called for
+     * a connection that is not admitted: a stranger learns nothing. Null: this
+     * build has no abilities, and a request is answered `unsupported`.
+     */
+    private val onAbility: ((ConnectionId, AbilityMessage) -> Unit)? = null,
 ) {
     private sealed interface Stage {
         data object Consent : Stage
@@ -225,9 +232,14 @@ class Gate(
             }
             is SignalingMessage.Ability -> {
                 // An ability needs a session first; a stranger learns nothing.
-                // This build has no abilities, so a request is `unsupported`.
+                // With no handler this build has no abilities: a request is `unsupported`.
                 if (!isAdmitted(connection)) return
-                message.ability.unsupportedReply()?.let { deliver(connection, it) }
+                val handler = onAbility
+                if (handler != null) {
+                    handler(connection, message.ability)
+                } else {
+                    message.ability.unsupportedReply()?.let { deliver(connection, it) }
+                }
             }
             else -> Unit
         }

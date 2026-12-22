@@ -1,0 +1,71 @@
+CONNECTED
+CODE_WANTED
+CODE_SENT
+RECEIVER_PROVED_CODE
+ACCEPTED data_channels=true
+PONG rtt_ms=69
+OFFER_SENT bytes=2026 ms=180
+ANSWER bytes=1493 ms=406 h264=true opus=true nack=true
+MEDIA_CONNECTED ms=2587
+ABILITY_ASKED kind=files
+PONG rtt_ms=12
+ABILITY_GRANTED kind=files
+PONG rtt_ms=194
+PONG rtt_ms=9
+FILE_ACCEPTED
+FILE_DONE bytes=300123
+ABILITY_ASKED kind=clipboard
+PONG rtt_ms=30
+PONG rtt_ms=123
+ABILITY_GRANTED kind=clipboard
+CLIPBOARD_SENT bytes=34
+CLIPBOARD_WAITING for text sent back
+PONG rtt_ms=50
+PONG rtt_ms=27
+PONG rtt_ms=33
+PONG rtt_ms=837
+PONG rtt_ms=53
+PONG rtt_ms=24
+PONG rtt_ms=77
+PONG rtt_ms=24
+PONG rtt_ms=17
+PONG rtt_ms=22
+PONG rtt_ms=22
+PONG rtt_ms=13
+PONG rtt_ms=69
+PONG rtt_ms=38
+PONG rtt_ms=20
+PONG rtt_ms=7
+PONG rtt_ms=90
+PONG rtt_ms=56
+PONG rtt_ms=10
+PONG rtt_ms=85
+PONG rtt_ms=9
+PONG rtt_ms=21
+PONG rtt_ms=19
+PONG rtt_ms=82
+PONG rtt_ms=17
+PONG rtt_ms=58
+PONG rtt_ms=10
+PONG rtt_ms=18
+PONG rtt_ms=8
+PONG rtt_ms=9
+PONG rtt_ms=80
+PONG rtt_ms=22
+PONG rtt_ms=6
+PONG rtt_ms=14
+PONG rtt_ms=29
+PONG rtt_ms=25
+CLIPBOARD_NOTHING_BACK in 180 s
+ABILITY_ASKED kind=link
+PONG rtt_ms=66
+ABILITY_GRANTED kind=link
+HOSTILE_LINK_SENT
+LINK_SENT host_bytes=11
+PONG rtt_ms=410
+PONG rtt_ms=15
+PONG rtt_ms=358
+PONG rtt_ms=49
+LINKS_DONE
+RESULT ok media_seconds=232 frames_sent=6992 video_bytes_sent=81941710 audio_bytes_sent=35250 remote_candidates=2 pongs=47
+exit 0

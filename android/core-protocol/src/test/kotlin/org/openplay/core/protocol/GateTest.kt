@@ -687,6 +687,26 @@ class GateTest {
     }
 
     @Test
+    fun `with a handler, abilities of an admitted sender go to it and nothing is answered for it`() {
+        val handed = ArrayList<Pair<ConnectionId, AbilityMessage>>()
+        val g = Gate(GateConfig("Meeting Room"), engine, remembered, fingerprint, transport, { now }, { failures += it }) { c, m ->
+            handed += c to m
+        }
+        val ask = AbilityMessage("files", AbilityAction.Request)
+        g.onMessage(1, alice, SignalingMessage.Ability(ask), viaRelay = false) // a stranger
+        g.onMessage(1, alice, request(), viaRelay = false)
+        g.onMessage(1, alice, SignalingMessage.Ability(ask), viaRelay = false) // a prompt is up
+        allow(g, 1)
+        g.onMessage(1, alice, SignalingMessage.Ability(ask), viaRelay = false) // the code is up
+        assertTrue(handed.isEmpty(), "nothing before admission")
+        g.onMessage(1, alice, right(shown(g).code), viaRelay = false)
+        transport.clear()
+        g.onMessage(1, alice, SignalingMessage.Ability(ask), viaRelay = false)
+        assertEquals(listOf(1L to ask), handed)
+        assertTrue(transport.to(1).isEmpty(), "the handler answers, not the gate")
+    }
+
+    @Test
     fun `version and codec are checked before anything else`() {
         val g = gate()
         g.onMessage(1, alice, request().copy(protocolVersion = 2u), viaRelay = false)

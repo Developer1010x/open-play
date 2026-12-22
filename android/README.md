@@ -729,6 +729,62 @@ Proof on the emulator against the real Rust receiver:
 `--features probe`, which puts fakes in place of the input portal,
 v4l2loopback and D-Bus behind the receiver's real hubs). Never tried on a real
 phone or with a real desktop's portal, camera device or notification server.
+## Quick Send, Shared Clipboard and Pick Up in the app (#195-#197)
+
+`app/src/main/kotlin/org/openplay/app/receive/links/`, both flavours. The phone or
+board is the receiver of a computer's cast; the Rust originals are the receiver's
+`net/files.rs` and `net/clipboard.rs`.
+
+- The gate now says `data_channels: true` and hands ability messages of an
+  admitted sender to `LinksHub` (`GateConfig.dataChannels`, `Gate(onAbility = …)`;
+  without a handler a request is still `unsupported`, and a stranger gets nothing).
+  The hub runs on its own thread with core-abilities' `Abilities` and one prompt.
+- **One question at a time.** The screen shows the gate's Allow or code page
+  first, then an ability question ("… wants to send you files / share your
+  clipboard / open links here"), then a transfer's Accept page, then a link's
+  Open page, never two at once; the cast steps aside while one is up. Every
+  button is off for 800 ms after its page appears. Grants are for the cast only
+  (the wire has no "always"); a no, or Stop pressed here, stands for the cast; a
+  question taken back three times is not asked again. Grants are keyed by the
+  connection, not the id the sender states.
+- **Data channels** (core-media `WebRtcDataChannel`, core-links' `DataChannel` over
+  libwebrtc): the sender's base channel `openplay` is kept; `files`, `clipboard`
+  and `link` only while that grant stands (`LinksHub.accepts`, read when the
+  channel opens), checked again on the links thread, one per label, valid labels
+  only. Stop, the sender's stop and the session's end close them. Rust's limits:
+  16 KiB a message (a bigger one closes the channel), 1 MiB of unread messages,
+  and `send` is busy past 1 MiB waiting to go out.
+- **Quick Send**: the offer shows the sanitised names (8, then "and N more") with
+  Accept and Decline; progress with Cancel; files arrive as `.openplay-…part`
+  (0600) in a folder of their own under `noBackupFilesDir/quick-send` and get
+  their names only once size and SHA-256 match. `StagingSink` is core-links'
+  `DirectorySink` with one change: install is a rename to a free name, because
+  an app may not make hard links in its own data on Android (the emulator
+  refused `DirectorySink`'s with "disk"). Then the verified files are copied out,
+  never over a file: to `Download/OpenPlay` through MediaStore on API 29+, to the
+  app's folder (`Android/data/<package>/files/Download`) on 26–28, with no
+  storage permission. Nothing is opened. Half files of a run that was killed are
+  removed at the next start, and files verified but not copied out are copied then.
+- **Shared Clipboard**, on demand: text from the computer goes on the clipboard
+  marked `EXTRA_IS_SENSITIVE` (API 33+, so the system shows no preview). "Send
+  clipboard" reads the clipboard on the press only: Android 10 and later let an
+  app read it only while it is on screen, and the question page says so. A copy
+  marked sensitive is refused (`SourceHints.concealed`), as is anything over
+  64 KiB, not plain text, or with control characters; 5 items per 10 s.
+  Rust's 60 s "waited too long" rule is not needed: text is written as it comes.
+- **Pick Up**: Rust has no transport for it yet. This app reads a `link` channel
+  (the ability's name, as protocol 3 says), one link per message as UTF-8 text;
+  that framing is this app's and the `cast_to_android` example's only, and the
+  desktop receiver answers `link` with `unsupported`. Each link goes through
+  core-links' `LinkPrompt` (a hostile one is refused before any prompt; three
+  refused in a row close the channel and stop the grant) and is shown with the
+  host and the full link, Open and Dismiss. Open starts an `ACTION_VIEW` Intent;
+  nothing opens by itself. Sending a link from the phone is not built.
+- Logs carry counts, steps and exception classes only: never clipboard text, a
+  file name, a link, or a message's content.
+
+Tested: `LinksHubTest`, `ReceivedFilesTest`, `StagingSinkTest` (JVM), and on the
+emulator with the real Rust sender (`docs/evidence/android-links/`).
 
 ## What is missing
 
@@ -749,6 +805,12 @@ phone or with a real desktop's portal, camera device or notification server.
   receiver on the laptop through a typed address: no real phone, no mDNS
   discovery, no hardware encoder, no cast longer than a minute, and no
   remembered receivers (every share asks for the code).
+  so the waiting page names the Second Screen size to pick.
+- **Quick Send, Shared Clipboard and Pick Up on a phone (#195-#197).** Run on the
+  emulator only, from a Rust sender on the same laptop. Not done: a 1 GB folder
+  both ways, the phone as the sender of files, clipboard text or links, a
+  password manager's copy on a real phone, and Pick Up from the desktop apps
+  (they have no Pick Up transport).
 - **mDNS seen from a computer.** `NsdReceiverAdvertiser` registers (the log says
   so on the emulator), but a Linux `openplay list` finding a phone needs a real
   phone on the same Wi-Fi: issue #186's "done when" is **not** met yet.
