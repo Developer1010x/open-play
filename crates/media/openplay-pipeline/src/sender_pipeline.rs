@@ -1,15 +1,23 @@
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use gstreamer as gst;
 use gstreamer::glib;
 use gstreamer::prelude::*;
+use gstreamer_webrtc as gst_webrtc;
 use tracing::{debug, error, info};
 
-use crate::capture_config::{scaled_size, CaptureConfig};
+use crate::capture_config::{scaled_size, CaptureConfig, Crop};
 use crate::encoder::{build_capture_element, configure_encoder, set_encoder_bitrate, EncoderType};
 use crate::stats::StreamCounters;
 use crate::PipelineError;
+
+/// Seconds between regular keyframes.
+const KEYFRAME_SECONDS: u32 = 3;
+
+/// Keyframes asked for sooner than this after the last one wait their turn.
+const KEYFRAME_SPACING: gst::ClockTime = gst::ClockTime::from_mseconds(300);
 
 /// OpenPlay sender pipeline: screen capture, encode, then WebRTC.
 pub struct SenderPipeline {
@@ -18,6 +26,8 @@ pub struct SenderPipeline {
     encoder: gst::Element,
     encoder_type: EncoderType,
     counters: Arc<StreamCounters>,
+    /// Whether a keyframe is forced each second (see `receiver_repairs_losses`).
+    every_second: Arc<AtomicBool>,
 }
 
 impl SenderPipeline {
@@ -27,8 +37,6 @@ impl SenderPipeline {
         encoder_type: EncoderType,
         bitrate_kbps: u32,
     ) -> Result<Self> {
-        let pipeline = gst::Pipeline::with_name("openplay-sender");
-
         // Screen capture source for this platform
         let src = build_capture_element(
             #[cfg(target_os = "linux")]
@@ -36,6 +44,18 @@ impl SenderPipeline {
             #[cfg(target_os = "linux")]
             capture.node_id,
         )?;
+        Self::with_source(src, capture, encoder_type, bitrate_kbps)
+    }
+
+    /// The same pipeline fed by `src` instead of the screen. The tests use it to
+    /// send a known picture through the real chain.
+    pub fn with_source(
+        src: gst::Element,
+        capture: &CaptureConfig,
+        encoder_type: EncoderType,
+        bitrate_kbps: u32,
+    ) -> Result<Self> {
+        let pipeline = gst::Pipeline::with_name("openplay-sender");
 
         // The compositor decides the pixel format of `pipewiresrc`, and a portal
         // stream often gives only a *maximum* framerate, not a fixed one. If we
@@ -84,9 +104,26 @@ impl SenderPipeline {
                 PipelineError::MissingElement(format!("{}: {e}", encoder_type.factory_name()))
             })?;
         configure_encoder(&encoder, encoder_type, bitrate_kbps);
-        // One keyframe a second, not every 60 frames. A receiver that joins or
-        // loses the first one is then black for a second at most.
-        set_keyframe_interval(&encoder, encoder_type, capture.framerate);
+        // A keyframe every few seconds, for a receiver that repairs losses
+        // (NACK) and asks for a keyframe when it cannot. Fewer of them leave
+        // more bits for the rest: in `tests/picture.rs` (x264, 1440x900 text,
+        // 6 Mbps asked) every 30 frames gave 26.1 dB at 5.9 Mbps, every 90 gave
+        // 27.5 dB at 4.8 Mbps. Until the answer shows the receiver is such a
+        // one, and for good if it is not, one a second is forced as before
+        // (see `Self::receiver_repairs_losses`).
+        set_keyframe_interval(
+            &encoder,
+            encoder_type,
+            capture.framerate.saturating_mul(KEYFRAME_SECONDS),
+        );
+        let every_second = Arc::new(AtomicBool::new(true));
+        force_keyframes_every(&encoder, capture.framerate, Arc::clone(&every_second))?;
+        // The receiver asks for a keyframe for each loss it could not repair. In
+        // a burst of losses, answering every one would send keyframes (the
+        // largest frames there are) into a link that is already failing.
+        if encoder.has_property("min-force-key-unit-interval", None) {
+            encoder.set_property("min-force-key-unit-interval", KEYFRAME_SPACING.nseconds());
+        }
 
         // Restrict only the alignment. `vtenc_h264` gives only
         // `stream-format=avc` and has no `profile` field, so asking byte-stream
@@ -217,6 +254,14 @@ impl SenderPipeline {
             "webrtcbin refused a sink pad. This is what a missing libnice plugin \
              looks like — install gstreamer1.0-nice and check `gst-inspect-1.0 nicesrc`",
         )?;
+        // Keep the last packets and send one again when the receiver misses it.
+        // A receiver without this simply never asks (its answer has no `nack`).
+        // Video only: a lost video packet breaks every frame until the next
+        // keyframe, while Opus hides a lost 20 ms packet itself, and the sound
+        // plays 100 ms behind, so a resent one would mostly come too late.
+        webrtc_sink
+            .property::<gst_webrtc::WebRTCRTPTransceiver>("transceiver")
+            .set_property("do-nack", true);
         rtp_queue_src
             .link(&webrtc_sink)
             .map_err(|e| PipelineError::Gstreamer(format!("Failed to link to webrtcbin: {e}")))?;
@@ -238,7 +283,18 @@ impl SenderPipeline {
             encoder,
             encoder_type,
             counters,
+            every_second,
         })
+    }
+
+    /// Tells the pipeline what the receiver answered. A receiver whose answer
+    /// has NACK for video repairs losses and asks for keyframes, so the
+    /// forced keyframe each second stops. One without it (an older receiver)
+    /// keeps it, so a loss there breaks the picture for a second at most.
+    pub fn receiver_repairs_losses(&self, answer_sdp: &str) {
+        let repairs = video_has_nack(answer_sdp);
+        self.every_second.store(!repairs, Ordering::Relaxed);
+        info!(repairs, "Receiver's answer read");
     }
 
     /// Adds an audio track from `source`. Call this before [`Self::start`],
@@ -316,6 +372,38 @@ fn force_keyframe(encoder_src: &gst::Pad) {
     }
 }
 
+/// Asks `encoder` for a keyframe every `frames` input frames while `on` is set.
+fn force_keyframes_every(encoder: &gst::Element, frames: u32, on: Arc<AtomicBool>) -> Result<()> {
+    let frames = frames.max(1);
+    let sink = encoder
+        .static_pad("sink")
+        .context("No sink pad on encoder")?;
+    let src = encoder.static_pad("src").context("No src pad on encoder")?;
+    let seen = AtomicU32::new(0);
+    sink.add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+        let n = seen.fetch_add(1, Ordering::Relaxed) + 1;
+        if n.is_multiple_of(frames) && on.load(Ordering::Relaxed) {
+            force_keyframe(&src);
+        }
+        gst::PadProbeReturn::Ok
+    });
+    Ok(())
+}
+
+/// Whether the video section of an SDP has plain NACK feedback
+/// (`a=rtcp-fb:<pt> nack`, not only `nack pli`).
+pub fn video_has_nack(sdp: &str) -> bool {
+    let mut in_video = false;
+    for line in sdp.lines().map(str::trim) {
+        if line.starts_with("m=") {
+            in_video = line.starts_with("m=video ");
+        } else if in_video && line.starts_with("a=rtcp-fb:") && line.ends_with(" nack") {
+            return true;
+        }
+    }
+    false
+}
+
 /// Sets how many frames lie between keyframes, for whatever property name this
 /// encoder has. A missing property is skipped: this is only a refinement.
 fn set_keyframe_interval(encoder: &gst::Element, encoder_type: EncoderType, frames: u32) {
@@ -371,17 +459,19 @@ fn size_chain(capture: &CaptureConfig) -> Result<Vec<gst::Element>> {
     let mut chain = Vec::new();
     let mut caps = gst::Caps::builder("video/x-raw");
     if capture.size_known {
-        let crop = capture.crop.fitted(capture.width, capture.height);
-        if !crop.is_none() {
-            let videocrop = gst::ElementFactory::make("videocrop")
-                .property("left", crop.left as i32)
-                .property("top", crop.top as i32)
-                .property("right", crop.right as i32)
-                .property("bottom", crop.bottom as i32)
-                .build()
-                .map_err(|e| PipelineError::MissingElement(format!("videocrop: {e}")))?;
-            chain.push(videocrop);
-        }
+        let asked = capture.crop.fitted(capture.width, capture.height);
+        let crop = odd_cut(asked, capture.width, capture.height);
+        // Always there, so a window resized to an odd size is cut too
+        // (with nothing to cut it passes frames through untouched).
+        let videocrop = gst::ElementFactory::make("videocrop")
+            .property("left", crop.left as i32)
+            .property("top", crop.top as i32)
+            .property("right", crop.right as i32)
+            .property("bottom", crop.bottom as i32)
+            .build()
+            .map_err(|e| PipelineError::MissingElement(format!("videocrop: {e}")))?;
+        recut_on_resize(&videocrop, asked)?;
+        chain.push(videocrop);
         let (width, height) = (
             capture.width.saturating_sub(crop.left + crop.right),
             capture.height.saturating_sub(crop.top + crop.bottom),
@@ -416,6 +506,51 @@ fn size_chain(capture: &CaptureConfig) -> Result<Vec<gst::Element>> {
         .map_err(|e| PipelineError::MissingElement(format!("size capsfilter: {e}")))?;
     chain.extend([videoscale, size]);
     Ok(chain)
+}
+
+/// `crop` plus a cut of an odd last column and row, for a `width` x `height`
+/// picture. 4:2:0 needs an even size, and cutting one pixel keeps every other
+/// pixel as it was, where scaling by a fraction of a pixel blurs them all
+/// (13 dB against the source for 641x479, in `tests/picture.rs`). A side of 1
+/// or 2 pixels is left whole (a 1-pixel one would become 0); `videoscale`
+/// then scales it like any size the caps after it do not allow.
+fn odd_cut(crop: Crop, width: u32, height: u32) -> Crop {
+    let odd = |left: u32| u32::from(left > 2 && left % 2 == 1);
+    Crop {
+        right: crop.right + odd(width.saturating_sub(crop.left + crop.right)),
+        bottom: crop.bottom + odd(height.saturating_sub(crop.top + crop.bottom)),
+        ..crop
+    }
+}
+
+/// Redoes the odd cut of `videocrop` whenever the size coming in changes (a
+/// window resized during the cast), before the element sees the new size.
+fn recut_on_resize(videocrop: &gst::Element, asked: Crop) -> Result<()> {
+    let pad = videocrop
+        .static_pad("sink")
+        .context("No sink pad on videocrop")?;
+    pad.add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, move |pad, info| {
+        let Some(gst::PadProbeData::Event(event)) = &info.data else {
+            return gst::PadProbeReturn::Ok;
+        };
+        let gst::EventView::Caps(caps) = event.view() else {
+            return gst::PadProbeReturn::Ok;
+        };
+        let Some(s) = caps.caps().structure(0) else {
+            return gst::PadProbeReturn::Ok;
+        };
+        let (Ok(width), Ok(height)) = (s.get::<i32>("width"), s.get::<i32>("height")) else {
+            return gst::PadProbeReturn::Ok;
+        };
+        let crop = odd_cut(asked, width.max(0) as u32, height.max(0) as u32);
+        if let Some(videocrop) = pad.parent_element() {
+            videocrop.set_property("right", crop.right as i32);
+            videocrop.set_property("bottom", crop.bottom as i32);
+        }
+        gst::PadProbeReturn::Ok
+    })
+    .context("Could not watch the captured size")?;
+    Ok(())
 }
 
 /// Element which captures the sound playing on the computer.
@@ -549,9 +684,89 @@ mod tests {
     }
 
     #[test]
+    fn nack_is_found_only_in_the_video_section() {
+        let video = "m=video 9 UDP/TLS/RTP/SAVPF 96 97\r\na=rtcp-fb:96 nack pli\r\n";
+        assert!(!video_has_nack(video), "nack pli alone is not NACK");
+        assert!(video_has_nack(&format!("{video}a=rtcp-fb:96 nack\r\n")));
+        let audio = "m=audio 9 UDP/TLS/RTP/SAVPF 98\r\na=rtcp-fb:98 nack\r\n";
+        assert!(!video_has_nack(&format!("{video}{audio}")));
+        assert!(!video_has_nack(""));
+    }
+
+    #[test]
     fn odd_sizes_never_reach_the_encoder() {
         let (w, h) = size_after(&config(641, 479, None, true), 641, 479);
         assert_eq!((w % 2, h % 2), (0, 0), "got {w}x{h}");
+    }
+
+    #[test]
+    fn an_odd_size_is_cut_not_scaled_unless_it_is_tiny() {
+        // One odd column and row cut: nothing is resampled.
+        assert_eq!(
+            size_after(&config(641, 479, None, true), 641, 479),
+            (640, 478)
+        );
+        // A 1-pixel side cannot lose a pixel; it is scaled to 2 instead.
+        assert_eq!(size_after(&config(1, 479, None, true), 1, 479), (2, 478));
+    }
+
+    /// A 641-wide window resized to 800 during the cast: before 22 Dec 2026
+    /// (round 3) the cut made for 641 stayed, so every frame was 799 wide and
+    /// scaled back to an even size for the rest of the cast.
+    #[test]
+    fn a_resize_is_cut_again_not_scaled() {
+        gst::init().unwrap();
+        let caps = |w: i32, h: i32| {
+            gst::Caps::builder("video/x-raw")
+                .field("format", "BGRx")
+                .field("width", w)
+                .field("height", h)
+                .field("framerate", gst::Fraction::new(30, 1))
+                .build()
+        };
+        let src = gst_app::AppSrc::builder()
+            .caps(&caps(641, 479))
+            .format(gst::Format::Time)
+            .build();
+        let sink = gst_app::AppSink::builder().sync(false).build();
+        let pipeline = gst::Pipeline::new();
+        let chain = size_chain(&config(641, 479, None, true)).unwrap();
+        let mut all: Vec<&gst::Element> = vec![src.upcast_ref()];
+        all.extend(chain.iter());
+        all.push(sink.upcast_ref());
+        pipeline.add_many(all.iter().copied()).unwrap();
+        gst::Element::link_many(all).unwrap();
+        pipeline.set_state(gst::State::Playing).unwrap();
+        // Every pixel different, so any scaling shows.
+        let picture = |w: usize, h: usize, n: u64| {
+            let bytes: Vec<u8> = (0..w * h * 4).map(|i| (i * 7 % 251) as u8).collect();
+            let mut buffer = gst::Buffer::from_mut_slice(bytes);
+            buffer
+                .get_mut()
+                .unwrap()
+                .set_pts(gst::ClockTime::from_mseconds(33 * n));
+            buffer
+        };
+        src.push_buffer(picture(641, 479, 0)).unwrap();
+        let first = sink.pull_sample().expect("first frame");
+        src.set_caps(Some(&caps(800, 600)));
+        let sent = picture(800, 600, 1);
+        let bytes = sent.map_readable().unwrap().to_vec();
+        src.push_buffer(sent).unwrap();
+        let second = sink.pull_sample().expect("second frame");
+        pipeline.set_state(gst::State::Null).unwrap();
+
+        let size = |sample: &gst::Sample| {
+            let s = sample.caps().unwrap().structure(0).unwrap().to_owned();
+            (
+                s.get::<i32>("width").unwrap(),
+                s.get::<i32>("height").unwrap(),
+            )
+        };
+        assert_eq!(size(&first), (640, 478));
+        assert_eq!(size(&second), (800, 600));
+        let out = second.buffer().unwrap().map_readable().unwrap().to_vec();
+        assert!(out == bytes, "the 800x600 picture was resampled");
     }
 
     #[test]

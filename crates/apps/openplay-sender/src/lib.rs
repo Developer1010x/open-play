@@ -2,6 +2,7 @@
 //! `openplay-sender` binary and the PC app use it.
 
 mod app;
+mod awake;
 mod casting;
 mod control;
 mod dnd;
@@ -10,6 +11,7 @@ mod remembered;
 
 pub use app::SenderApp;
 // For the `openplay` command line, which casts without the window.
+pub use awake::StayAwake;
 pub use casting::{
     start_airplay_cast, start_miracast_cast, start_openplay_cast, CastRoute, CastSettings,
     OpenPlayTarget, ReachTarget,

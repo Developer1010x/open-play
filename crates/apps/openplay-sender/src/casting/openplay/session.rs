@@ -263,6 +263,14 @@ impl Media {
         }
     }
 
+    /// How often keyframes must come depends on the receiver's answer
+    /// (see `SenderPipeline::receiver_repairs_losses`). No picture in Sound Only.
+    fn receiver_repairs_losses(&self, answer_sdp: &str) {
+        if let Media::Screen(p) = self {
+            p.receiver_repairs_losses(answer_sdp);
+        }
+    }
+
     /// There is no video bitrate to change in Sound Only.
     fn set_bitrate(&self, kbps: u32) {
         if let Media::Screen(p) = self {
@@ -388,6 +396,7 @@ async fn drive_session(
                 Some(SignalingMessage::SdpAnswer { sdp }) => {
                     peer.set_remote_description(SdpKind::Answer, &sdp)
                         .map_err(|e| anyhow::anyhow!("Receiver sent an unusable answer: {e}"))?;
+                    pipeline.receiver_repairs_losses(&sdp);
                 }
                 Some(SignalingMessage::IceCandidate { candidate, sdp_mline_index, .. }) => {
                     peer.add_ice_candidate(sdp_mline_index.unwrap_or(0), &candidate);

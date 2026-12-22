@@ -23,7 +23,7 @@ use openplay_discovery::{
 use openplay_pipeline::Crop;
 use openplay_sender::{
     start_airplay_cast, start_miracast_cast, start_openplay_cast, CastControl, CastSettings,
-    DiscoveredReceiver, MiracastMode, MiracastReceiver, OpenPlayTarget, Protocol,
+    DiscoveredReceiver, MiracastMode, MiracastReceiver, OpenPlayTarget, Protocol, StayAwake,
 };
 use tokio::sync::mpsc;
 use tracing::warn;
@@ -455,6 +455,10 @@ fn cast(rt: &tokio::runtime::Runtime, config: &AppConfig, args: CastArgs) -> any
             std::process::exit(130);
         }
     });
+
+    // Let go when this function returns, or by the desktop if we are killed.
+    let mut awake = StayAwake::for_this_system();
+    awake.set_casting(true);
 
     eprintln!("Casting to {name}");
     let (status_tx, status_rx) = std_mpsc::channel::<String>();

@@ -7,6 +7,7 @@ use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
 use gstreamer_video as gst_video;
 use gstreamer_video::prelude::VideoFrameExt;
+use gstreamer_webrtc as gst_webrtc;
 use tracing::{debug, error, info, trace, warn};
 
 use crate::bitrate::NetworkSample;
@@ -35,6 +36,21 @@ pub type FrameHandler = Arc<dyn Fn(VideoFrame) + Send + Sync>;
 /// sender uses 40 ms, which leaves audio and video far apart. 100 ms is a
 /// middle value which still absorbs normal Wi-Fi jitter.
 const RECEIVER_LATENCY_MS: u32 = 100;
+
+/// Jitter buffer of the video alone: how long a lost packet may take to come
+/// again. It costs nothing while no packet is lost, as packets in order leave
+/// at once and the picture is shown without waiting for the clock. Only a gap
+/// waits, for at most this long, and a round trip on Wi-Fi can reach 200 ms.
+/// Audio keeps [`RECEIVER_LATENCY_MS`]: the video sink does not sync, so this
+/// does not delay the sound.
+const VIDEO_LATENCY_MS: u32 = 200;
+
+/// Session bandwidth told to RTP on the receiving side, in bits per second.
+/// RTCP gets 5 % of it, so reports (and the NACKs in them) may go out about
+/// every 10 ms, some 80 kbps back to the sender. In `tests/picture.rs`, with
+/// 3 % loss in bursts of 8 and a 120 ms round trip, 1 Mbps still froze the
+/// picture for 0.9 s once; 2 Mbps for 0.2 s.
+const FEEDBACK_BANDWIDTH: f64 = 2_000_000.0;
 
 /// Receives mono 16 kHz `f32` samples of one cast's sound, on a GStreamer
 /// streaming thread. It must return quickly: copy and hand over, nothing more.
@@ -260,22 +276,34 @@ impl ReceiverPipeline {
             .add(&webrtcbin)
             .map_err(|e| PipelineError::Gstreamer(format!("Failed to add webrtcbin: {e}")))?;
 
+        // Ask for lost packets again. The answer says so only if the offer did,
+        // so an older sender is not affected.
+        webrtcbin.connect("on-new-transceiver", false, |values| {
+            if let Ok(transceiver) = values[1].get::<gst_webrtc::WebRTCRTPTransceiver>() {
+                transceiver.set_property("do-nack", true);
+            }
+            None
+        });
+
         let counters = Arc::new(StreamCounters::default());
         let pad_counters = Arc::clone(&counters);
         let audio = AudioControl::default();
         let pad_audio = audio.clone();
         let pipeline_weak = pipeline.downgrade();
-        webrtcbin.connect_pad_added(move |_webrtcbin, pad| {
+        webrtcbin.connect_pad_added(move |webrtcbin, pad| {
             let Some(pipeline) = pipeline_weak.upgrade() else {
                 return;
             };
 
+            allow_quick_feedback(webrtcbin);
             let media = Self::pad_media(pad);
 
             let linked = match media.as_deref() {
                 Some("audio") => Self::link_audio_chain(&pipeline, pad, &pad_counters, &pad_audio),
                 Some("video") | None => {
-                    Self::link_video_chain(&pipeline, pad, on_frame.clone(), &pad_counters)
+                    give_video_time_to_repair(webrtcbin, pad);
+                    let spacing = keyframe_request_spacing(webrtcbin);
+                    Self::link_video_chain(&pipeline, pad, on_frame.clone(), &pad_counters, spacing)
                 }
                 Some(other) => {
                     debug!(media = other, "Ignoring pad");
@@ -506,6 +534,7 @@ impl ReceiverPipeline {
         src_pad: &gst::Pad,
         on_frame: FrameHandler,
         counters: &Arc<StreamCounters>,
+        keyframe_spacing: std::time::Duration,
     ) -> Result<()> {
         // Do not decode on the RTP receive thread of webrtcbin. A slow decode
         // there stalls RTCP and ICE keepalives also, not only video. This queue
@@ -515,9 +544,14 @@ impl ReceiverPipeline {
             .build()
             .map_err(|e| PipelineError::MissingElement(format!("queue: {e}")))?;
 
+        // When a packet is lost for good, ask the sender for a keyframe at once.
+        // Without this the picture is broken or frozen until the next regular
+        // one, and that one is many packets long and may be hit as well.
         let depay = gst::ElementFactory::make("rtph264depay")
+            .property("request-keyframe", true)
             .build()
             .map_err(|e| PipelineError::MissingElement(format!("rtph264depay: {e}")))?;
+        space_keyframe_requests(&depay, keyframe_spacing)?;
 
         let parse = gst::ElementFactory::make("h264parse")
             .build()
@@ -740,8 +774,127 @@ fn video_inbound_sample(stats: &gst::StructureRef) -> Option<NetworkSample> {
             packets_received: entry.get::<u64>("packets-received").ok()?,
             packets_lost: entry.get::<i64>("packets-lost").ok()?,
             jitter_ms: entry.get::<f64>("jitter").ok()? * 1000.0,
+            bytes_received: entry.get::<u64>("bytes-received").unwrap_or(0),
+            at: std::time::Instant::now(),
         })
     })
+}
+
+/// Lets the receiver report losses as they happen.
+///
+/// RTP allows one early report per reporting interval, and that interval comes
+/// from the bandwidth of the session. With nothing set, GStreamer assumes
+/// 64 kbps and the interval is about a third of a second, so the second loss
+/// within it is reported too late to be repaired.
+fn allow_quick_feedback(webrtcbin: &gst::Element) {
+    let Some(bin) = webrtcbin.downcast_ref::<gst::Bin>() else {
+        return;
+    };
+    for session in bin
+        .iterate_all_by_element_factory_name("rtpsession")
+        .into_iter()
+        .flatten()
+    {
+        session.set_property("bandwidth", FEEDBACK_BANDWIDTH);
+    }
+}
+
+/// Least time between two keyframe requests to a sender that repairs losses
+/// (it spaces keyframes itself too), and to one that does not. An older
+/// sender answers every request with a keyframe, and without NACK every lost
+/// packet is a request.
+const KEYFRAME_REQUEST_SPACING: std::time::Duration = std::time::Duration::from_millis(300);
+const KEYFRAME_REQUEST_SPACING_NO_NACK: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The spacing for this session, from the answer `webrtcbin` has made.
+fn keyframe_request_spacing(webrtcbin: &gst::Element) -> std::time::Duration {
+    let nack = webrtcbin
+        .property::<Option<gst_webrtc::WebRTCSessionDescription>>("local-description")
+        .and_then(|d| d.sdp().as_text().ok())
+        .is_some_and(|sdp| crate::sender_pipeline::video_has_nack(&sdp));
+    if nack {
+        KEYFRAME_REQUEST_SPACING
+    } else {
+        KEYFRAME_REQUEST_SPACING_NO_NACK
+    }
+}
+
+/// Spaces keyframe requests from `depay` by at least `spacing`. A request
+/// that comes sooner is held, and sent once the spacing has passed; more
+/// requests meanwhile are covered by the one held. Dropping it instead would
+/// leave a loss just after a keyframe broken until the next regular one.
+fn space_keyframe_requests(depay: &gst::Element, spacing: std::time::Duration) -> Result<()> {
+    let pad = depay
+        .static_pad("sink")
+        .context("No sink pad on rtph264depay")?;
+    // When the last request went out, and whether one is held.
+    let state = Arc::new(Mutex::new((None::<std::time::Instant>, false)));
+    pad.add_probe(gst::PadProbeType::EVENT_UPSTREAM, move |pad, info| {
+        let Some(gst::PadProbeData::Event(event)) = &info.data else {
+            return gst::PadProbeReturn::Ok;
+        };
+        if !gst_video::ForceKeyUnitEvent::is(event) {
+            return gst::PadProbeReturn::Ok;
+        }
+        let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+        let (last, held) = &mut *guard;
+        let now = std::time::Instant::now();
+        let wait = last.map_or(std::time::Duration::ZERO, |at| {
+            spacing.saturating_sub(now.duration_since(at))
+        });
+        if wait.is_zero() {
+            *last = Some(now);
+            return gst::PadProbeReturn::Ok;
+        }
+        if *held {
+            return gst::PadProbeReturn::Drop;
+        }
+        *held = true;
+        drop(guard);
+        let clock = gst::SystemClock::obtain();
+        let due = clock.time().unwrap_or(gst::ClockTime::ZERO)
+            + gst::ClockTime::from_nseconds(wait.as_nanos() as u64);
+        let (pad, event) = (pad.downgrade(), event.clone());
+        let held = Arc::clone(&state);
+        let sent = clock.new_single_shot_id(due).wait_async(move |_, _, _| {
+            held.lock().unwrap_or_else(|e| e.into_inner()).1 = false;
+            // Gone with the pipeline: nothing to repair.
+            if let Some(pad) = pad.upgrade() {
+                pad.push_event(event);
+            }
+        });
+        if let Err(e) = sent {
+            state.lock().unwrap_or_else(|e| e.into_inner()).1 = false;
+            warn!("Could not hold a keyframe request: {e:?}");
+        }
+        gst::PadProbeReturn::Drop
+    })
+    .context("Could not watch keyframe requests")?;
+    Ok(())
+}
+
+/// Sets [`VIDEO_LATENCY_MS`] on the jitter buffer of the stream that `pad`
+/// carries. The two are matched by SSRC, the only thing their caps share.
+fn give_video_time_to_repair(webrtcbin: &gst::Element, pad: &gst::Pad) {
+    let ssrc =
+        |caps: Option<gst::Caps>| caps.and_then(|caps| caps.structure(0)?.get::<u32>("ssrc").ok());
+    let (Some(bin), Some(wanted)) = (
+        webrtcbin.downcast_ref::<gst::Bin>(),
+        ssrc(pad.current_caps()),
+    ) else {
+        debug!("No SSRC on the video pad; the jitter buffer keeps its latency");
+        return;
+    };
+    for buffer in bin
+        .iterate_all_by_element_factory_name("rtpjitterbuffer")
+        .into_iter()
+        .flatten()
+    {
+        let theirs = ssrc(buffer.static_pad("sink").and_then(|p| p.current_caps()));
+        if theirs == Some(wanted) {
+            buffer.set_property("latency", VIDEO_LATENCY_MS);
+        }
+    }
 }
 
 impl Drop for ReceiverPipeline {
@@ -781,6 +934,64 @@ mod tests {
     }
 
     use super::*;
+
+    /// Two losses 200 ms apart, the second soon after the keyframe asked for
+    /// the first: both requests must reach the sender, the second once the
+    /// spacing has passed. A third meanwhile rides with the second.
+    #[test]
+    fn a_keyframe_request_too_soon_is_held_not_dropped() {
+        gst::init().unwrap();
+        let depay = gst::ElementFactory::make("rtph264depay").build().unwrap();
+        let spacing = std::time::Duration::from_millis(300);
+        space_keyframe_requests(&depay, spacing).unwrap();
+        // Stands in for the jitter buffer: records the requests it gets.
+        let arrived = Arc::new(Mutex::new(Vec::<std::time::Instant>::new()));
+        let upstream = {
+            let arrived = Arc::clone(&arrived);
+            gst::Pad::builder(gst::PadDirection::Src)
+                .event_function(move |_, _, event| {
+                    if gst_video::ForceKeyUnitEvent::is(&event) {
+                        arrived.lock().unwrap().push(std::time::Instant::now());
+                    }
+                    true
+                })
+                .build()
+        };
+        upstream.set_active(true).unwrap();
+        let sink = depay.static_pad("sink").unwrap();
+        upstream.link(&sink).unwrap();
+        depay.set_state(gst::State::Paused).unwrap();
+        let request = || {
+            sink.push_event(
+                gst_video::UpstreamForceKeyUnitEvent::builder()
+                    .all_headers(true)
+                    .build(),
+            );
+        };
+
+        let start = std::time::Instant::now();
+        request();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        request();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        request();
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        depay.set_state(gst::State::Null).unwrap();
+
+        let arrived = arrived.lock().unwrap();
+        let after: Vec<u128> = arrived
+            .iter()
+            .map(|at| at.duration_since(start).as_millis())
+            .collect();
+        assert_eq!(after.len(), 2, "requests arrived after {after:?} ms");
+        assert!(after[0] < 50, "{after:?}");
+        let gap = arrived[1].duration_since(arrived[0]);
+        assert!(
+            gap >= spacing && gap < spacing + std::time::Duration::from_millis(150),
+            "second request {} ms after the first",
+            gap.as_millis()
+        );
+    }
 
     /// A src pad that has been given `caps`, like a webrtcbin pad once negotiated.
     fn pad_with_caps(caps: Option<gst::Caps>) -> gst::Pad {

@@ -107,6 +107,7 @@ impl SenderApp {
         // Runs every frame, so every way a cast starts or ends gets here.
         self.dnd
             .set_casting(self.config.do_not_disturb_while_casting && !self.casts.is_empty());
+        self.awake.set_casting(!self.casts.is_empty());
     }
     /// Pauses the Wi-Fi Direct Find scan during a cast which does not need it.
     ///
