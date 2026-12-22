@@ -142,6 +142,9 @@ impl SenderApp {
                     self.show_add = true;
                     self.add_error = None;
                 }
+                if ui.button("Reach ID...").clicked() {
+                    self.reach.open(&self.config);
+                }
             });
         });
 
@@ -271,6 +274,7 @@ fn protocol_badge(protocol: Protocol) -> (&'static str, Color32) {
 fn receiver_subtitle(receiver: &DiscoveredReceiver) -> String {
     match receiver {
         DiscoveredReceiver::ManualOpenPlay { .. } => "Added by hand".to_string(),
+        DiscoveredReceiver::ReachOpenPlay { .. } => "Through a relay".to_string(),
         DiscoveredReceiver::OpenPlay(_) => "OpenPlay screen".to_string(),
         DiscoveredReceiver::AirPlay(r) if r.model == "Manual" => "Added by hand".to_string(),
         DiscoveredReceiver::AirPlay(r) if plain_model(&r.model) => r.model.clone(),

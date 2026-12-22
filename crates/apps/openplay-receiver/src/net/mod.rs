@@ -56,12 +56,16 @@ pub enum Status {
     PendingConsent {
         sender_name: String,
         connection: ConnectionId,
+        /// It came over the internet through a relay, not from this network.
+        via_relay: bool,
     },
     /// Approved. Waiting for the code below to be typed at the sender.
     ShowingCode {
         sender_name: String,
         code: String,
         connection: ConnectionId,
+        /// As for [`Status::PendingConsent`].
+        via_relay: bool,
     },
     /// Startup failed, so this receiver is not discoverable.
     Failed { reason: String },
@@ -128,6 +132,8 @@ enum Command {
     Transfer(ConnectionId, files::TransferCommand),
     /// Stop letting this device send files. Its cast carries on.
     FilesStop(ConnectionId),
+    /// Reach was turned off: no prompt from the relay may stay.
+    ReachOff,
 }
 
 /// Holds everything started for the network side.
@@ -143,6 +149,7 @@ pub struct NetHandle {
     commands: mpsc::UnboundedSender<Command>,
     paired: PairedStore,
     files: SharedFiles,
+    reach: reach::ReachControl,
 }
 
 impl NetHandle {
@@ -217,6 +224,27 @@ impl NetHandle {
                 view.transfer = None;
             }
         }
+    }
+
+    /// Turns Reach on: senders on other networks can come in through a relay.
+    pub fn reach_on(&self, settings: ReachSettings) {
+        self.reach.turn_on(self._runtime.handle(), settings);
+    }
+
+    /// Turns Reach off. The ID on screen stops working. Running casts carry on.
+    pub fn reach_off(&self) {
+        self.reach.turn_off();
+        self.send(Command::ReachOff);
+    }
+
+    /// What to show about Reach.
+    pub fn reach(&self) -> ReachView {
+        self.reach.view()
+    }
+
+    /// Whether a cast on screen came through a relay.
+    pub fn has_relayed_cast(&self) -> bool {
+        self.reach.has_cast()
     }
 
     /// Senders which can skip the code.
@@ -299,7 +327,7 @@ pub fn start(config: &AppConfig) -> Result<NetHandle> {
     // advertises all interface addresses, IPv6 also. If we bind only IPv4, we
     // publish addresses on which nothing is listening. Hosts with IPv6 disabled
     // fall back to `0.0.0.0`.
-    let server = runtime
+    let mut server = runtime
         .block_on(async {
             let v6 = SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, config.port));
             match SignalingServer::bind(v6, Arc::clone(&tls_config)).await {
@@ -320,6 +348,7 @@ pub fn start(config: &AppConfig) -> Result<NetHandle> {
     let (incoming_tx, incoming_rx) = mpsc::channel::<IncomingMessage>(32);
     let (commands_tx, commands_rx) = mpsc::unbounded_channel::<Command>();
 
+    let feed = server.stream_feed();
     let server_status = Arc::clone(&status);
     runtime.spawn(async move {
         if let Err(e) = server.run(incoming_tx).await {
@@ -345,10 +374,13 @@ pub fn start(config: &AppConfig) -> Result<NetHandle> {
     let loop_status = Arc::clone(&status);
     let files = SharedFiles::default();
     let loop_files = Arc::clone(&files);
+    let reach = reach::ReachControl::new(feed, config.max_screens, Arc::clone(&tiles));
+    let loop_reach = reach.shared();
     runtime.spawn(async move {
         let mut session = SessionLoop::new(loop_config, loop_status, undiscoverable, security);
         session.tiles = loop_tiles;
         session.files.view = loop_files;
+        session.reach = loop_reach;
         session.run(incoming_rx, commands_rx).await;
     });
 
@@ -362,6 +394,7 @@ pub fn start(config: &AppConfig) -> Result<NetHandle> {
         commands: commands_tx,
         paired,
         files,
+        reach,
     })
 }
 
@@ -387,6 +420,8 @@ struct Pending {
     reply: ConnectionHandle,
     /// Where it came from, for the cooldown after a refusal.
     peer_ip: IpAddr,
+    /// It came through a relay. Never decided by the address.
+    via_relay: bool,
     display_name: String,
     framerate: u32,
     audio: bool,
@@ -423,6 +458,11 @@ struct Active {
     media: Option<Media>,
     frame: SharedFrame,
     connected: bool,
+    /// It came through a relay (Reach).
+    via_relay: bool,
+    /// Reach only: when to give up on reaching the sender directly. `None` once the
+    /// media link was up.
+    direct_by: Option<std::time::Instant>,
     /// When the media link dropped, if it has and has not come back. A short blip
     /// is waited out; see `LINK_GRACE`.
     disconnected_since: Option<std::time::Instant>,
@@ -457,10 +497,14 @@ struct SessionLoop {
     undiscoverable: Option<String>,
     security: Security,
     tiles: SharedTiles,
+    /// Connections which have raised their one prompt, while they live. See `gate.rs`.
+    prompted: HashMap<ConnectionId, ConnectionHandle>,
     /// Sources which were refused lately. See `gate.rs`.
     cooldowns: HashMap<IpAddr, Cooldown>,
     /// Quick Send: who may send files, and the transfer. See `files.rs`.
     files: files::FilesHub,
+    /// Reach: the STUN server, and which casts came through a relay.
+    reach: reach::SharedReach,
     /// Data channels the accept rule let through, tagged with their session.
     /// The sending end is cloned into each session's forwarding task.
     channels_tx: mpsc::UnboundedSender<(ConnectionId, OpenedChannel)>,
@@ -479,10 +523,12 @@ struct Cooldown {
 
 mod files;
 mod gate;
+mod reach;
 mod session;
 
 pub use files::{FilesAsk, FilesView, SharedFiles, TransferStage, TransferView};
 use openplay_pipeline::OpenedChannel;
+pub use reach::{ReachSettings, ReachView};
 #[cfg(test)]
 mod tests;
 

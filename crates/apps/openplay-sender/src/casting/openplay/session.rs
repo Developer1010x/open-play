@@ -2,27 +2,33 @@
 
 use super::*;
 
-use super::connect::{connect_to_receiver, Connection};
+use super::connect::Connection;
 use super::files::FileSender;
 use super::handshake::{wait_for_session_accept, Admission, Handshake};
 use super::identity::{sanitise_display_name, sender_id, PAIRED_FILE, SENDER_ID_FILE};
+use super::reach::{no_way_found, DIRECT_LIMIT, NO_DIRECT};
 
 pub(super) async fn run_openplay_pipeline(
-    target: OpenPlayTarget,
+    target: CastRoute,
     capture_config: CaptureConfig,
     settings: CastSettings,
     control: CastControl,
     status: mpsc::UnboundedSender<&'static str>,
 ) -> anyhow::Result<SessionOutcome> {
     // Each address may take 5 s to time out, so Stop has to be noticed while dialling.
-    let mut connection = match unless_stopped(&control, connect_to_receiver(&target)).await? {
+    let mut connection = match unless_stopped(&control, target.connect()).await? {
         Ok(connection) => connection,
+        Err(e) if target.is_reach() => return Ok(SessionOutcome::NotReached(e.to_string())),
         Err(e) => return Ok(SessionOutcome::NotStarted(e.to_string())),
     };
 
     let data_dir = openplay_common::data_dir();
-    let store = PairedStore::new(data_dir.join(PAIRED_FILE));
-    let secret = store.secret(&connection.fingerprint);
+    // Over a relay nothing is remembered and nothing remembered is used: the code
+    // is asked for each time.
+    let store = (!target.is_reach()).then(|| PairedStore::new(data_dir.join(PAIRED_FILE)));
+    let secret = store
+        .as_ref()
+        .and_then(|store| store.secret(&connection.fingerprint));
 
     // Request a session and wait to be let in. Someone has to press a button on
     // the other side, so no timeout here.
@@ -65,7 +71,7 @@ pub(super) async fn run_openplay_pipeline(
     let handshake = Handshake {
         fingerprint: &connection.fingerprint,
         secret,
-        store: &store,
+        store: store.as_ref(),
         control: &control,
         status: &status,
     };
@@ -101,6 +107,9 @@ pub(super) async fn run_openplay_pipeline(
         warn!(%e, "Could not watch the sender pipeline bus");
     }
     let peer = WebRtcPeer::new(pipeline.webrtcbin(), Role::Offerer, webrtc_tx);
+    if let Some(stun) = target.stun() {
+        peer.set_stun_server(stun);
+    }
     let can_carry_data = open_base_data_channel(pipeline.webrtcbin(), receiver_takes_data);
     let mut files = FileSender::new(can_carry_data, &control);
 
@@ -119,6 +128,9 @@ pub(super) async fn run_openplay_pipeline(
         &mut files,
         &control,
         &status,
+        target
+            .is_reach()
+            .then(|| std::time::Instant::now() + DIRECT_LIMIT),
     )
     .await;
     control.set_stats(None);
@@ -284,6 +296,8 @@ async fn drive_session(
     files: &mut FileSender,
     control: &CastControl,
     status: &mpsc::UnboundedSender<&'static str>,
+    // Reach only: when to give up on a direct connection. `None` once there is one.
+    mut direct_by: Option<std::time::Instant>,
 ) -> anyhow::Result<SessionOutcome> {
     let Connection {
         outgoing, incoming, ..
@@ -344,6 +358,7 @@ async fn drive_session(
                     WebRtcEvent::Connected => {
                         info!("Media session connected — streaming");
                         connected_once = true;
+                        direct_by = None;
                         dropped_at = None;
                         // Do not make the receiver wait for the next regular keyframe.
                         pipeline.request_keyframe();
@@ -353,6 +368,10 @@ async fn drive_session(
                     WebRtcEvent::Disconnected => {
                         info!("Media session disconnected — waiting to see if it recovers");
                         dropped_at.get_or_insert_with(std::time::Instant::now);
+                    }
+                    WebRtcEvent::Failed(reason) if direct_by.is_some() && no_way_found(&reason) => {
+                        warn!(%reason, "No direct connection");
+                        anyhow::bail!(NO_DIRECT);
                     }
                     WebRtcEvent::Failed(reason) => {
                         let flowed = connected_once || pipeline.counters().audio_bytes() > 0;
@@ -430,6 +449,10 @@ async fn drive_session(
             },
 
             _ = every_second.tick() => {
+                // ICE does not always say that it found no way.
+                if direct_by.is_some_and(|by| std::time::Instant::now() >= by) {
+                    anyhow::bail!(NO_DIRECT);
+                }
                 if dropped_at.is_some_and(|at| at.elapsed() >= LINK_GRACE) {
                     return lost("Media session disconnected");
                 }

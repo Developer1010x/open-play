@@ -35,6 +35,8 @@ openplay-discovery = { workspace = true }
 openplay-pipeline = { workspace = true }
 openplay-protocol = { workspace = true }
 openplay-signaling = { workspace = true }
+# Reach: parking at a relay, for senders on another network.
+openplay-reach = { workspace = true }
 # Quick Send: the files grant, the transfer rules and the receiving engine.
 openplay-abilities = { workspace = true }
 openplay-captions = { workspace = true, optional = true }
@@ -49,6 +51,8 @@ if-addrs = { workspace = true }
 [dev-dependencies]
 # The captions loopback test starts a real receiver pipeline.
 gstreamer = { workspace = true }
+# The Reach tests run the real relay in-process.
+openplay-relay = { workspace = true }
 tempfile = { workspace = true }
 # To parse a protocol-2 request exactly as an old sender writes it.
 serde_json = { workspace = true }

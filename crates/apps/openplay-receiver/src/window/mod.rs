@@ -17,6 +17,7 @@ mod layout;
 mod netaddr;
 mod prompt;
 mod question;
+mod reach;
 mod room;
 mod video;
 mod waiting;
@@ -56,6 +57,8 @@ pub struct ReceiverWindow {
     /// The one question on screen.
     questions: question::QuestionSlot,
     show_stats: bool,
+    /// Reach: the switch, and what is typed for it.
+    reach: reach::ReachPanel,
     last_pointer_move: Instant,
     /// Address to type on a sender which cannot discover us.
     local_address: Option<std::net::IpAddr>,
@@ -112,6 +115,7 @@ impl ReceiverWindow {
             remember: false,
             questions: Default::default(),
             show_stats: false,
+            reach: Default::default(),
             last_pointer_move: Instant::now(),
             local_address: local_address(),
             vpn_address: netaddr::vpn_address(),
@@ -390,12 +394,18 @@ impl eframe::App for ReceiverWindow {
                     Status::PendingConsent {
                         sender_name,
                         connection,
-                    } => centred_column(ui, |ui| self.consent(ui, sender_name, *connection)),
+                        via_relay,
+                    } => centred_column(ui, |ui| {
+                        self.consent(ui, sender_name, *connection, *via_relay)
+                    }),
                     Status::ShowingCode {
                         sender_name,
                         code,
                         connection,
-                    } => centred_column(ui, |ui| self.code(ui, sender_name, code, *connection)),
+                        via_relay,
+                    } => centred_column(ui, |ui| {
+                        self.code(ui, sender_name, code, *connection, *via_relay)
+                    }),
                     Status::Failed { reason } => self.failed_page(ui, reason),
                 }
             });
@@ -407,6 +417,9 @@ impl eframe::App for ReceiverWindow {
             )
         {
             self.floating_question(ctx, &status);
+        }
+        if streaming {
+            self.reach_overlay(ctx);
         }
         // Files come only from a device that is casting, so over the video.
         self.files_overlay(ctx, &files, question);

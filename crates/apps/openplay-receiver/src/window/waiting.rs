@@ -67,6 +67,7 @@ impl ReceiverWindow {
                 self.view_buttons(ui);
             }
             self.forget_button(ui);
+            self.reach_ui(ui);
             #[cfg(target_os = "linux")]
             self.apple.ui(ui, &self.config.display_name);
         });
@@ -116,6 +117,7 @@ impl ReceiverWindow {
             } else {
                 self.view_buttons(ui);
             }
+            self.reach_ui(ui);
         });
     }
 }

@@ -1,6 +1,9 @@
 use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use openplay_discovery::{AirPlayReceiverInfo, ReceiverInfo};
+
+use crate::casting::ReachTarget;
 
 /// Protocol of a discovered receiver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +35,13 @@ pub enum DiscoveredReceiver {
         display_name: String,
         addr: SocketAddr,
     },
+    /// OpenPlay receiver on another network, for one cast through a relay. It can only
+    /// be made from an ID which the user typed ([`ReachTarget::typed`]), for the same
+    /// reason: it is never pinned. It is not kept in the list, since the ID works once.
+    ReachOpenPlay {
+        target: ReachTarget,
+        key: String,
+    },
     AirPlay(AirPlayReceiverInfo),
     Miracast(MiracastReceiver),
 }
@@ -62,6 +72,7 @@ impl DiscoveredReceiver {
         match self {
             DiscoveredReceiver::OpenPlay(r) => &r.display_name,
             DiscoveredReceiver::ManualOpenPlay { display_name, .. } => display_name,
+            DiscoveredReceiver::ReachOpenPlay { .. } => "Screen over Reach",
             DiscoveredReceiver::AirPlay(r) => &r.display_name,
             DiscoveredReceiver::Miracast(r) => &r.display_name,
         }
@@ -70,9 +81,9 @@ impl DiscoveredReceiver {
     /// Protocol of this receiver.
     pub fn protocol(&self) -> Protocol {
         match self {
-            DiscoveredReceiver::OpenPlay(_) | DiscoveredReceiver::ManualOpenPlay { .. } => {
-                Protocol::OpenPlay
-            }
+            DiscoveredReceiver::OpenPlay(_)
+            | DiscoveredReceiver::ManualOpenPlay { .. }
+            | DiscoveredReceiver::ReachOpenPlay { .. } => Protocol::OpenPlay,
             DiscoveredReceiver::AirPlay(_) => Protocol::AirPlay,
             DiscoveredReceiver::Miracast(_) => Protocol::Miracast,
         }
@@ -87,6 +98,7 @@ impl DiscoveredReceiver {
         match self {
             DiscoveredReceiver::OpenPlay(r) => Some(&r.fingerprint),
             DiscoveredReceiver::ManualOpenPlay { .. }
+            | DiscoveredReceiver::ReachOpenPlay { .. }
             | DiscoveredReceiver::AirPlay(_)
             | DiscoveredReceiver::Miracast(_) => None,
         }
@@ -96,6 +108,7 @@ impl DiscoveredReceiver {
     pub fn addr(&self) -> Option<SocketAddr> {
         match self {
             DiscoveredReceiver::ManualOpenPlay { addr, .. } => Some(*addr),
+            DiscoveredReceiver::ReachOpenPlay { .. } => None, // only the relay knows
             DiscoveredReceiver::OpenPlay(r) => {
                 r.addresses.first().map(|ip| SocketAddr::new(*ip, r.port))
             }
@@ -134,9 +147,9 @@ impl DiscoveredReceiver {
                 .iter()
                 .map(|ip| SocketAddr::new(*ip, r.port))
                 .collect(),
-            DiscoveredReceiver::ManualOpenPlay { .. } | DiscoveredReceiver::Miracast(_) => {
-                self.addr().into_iter().collect()
-            }
+            DiscoveredReceiver::ManualOpenPlay { .. }
+            | DiscoveredReceiver::ReachOpenPlay { .. }
+            | DiscoveredReceiver::Miracast(_) => self.addr().into_iter().collect(),
         }
     }
 
@@ -187,6 +200,14 @@ impl DiscoveredReceiver {
         }
     }
 
+    /// A receiver for one cast through a relay. The key says nothing about the ID,
+    /// because keys are logged.
+    pub fn reach(target: ReachTarget) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let key = format!("reach-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+        DiscoveredReceiver::ReachOpenPlay { target, key }
+    }
+
     /// A Wi-Fi Direct Miracast sink added by its MAC address.
     pub fn manual_p2p(name: String, device_address: String) -> Self {
         DiscoveredReceiver::Miracast(MiracastReceiver {
@@ -201,7 +222,8 @@ impl DiscoveredReceiver {
     pub fn is_manual(&self) -> bool {
         match self {
             DiscoveredReceiver::ManualOpenPlay { .. } => true,
-            DiscoveredReceiver::OpenPlay(_) => false,
+            // Typed by the user, but there is nothing to remember.
+            DiscoveredReceiver::OpenPlay(_) | DiscoveredReceiver::ReachOpenPlay { .. } => false,
             DiscoveredReceiver::AirPlay(r) => r.model == "Manual",
             DiscoveredReceiver::Miracast(r) => r.discovered_name.is_none(),
         }
@@ -212,6 +234,7 @@ impl DiscoveredReceiver {
         match self {
             DiscoveredReceiver::OpenPlay(r) => r.name.clone(),
             DiscoveredReceiver::ManualOpenPlay { addr, .. } => format!("manual-openplay-{addr}"),
+            DiscoveredReceiver::ReachOpenPlay { key, .. } => key.clone(),
             DiscoveredReceiver::AirPlay(r) => r.name.clone(),
             DiscoveredReceiver::Miracast(r) => match &r.mode {
                 MiracastMode::Infrastructure { addr, .. } => match &r.discovered_name {
@@ -280,7 +303,8 @@ impl DiscoveredReceiver {
                 r.addresses.retain(usable_ip);
             }
             DiscoveredReceiver::Miracast(r) => r.display_name = clean_name(&r.display_name),
-            DiscoveredReceiver::ManualOpenPlay { .. } => {}
+            DiscoveredReceiver::ManualOpenPlay { .. }
+            | DiscoveredReceiver::ReachOpenPlay { .. } => {}
         }
         self
     }

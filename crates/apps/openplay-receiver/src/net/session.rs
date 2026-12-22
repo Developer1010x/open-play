@@ -29,7 +29,9 @@ impl SessionLoop {
             security,
             tiles: SharedTiles::default(),
             cooldowns: HashMap::new(),
+            prompted: HashMap::new(),
             files: files::FilesHub::new(files_paired, openplay_common::downloads_dir()),
+            reach: Default::default(),
             channels_tx,
             channels_rx: Some(channels_rx),
         }
@@ -73,6 +75,7 @@ impl SessionLoop {
                         self.handle_transfer_command(connection, command);
                     }
                     Command::FilesStop(connection) => self.stop_files_and_tell(connection),
+                    Command::ReachOff => self.reach_turned_off(),
                 },
                 Some((connection, opened)) = channels.recv() => {
                     self.handle_channel(connection, opened);
@@ -102,6 +105,7 @@ impl SessionLoop {
             reply,
             connection,
             peer,
+            via_feed,
         } = incoming;
 
         match message {
@@ -114,6 +118,7 @@ impl SessionLoop {
             } => self.handle_session_request(
                 connection,
                 peer,
+                via_feed,
                 reply,
                 display_name,
                 protocol_version,
@@ -172,7 +177,9 @@ impl SessionLoop {
                 } else if !self.pending.contains_key(&connection) {
                     warn!(%connection, "Ignoring SessionEnd from a non-owning connection");
                 }
-                if self.pending.remove(&connection).is_some() {
+                // Gone, as after a refusal. Else the connection could ask again at once.
+                if let Some(pending) = self.pending.remove(&connection) {
+                    pending.reply.close();
                     self.reset_status();
                 }
             }
@@ -249,6 +256,10 @@ impl SessionLoop {
             }
         });
         let peer = WebRtcPeer::new(pipeline.webrtcbin(), Role::Answerer, events_tx);
+        let via_relay = active.via_relay;
+        if let Some(stun) = self.reach.stun_for(via_relay) {
+            peer.set_stun_server(&stun);
+        }
 
         // Data channels: keep the sender's base channel, and its `files`
         // channel only while a person's yes to "send you files" stands. Every
@@ -299,6 +310,8 @@ impl SessionLoop {
             bitrate,
             audio_only: !offer_has_video(sdp),
         });
+        self.active[index].direct_by =
+            via_relay.then(|| std::time::Instant::now() + reach::DIRECT_LIMIT);
         self.publish();
     }
 
@@ -337,6 +350,7 @@ impl SessionLoop {
                 info!(sender = %active.display_name, "Media session connected");
                 active.connected = true;
                 active.disconnected_since = None;
+                active.direct_by = None;
                 self.publish();
             }
             WebRtcEvent::Disconnected => {
@@ -351,6 +365,10 @@ impl SessionLoop {
             }
             WebRtcEvent::Failed(reason) => {
                 error!(%reason, "Media session failed");
+                if active.direct_by.is_some() && reach::no_way_found(&reason) {
+                    self.fail(connection, reach::NO_DIRECT);
+                    return;
+                }
                 self.fail_with(connection, &reason, SessionEndReason::NetworkLost);
             }
         }
@@ -390,6 +408,7 @@ impl SessionLoop {
 
     /// Ends sessions and prompts of senders which have gone away.
     pub(super) fn drop_dead_connections(&mut self) {
+        self.prompted.retain(|_, reply| reply.is_connected());
         let waiting = self.pending.len();
         self.pending.retain(|connection, pending| {
             let alive = pending.reply.is_connected();
@@ -429,6 +448,19 @@ impl SessionLoop {
         for connection in stale {
             info!(%connection, "Media link did not recover — ending the session");
             self.tear_down(connection, SessionEndReason::NetworkLost);
+        }
+
+        // ICE does not always say that it found no way, it can also try for ever.
+        let now = std::time::Instant::now();
+        let unreachable: Vec<ConnectionId> = self
+            .active
+            .iter()
+            .filter(|a| a.direct_by.is_some_and(|by| now >= by))
+            .map(|a| a.connection)
+            .collect();
+        for connection in unreachable {
+            info!(%connection, "No direct way to a sender which came through a relay");
+            self.fail(connection, reach::NO_DIRECT);
         }
     }
 
@@ -494,6 +526,9 @@ impl SessionLoop {
 
     /// Tells the window who is on screen.
     pub(super) fn publish(&self) {
+        let relayed = self.active.iter().filter(|a| a.via_relay);
+        self.reach
+            .set_casts(relayed.map(|a| a.connection).collect());
         let tiles = self
             .active
             .iter()

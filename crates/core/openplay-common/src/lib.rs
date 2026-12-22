@@ -13,11 +13,11 @@ mod net;
 mod paths;
 
 pub use config::{
-    AppConfig, DEFAULT_SCREENS, MAX_BITRATE_KBPS, MAX_FRAMERATE, MAX_SCREENS, MIN_BITRATE_KBPS,
-    MIN_FRAMERATE,
+    stun_uri, AppConfig, DEFAULT_SCREENS, MAX_BITRATE_KBPS, MAX_FRAMERATE, MAX_SCREENS,
+    MIN_BITRATE_KBPS, MIN_FRAMERATE,
 };
 pub use error::OpenPlayError;
-pub use logging::init_logging;
+pub use logging::{init_logging, init_logging_to_stderr};
 pub use net::is_tailscale_range;
 pub use paths::{config_dir, data_dir, downloads_dir, ensure_dirs};
 

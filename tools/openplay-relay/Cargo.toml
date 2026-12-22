@@ -1,0 +1,28 @@
+[package]
+name = "openplay-relay"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "Self-hosted relay where an OpenPlay sender and receiver on different networks meet"
+
+[dependencies]
+openplay-reach = { workspace = true }
+tokio = { workspace = true }
+tokio-tungstenite = { workspace = true }
+tokio-rustls = "0.26"
+rustls = { workspace = true }
+futures-util = { workspace = true }
+serde_json = { workspace = true }
+clap = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+openplay-crypto = { workspace = true }
+openplay-protocol = { workspace = true }
+openplay-signaling = { workspace = true }
+rcgen = { workspace = true }
+tempfile = { workspace = true }

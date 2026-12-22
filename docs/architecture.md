@@ -278,7 +278,8 @@ There is no time limit on a cast unless the user sets one in the sender.
   produced.
 
 No STUN or TURN server is configured, so only host candidates are gathered. This
-is on purpose. `WebRtcPeer::set_stun_server` exists if needed.
+is on purpose. Only a Reach cast through a relay calls
+`WebRtcPeer::set_stun_server`, and only with a server the user typed.
 
 ### `webrtcbin` needs the `nice` plugin
 

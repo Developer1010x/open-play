@@ -11,7 +11,8 @@ mod remembered;
 pub use app::SenderApp;
 // For the `openplay` command line, which casts without the window.
 pub use casting::{
-    start_airplay_cast, start_miracast_cast, start_openplay_cast, CastSettings, OpenPlayTarget,
+    start_airplay_cast, start_miracast_cast, start_openplay_cast, CastRoute, CastSettings,
+    OpenPlayTarget, ReachTarget,
 };
 pub use control::CastControl;
 pub use receiver_list::{DiscoveredReceiver, MiracastMode, MiracastReceiver, Protocol};

@@ -4,9 +4,11 @@ use openplay_protocol::SignalingMessage;
 use rustls::ClientConfig;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::{Connector, WebSocketStream};
 use tracing::{debug, error, info, warn};
 use url::Url;
 
@@ -21,6 +23,24 @@ const KEEPALIVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3
 /// the cast forever, with no error for the UI to show. Any peer on the LAN can do
 /// this, as the sender dials whatever mDNS advertised.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The name used when there is no address to dial. TLS sends the server name
+/// unencrypted, so it must say nothing about the receiver. `.invalid` never
+/// resolves (RFC 2606), and nothing looks it up.
+const UNNAMED_RECEIVER: &str = "wss://receiver.invalid/";
+
+type Channels = (
+    mpsc::Sender<SignalingMessage>,
+    mpsc::Receiver<SignalingMessage>,
+);
+
+fn ws_config() -> WebSocketConfig {
+    WebSocketConfig {
+        max_message_size: Some(MAX_MESSAGE_BYTES),
+        max_frame_size: Some(MAX_MESSAGE_BYTES),
+        ..Default::default()
+    }
+}
 
 /// WebSocket signaling client for the sender.
 ///
@@ -43,27 +63,14 @@ impl SignalingClient {
     /// Returns `(outgoing_sender, incoming_receiver)`:
     /// - Send `SignalingMessage` through `outgoing_sender` to transmit to the receiver.
     /// - Receive `SignalingMessage` from `incoming_receiver` for messages from the receiver.
-    pub async fn connect(
-        self,
-    ) -> Result<(
-        mpsc::Sender<SignalingMessage>,
-        mpsc::Receiver<SignalingMessage>,
-    )> {
+    pub async fn connect(self) -> Result<Channels> {
         info!(url = %self.url, "Connecting to receiver");
-
-        let connector = tokio_tungstenite::Connector::Rustls(self.tls_config.clone());
-
-        let ws_config = WebSocketConfig {
-            max_message_size: Some(MAX_MESSAGE_BYTES),
-            max_frame_size: Some(MAX_MESSAGE_BYTES),
-            ..Default::default()
-        };
 
         let connecting = tokio_tungstenite::connect_async_tls_with_config(
             self.url.as_str(),
-            Some(ws_config),
+            Some(ws_config()),
             false,
-            Some(connector),
+            Some(Connector::Rustls(self.tls_config.clone())),
         );
 
         let (ws_stream, _response) = match tokio::time::timeout(HANDSHAKE_TIMEOUT, connecting).await
@@ -80,6 +87,39 @@ impl SignalingClient {
             }
         };
 
+        Ok(Self::start(ws_stream))
+    }
+
+    /// Same as [`Self::connect`], over a stream which already leads to the receiver,
+    /// such as a pipe through a relay. We do not dial anything.
+    ///
+    /// `tls_config` decides if the receiver is trusted, exactly as for `connect`. A
+    /// relay is not trusted, so use a pinned config, or the unpinned one together
+    /// with the code exchange.
+    pub async fn connect_over<S>(stream: S, tls_config: Arc<ClientConfig>) -> Result<Channels>
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        let connecting = tokio_tungstenite::client_async_tls_with_config(
+            UNNAMED_RECEIVER,
+            stream,
+            Some(ws_config()),
+            Some(Connector::Rustls(tls_config)),
+        );
+        match tokio::time::timeout(HANDSHAKE_TIMEOUT, connecting).await {
+            Ok(Ok((ws_stream, _response))) => Ok(Self::start(ws_stream)),
+            Ok(Err(e)) => {
+                Err(SignalingError::Connection(format!("WebSocket connect failed: {e}")).into())
+            }
+            Err(_) => Err(SignalingError::Timeout.into()),
+        }
+    }
+
+    /// Runs a connection whose handshake is complete.
+    fn start<S>(ws_stream: WebSocketStream<S>) -> Channels
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
         info!("Connected to receiver");
 
         let (mut ws_sink, mut ws_read) = ws_stream.split();
@@ -156,6 +196,6 @@ impl SignalingClient {
             }
         });
 
-        Ok((outgoing_tx, incoming_rx))
+        (outgoing_tx, incoming_rx)
     }
 }

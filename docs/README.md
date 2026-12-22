@@ -44,7 +44,7 @@
 ## Planned work
 
 - **[features-map.md](features-map.md)** — where each planned feature goes, what it must not touch, and how to change one crate without breaking the rest
-- **[reach.md](reach.md)** — casting across networks: over a VPN today (the receiver shows its VPN address), and the planned relay
+- **[reach.md](reach.md)** — casting across networks: over a VPN (the receiver shows its VPN address), or through a relay you run (EXPERIMENTAL)
 
 "Sound Only" casting to OpenPlay receivers is built and tested in-process on one machine (Linux sender), never tried between two machines; to AirPlay it is built and not tried on real hardware. "Second Screen" (extend the
 desktop) has capture and a sender option on Linux (GNOME) and has never been
@@ -55,7 +55,7 @@ tried with a real cast. See [roadmap.md](roadmap.md).
   receiving AirPlay on Linux (iPhone or Mac casting *to* this machine). Design
   only, no code. Kept for its protocol value: the FairPlay decision has been
   made and it rules the useful half of this out
-- **[relay-design.md](relay-design.md)** — design and threat model for the Reach relay (R2, card #99): a rendezvous server that forwards bytes it cannot read. Design only, no code
+- **[relay-design.md](relay-design.md)** — design and threat model for the Reach relay (R2, card #99): a rendezvous server that forwards bytes it cannot read, and what was built. EXPERIMENTAL, never tried between two networks
 - **[vnc-design.md](vnc-design.md)** — design for viewing a VNC screen (and what
   "a VNC server in the receiver" would and would not mean). Slices 0 and 1, the
   `openplay-vnc` client core, are built and tested in-process only; the rest is design

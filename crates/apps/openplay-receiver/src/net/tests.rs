@@ -42,6 +42,7 @@ fn incoming(
         reply: reply.clone(),
         connection,
         peer: "192.0.2.1:5000".parse().unwrap(),
+        via_feed: false,
     }
 }
 
@@ -70,6 +71,7 @@ fn a_second_sender_cannot_replace_the_prompt_on_screen() {
         Status::PendingConsent {
             sender_name: "Alice".to_string(),
             connection: first_id,
+            via_relay: false,
         },
         "the prompt must still name the sender the user is looking at"
     );
@@ -100,6 +102,7 @@ fn the_pending_sender_may_repeat_its_own_request() {
         Status::PendingConsent {
             sender_name: "Alice".to_string(),
             connection: id,
+            via_relay: false,
         }
     );
 }
@@ -129,6 +132,7 @@ fn a_dead_prompt_does_not_wedge_the_receiver() {
         Status::PendingConsent {
             sender_name: "Bob".to_string(),
             connection: second_id,
+            via_relay: false,
         }
     );
 }
@@ -403,6 +407,7 @@ fn one_sender_leaving_keeps_the_others_and_the_prompt() {
         Status::PendingConsent {
             sender_name: "Asking".to_string(),
             connection: id,
+            via_relay: false,
         }
     );
 }
@@ -1677,4 +1682,254 @@ async fn a_frame_after_the_transfer_is_over_does_not_make_the_receiver_close() {
     bench.to_receiver = None;
     (&mut bench.task).await.unwrap();
     assert!(!bench.closed.load(Ordering::SeqCst));
+}
+
+// ── Reach: the consent review of 22 Dec 2026 ─────────────────────────────────
+
+/// A message from a connection which came through the relay.
+fn relayed(
+    message: SignalingMessage,
+    reply: &ConnectionHandle,
+    connection: ConnectionId,
+) -> IncomingMessage {
+    // An ordinary address: only the flag says where it came from.
+    IncomingMessage {
+        via_feed: true,
+        ..incoming(message, reply, connection)
+    }
+}
+
+/// A message from a host on this network at `peer`.
+fn lan_at(
+    message: SignalingMessage,
+    reply: &ConnectionHandle,
+    connection: ConnectionId,
+    peer: &str,
+) -> IncomingMessage {
+    IncomingMessage {
+        peer: peer.parse().unwrap(),
+        ..incoming(message, reply, connection)
+    }
+}
+
+fn reach_on(session: &SessionLoop) {
+    session.reach.set_on(true, None);
+}
+
+fn paired_request() -> SignalingMessage {
+    let mut message = request("Alice");
+    if let SignalingMessage::SessionRequest { paired, .. } = &mut message {
+        *paired = true;
+    }
+    message
+}
+
+/// M1. A stolen remembered secret plus a Reach ID must not skip the code.
+#[test]
+fn a_relayed_sender_always_gets_a_code_and_is_never_remembered() {
+    let mut session = loop_under_test();
+    reach_on(&session);
+    session
+        .security
+        .paired
+        .remember("sender-1", "secret")
+        .unwrap();
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    let id = ConnectionId::for_test(CONNECTION);
+    let (reply, mut rx) = ConnectionHandle::for_test(id, 8);
+    session.handle_message(relayed(paired_request(), &reply, id), &webrtc_tx);
+    allow(&mut session, true);
+    let Ok(SignalingMessage::PairingChallenge { receiver_pub_ecdh }) = rx.try_recv() else {
+        panic!("a relayed sender must get a code, never the remembered path");
+    };
+    let code = shown_code(&session);
+    let (exchange, message) = CodeExchange::start(Side::Sender, &code, FINGERPRINT);
+    let key = exchange.finish(&receiver_pub_ecdh).unwrap();
+    let answer = SignalingMessage::PairingResponse {
+        sender_pub_ecdh: message,
+        pin_proof: key.proof(Side::Sender),
+    };
+    session.handle_message(relayed(answer, &reply, id), &webrtc_tx);
+    assert!(!session.active.is_empty(), "the right code lets it in");
+    let store = &session.security.paired;
+    assert_eq!(store.count(), 1, "nothing new is remembered");
+    assert_eq!(store.secret("sender-1").as_deref(), Some("secret"));
+
+    // And a new sender id is not stored either.
+    let mut session = loop_under_test();
+    reach_on(&session);
+    let (_rx, _) = pair_relayed(&mut session);
+    assert_eq!(session.security.paired.count(), 0);
+}
+
+/// Like `pair`, through the relay, with Remember ticked.
+fn pair_relayed(session: &mut SessionLoop) -> (mpsc::Receiver<SignalingMessage>, ()) {
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    let id = ConnectionId::for_test(CONNECTION);
+    let (reply, mut rx) = ConnectionHandle::for_test(id, 8);
+    session.handle_message(relayed(request("Alice"), &reply, id), &webrtc_tx);
+    allow(session, true);
+    let Ok(SignalingMessage::PairingChallenge { receiver_pub_ecdh }) = rx.try_recv() else {
+        panic!("expected a pairing challenge");
+    };
+    let code = shown_code(session);
+    let (exchange, message) = CodeExchange::start(Side::Sender, &code, FINGERPRINT);
+    let key = exchange.finish(&receiver_pub_ecdh).unwrap();
+    let answer = SignalingMessage::PairingResponse {
+        sender_pub_ecdh: message,
+        pin_proof: key.proof(Side::Sender),
+    };
+    session.handle_message(relayed(answer, &reply, id), &webrtc_tx);
+    assert!(!session.active.is_empty());
+    std::mem::forget(reply);
+    (rx, ())
+}
+
+/// M2. Any host on the LAN can take an address in 100::/64.
+#[test]
+fn a_lan_host_in_the_relay_address_block_is_not_treated_as_relayed() {
+    let mut session = loop_under_test();
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    let id = ConnectionId::for_test(1);
+    let (reply, _rx) = ConnectionHandle::for_test(id, 8);
+    let message = lan_at(request("Alice"), &reply, id, "[100::5]:5000");
+    session.handle_message(message, &webrtc_tx);
+    assert!(matches!(
+        status_of(&session),
+        Status::PendingConsent {
+            via_relay: false,
+            ..
+        }
+    ));
+}
+
+/// M3. With Reach off, a pipe handed over a moment earlier raises no prompt.
+#[test]
+fn a_relayed_request_while_reach_is_off_is_refused() {
+    let mut session = loop_under_test();
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    let id = ConnectionId::for_test(1);
+    let (reply, mut rx) = ConnectionHandle::for_test(id, 8);
+    session.handle_message(relayed(request("Alice"), &reply, id), &webrtc_tx);
+    assert_eq!(status_of(&session), Status::Waiting);
+    assert!(is_reject(&mut rx, RejectReason::Busy));
+    assert!(reply.close_requested());
+}
+
+/// M3. Withdrawing a request ends the connection, as a refusal does.
+#[test]
+fn a_withdrawn_request_closes_its_connection() {
+    let mut session = loop_under_test();
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    let id = ConnectionId::for_test(1);
+    let (reply, _rx) = ConnectionHandle::for_test(id, 8);
+    session.handle_message(incoming(request("Alice"), &reply, id), &webrtc_tx);
+    let end = SignalingMessage::SessionEnd {
+        reason: SessionEndReason::UserStopped,
+    };
+    session.handle_message(incoming(end, &reply, id), &webrtc_tx);
+    assert_eq!(status_of(&session), Status::Waiting);
+    assert!(reply.close_requested());
+}
+
+/// M3. Else request, withdraw, request again: a new prompt each time, with any name.
+#[test]
+fn one_connection_raises_at_most_one_prompt() {
+    let mut session = loop_under_test();
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    let id = ConnectionId::for_test(1);
+    let (reply, mut rx) = ConnectionHandle::for_test(id, 8);
+    session.handle_message(incoming(request("Alice"), &reply, id), &webrtc_tx);
+    let end = SignalingMessage::SessionEnd {
+        reason: SessionEndReason::UserStopped,
+    };
+    session.handle_message(incoming(end, &reply, id), &webrtc_tx);
+    session.handle_message(incoming(request("Mallory"), &reply, id), &webrtc_tx);
+    assert_eq!(status_of(&session), Status::Waiting);
+    assert!(is_reject(&mut rx, RejectReason::Busy));
+}
+
+/// M3. A prompt from the relay must not outlive Reach. One from this network stays.
+#[test]
+fn turning_reach_off_takes_away_a_relayed_prompt_and_leaves_a_lan_one() {
+    let mut session = loop_under_test();
+    reach_on(&session);
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    let id = ConnectionId::for_test(1);
+    let (reply, mut rx) = ConnectionHandle::for_test(id, 8);
+    session.handle_message(relayed(request("Far"), &reply, id), &webrtc_tx);
+    session.reach_turned_off();
+    assert_eq!(status_of(&session), Status::Waiting);
+    assert!(is_reject(&mut rx, RejectReason::Denied));
+    assert!(reply.close_requested());
+
+    let id = ConnectionId::for_test(2);
+    let (reply, _rx) = ConnectionHandle::for_test(id, 8);
+    session.handle_message(incoming(request("Near"), &reply, id), &webrtc_tx);
+    session.reach_turned_off();
+    assert!(matches!(status_of(&session), Status::PendingConsent { .. }));
+}
+
+/// L1. The code page says it too.
+#[test]
+fn the_code_of_a_relayed_sender_is_marked_as_such() {
+    let mut session = loop_under_test();
+    reach_on(&session);
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    let id = ConnectionId::for_test(CONNECTION);
+    let (reply, _rx) = ConnectionHandle::for_test(id, 8);
+    session.handle_message(relayed(request("Far"), &reply, id), &webrtc_tx);
+    allow(&mut session, false);
+    assert!(matches!(
+        status_of(&session),
+        Status::ShowingCode {
+            via_relay: true,
+            ..
+        }
+    ));
+}
+
+/// Race B. The answer can be handled before `Command::ReachOff`, but after the flag.
+#[test]
+fn a_relayed_code_answer_after_reach_was_turned_off_is_refused() {
+    let mut session = loop_under_test();
+    reach_on(&session);
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    let id = ConnectionId::for_test(CONNECTION);
+    let (reply, mut rx) = ConnectionHandle::for_test(id, 8);
+    session.handle_message(relayed(request("Far"), &reply, id), &webrtc_tx);
+    allow(&mut session, false);
+    let Ok(SignalingMessage::PairingChallenge { receiver_pub_ecdh }) = rx.try_recv() else {
+        panic!("expected a pairing challenge");
+    };
+    let code = shown_code(&session);
+    session.reach.set_on(false, None);
+
+    let (exchange, message) = CodeExchange::start(Side::Sender, &code, FINGERPRINT);
+    let key = exchange.finish(&receiver_pub_ecdh).unwrap();
+    let answer = SignalingMessage::PairingResponse {
+        sender_pub_ecdh: message,
+        pin_proof: key.proof(Side::Sender),
+    };
+    session.handle_message(relayed(answer, &reply, id), &webrtc_tx);
+    assert!(session.active.is_empty(), "let in after Reach was off");
+    assert!(is_reject(&mut rx, RejectReason::Denied));
+    assert!(reply.close_requested());
+    assert_eq!(status_of(&session), Status::Waiting);
+}
+
+/// Race B, at Allow.
+#[test]
+fn allow_for_a_relayed_request_after_reach_was_turned_off_refuses_it() {
+    let mut session = loop_under_test();
+    reach_on(&session);
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    let id = ConnectionId::for_test(CONNECTION);
+    let (reply, mut rx) = ConnectionHandle::for_test(id, 8);
+    session.handle_message(relayed(request("Far"), &reply, id), &webrtc_tx);
+    session.reach.set_on(false, None);
+    allow(&mut session, false);
+    assert!(is_reject(&mut rx, RejectReason::Denied));
+    assert!(reply.close_requested());
+    assert_eq!(status_of(&session), Status::Waiting);
 }

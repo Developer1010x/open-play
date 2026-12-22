@@ -28,8 +28,8 @@
 //!
 //! We do not configure any STUN or TURN server, so only host candidates are
 //! gathered. This is on purpose: OpenPlay casts over the LAN, and contacting a
-//! third-party STUN server would leak that a cast is going on. If a deployment
-//! needs it, call [`WebRtcPeer::set_stun_server`] before negotiation.
+//! third-party STUN server would leak that a cast is going on. Only a cast through
+//! a relay (Reach) calls [`WebRtcPeer::set_stun_server`], before negotiation.
 
 use gstreamer as gst;
 use gstreamer::prelude::*;
@@ -125,8 +125,11 @@ impl WebRtcPeer {
 
     /// Sets the STUN server for ICE. Call this before negotiation starts.
     ///
-    /// Not used by default. See the module docs for why LAN casting gathers only
-    /// host candidates.
+    /// `uri` is `stun://host:port`, see `openplay_common::stun_uri`. Only logged by
+    /// GStreamer if it is wrong.
+    ///
+    /// For Reach only. See the module docs for why LAN casting gathers only host
+    /// candidates.
     pub fn set_stun_server(&self, uri: &str) {
         self.webrtcbin.set_property("stun-server", uri);
         info!(uri, "STUN server configured");

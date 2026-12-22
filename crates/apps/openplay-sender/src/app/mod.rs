@@ -2,8 +2,8 @@
 //!
 //! The parts of the window live in their own files: `list` (discovery and the
 //! receiver list), `options` (quality and cast options), `casts` (starting and
-//! stopping casts), `cast_view` (running casts and the footer) and `add_dialog`
-//! (adding a receiver by address).
+//! stopping casts), `cast_view` (running casts and the footer), `add_dialog`
+//! (adding a receiver by address) and `reach_dialog` (casting through a relay).
 
 mod add_dialog;
 mod cast_view;
@@ -12,6 +12,7 @@ mod files;
 mod list;
 mod media;
 mod options;
+mod reach_dialog;
 
 use std::collections::HashMap;
 use std::sync::mpsc as std_mpsc;
@@ -79,6 +80,8 @@ pub struct SenderApp {
     add_port: String,
     add_p2p: bool,
     add_error: Option<&'static str>,
+    /// "Reach ID" dialog.
+    reach: reach_dialog::ReachDialog,
     /// Where receivers added by address are remembered.
     remembered_path: std::path::PathBuf,
 
@@ -230,6 +233,7 @@ impl SenderApp {
             add_port: DEFAULT_PORT.to_string(),
             add_p2p: false,
             add_error: None,
+            reach: Default::default(),
             remembered_path,
             media,
         }
@@ -309,5 +313,6 @@ impl eframe::App for SenderApp {
         if self.show_add {
             self.add_dialog(ctx);
         }
+        self.reach_dialog(ctx);
     }
 }
