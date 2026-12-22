@@ -442,17 +442,30 @@ receiver then answers `audio_codec: "opus"`.
 **`BitrateHint`.** Only the receiver sends it, and only for a session it has
 admitted whose media is connected. Every 2 seconds it reads the video
 `inbound-rtp` stats of its `webrtcbin` (`packets-received`, `packets-lost`,
-`jitter`) and feeds them to `BitrateController`
+`jitter`, `bytes-received`) and feeds them to `BitrateController`
 (`openplay-pipeline/src/bitrate.rs`). Two congested intervals in a row (loss
-≥ 2 % or jitter ≥ 30 ms), or one with loss ≥ 10 %, step the target down to 70 %;
-five clean intervals step it up by 15 %. The target never leaves
-`[500 kbps, negotiated max_bitrate_kbps]`, at least two intervals pass between
-hints, and changes under 5 % are not sent. `reason` is `packet_loss`,
+≥ 2 % or jitter ≥ 30 ms), or one with loss ≥ 10 %, step the target down: when
+the link is full (loss ≥ 10 % or jitter) and the sender was sending at least
+70 % of the target, to 90 % of what really got through; for loss alone, or a
+sender well below its target (a still desktop), to 85 %, unless the sample
+right before was such a step too. Rates are over the real time between
+samples; one more than 4 s after the last only starts a new baseline. Three clean intervals (loss under 2 %, which NACK
+repairs) step it up: by 25 % back towards the rate before a loss-only step,
+by 15 % beyond. The target never leaves `[500 kbps, negotiated
+max_bitrate_kbps]`, two intervals are ignored after a step down, and changes
+under 5 % are not sent. `reason` is `packet_loss`,
 `recovery`, or `high_rtt` for jitter (the receiver measures no round trip of
 its own; jitter is its delay signal). The sender handles the hint only inside
 its session loop, which starts after `SessionAccept`; one that arrives earlier
 is dropped. It clamps `target_kbps` to `[MIN_BITRATE_KBPS, the bitrate it
 started with]` and sets the encoder's `bitrate` property while playing.
+
+The video of an OpenPlay cast offers NACK and resending (RTX) and the
+receiver answers with them, asks for a keyframe when a loss cannot be
+repaired (at most one each 300 ms, or each second to a sender that offered no
+NACK; one that comes sooner is held and sent when the time is up), and waits up to 200 ms for a resent packet. A sender whose receiver
+answered NACK sends a regular keyframe every 3 s, else every second. Peers
+from before this negotiate none of it, so no `PROTOCOL_VERSION` change.
 
 The `Pong` carries a real clock reading from the receiver. The sender uses only
 its own echoed timestamp to show the round trip.

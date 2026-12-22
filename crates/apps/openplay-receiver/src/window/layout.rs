@@ -58,28 +58,35 @@ pub(super) fn spotlight(area: Rect, count: usize, big: usize) -> Vec<Rect> {
     rects
 }
 
-/// How far from 1:1 a picture may be and still be drawn 1:1, to absorb
-/// rounding between pixels and points.
+/// How much smaller than its area a picture may be and still be drawn 1:1, to
+/// absorb rounding between pixels and points.
 const SNAP: f32 = 0.01;
 
-/// Where a second screen's picture goes in `area`: pixel for pixel when its
-/// size matches the screen, else as large as fits, keeping its shape. `image`
-/// is in physical pixels; `pixels_per_point` is the screen's scale, so a 4K
-/// picture on a 4K screen at 200% is still 1:1. The corner is put on a whole
-/// pixel, so a 1:1 picture is not blurred across two.
-pub(super) fn unscaled(area: Rect, image: egui::Vec2, pixels_per_point: f32) -> Rect {
+/// Where a picture goes in `area`: pixel for pixel when its size matches,
+/// else as large as fits, keeping its shape. `image` is in physical pixels;
+/// `pixels_per_point` is the screen's scale, so a 4K picture on a 4K screen at
+/// 200% is still 1:1. Both corners are put on whole pixels: a 1:1 picture is
+/// then not blurred across two, and the edges of a scaled one are sharp.
+pub(super) fn picture_rect(area: Rect, image: egui::Vec2, pixels_per_point: f32) -> Rect {
     if image.x <= 0.0 || image.y <= 0.0 || pixels_per_point <= 0.0 {
         return area;
     }
-    let natural = image / pixels_per_point;
-    let mut scale = (area.width() / natural.x).min(area.height() / natural.y);
-    if (scale - 1.0).abs() <= SNAP {
+    // Worked in physical pixels, within the whole ones inside the area, so
+    // rounding never takes the picture past an edge.
+    let lo = (area.min.to_vec2() * pixels_per_point).ceil();
+    let room = (area.max.to_vec2() * pixels_per_point).floor() - lo;
+    if room.x <= 0.0 || room.y <= 0.0 {
+        return area;
+    }
+    let mut scale = (room.x / image.x).min(room.y / image.y);
+    // Only when it fits: snapping a picture a little larger than the area
+    // would cut off its edges.
+    if (1.0..=1.0 + SNAP).contains(&scale) {
         scale = 1.0;
     }
-    let size = natural * scale;
-    let min = area.center() - size / 2.0;
-    let on_pixel = |v: f32| (v * pixels_per_point).round() / pixels_per_point;
-    Rect::from_min_size(pos2(on_pixel(min.x), on_pixel(min.y)), size)
+    let size = (image * scale).round().min(room);
+    let min = lo + ((room - size) / 2.0).floor();
+    Rect::from_min_size((min / pixels_per_point).to_pos2(), size / pixels_per_point)
 }
 
 /// Width of the Disconnect and Make large buttons, and the space at the edge.
@@ -252,12 +259,12 @@ mod tests {
     #[test]
     fn a_matching_second_screen_is_drawn_pixel_for_pixel() {
         let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(1920.0, 1080.0));
-        assert_eq!(unscaled(screen, vec2(1920.0, 1080.0), 1.0), screen);
+        assert_eq!(picture_rect(screen, vec2(1920.0, 1080.0), 1.0), screen);
         // A 4K screen at 200%: 3840x2160 pixels are 1920x1080 points.
-        assert_eq!(unscaled(screen, vec2(3840.0, 2160.0), 2.0), screen);
+        assert_eq!(picture_rect(screen, vec2(3840.0, 2160.0), 2.0), screen);
         // Off by a pixel or two (an odd screen, even video) is still 1:1.
         let odd = Rect::from_min_size(egui::Pos2::ZERO, vec2(1366.0, 768.0));
-        let r = unscaled(odd, vec2(1364.0, 768.0), 1.0);
+        let r = picture_rect(odd, vec2(1364.0, 768.0), 1.0);
         assert_eq!(r.size(), vec2(1364.0, 768.0));
         assert_eq!(r.min, pos2(1.0, 0.0));
     }
@@ -266,23 +273,62 @@ mod tests {
     fn a_second_screen_of_another_size_fills_the_screen_keeping_its_shape() {
         let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(1920.0, 1080.0));
         // Smaller: scaled up, never left as a small box in the middle.
-        assert_eq!(unscaled(screen, vec2(1280.0, 720.0), 1.0), screen);
+        assert_eq!(picture_rect(screen, vec2(1280.0, 720.0), 1.0), screen);
         // Larger: scaled down.
-        assert_eq!(unscaled(screen, vec2(3840.0, 2160.0), 1.0), screen);
+        assert_eq!(picture_rect(screen, vec2(3840.0, 2160.0), 1.0), screen);
         // Another shape: as large as fits, centred, on whole pixels.
-        let r = unscaled(screen, vec2(1600.0, 1200.0), 1.0);
+        let r = picture_rect(screen, vec2(1600.0, 1200.0), 1.0);
         assert_eq!(r.size(), vec2(1440.0, 1080.0));
         assert_eq!(r.min, pos2(240.0, 0.0));
-        let r = unscaled(screen, vec2(1001.0, 1000.0), 1.5);
+        let r = picture_rect(screen, vec2(1001.0, 1000.0), 1.5);
         assert_eq!(r.min.x * 1.5, (r.min.x * 1.5).round());
-        assert!(screen.expand(1.0).contains_rect(r), "{r:?}");
+        assert!(screen.contains_rect(r), "{r:?}");
+    }
+
+    /// Areas on fractional points (a split between tiles, a 125 % screen):
+    /// the snapped corners stay inside, on whole pixels. Before 22 Dec 2026
+    /// (round 3) the end was rounded outwards, up to half a pixel past.
+    #[test]
+    fn snapping_never_leaves_the_area() {
+        for ppp in [1.0, 1.25, 1.5, 2.0] {
+            for offset in [0.0, 0.3, 0.5, 0.7] {
+                for (w, h) in [(1000.4, 700.6), (1440.0, 900.0), (961.5, 540.5)] {
+                    let area = Rect::from_min_size(pos2(offset, offset * 2.0), vec2(w, h));
+                    for image in [
+                        vec2(1920.0, 1080.0),
+                        vec2(1001.0, 999.0),
+                        vec2(1440.0, 900.0),
+                    ] {
+                        let r = picture_rect(area, image, ppp);
+                        assert!(area.contains_rect(r), "{ppp} {area:?} {image:?}: {r:?}");
+                        for v in [r.min.x, r.min.y, r.max.x, r.max.y] {
+                            let p = v * ppp;
+                            assert!(
+                                (p - p.round()).abs() < 1e-3,
+                                "{ppp} {area:?} {image:?}: {r:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_picture_slightly_larger_than_the_area_is_shrunk_not_cut() {
+        let area = Rect::from_min_size(egui::Pos2::ZERO, vec2(1440.0, 900.0));
+        let r = picture_rect(area, vec2(1450.0, 905.0), 1.0);
+        assert!(area.contains_rect(r), "{r:?} spills out of {area:?}");
+        // Slightly smaller is still drawn 1:1.
+        let r = picture_rect(area, vec2(1432.0, 895.0), 1.0);
+        assert_eq!(r.size(), vec2(1432.0, 895.0));
     }
 
     #[test]
     fn a_second_screen_without_a_size_takes_the_area() {
         let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0));
-        assert_eq!(unscaled(screen, vec2(0.0, 0.0), 1.0), screen);
-        assert_eq!(unscaled(screen, vec2(10.0, 10.0), 0.0), screen);
+        assert_eq!(picture_rect(screen, vec2(0.0, 0.0), 1.0), screen);
+        assert_eq!(picture_rect(screen, vec2(10.0, 10.0), 0.0), screen);
     }
 
     #[test]

@@ -19,6 +19,9 @@ finish-args:
   - --device=dri
   # For "Share computer sound" on the sender, and playing it on the receiver.
   - --socket=pulseaudio
+  # Keeps the idle lock off while casting (crates/apps/openplay-sender/src/awake.rs);
+  # without it the sandbox drops the call and GNOME locks, stopping capture.
+  - --talk-name=org.freedesktop.ScreenSaver
   #
   # No --talk-name=org.freedesktop.portal.* either: every portal name is already
   # reachable from inside a sandbox by default, so those lines granted nothing.
