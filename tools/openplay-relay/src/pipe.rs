@@ -33,11 +33,21 @@ impl Budget {
     /// Pays for a frame. `false` when the budget does not cover it.
     pub(crate) fn pay(&self, frame: &Message) -> bool {
         let cost = frame.len() as u64 + FRAME_HEADER;
-        self.0
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
-                left.checked_sub(cost)
-            })
-            .is_ok()
+        // A compare-exchange loop: `fetch_update` is deprecated on newer Rust and its
+        // replacement `try_update` is newer than the MSRV.
+        let mut left = self.0.load(Ordering::Relaxed);
+        loop {
+            let Some(after) = left.checked_sub(cost) else {
+                return false;
+            };
+            match self
+                .0
+                .compare_exchange_weak(left, after, Ordering::Relaxed, Ordering::Relaxed)
+            {
+                Ok(_) => return true,
+                Err(now) => left = now,
+            }
+        }
     }
 }
 
