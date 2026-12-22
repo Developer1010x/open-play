@@ -31,6 +31,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
+use openplay_abilities::PromptId;
 use openplay_common::{AppConfig, PROTOCOL_VERSION};
 use openplay_crypto::pairing::{self, CodeExchange, PairedStore, Side};
 use openplay_crypto::CertificateManager;
@@ -120,6 +121,7 @@ enum Command {
     /// The answer to "Allow this device to send you files?".
     FilesDecide {
         connection: ConnectionId,
+        prompt: PromptId,
         allow: bool,
     },
     /// The answer to an offered transfer, or Cancel on a running one.
@@ -129,6 +131,7 @@ enum Command {
     /// The answer to "Share clipboards with this device?".
     ClipboardDecide {
         connection: ConnectionId,
+        prompt: PromptId,
         allow: bool,
     },
     /// "Send clipboard" was pressed and the window read this text.
@@ -164,6 +167,34 @@ pub struct NetHandle {
     clipboard: SharedClipboardView,
 }
 
+#[cfg(test)]
+impl NetHandle {
+    /// A handle with nothing behind it, for window tests. The second value
+    /// gives the clipboard text the window asked to send, one per call.
+    pub(crate) fn for_test(
+        clipboard: SharedClipboardView,
+    ) -> (Self, impl FnMut() -> Option<(ConnectionId, String)>) {
+        let (commands, mut sent) = mpsc::unbounded_channel();
+        let net = Self {
+            _runtime: tokio::runtime::Builder::new_current_thread()
+                .build()
+                .expect("runtime"),
+            _advertiser: None,
+            status: Arc::new(Mutex::new(Status::Waiting)),
+            tiles: SharedTiles::default(),
+            commands,
+            paired: PairedStore::new(std::path::PathBuf::new()),
+            files: SharedFiles::default(),
+            clipboard,
+        };
+        let next = move || match sent.try_recv() {
+            Ok(Command::ClipboardSend(connection, text)) => Some((connection, text.0)),
+            _ => None,
+        };
+        (net, next)
+    }
+}
+
 impl NetHandle {
     /// Status cell which the window reads every frame.
     pub fn status(&self) -> SharedStatus {
@@ -191,18 +222,23 @@ impl NetHandle {
         self.files.lock().map(|v| v.clone()).unwrap_or_default()
     }
 
-    /// Answers "Allow this device to send you files?". The connection comes
-    /// from the [`FilesAsk`] on screen, so the answer cannot reach another
-    /// device.
-    pub fn decide_files(&self, connection: ConnectionId, allow: bool) {
-        self.send(Command::FilesDecide { connection, allow });
+    /// Answers "Allow this device to send you files?". The connection and the
+    /// prompt come from the [`FilesAsk`] on screen, so the answer cannot reach
+    /// another device or a later question.
+    pub fn decide_files(&self, connection: ConnectionId, prompt: PromptId, allow: bool) {
+        self.send(Command::FilesDecide {
+            connection,
+            prompt,
+            allow,
+        });
     }
 
-    /// Accepts or declines the transfer offered by `connection`.
-    pub fn decide_transfer(&self, connection: ConnectionId, accept: bool) {
+    /// Accepts or declines the offer `offer` of `connection`, as named by the
+    /// [`TransferStage::Offered`] on screen.
+    pub fn decide_transfer(&self, connection: ConnectionId, offer: u64, allow: bool) {
         self.send(Command::Transfer(
             connection,
-            files::TransferCommand::Decide(accept),
+            files::TransferCommand::Decide { offer, allow },
         ));
     }
 
@@ -259,9 +295,15 @@ impl NetHandle {
         }
     }
 
-    /// Answers "Share clipboards with this device?".
-    pub fn decide_clipboard(&self, connection: ConnectionId, allow: bool) {
-        self.send(Command::ClipboardDecide { connection, allow });
+    /// Answers "Share clipboards with this device?". The connection and the
+    /// prompt come from the [`ClipboardAsk`] on screen, so the answer cannot
+    /// reach another device or a later question.
+    pub fn decide_clipboard(&self, connection: ConnectionId, prompt: PromptId, allow: bool) {
+        self.send(Command::ClipboardDecide {
+            connection,
+            prompt,
+            allow,
+        });
     }
 
     /// Sends `text`, which the window just read from the clipboard because

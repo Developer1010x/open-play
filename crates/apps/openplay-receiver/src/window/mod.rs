@@ -17,6 +17,7 @@ mod files;
 mod layout;
 mod netaddr;
 mod prompt;
+mod question;
 mod room;
 mod video;
 mod waiting;
@@ -55,6 +56,8 @@ pub struct ReceiverWindow {
     remember: bool,
     /// Shared Clipboard: a pending "Send clipboard" and what to tell the person.
     clipboard: clipboard::ClipboardPanel,
+    /// The one question on screen.
+    questions: question::QuestionSlot,
     show_stats: bool,
     last_pointer_move: Instant,
     /// Address to type on a sender which cannot discover us.
@@ -111,6 +114,7 @@ impl ReceiverWindow {
             // Off: one quick Allow must not switch the code off for good.
             remember: false,
             clipboard: Default::default(),
+            questions: Default::default(),
             show_stats: false,
             last_pointer_move: Instant::now(),
             local_address: local_address(),
@@ -210,20 +214,15 @@ impl ReceiverWindow {
         }
     }
 
-    /// Whether somebody is waiting for an answer on this screen.
+    /// Whether somebody is waiting for an answer that this window would
+    /// show: the same questions [`question::pending`] puts on screen.
     pub fn wants_attention(&self) -> bool {
-        let files = self.files_view();
-        matches!(
+        let (status, files, clipboard) = (
             self.current_status(),
-            Status::PendingConsent { .. } | Status::ShowingCode { .. }
-        ) || self
-            .net
-            .as_ref()
-            .is_some_and(|net| net.clipboard().ask.is_some())
-            || files.ask.is_some()
-            || files
-                .transfer
-                .is_some_and(|t| matches!(t.stage, crate::net::TransferStage::Offered { .. }))
+            self.files_view(),
+            self.clipboard_view(),
+        );
+        !question::pending(&status, &files, &clipboard, self.is_showing_video()).is_empty()
     }
 
     /// Tells if anybody's screen is being shown now.
@@ -377,6 +376,13 @@ impl eframe::App for ReceiverWindow {
             theme::BACKGROUND
         };
 
+        // Decided before anything is drawn, from one reading of the files and
+        // the clipboard.
+        let files = self.files_view();
+        let clipboard = self.clipboard_view();
+        let waiting = question::pending(&status, &files, &clipboard, streaming);
+        let question = self.questions.show(&waiting, Instant::now());
+
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(fill))
             .show(ctx, |ui| {
@@ -399,16 +405,17 @@ impl eframe::App for ReceiverWindow {
                 }
             });
 
-        let cast_question = matches!(
-            status,
-            Status::PendingConsent { .. } | Status::ShowingCode { .. }
-        );
-        if streaming && cast_question {
+        if streaming
+            && matches!(
+                question,
+                Some(question::Question::Cast(_) | question::Question::Code(_))
+            )
+        {
             self.floating_question(ctx, &status);
         }
         // Files come only from a device that is casting, so over the video.
-        self.files_overlay(ctx, cast_question);
-        self.clipboard_overlay(ctx, cast_question);
+        self.files_overlay(ctx, &files, question);
+        self.clipboard_overlay(ctx, &clipboard, question);
 
         if dimmed {
             dim_overlay(ctx);

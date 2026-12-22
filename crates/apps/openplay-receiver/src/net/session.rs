@@ -66,16 +66,20 @@ impl SessionLoop {
                     Command::Disconnect(connection) => {
                         self.tear_down(connection, SessionEndReason::UserStopped);
                     }
-                    Command::FilesDecide { connection, allow } => {
-                        self.handle_files_decision(connection, allow);
-                    }
+                    Command::FilesDecide {
+                        connection,
+                        prompt,
+                        allow,
+                    } => self.handle_files_decision(connection, prompt, allow),
                     Command::Transfer(connection, command) => {
                         self.handle_transfer_command(connection, command);
                     }
                     Command::FilesStop(connection) => self.stop_files_and_tell(connection),
-                    Command::ClipboardDecide { connection, allow } => {
-                        self.handle_clipboard_decision(connection, allow);
-                    }
+                    Command::ClipboardDecide {
+                        connection,
+                        prompt,
+                        allow,
+                    } => self.handle_clipboard_decision(connection, prompt, allow),
                     Command::ClipboardSend(connection, text) => {
                         self.handle_clipboard_send(connection, text.0);
                     }

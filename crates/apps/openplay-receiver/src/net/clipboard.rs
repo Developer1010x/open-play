@@ -30,7 +30,7 @@ use openplay_abilities::{Abilities, Ability, Outcome, PromptId, RequestError, Sc
 use openplay_pipeline::OpenedChannel;
 use openplay_protocol::{AbilityAction, AbilityDenyReason, AbilityMessage};
 
-use super::files::Frames;
+use super::files::{Frames, MAX_WITHDRAWN_QUESTIONS};
 use super::*;
 
 /// What the window shows about the clipboard.
@@ -63,6 +63,8 @@ impl std::fmt::Debug for ClipboardView {
 pub struct ClipboardAsk {
     pub connection: ConnectionId,
     pub sender_name: String,
+    /// The answer must name this question.
+    pub prompt: PromptId,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,9 +99,37 @@ pub(super) struct ClipboardLinkState {
     /// the channel's task when the device broke the rules.
     denied: Arc<AtomicBool>,
     prompt: Option<PromptId>,
+    /// Questions the device took back before a person answered.
+    withdrawn: u32,
     task: Option<mpsc::UnboundedSender<ClipboardCommand>>,
     /// How many `clipboard` channels this connection has opened.
     opens: u32,
+}
+
+/// What to do with a new `clipboard` channel.
+#[derive(Debug, PartialEq, Eq)]
+enum Admit {
+    Keep,
+    /// One is open already. A second one beside a running task would be a
+    /// channel the window shows no line and no Stop for.
+    Second,
+    /// Over [`MAX_CHANNELS_PER_CAST`]: sharing stops, and the device is not
+    /// asked about again.
+    TooMany,
+}
+
+impl ClipboardLinkState {
+    fn admit(&mut self) -> Admit {
+        if self.task.as_ref().is_some_and(|task| !task.is_closed()) {
+            return Admit::Second;
+        }
+        self.opens += 1;
+        if self.opens > MAX_CHANNELS_PER_CAST {
+            self.denied.store(true, Ordering::SeqCst);
+            return Admit::TooMany;
+        }
+        Admit::Keep
+    }
 }
 
 /// The most `clipboard` channels one connection may open in a cast. Each one
@@ -107,7 +137,7 @@ pub(super) struct ClipboardLinkState {
 const MAX_CHANNELS_PER_CAST: u32 = 20;
 
 /// Whole items in a row that no honest device sends (not text, not UTF-8,
-/// too large, empty: its own rules refuse those before sending) before the
+/// too large, empty, with control characters: its own rules refuse those before sending) before the
 /// channel is closed and the device is not asked about again.
 const MAX_BAD_ITEMS_IN_A_ROW: u32 = 3;
 
@@ -155,6 +185,14 @@ impl SessionLoop {
             AbilityAction::Request => self.clipboard_requested(connection, reply, name),
             AbilityAction::Stop => {
                 info!(%connection, "Sender stopped sharing clipboards");
+                if let Some(link) = self.clipboard.links.get_mut(&connection) {
+                    if link.prompt.is_some() {
+                        link.withdrawn += 1;
+                        if link.withdrawn >= MAX_WITHDRAWN_QUESTIONS {
+                            link.denied.store(true, Ordering::SeqCst);
+                        }
+                    }
+                }
                 self.stop_clipboard(connection);
             }
             AbilityAction::Grant | AbilityAction::Deny { .. } | AbilityAction::Unknown => {}
@@ -168,6 +206,12 @@ impl SessionLoop {
         name: &str,
     ) {
         let deny = |reason| answer(reply, AbilityAction::Deny { reason });
+        // A shared board: text would stay on its clipboard for the next guest.
+        if self.config.room_mode {
+            debug!(%connection, "Clipboard asked for in room mode; not supported");
+            deny(AbilityDenyReason::Unsupported);
+            return;
+        }
         if self
             .clipboard
             .links
@@ -199,6 +243,7 @@ impl SessionLoop {
                     view.ask = Some(ClipboardAsk {
                         connection,
                         sender_name: name.to_string(),
+                        prompt,
                     });
                 });
             }
@@ -220,16 +265,22 @@ impl SessionLoop {
     }
 
     /// The person answered "Share clipboards with this device?".
-    pub(super) fn handle_clipboard_decision(&mut self, connection: ConnectionId, allow: bool) {
-        let Some(prompt) = self
+    pub(super) fn handle_clipboard_decision(
+        &mut self,
+        connection: ConnectionId,
+        prompt: PromptId,
+        allow: bool,
+    ) {
+        let open = self
             .clipboard
             .links
             .get_mut(&connection)
-            .and_then(|link| link.prompt.take())
-        else {
+            .filter(|link| link.prompt == Some(prompt));
+        let Some(link) = open else {
             debug!(%connection, "Clipboard answer for a question that is no longer open");
             return;
         };
+        link.prompt = None;
         edit_view(&self.clipboard.view, |view| {
             if view
                 .ask
@@ -299,20 +350,19 @@ impl SessionLoop {
             return;
         }
         let link = self.clipboard.links.entry(connection).or_default();
-        // One `clipboard` channel at a time. A second one beside a running
-        // task would be a channel the window shows no line and no Stop for.
-        if link.task.as_ref().is_some_and(|task| !task.is_closed()) {
-            warn!(%connection, "A second clipboard channel was opened; closing it");
-            channel.close();
-            return;
-        }
-        link.opens += 1;
-        if link.opens > MAX_CHANNELS_PER_CAST {
-            warn!(%connection, "Too many clipboard channels in one cast; sharing is stopped");
-            channel.close();
-            link.denied.store(true, Ordering::SeqCst);
-            self.stop_clipboard_and_tell(connection);
-            return;
+        match link.admit() {
+            Admit::Keep => {}
+            Admit::Second => {
+                warn!(%connection, "A second clipboard channel was opened; closing it");
+                channel.close();
+                return;
+            }
+            Admit::TooMany => {
+                warn!(%connection, "Too many clipboard channels in one cast; sharing is stopped");
+                channel.close();
+                self.stop_clipboard_and_tell(connection);
+                return;
+            }
         }
         let (commands_tx, commands) = mpsc::unbounded_channel();
         link.task = Some(commands_tx);
@@ -498,9 +548,9 @@ impl ClipboardTask {
                         };
                         match sent {
                             Ok(frames) => {
-                                info!(bytes = text.len(), "Sending clipboard text");
+                                info!("Sending clipboard text");
                                 outbox.queue(frames);
-                                self.note(&format!("Clipboard sent to {}.", self.sender_name));
+                                self.note(&format!("Sending the clipboard to {}.", self.sender_name));
                             }
                             Err(why) => self.note(refusal_text(why)),
                         }
@@ -526,8 +576,15 @@ impl ClipboardTask {
                                 debug!("Clipboard text arrived after sharing stopped; dropped");
                                 continue;
                             }
-                            info!(bytes = text.len(), "Clipboard text arrived");
+                            info!("Clipboard text arrived");
                             edit_view(&self.view, |view| {
+                                // Once more under the view's lock: a Stop
+                                // clears the flag before it takes this lock
+                                // to drop waiting text, so whichever comes
+                                // first, no text is left after a Stop.
+                                if !self.allowed.load(Ordering::SeqCst) {
+                                    return;
+                                }
                                 view.arrived = Some(ArrivedText {
                                     connection: self.connection,
                                     sender_name: self.sender_name.clone(),
@@ -543,6 +600,7 @@ impl ClipboardTask {
                                     | Refused::NotUtf8
                                     | Refused::TooLarge
                                     | Refused::Empty
+                                    | Refused::ControlCharacters
                             );
                             if bad {
                                 bad_in_a_row += 1;
@@ -610,11 +668,36 @@ fn refusal_text(why: Refused) -> &'static str {
         Refused::Empty => "The clipboard has no text to send.",
         Refused::TooLarge => "The text on the clipboard is too long to send (64 KB at most).",
         Refused::NotText | Refused::NotUtf8 => "Only plain text can be sent.",
+        Refused::ControlCharacters => {
+            "The text has control characters that cannot be sent. Copy it as plain text."
+        }
         Refused::Echo => "That text was just shared; it was not sent again.",
         Refused::RateLimited => "Too many sends in a short time. Wait a few seconds.",
         Refused::Sensitive => "That copy is marked as a secret and was not sent.",
         Refused::NotAllowed | Refused::Off | Refused::WaitingForRequest => {
             "Clipboards are no longer shared with that device."
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_channel_at_a_time_and_a_limit_per_cast() {
+        let mut link = ClipboardLinkState::default();
+        assert_eq!(link.admit(), Admit::Keep);
+        let (task, running) = mpsc::unbounded_channel();
+        link.task = Some(task);
+        assert_eq!(link.admit(), Admit::Second, "the first is still running");
+        assert_eq!(link.opens, 1, "a refused second one is not counted");
+        drop(running);
+        for _ in 1..MAX_CHANNELS_PER_CAST {
+            assert_eq!(link.admit(), Admit::Keep);
+        }
+        assert!(!link.denied.load(Ordering::SeqCst));
+        assert_eq!(link.admit(), Admit::TooMany);
+        assert!(link.denied.load(Ordering::SeqCst));
     }
 }

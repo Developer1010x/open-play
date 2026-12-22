@@ -966,6 +966,17 @@ fn files_answer(action: AbilityAction) -> Option<SignalingMessage> {
     Some(ability("files", action))
 }
 
+/// The prompt id of the files question on screen.
+fn files_prompt(session: &SessionLoop) -> openplay_abilities::PromptId {
+    files_view(session).ask.expect("a files question").prompt
+}
+
+/// Answers the files question on screen.
+fn answer_files(session: &mut SessionLoop, connection: ConnectionId, allow: bool) {
+    let prompt = files_prompt(session);
+    session.handle_files_decision(connection, prompt, allow);
+}
+
 /// The accept rule's flag for connection 1, as `handle_offer` takes it.
 fn files_flag(session: &mut SessionLoop) -> Arc<std::sync::atomic::AtomicBool> {
     session.files_allowed_flag(ConnectionId::for_test(1))
@@ -989,6 +1000,7 @@ fn a_files_request_waits_for_a_person_and_allow_grants_it() {
         Some(FilesAsk {
             connection: id,
             sender_name: "Guest".to_string(),
+            prompt: files_prompt(&session),
         })
     );
     // The cast prompt's own status is untouched by a files question.
@@ -998,13 +1010,14 @@ fn a_files_request_waits_for_a_person_and_allow_grants_it() {
     send_as_owner(&mut session, files_request());
     assert!(rx.try_recv().is_err());
 
-    session.handle_files_decision(id, true);
+    let prompt = files_prompt(&session);
+    session.handle_files_decision(id, prompt, true);
     assert_eq!(rx.try_recv().ok(), files_answer(AbilityAction::Grant));
     assert!(flag.load(Ordering::SeqCst));
     assert_eq!(files_view(&session).ask, None);
 
     // A second answer to the same question does nothing.
-    session.handle_files_decision(id, false);
+    session.handle_files_decision(id, prompt, false);
     assert!(rx.try_recv().is_err());
     assert!(flag.load(Ordering::SeqCst));
 
@@ -1023,7 +1036,7 @@ fn deny_tells_the_sender_and_grants_nothing() {
     let flag = files_flag(&mut session);
 
     send_as_owner(&mut session, files_request());
-    session.handle_files_decision(ConnectionId::for_test(1), false);
+    answer_files(&mut session, ConnectionId::for_test(1), false);
     assert_eq!(
         rx.try_recv().ok(),
         files_answer(AbilityAction::Deny {
@@ -1053,6 +1066,28 @@ fn deny_tells_the_sender_and_grants_nothing() {
     assert!(!flag.load(Ordering::SeqCst));
 }
 
+/// An answer names one question. A click made for an earlier one, from the
+/// same connection, must not answer the question which followed it.
+#[test]
+fn an_answer_to_an_earlier_files_question_grants_nothing() {
+    let mut session = loop_under_test();
+    let mut rx = join(&mut session, 1);
+    drain(&mut rx);
+    let id = ConnectionId::for_test(1);
+    let flag = files_flag(&mut session);
+
+    send_as_owner(&mut session, files_request());
+    let earlier = files_prompt(&session);
+    send_as_owner(&mut session, ability("files", AbilityAction::Stop));
+    send_as_owner(&mut session, files_request());
+    drain(&mut rx);
+
+    session.handle_files_decision(id, earlier, true);
+    assert!(rx.try_recv().is_err());
+    assert!(!flag.load(Ordering::SeqCst));
+    assert_ne!(files_prompt(&session), earlier);
+}
+
 /// Two devices may send files. While the first one's offer waits for an
 /// answer, the second one's failed attempt must not take its place on screen.
 #[test]
@@ -1070,6 +1105,7 @@ fn another_devices_failure_does_not_replace_the_offer_on_screen() {
         started: std::time::Instant::now(),
     };
     let offered = TransferStage::Offered {
+        offer: 1,
         names: vec![("a.txt".to_string(), 1)],
         count: 1,
         total: 1,
@@ -1130,7 +1166,8 @@ fn a_second_device_cannot_replace_the_files_question_on_screen() {
         Some(ConnectionId::for_test(1))
     );
     // An answer aimed at the second device does not answer the first's question.
-    session.handle_files_decision(ConnectionId::for_test(2), true);
+    let prompt = files_prompt(&session);
+    session.handle_files_decision(ConnectionId::for_test(2), prompt, true);
     assert!(first.try_recv().is_err());
     assert!(files_view(&session).ask.is_some());
 }
@@ -1154,7 +1191,7 @@ fn the_files_permission_ends_with_the_session_and_with_stop() {
     };
 
     send_as_owner(&mut session, files_request());
-    session.handle_files_decision(id, true);
+    answer_files(&mut session, id, true);
     drain(&mut rx);
     assert!(granted(&session) && flag.load(Ordering::SeqCst));
 
@@ -1166,14 +1203,14 @@ fn the_files_permission_ends_with_the_session_and_with_stop() {
 
     // Granted again, then the sender itself says stop.
     send_as_owner(&mut session, files_request());
-    session.handle_files_decision(id, true);
+    answer_files(&mut session, id, true);
     assert!(granted(&session));
     send_as_owner(&mut session, ability("files", AbilityAction::Stop));
     assert!(!granted(&session) && !flag.load(Ordering::SeqCst));
 
     // Granted again, then the session ends.
     send_as_owner(&mut session, files_request());
-    session.handle_files_decision(id, true);
+    answer_files(&mut session, id, true);
     assert!(granted(&session));
     session.tear_down(id, SessionEndReason::UserStopped);
     assert!(!granted(&session) && !flag.load(Ordering::SeqCst));
@@ -1285,6 +1322,22 @@ fn bench(granted: bool) -> Bench {
 }
 
 impl Bench {
+    /// The number of the offer on screen.
+    fn offer(&self) -> u64 {
+        match self.stage() {
+            Some(TransferStage::Offered { offer, .. }) => offer,
+            other => panic!("no offer on screen: {other:?}"),
+        }
+    }
+
+    /// Accept or Decline, for the offer on screen.
+    fn answer(&self, allow: bool) {
+        self.command(TransferCommand::Decide {
+            offer: self.offer(),
+            allow,
+        });
+    }
+
     fn stage(&self) -> Option<TransferStage> {
         self.view.lock().unwrap().transfer.clone().map(|t| t.stage)
     }
@@ -1371,6 +1424,7 @@ async fn an_accepted_transfer_is_saved_and_shown_step_by_step() {
         names,
         count,
         total,
+        ..
     }) = bench.stage()
     else {
         unreachable!()
@@ -1380,7 +1434,16 @@ async fn an_accepted_transfer_is_saved_and_shown_step_by_step() {
     assert_eq!(names[0], ("big.bin".to_string(), 900_000));
     assert!(bench.saved().is_empty());
 
-    bench.command(TransferCommand::Decide(true));
+    // An Accept for some other offer changes nothing.
+    bench.command(TransferCommand::Decide {
+        offer: bench.offer() + 1_000_000,
+        allow: true,
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(matches!(bench.stage(), Some(TransferStage::Offered { .. })));
+    assert!(bench.saved().is_empty());
+
+    bench.answer(true);
     let events = bench
         .carry(&mut sender, |_, events| events.contains(&SenderEvent::Done))
         .await;
@@ -1411,7 +1474,7 @@ async fn a_declined_transfer_writes_nothing_and_leaves_the_screen() {
         })
         .await;
 
-    bench.command(TransferCommand::Decide(false));
+    bench.answer(false);
     let events = bench
         .carry(&mut sender, |_, events| !events.is_empty())
         .await;
@@ -1433,7 +1496,7 @@ async fn stopping_mid_file_removes_the_half_file_and_closes_the_channel() {
             matches!(b.stage(), Some(TransferStage::Offered { .. }))
         })
         .await;
-    bench.command(TransferCommand::Decide(true));
+    bench.answer(true);
     bench
         .carry(&mut sender, |b, _| {
             matches!(b.stage(), Some(TransferStage::Receiving { written, .. }) if written > 0)
@@ -1537,7 +1600,7 @@ async fn accept_after_the_permission_was_stopped_writes_nothing() {
         .lock()
         .unwrap()
         .end_session(&ConnectionId::for_test(1).to_string());
-    bench.command(TransferCommand::Decide(true));
+    bench.answer(true);
     let events = bench
         .carry(&mut sender, |_, events| !events.is_empty())
         .await;
@@ -1560,12 +1623,13 @@ fn a_withdrawn_files_request_takes_its_question_off_the_screen() {
 
     send_as_owner(&mut session, files_request());
     assert!(files_view(&session).ask.is_some());
+    let prompt = files_prompt(&session);
     send_as_owner(&mut session, ability("files", AbilityAction::Stop));
     assert_eq!(files_view(&session).ask, None);
     assert!(first.try_recv().is_err(), "a withdrawal needs no answer");
 
     // An Allow that was already on its way grants nothing.
-    session.handle_files_decision(ConnectionId::for_test(1), true);
+    session.handle_files_decision(ConnectionId::for_test(1), prompt, true);
     assert!(first.try_recv().is_err());
     assert!(!flag.load(Ordering::SeqCst));
 
@@ -1594,7 +1658,7 @@ async fn a_frame_after_the_transfer_is_over_does_not_make_the_receiver_close() {
             matches!(b.stage(), Some(TransferStage::Offered { .. }))
         })
         .await;
-    bench.command(TransferCommand::Decide(false));
+    bench.answer(false);
     bench
         .carry(&mut sender, |_, events| !events.is_empty())
         .await;
@@ -1625,6 +1689,15 @@ fn clipboard_view(session: &SessionLoop) -> ClipboardView {
     session.clipboard.view.lock().unwrap().clone()
 }
 
+/// Presses Allow or Deny on the clipboard question that is on screen.
+fn decide_clipboard(session: &mut SessionLoop, connection: ConnectionId, allow: bool) {
+    let prompt = clipboard_view(session)
+        .ask
+        .expect("a clipboard question")
+        .prompt;
+    session.handle_clipboard_decision(connection, prompt, allow);
+}
+
 fn clipboard_request() -> SignalingMessage {
     ability("clipboard", AbilityAction::Request)
 }
@@ -1645,17 +1718,12 @@ fn a_clipboard_request_waits_for_a_person_and_allow_grants_it() {
     send_as_owner(&mut session, clipboard_request());
     assert!(rx.try_recv().is_err(), "no answer before a person decides");
     assert!(!flag.load(Ordering::SeqCst));
-    assert_eq!(
-        clipboard_view(&session).ask,
-        Some(ClipboardAsk {
-            connection: id,
-            sender_name: "Guest".to_string(),
-        })
-    );
+    let ask = clipboard_view(&session).ask.expect("a clipboard question");
+    assert_eq!((ask.connection, ask.sender_name.as_str()), (id, "Guest"));
     // It is its own question: the files one is not raised by it.
     assert_eq!(files_view(&session).ask, None);
 
-    session.handle_clipboard_decision(id, true);
+    decide_clipboard(&mut session, id, true);
     assert_eq!(rx.try_recv().ok(), clipboard_answer(AbilityAction::Grant));
     assert!(flag.load(Ordering::SeqCst));
     assert_eq!(clipboard_view(&session).ask, None);
@@ -1666,6 +1734,36 @@ fn a_clipboard_request_waits_for_a_person_and_allow_grants_it() {
     send_as_owner(&mut session, clipboard_request());
     assert_eq!(rx.try_recv().ok(), clipboard_answer(AbilityAction::Grant));
     assert_eq!(clipboard_view(&session).ask, None);
+}
+
+/// An Allow meant for a question that has gone must not answer the next one.
+#[test]
+fn an_answer_to_an_earlier_clipboard_question_is_dropped() {
+    let mut session = loop_under_test();
+    let mut rx = join(&mut session, 1);
+    drain(&mut rx);
+    let id = ConnectionId::for_test(1);
+    let flag = session.clipboard_allowed_flag(id);
+
+    send_as_owner(&mut session, clipboard_request());
+    let earlier = clipboard_view(&session).ask.expect("a question").prompt;
+    send_as_owner(&mut session, ability("clipboard", AbilityAction::Stop));
+    send_as_owner(&mut session, clipboard_request());
+    let now = clipboard_view(&session).ask.expect("a new question").prompt;
+    assert_ne!(earlier, now);
+    drain(&mut rx);
+
+    session.handle_clipboard_decision(id, earlier, true);
+    assert!(rx.try_recv().is_err(), "nothing is granted");
+    assert!(!flag.load(Ordering::SeqCst));
+    assert_eq!(
+        clipboard_view(&session).ask.map(|ask| ask.prompt),
+        Some(now),
+        "the new question still waits"
+    );
+
+    session.handle_clipboard_decision(id, now, true);
+    assert!(flag.load(Ordering::SeqCst));
 }
 
 #[test]
@@ -1682,7 +1780,7 @@ fn a_no_to_the_clipboard_stands_for_the_rest_of_the_cast() {
     };
 
     send_as_owner(&mut session, clipboard_request());
-    session.handle_clipboard_decision(id, false);
+    decide_clipboard(&mut session, id, false);
     assert_eq!(rx.try_recv().ok(), denied());
     for _ in 0..3 {
         send_as_owner(&mut session, clipboard_request());
@@ -1716,7 +1814,7 @@ fn the_files_and_clipboard_questions_do_not_overlap() {
     assert!(files_view(&session).ask.is_some());
     assert_eq!(clipboard_view(&session).ask, None);
 
-    session.handle_files_decision(id, false);
+    answer_files(&mut session, id, false);
     drain(&mut rx);
     send_as_owner(&mut session, clipboard_request());
     assert!(clipboard_view(&session).ask.is_some());
@@ -1746,7 +1844,7 @@ fn the_clipboard_permission_ends_with_stop_and_with_the_session() {
     };
     let allow = |session: &mut SessionLoop, rx: &mut mpsc::Receiver<SignalingMessage>| {
         send_as_owner(session, clipboard_request());
-        session.handle_clipboard_decision(id, true);
+        decide_clipboard(session, id, true);
         drain(rx);
     };
 
@@ -1873,6 +1971,14 @@ impl ClipBench {
         self.rules.abilities.lock().unwrap().clone()
     }
 
+    /// Waits for the task to end, and fails if it does not.
+    async fn ended(&mut self) {
+        tokio::time::timeout(std::time::Duration::from_secs(10), &mut self.task)
+            .await
+            .expect("the channel was not closed")
+            .unwrap();
+    }
+
     async fn until<T>(&mut self, mut ready: impl FnMut(&mut ClipBench) -> Option<T>) -> T {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
@@ -1924,7 +2030,7 @@ async fn text_crosses_the_clipboard_channel_both_ways() {
         .await;
     assert_eq!(got, "copied on the board");
     let note = bench.until(|b| b.view.lock().unwrap().note.take()).await;
-    assert_eq!(note, "Clipboard sent to Guest.");
+    assert_eq!(note, "Sending the clipboard to Guest.");
     assert!(!bench.closed.load(Ordering::SeqCst));
 }
 
@@ -2032,7 +2138,7 @@ async fn items_refused_in_a_row_close_the_channel() {
     for _ in 0..3 {
         not_utf8(&wire);
     }
-    (&mut bench.task).await.unwrap();
+    bench.ended().await;
     assert!(bench.closed.load(Ordering::SeqCst));
     assert!(!bench.granted());
     assert!(bench.denied.load(Ordering::SeqCst));
@@ -2056,10 +2162,12 @@ async fn items_refused_in_a_row_close_the_channel() {
     assert!(bench.granted() && !bench.denied.load(Ordering::SeqCst));
     for n in 8..30 {
         for frame in bench.item_frames(&format!("item {n}")) {
-            wire.send(frame).unwrap();
+            // The task may close the channel before the last of these is sent:
+            // that is what is being tested, so a failed send is fine here.
+            let _ = wire.send(frame);
         }
     }
-    (&mut bench.task).await.unwrap();
+    bench.ended().await;
     assert!(bench.closed.load(Ordering::SeqCst));
     assert!(!bench.granted(), "the permission ended with the channel");
     assert!(!bench.denied.load(Ordering::SeqCst), "but it may ask again");
@@ -2133,9 +2241,9 @@ fn stopping_files_leaves_the_clipboard_shared_and_the_other_way_round() {
     };
 
     send_as_owner(&mut session, clipboard_request());
-    session.handle_clipboard_decision(id, true);
+    decide_clipboard(&mut session, id, true);
     send_as_owner(&mut session, files_request());
-    session.handle_files_decision(id, true);
+    answer_files(&mut session, id, true);
     drain(&mut rx);
     assert!(granted(&session, Ability::Clipboard) && granted(&session, Ability::Files));
 
@@ -2150,7 +2258,7 @@ fn stopping_files_leaves_the_clipboard_shared_and_the_other_way_round() {
 
     // And the other way round.
     send_as_owner(&mut session, files_request());
-    session.handle_files_decision(id, true);
+    answer_files(&mut session, id, true);
     drain(&mut rx);
     send_as_owner(&mut session, ability("clipboard", AbilityAction::Stop));
     assert!(!granted(&session, Ability::Clipboard) && !clipboard_flag.load(Ordering::SeqCst));
@@ -2161,7 +2269,7 @@ fn stopping_files_leaves_the_clipboard_shared_and_the_other_way_round() {
     assert!(clipboard_view(&session).ask.is_some());
     send_as_owner(&mut session, ability("files", AbilityAction::Stop));
     assert!(clipboard_view(&session).ask.is_some());
-    session.handle_clipboard_decision(id, true);
+    decide_clipboard(&mut session, id, true);
     assert_eq!(rx.try_recv().ok(), clipboard_answer(AbilityAction::Grant));
 }
 
@@ -2174,7 +2282,7 @@ fn text_that_waits_is_dropped_when_sharing_stops() {
     drain(&mut rx);
     let id = ConnectionId::for_test(1);
     send_as_owner(&mut session, clipboard_request());
-    session.handle_clipboard_decision(id, true);
+    decide_clipboard(&mut session, id, true);
     session.clipboard.view.lock().unwrap().arrived = Some(ArrivedText {
         connection: ConnectionId::for_test(1),
         sender_name: "Guest".to_string(),
@@ -2201,31 +2309,110 @@ fn text_that_waits_is_dropped_when_sharing_stops() {
 }
 
 /// An item that began while clipboards were shared and ends after sharing
-/// was stopped is not put on the clipboard.
+/// was stopped is not put on the clipboard. The session loop's Stop takes
+/// both the grant and the accept flag; each is checked on its own here, so
+/// that the check of the grant (`still_shared`) is covered too: the flag is
+/// also read again when the text is stored.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_item_that_finishes_after_sharing_stopped_is_dropped() {
+    for grant_only in [true, false] {
+        let bench = clip_bench();
+        let wire = bench.to_receiver.clone().unwrap();
+        // Three frames: the start and two of data.
+        let frames = bench.item_frames(&"x".repeat(20_000));
+        assert_eq!(frames.len(), 3);
+        wire.send(frames[0].clone()).unwrap();
+        wire.send(frames[1].clone()).unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+        bench
+            .rules
+            .abilities
+            .lock()
+            .unwrap()
+            .stop(&ConnectionId::for_test(1).to_string(), Ability::Clipboard);
+        if !grant_only {
+            bench.allowed.store(false, Ordering::SeqCst);
+        }
+
+        wire.send(frames[2].clone()).unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(
+            bench.view.lock().unwrap().arrived.is_none(),
+            "text reached the window after sharing was stopped (grant only: {grant_only})"
+        );
+    }
+}
+
+/// Stop lands between the task's last look at the permission and the moment
+/// it hands the text over. The text must not be left for the window.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_while_text_is_handed_over_drops_it() {
     let bench = clip_bench();
-    let wire = bench.to_receiver.clone().unwrap();
-    // Three frames: the start and two of data.
-    let frames = bench.item_frames(&"x".repeat(20_000));
-    assert_eq!(frames.len(), 3);
-    wire.send(frames[0].clone()).unwrap();
-    wire.send(frames[1].clone()).unwrap();
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-
-    // Stop, as the session loop does it: the permission and the flag go.
-    bench
-        .rules
-        .abilities
-        .lock()
-        .unwrap()
-        .stop(&ConnectionId::for_test(1).to_string(), Ability::Clipboard);
-    bench.allowed.store(false, Ordering::SeqCst);
-
-    wire.send(frames[2].clone()).unwrap();
+    {
+        // Holding the view stops the task at the last step. Blocking sleeps:
+        // the task runs on another thread.
+        let _view = bench.view.lock().unwrap();
+        for frame in bench.item_frames("just too late") {
+            bench.to_receiver.as_ref().unwrap().send(frame).unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        bench.allowed.store(false, Ordering::SeqCst);
+    }
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-    assert!(
-        bench.view.lock().unwrap().arrived.is_none(),
-        "text reached the window after sharing was stopped"
+    assert!(bench.view.lock().unwrap().arrived.is_none());
+}
+
+/// On a shared board the text would stay for the next guest: the clipboard is
+/// not offered in room mode, and no question comes up.
+#[test]
+fn room_mode_does_not_share_clipboards() {
+    let mut session = loop_under_test();
+    session.config.room_mode = true;
+    let mut rx = join(&mut session, 1);
+    drain(&mut rx);
+    send_as_owner(&mut session, clipboard_request());
+    assert_eq!(
+        rx.try_recv().ok(),
+        clipboard_answer(AbilityAction::Deny {
+            reason: AbilityDenyReason::Unsupported,
+        })
     );
+    assert_eq!(clipboard_view(&session).ask, None);
+    // Only the clipboard: files are still asked about.
+    send_as_owner(&mut session, files_request());
+    assert!(files_view(&session).ask.is_some());
+}
+
+/// Asking and stopping in turns must not bring the question back for ever.
+#[test]
+fn a_device_that_keeps_taking_its_question_back_is_denied() {
+    for kind in ["clipboard", "files"] {
+        let mut session = loop_under_test();
+        let mut rx = join(&mut session, 1);
+        drain(&mut rx);
+        let asked = |session: &SessionLoop| {
+            files_view(session).ask.is_some() || clipboard_view(session).ask.is_some()
+        };
+        for _ in 0..3 {
+            send_as_owner(&mut session, ability(kind, AbilityAction::Request));
+            assert!(asked(&session), "{kind}");
+            send_as_owner(&mut session, ability(kind, AbilityAction::Stop));
+            // A Stop with no question open does not count.
+            send_as_owner(&mut session, ability(kind, AbilityAction::Stop));
+            assert!(!asked(&session), "{kind}");
+        }
+        assert!(rx.try_recv().is_err(), "{kind}");
+        send_as_owner(&mut session, ability(kind, AbilityAction::Request));
+        assert!(!asked(&session), "{kind}");
+        assert_eq!(
+            rx.try_recv().ok(),
+            Some(ability(
+                kind,
+                AbilityAction::Deny {
+                    reason: AbilityDenyReason::Denied
+                }
+            ))
+        );
+    }
 }

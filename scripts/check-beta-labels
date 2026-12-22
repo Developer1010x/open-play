@@ -1,0 +1,97 @@
+#!/bin/sh
+# Check the feature-label table in docs/qa/beta-labels.md (card #105). Pure
+# POSIX sh and awk, no deps.
+#
+#   scripts/check-beta-labels               check docs/qa/beta-labels.md
+#   scripts/check-beta-labels <file>        check another sheet in the same format
+#   scripts/check-beta-labels --self-test   prove each rule fails when it should
+#
+# The rules, from docs/formats/go-no-go.md:
+#   - every label is VERIFIED, TESTED, EXPERIMENTAL or NOT BUILT;
+#   - a label says what is true today, so no "once #N merges" or "if ...";
+#   - TESTED and EXPERIMENTAL name some evidence (not empty, not "none");
+#   - VERIFIED points at a report a reader can open (#N or a URL), and its
+#     evidence does not say "never" or "not tried".
+# It cannot tell whether the evidence is true. A person still has to open it.
+
+set -u
+
+check() {
+    awk '
+    function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+    function bad(msg) { printf "FAIL  line %d (%s): %s\n", NR, feature, msg; fails++ }
+    /^\| *Feature *\|/ {
+        # Find the columns by their header names, so the table may grow.
+        n = split($0, h, "|")
+        for (i = 1; i <= n; i++) {
+            c = trim(h[i])
+            if (c == "Feature") fcol = i
+            if (c ~ /^Label/) lcol = i
+            if (c == "Evidence") ecol = i
+        }
+        intable = 1; next
+    }
+    intable && /^\| *-/ { next }
+    intable && !/^\|/ { intable = 0; next }
+    intable {
+        split($0, f, "|")
+        feature = trim(f[fcol]); label = trim(f[lcol]); ev = trim(f[ecol])
+        rows++
+        if (label !~ /^(VERIFIED|TESTED|EXPERIMENTAL|NOT BUILT)/)
+            bad("label \"" label "\" is not VERIFIED, TESTED, EXPERIMENTAL or NOT BUILT")
+        if (label ~ /(once|if|when|after) /)
+            bad("label \"" label "\" is conditional; write what is true today")
+        if (label ~ /^(TESTED|EXPERIMENTAL)/ && (ev == "" || tolower(ev) == "none"))
+            bad(label " needs evidence")
+        if (label ~ /^VERIFIED/) {
+            if (ev !~ /#[0-9]+/ && ev !~ /https?:\/\//)
+                bad("VERIFIED needs a report to open (#N or a URL) in Evidence")
+            if (tolower(ev) ~ /never|not tried/)
+                bad("VERIFIED, but the evidence says never or not tried")
+        }
+    }
+    END {
+        if (fcol == 0 || lcol == 0 || ecol == 0) { print "FAIL  no | Feature | Label | Evidence | table found"; exit 1 }
+        if (rows == 0) { print "FAIL  the feature table has no rows"; exit 1 }
+        if (fails) exit 1
+        printf "OK    %d feature rows, every label backed by the rules\n", rows
+    }' "$1"
+}
+
+self_test() {
+    st=0
+    dir=$(mktemp -d)
+    trap 'rm -rf "$dir"' EXIT
+    head='| Feature | Card | Label today | Evidence | Needed to move up |
+|---|---|---|---|---|'
+    expect() { # expect <pass|fail> <what> <row>
+        printf '%s\n%s\n' "$head" "$3" >"$dir/sheet.md"
+        if check "$dir/sheet.md" >/dev/null 2>&1; then got=pass; else got=fail; fi
+        if [ "$got" = "$1" ]; then printf 'ok    %s\n' "$2"; else
+            printf 'WRONG %s: wanted %s, got %s\n' "$2" "$1" "$got"
+            st=1
+        fi
+    }
+    expect pass "a good TESTED row" '| Tray | #88 | TESTED | D-Bus read-back | a click |'
+    expect pass "a good VERIFIED row" '| Cast | #87 | VERIFIED | report on #55 | - |'
+    expect pass "NOT BUILT with no evidence" '| Relay | #99 | NOT BUILT | none | everything |'
+    expect fail "an unknown label" '| Tray | #88 | WORKS | it works | - |'
+    expect fail "a conditional label" '| Sound | #114 | TESTED once #131 merges | loopback | - |'
+    expect fail "TESTED with no evidence" '| Tray | #88 | TESTED | none | - |'
+    expect fail "VERIFIED with nothing to open" '| Cast | #87 | VERIFIED | Karthik said so | - |'
+    expect fail "VERIFIED but never tried" '| Cast | #87 | VERIFIED | #55, never tried on KDE | - |'
+    printf 'no table here\n' >"$dir/empty.md"
+    if check "$dir/empty.md" >/dev/null 2>&1; then
+        printf 'WRONG a file with no table passed\n'
+        st=1
+    else printf 'ok    a file with no table fails\n'; fi
+    [ "$st" = 0 ] && printf 'self-test passed\n'
+    return $st
+}
+
+case "${1:-}" in
+    --self-test) self_test || exit 1 ;;
+    -h | --help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' ;;
+    "") cd "$(dirname "$0")/.." && check docs/qa/beta-labels.md || exit 1 ;;
+    *) check "$1" || exit 1 ;;
+esac

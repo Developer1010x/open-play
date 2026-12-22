@@ -48,6 +48,10 @@ impl SenderApp {
     /// The running casts, each with its own Stop button.
     pub(super) fn active_casts(&mut self, ui: &mut egui::Ui) {
         let mut stop = None;
+        let reading = self
+            .casts
+            .iter()
+            .any(|cast| cast.control.clipboard_read_since().is_some());
         for (index, cast) in self.casts.iter().enumerate() {
             theme::card(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -68,7 +72,7 @@ impl SenderApp {
                     stats_row(ui, &stats);
                 }
                 super::files::files_row(ui, &cast.control, self.tokio_rt.handle());
-                super::clipboard::clipboard_row(ui, &cast.control);
+                super::clipboard::clipboard_row(ui, &cast.control, reading);
             });
         }
         if let Some(index) = stop {
@@ -79,6 +83,7 @@ impl SenderApp {
     /// Bottom bar with the main button.
     pub(super) fn footer(&mut self, ui: &mut egui::Ui) {
         let full_width = theme::touch_size(ui, Vec2::new(ui.available_width(), 44.0));
+        self.clipboard_arrived_line(ui);
         if !self.status.is_empty() {
             ui.label(RichText::new(&self.status).small().color(theme::MUTED));
         }

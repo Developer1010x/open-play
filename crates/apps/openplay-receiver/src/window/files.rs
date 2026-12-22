@@ -4,9 +4,12 @@
 //! Like the cast prompt, these are questions a person answers. By default
 //! nothing happens: no page here accepts by itself, and none opens a file.
 
+use std::time::Instant;
+
 use egui::{RichText, Vec2};
 use openplay_ui as theme;
 
+use super::question::Question;
 use super::ReceiverWindow;
 use crate::net::{FilesAsk, FilesView, TransferStage, TransferView};
 
@@ -16,28 +19,33 @@ impl ReceiverWindow {
         self.net.as_ref().map(|n| n.files()).unwrap_or_default()
     }
 
-    /// Draws the files question or the transfer, over the video.
-    ///
-    /// One question at a time: while the cast prompt or the code is on screen
-    /// (`cast_question`), a files question waits behind it.
-    pub(super) fn files_overlay(&mut self, ctx: &egui::Context, cast_question: bool) {
-        let view = self.files_view();
-        if let Some(ask) = view.ask.as_ref().filter(|_| !cast_question) {
+    /// Draws the files question, if it is the one on screen, and the transfer's
+    /// progress or result.
+    pub(super) fn files_overlay(
+        &mut self,
+        ctx: &egui::Context,
+        view: &FilesView,
+        question: Option<Question>,
+    ) {
+        if let (Some(Question::FilesAsk(..)), Some(ask)) = (question, &view.ask) {
             question_window(ctx, "files-ask", |ui| self.files_ask(ui, ask));
-            return;
         }
         let Some(transfer) = &view.transfer else {
             return;
         };
         match &transfer.stage {
-            TransferStage::Offered { .. } if cast_question => {}
             TransferStage::Offered {
+                offer,
                 names,
                 count,
                 total,
-            } => question_window(ctx, "files-offer", |ui| {
-                self.files_offer(ui, transfer, names, *count, *total);
-            }),
+            } => {
+                if matches!(question, Some(Question::Offer(..))) {
+                    question_window(ctx, "files-offer", |ui| {
+                        self.files_offer(ui, transfer, *offer, names, *count, *total);
+                    });
+                }
+            }
             // Progress and results sit in a corner: the cast stays visible.
             stage => {
                 egui::Window::new("files-progress")
@@ -78,12 +86,12 @@ impl ReceiverWindow {
             });
         });
         ui.add_space(4.0);
-        let (allow, deny) = two_buttons(ui, "Allow", "Deny");
+        let (allow, deny) = two_buttons(ui, "Allow", "Deny", self.questions.armed(Instant::now()));
         if let Some(net) = &self.net {
             if allow {
-                net.decide_files(ask.connection, true);
+                net.decide_files(ask.connection, ask.prompt, true);
             } else if deny {
-                net.decide_files(ask.connection, false);
+                net.decide_files(ask.connection, ask.prompt, false);
             }
         }
     }
@@ -92,6 +100,7 @@ impl ReceiverWindow {
         &mut self,
         ui: &mut egui::Ui,
         transfer: &TransferView,
+        offer: u64,
         names: &[(String, u64)],
         count: usize,
         total: u64,
@@ -134,16 +143,20 @@ impl ReceiverWindow {
             .color(theme::MUTED),
         );
         ui.add_space(4.0);
-        let (accept, decline) = two_buttons(ui, "Accept", "Decline");
+        let armed = self.questions.armed(Instant::now());
+        let (accept, decline) = two_buttons(ui, "Accept", "Decline", armed);
         let stop = ui
-            .small_button("Stop files from this device")
+            .add_enabled(
+                armed,
+                egui::Button::new("Stop files from this device").small(),
+            )
             .on_hover_text("Declines these files and ends the permission. The cast carries on.")
             .clicked();
         if let Some(net) = &self.net {
             if accept {
-                net.decide_transfer(transfer.connection, true);
+                net.decide_transfer(transfer.connection, offer, true);
             } else if decline {
-                net.decide_transfer(transfer.connection, false);
+                net.decide_transfer(transfer.connection, offer, false);
             } else if stop {
                 net.stop_files(transfer.connection);
             }
@@ -237,14 +250,14 @@ pub(super) fn question_window(ctx: &egui::Context, id: &str, contents: impl FnOn
 }
 
 /// A green and a red button, centred. Returns which was clicked.
-pub(super) fn two_buttons(ui: &mut egui::Ui, yes: &str, no: &str) -> (bool, bool) {
+pub(super) fn two_buttons(ui: &mut egui::Ui, yes: &str, no: &str, enabled: bool) -> (bool, bool) {
     let mut clicked = (false, false);
     ui.horizontal(|ui| {
         let button = Vec2::new(140.0, 42.0);
         ui.add_space(((ui.available_width() - 2.0 * button.x - 16.0) / 2.0).max(0.0));
-        clicked.0 = theme::primary_button(ui, yes, theme::SUCCESS, button, true).clicked();
+        clicked.0 = theme::primary_button(ui, yes, theme::SUCCESS, button, enabled).clicked();
         ui.add_space(8.0);
-        clicked.1 = theme::primary_button(ui, no, theme::DANGER, button, true).clicked();
+        clicked.1 = theme::primary_button(ui, no, theme::DANGER, button, enabled).clicked();
     });
     clicked
 }

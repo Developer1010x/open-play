@@ -17,7 +17,7 @@
 //! No file name and no file content is logged here.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use openplay_abilities::clipboard::CLIPBOARD_CHANNEL_LABEL;
@@ -45,6 +45,15 @@ const DATA_FRAME: u8 = 0x02;
 /// How often a running transfer checks the clock and updates the progress.
 const TICK: Duration = Duration::from_millis(200);
 
+/// Questions of one kind a device may take back unanswered in one cast. After
+/// that its next request is denied: asking and stopping in turns must not put
+/// the question on screen for ever, until someone presses Allow by mistake.
+pub(super) const MAX_WITHDRAWN_QUESTIONS: u32 = 3;
+
+/// Numbers every offer of every transfer, so that an Accept or Decline names
+/// the offer the person read.
+static NEXT_OFFER: AtomicU64 = AtomicU64::new(1);
+
 /// What the window shows about files. Separate from [`Status`], so a cast
 /// prompt and a files prompt never overwrite each other.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -60,6 +69,8 @@ pub struct FilesView {
 pub struct FilesAsk {
     pub connection: ConnectionId,
     pub sender_name: String,
+    /// The answer must name this question.
+    pub prompt: PromptId,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +84,8 @@ pub struct TransferView {
 pub enum TransferStage {
     /// Waiting for Accept or Decline.
     Offered {
+        /// The answer must name this offer.
+        offer: u64,
         /// The first few paths and sizes, as they will be saved.
         names: Vec<(String, u64)>,
         count: usize,
@@ -123,8 +136,8 @@ pub(super) struct Rules {
 /// What the session loop tells a running transfer.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum TransferCommand {
-    /// The person answered the offer.
-    Decide(bool),
+    /// The person answered the offer with this number.
+    Decide { offer: u64, allow: bool },
     /// The person pressed Cancel.
     Cancel,
 }
@@ -139,6 +152,8 @@ pub(super) struct FilesLink {
     /// screen until someone presses Allow by mistake.
     denied: bool,
     prompt: Option<PromptId>,
+    /// Questions the device took back before a person answered.
+    withdrawn: u32,
     transfer: Option<mpsc::UnboundedSender<TransferCommand>>,
 }
 
@@ -223,6 +238,12 @@ impl SessionLoop {
             }
             AbilityAction::Stop => {
                 info!(%connection, "Sender stopped sending files");
+                if let Some(link) = self.files.links.get_mut(&connection) {
+                    if link.prompt.is_some() {
+                        link.withdrawn += 1;
+                        link.denied |= link.withdrawn >= MAX_WITHDRAWN_QUESTIONS;
+                    }
+                }
                 self.stop_files(connection);
             }
             // Only a receiver grants or denies; and an action this build does
@@ -257,6 +278,7 @@ impl SessionLoop {
                     view.ask = Some(FilesAsk {
                         connection,
                         sender_name: name.to_string(),
+                        prompt,
                     });
                 });
             }
@@ -278,16 +300,22 @@ impl SessionLoop {
     }
 
     /// The person answered "Allow this device to send you files?".
-    pub(super) fn handle_files_decision(&mut self, connection: ConnectionId, allow: bool) {
-        let Some(prompt) = self
+    pub(super) fn handle_files_decision(
+        &mut self,
+        connection: ConnectionId,
+        prompt: PromptId,
+        allow: bool,
+    ) {
+        let open = self
             .files
             .links
             .get_mut(&connection)
-            .and_then(|link| link.prompt.take())
-        else {
+            .filter(|link| link.prompt == Some(prompt));
+        let Some(link) = open else {
             debug!(%connection, "Files answer for a question that is no longer open");
             return;
         };
+        link.prompt = None;
         edit_view(&self.files.view, |view| {
             if view
                 .ask
@@ -509,12 +537,13 @@ impl Transfer {
         });
     }
 
-    fn show_offer(&self, offer: IncomingOffer) {
+    fn show_offer(&self, id: u64, offer: IncomingOffer) {
         let count = offer.files.len();
         let total = offer.total_bytes;
         let mut names = offer.files;
         names.truncate(NAMES_SHOWN);
         self.show(TransferStage::Offered {
+            offer: id,
             names,
             count,
             total,
@@ -544,6 +573,8 @@ impl Transfer {
         self.refresh(&mut grants);
         let mut outbox = Outbox::new();
         let mut total = 0u64;
+        // The number of the offer on screen. No answer matches 0.
+        let mut offered = 0u64;
         let mut over_since: Option<Instant> = None;
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -579,7 +610,9 @@ impl Transfer {
                     }
                 },
                 command = commands.recv() => match command {
-                    Some(TransferCommand::Decide(allow)) => {
+                    // An answer to an offer this channel is not showing.
+                    Some(TransferCommand::Decide { offer, .. }) if offer != offered => None,
+                    Some(TransferCommand::Decide { allow, .. }) => {
                         let now = self.now();
                         // Accept counts only if the grant still stands now.
                         self.refresh(&mut grants);
@@ -625,7 +658,8 @@ impl Transfer {
                 }
                 Some(ReceiverEvent::Offer(offer)) => {
                     total = offer.total_bytes;
-                    self.show_offer(offer);
+                    offered = NEXT_OFFER.fetch_add(1, Ordering::Relaxed);
+                    self.show_offer(offered, offer);
                 }
                 Some(ReceiverEvent::Done { files }) => {
                     info!(files, "Files received and saved");

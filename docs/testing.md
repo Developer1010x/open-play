@@ -117,3 +117,19 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all
 cargo build --release
 ```
+
+## Regression tests by name: `scripts/regression`
+
+[`docs/qa/regression-tests.txt`](qa/regression-tests.txt) lists one test per
+bug or rule that must never come back, each with an id (RG01...) and the issue
+it guards. `cargo test --all` already runs them; this runs them by name and
+fails when a listed test is renamed or deleted, because a cargo filter that
+matches nothing prints "0 passed" and exits 0.
+
+```bash
+scripts/regression            # build and run every listed test (needs GStreamer)
+scripts/regression --no-gst   # skip crates that need GStreamer
+scripts/regression --list     # only check each test still exists (CI runs this)
+```
+
+When a fix lands with a test, add its line in the same PR.

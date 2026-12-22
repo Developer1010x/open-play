@@ -9,7 +9,9 @@ book (issue #83).
 > `casting/openplay/files.rs`): files have been sent between a running sender
 > and receiver on one machine, never between two. Both apps use the Clipboard
 > grant and `clipboard` (`net/clipboard.rs`, `casting/openplay/clipboard.rs`),
-> on demand only, run only in tests. Nothing else of this crate is called or
+> on demand only, run only in tests. The rule that a copy marked secret by a
+> password manager is not sent is tested here, but the apps cannot see that
+> mark yet (`docs/protocols.md`). Nothing else of this crate is called or
 > carried over the network. The data channels (F2) and the
 > protocol v3 messages (F3) are in `docs/protocols.md` (#93). All tests are
 > in-process (tier 1/2) with fakes.

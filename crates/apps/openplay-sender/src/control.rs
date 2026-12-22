@@ -99,6 +99,13 @@ struct Clip {
     reading: Option<Instant>,
 }
 
+impl Clip {
+    /// Shared, and no Stop waits to be carried out.
+    fn is_shared(&self) -> bool {
+        self.status == ClipboardShare::On && !self.stop
+    }
+}
+
 // By hand: two fields hold clipboard text.
 impl std::fmt::Debug for Clip {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -286,8 +293,16 @@ impl CastControl {
         self.live().clip.status.clone()
     }
 
+    /// When sharing is no longer on, for any reason, nothing that waits
+    /// crosses: not text from the receiver, not text to send, not a read.
     pub fn set_clipboard(&self, status: ClipboardShare) {
-        self.live().clip.status = status;
+        let mut live = self.live();
+        if status != ClipboardShare::On {
+            live.clip.to_send = None;
+            live.clip.arrived = None;
+            live.clip.reading = None;
+        }
+        live.clip.status = status;
     }
 
     /// "Share clipboard" was pressed. Only where the cast can carry data.
@@ -307,9 +322,14 @@ impl CastControl {
         std::mem::take(&mut self.live().clip.start)
     }
 
-    /// "Stop" was pressed on the clipboard line.
+    /// "Stop" was pressed on the clipboard line. Nothing that waits crosses
+    /// after it, in either direction.
     pub fn stop_clipboard(&self) {
-        self.live().clip.stop = true;
+        let mut live = self.live();
+        live.clip.stop = true;
+        live.clip.to_send = None;
+        live.clip.arrived = None;
+        live.clip.reading = None;
     }
 
     pub fn take_clipboard_stop(&self) -> bool {
@@ -319,7 +339,7 @@ impl CastControl {
     /// The window read this text because "Send clipboard" was pressed.
     pub fn send_clipboard(&self, text: String) {
         let mut live = self.live();
-        if live.clip.status == ClipboardShare::On {
+        if live.clip.is_shared() {
             live.clip.to_send = Some(text);
         }
     }
@@ -329,12 +349,18 @@ impl CastControl {
     }
 
     pub fn set_clipboard_arrived(&self, text: String) {
-        self.live().clip.arrived = Some(text);
+        let mut live = self.live();
+        // The cast sees a Stop only on its next round.
+        if live.clip.is_shared() {
+            live.clip.arrived = Some(text);
+        }
     }
 
     /// Text from the receiver to put on the clipboard, only once.
     pub fn take_clipboard_arrived(&self) -> Option<String> {
-        self.live().clip.arrived.take()
+        let mut live = self.live();
+        let text = live.clip.arrived.take();
+        text.filter(|_| live.clip.is_shared())
     }
 
     pub fn set_clipboard_note(&self, note: String) {
@@ -506,6 +532,50 @@ mod tests {
         assert_eq!(control.take_clipboard_to_send(), None);
         assert_eq!(control.take_clipboard_arrived(), None);
         assert_eq!(control.clipboard_read_since(), None);
+    }
+
+    /// The cast carries out a Stop a moment after it was pressed. Text that
+    /// waits, or comes in that moment, must not cross.
+    #[test]
+    fn no_clipboard_text_crosses_after_stop_was_pressed() {
+        let control = CastControl::new(None);
+        control.set_clipboard_arrived("not shared".to_string());
+        assert_eq!(control.take_clipboard_arrived(), None);
+
+        control.set_clipboard(ClipboardShare::On);
+        control.send_clipboard("waiting".to_string());
+        control.set_clipboard_arrived("waiting".to_string());
+        control.begin_clipboard_read();
+        control.stop_clipboard();
+        assert_eq!(control.take_clipboard_to_send(), None);
+        assert_eq!(control.take_clipboard_arrived(), None);
+        assert_eq!(control.clipboard_read_since(), None);
+
+        control.send_clipboard("late".to_string());
+        control.set_clipboard_arrived("late".to_string());
+        assert_eq!(control.take_clipboard_to_send(), None);
+        assert_eq!(control.take_clipboard_arrived(), None);
+    }
+
+    /// The receiver stopped, or the channel ended: a minimised window that
+    /// runs its next frame later must not put the text on the clipboard.
+    #[test]
+    fn nothing_waits_once_sharing_ended_for_any_reason() {
+        for ended in [
+            ClipboardShare::NotShared("The receiver stopped sharing clipboards.".into()),
+            ClipboardShare::Off,
+            ClipboardShare::Asking,
+        ] {
+            let control = CastControl::new(None);
+            control.set_clipboard(ClipboardShare::On);
+            control.set_clipboard_arrived("from the receiver".to_string());
+            control.send_clipboard("to send".to_string());
+            control.begin_clipboard_read();
+            control.set_clipboard(ended.clone());
+            assert_eq!(control.take_clipboard_arrived(), None, "{ended:?}");
+            assert_eq!(control.take_clipboard_to_send(), None, "{ended:?}");
+            assert_eq!(control.clipboard_read_since(), None, "{ended:?}");
+        }
     }
 
     #[test]

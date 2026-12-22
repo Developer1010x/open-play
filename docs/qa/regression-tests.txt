@@ -1,0 +1,49 @@
+# Regression tests: one line per bug or rule that must never come back.
+#
+# Read by scripts/regression. A line is:
+#
+#   ID  GST  CRATE  TARGET  TEST  # what it protects (issue or PR)
+#
+#   GST     yes if the crate needs GStreamer to build (pipeline, sender,
+#           receiver, app); scripts/regression --no-gst skips those lines.
+#   TARGET  lib for a test inside src/ (cargo test --lib), otherwise the name
+#           of the file in tests/ without .rs (cargo test --test <name>).
+#   TEST    the test function's name. It must match exactly one fn in the crate.
+#
+# Add a line whenever a fix lands with a test. Never delete a line because the
+# test is slow or flaky: fix the test. Renaming a test means changing its line
+# here in the same PR, or `scripts/regression --list` fails in CI.
+
+# --- The Allow-then-code gate (the receiver's whole security model) ---
+RG01 yes openplay-receiver lib       a_second_sender_cannot_replace_the_prompt_on_screen   # a prompt is exclusive: second sender gets Busy
+RG02 yes openplay-receiver lib       allow_alone_does_not_start_a_session                  # Allow is never enough on its own
+RG03 yes openplay-receiver lib       a_wrong_code_ends_the_request                         # one guess per Allow
+RG04 yes openplay-receiver lib       a_remembered_sender_still_waits_for_allow_then_needs_no_code # remembered skips the code, never Allow
+RG05 yes openplay-receiver lib       session_end_from_another_connection_is_ignored        # a stranger cannot stop someone's cast
+RG06 yes openplay-receiver lib       one_sender_leaving_keeps_the_others_and_the_prompt    # ending one never clears another's prompt
+RG07 no  openplay-crypto   lib       the_right_code_over_the_wrong_certificate_is_rejected # SPAKE2 is bound to the TLS fingerprint
+RG08 no  openplay-crypto   lib       a_damaged_file_is_kept_and_not_overwritten            # damaged pairing file is kept (#100, #138)
+
+# --- Pinning ---
+RG09 no  openplay-signaling loopback a_client_pinning_the_wrong_certificate_is_refused     # pinned TLS refuses a different receiver
+RG10 no  openplay-discovery lib      missing_or_bad_fingerprint_is_not_castable            # discovered receivers never fall back to unpinned
+
+# --- Fixes from the v0.2.0 sprint ---
+RG11 no  openplay-signaling loopback a_busy_sender_still_gets_the_last_message             # last message kept when the receiver closes (#141)
+RG12 no  openplay-signaling loopback a_server_bound_to_all_addresses_accepts_ipv4_and_ipv6 # IPv4 senders on a dual-stack receiver (#140)
+RG13 no  openplay-discovery lib      container_and_vm_interfaces_are_recognised            # Docker and VM bridges not advertised (#125)
+RG14 yes openplay-pipeline pipeline_lifecycle miracast_sender_pipeline_applies_the_negotiated_size_and_framerate # Miracast scaled to the sink (#142)
+
+# --- Older bugs written down in CLAUDE.md ---
+RG15 no  openplay-signaling loopback a_silent_sender_outlives_the_idle_timeout             # the old 120 s disconnect
+RG16 no  openplay-airplay  lib       status_code_reads_only_the_first_line                 # Content-Length: 1401 is not a 401
+RG17 no  openplay-airplay  lib       srp_group_is_a_safe_prime                             # the fabricated SRP group
+RG18 no  openplay-miracast lib       session_stays_alive_after_ready                       # Miracast cast that ended in milliseconds
+
+# --- Beta abilities (logic only today) ---
+RG19 no  openplay-abilities link     a_second_offer_gets_busy_and_the_first_stays          # Pick Up: one offer at a time (#84)
+RG20 no  openplay-abilities consent  a_second_request_while_a_prompt_is_open_gets_busy     # ability prompt is exclusive (#83)
+RG21 yes openplay-receiver lib       a_version_mismatch_is_rejected_without_a_prompt       # v2 meets v3 cleanly (PROTOCOL_VERSION 3, #93, #168)
+RG22 no  openplay-abilities quick_send_transfer a_hostile_file_name_is_refused_and_nothing_is_written # Quick Send: no ../ or absolute paths (#96)
+RG23 no  openplay-abilities lib      never_overwrites                                      # Quick Send: a second file never replaces the first (#96)
+RG24 no  openplay-abilities lib      password_manager_copy_is_not_sent                     # Clipboard, the rule only: a copy marked secret is refused. NOT the app, which cannot see the mark (#97)

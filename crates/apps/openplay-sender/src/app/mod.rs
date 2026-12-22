@@ -52,6 +52,8 @@ pub struct SenderApp {
     casts: Vec<Cast>,
     /// What happened last, shown above the Start button.
     status: String,
+    /// Text from a receiver was put on the clipboard; shown above the status.
+    clipboard_arrived: Option<theme::Notice>,
     /// Set when we paused the Wi-Fi Direct Find scan, so that we resume only a
     /// scan which we paused. Linux only, same as `wifi_direct`, which controls
     /// wpa_supplicant over D-Bus.
@@ -211,6 +213,7 @@ impl SenderApp {
             receiver_keys,
             selected_key: None,
             status: "Searching for receivers...".to_string(),
+            clipboard_arrived: None,
             casts: Vec::new(),
             #[cfg(target_os = "linux")]
             p2p_discovery_paused: false,

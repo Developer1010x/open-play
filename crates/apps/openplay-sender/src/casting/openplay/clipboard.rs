@@ -43,8 +43,13 @@ const ENDING_WAIT: Duration = Duration::from_secs(3);
 
 /// How long after telling the receiver "stop" no new request is sent. An
 /// answer to the request that was just withdrawn may still be on its way,
-/// and requests carry no number to tell answers apart: this wait is what
-/// keeps an old Allow from being taken as the answer to a new request.
+/// and requests carry no number to tell answers apart. The wait makes it
+/// unlikely that an old Allow is taken as the answer to a new request; it
+/// does not rule it out (an Allow delayed by longer is still taken). Even
+/// then nothing is shared without a person: the receiver took the old
+/// permission away on our "stop", and its accept rule refuses a `clipboard`
+/// channel until someone allows the new question. The cost is a channel that
+/// does not open.
 const QUIET_AFTER_STOP: Duration = Duration::from_secs(2);
 
 enum Stage {
@@ -291,7 +296,7 @@ impl ClipboardSharer {
         match link.on_frame(&self.grants, frame, now) {
             Arrived::Nothing => {}
             Arrived::Text(text) => {
-                info!(bytes = text.len(), "Clipboard text arrived");
+                info!("Clipboard text arrived");
                 control.set_clipboard_arrived(text);
             }
             Arrived::Refused(why) => {
@@ -314,9 +319,9 @@ impl ClipboardSharer {
         };
         match link.send_now(&self.grants, &ClipboardItem::text(text), now) {
             Ok(frames) => {
-                info!(bytes = text.len(), "Sending clipboard text");
+                info!("Sending clipboard text");
                 outbox.queue(frames);
-                control.set_clipboard_note("Clipboard sent.".into());
+                control.set_clipboard_note("Sending the clipboard to the receiver.".into());
             }
             Err(why) => control.set_clipboard_note(refusal_text(why).into()),
         }
@@ -414,6 +419,9 @@ fn refusal_text(why: Refused) -> &'static str {
         Refused::Empty => "The clipboard has no text to send.",
         Refused::TooLarge => "The text on the clipboard is too long to send (64 KB at most).",
         Refused::NotText | Refused::NotUtf8 => "Only plain text can be sent.",
+        Refused::ControlCharacters => {
+            "The text has control characters that cannot be sent. Copy it as plain text."
+        }
         Refused::Echo => "That text was just shared; it was not sent again.",
         Refused::RateLimited => "Too many sends in a short time. Wait a few seconds.",
         Refused::Sensitive => "That copy is marked as a secret and was not sent.",
@@ -629,7 +637,10 @@ mod tests {
         })
         .await;
         assert_eq!(got.as_deref(), Some(text));
-        assert_eq!(control.clipboard_note().as_deref(), Some("Clipboard sent."));
+        assert_eq!(
+            control.clipboard_note().as_deref(),
+            Some("Sending the clipboard to the receiver.")
+        );
 
         // 4. Text from the receiver is handed to the window here.
         let reply = "x".repeat(40_000);
