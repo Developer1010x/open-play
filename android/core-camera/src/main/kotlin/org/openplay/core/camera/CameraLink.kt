@@ -1,0 +1,293 @@
+package org.openplay.core.camera
+
+import org.openplay.core.abilities.Abilities
+import org.openplay.core.abilities.Ability
+import org.openplay.core.abilities.Outcome
+import org.openplay.core.abilities.PromptId
+import org.openplay.core.abilities.RequestError
+import org.openplay.core.abilities.RequestResult
+import org.openplay.core.abilities.Scope
+
+/**
+ * The receiving end of Camera Link, the computer's, rule for rule: a port of
+ * `crates/abilities/openplay-abilities/src/camera_link/session.rs`, replayed
+ * step by step against `fixtures/camera/session.json`.
+ *
+ * The phone does not run this; it runs [CameraShare]. It is here so that the
+ * phone's end is tested in one JVM against the same rules the computer applies
+ * (`CameraShareTest`): nothing the phone sends may be refused by this.
+ *
+ * `Idle -> Asked -> Allowed -> Streaming -> Stopped`. A frame is accepted only
+ * while streaming, from the device that owns the session, with
+ * [Ability.CAMERA] granted for this session after a person's Allow. A second
+ * device gets [AskError.Busy]; ending a session for one device never touches
+ * another's. There is no timeout that accepts. Not thread-safe.
+ */
+
+/** Frames held between the phone and the device (Rust's `QUEUE_FRAMES`). */
+const val QUEUE_FRAMES: Int = 8
+
+/** Why a session ended. After any of these the device is closed and the grant is gone. */
+enum class StopReason(val rustName: String) {
+    /** The person pressed Deny. */
+    DENIED("denied"),
+
+    /** Stop on either device. */
+    STOPPED("stopped"),
+
+    /** The phone left, the session ended, or the phone was forgotten. */
+    SESSION_ENDED("session_ended"),
+
+    /** The grant disappeared while streaming. */
+    REVOKED("revoked"),
+
+    /** No frame for the watchdog's stall limit. */
+    STALLED("stalled"),
+
+    /** Too many bad frames in a row. */
+    MISBEHAVING("misbehaving"),
+
+    /** The device (the computer's virtual camera, the phone's camera) refused to open or failed. */
+    DEVICE_FAILED("device_failed"),
+}
+
+sealed interface CameraState {
+    data object Idle : CameraState
+
+    /** A prompt is on screen (computer) or awaited (phone). No frame is accepted. */
+    data object Asked : CameraState
+
+    /** A person said yes; the device is not open yet. */
+    data object Allowed : CameraState
+
+    data object Streaming : CameraState
+
+    data class Stopped(val reason: StopReason) : CameraState
+}
+
+/** Why the device may not be used. Rust's `DeviceError`, less the path check, which is the computer's. */
+enum class DeviceError(val rustName: String) {
+    NONE_CHOSEN("none_chosen"),
+    NOT_CHOSEN("not_chosen"),
+    NOT_LOOPBACK("not_loopback"),
+    ALREADY_OPEN("already_open"),
+    IO("io"),
+}
+
+/**
+ * The computer's virtual camera (Rust's `VirtualCamera` with its
+ * `DevicePolicy`): [refusal] is the policy check, asked before [open].
+ */
+interface CameraSink {
+    val isOpen: Boolean
+
+    /** Why this device may not be opened (not the one chosen, not a loopback), or null. */
+    fun refusal(): DeviceError?
+
+    fun open(params: StreamParams): DeviceError?
+
+    fun write(frame: ByteArray): DeviceError?
+
+    fun close()
+}
+
+sealed interface AskError {
+    /** Another phone has a session, or another prompt is open. Never replaced. */
+    data object Busy : AskError
+
+    data class Request(val error: RequestError) : AskError
+}
+
+sealed interface AskResult {
+    data class Asked(val prompt: PromptId) : AskResult
+
+    data class Refused(val error: AskError) : AskResult
+}
+
+enum class DecideResult { STALE, ALLOWED, DENIED }
+
+sealed interface StartResult {
+    data object Started : StartResult
+
+    data object NotAllowed : StartResult
+
+    data class Device(val error: DeviceError) : StartResult
+}
+
+sealed interface FrameResult {
+    data object Accepted : FrameResult
+
+    data object NotStreaming : FrameResult
+
+    /** From a device other than the one that owns the session. Ignored. */
+    data object NotOwner : FrameResult
+
+    data class Refused(val why: FrameRefused) : FrameResult
+
+    /** The frame ended the session. */
+    data class Ended(val reason: StopReason) : FrameResult
+}
+
+class CameraLink(
+    private val sink: CameraSink,
+    private val cfg: WatchdogConfig = WatchdogConfig(),
+) {
+    private class Owner(val deviceId: String, val displayName: String, var prompt: PromptId?, val params: StreamParams)
+
+    var state: CameraState = CameraState.Idle
+        private set
+    private var owner: Owner? = null
+
+    var queue: FrameQueue = FrameQueue(QUEUE_FRAMES)
+        private set
+    var watchdog: Watchdog? = null
+        private set
+
+    private val isActive: Boolean
+        get() = state == CameraState.Asked || state == CameraState.Allowed || state == CameraState.Streaming
+
+    /**
+     * The "camera is on" text, or null. On while streaming, and also whenever the
+     * device itself is open, so a bug in the state cannot hide a live camera.
+     */
+    val indicator: String?
+        get() {
+            if (state != CameraState.Streaming && !sink.isOpen) return null
+            return "${owner?.displayName ?: "A device"}'s camera is on"
+        }
+
+    val isCameraOn: Boolean get() = indicator != null
+
+    /** A phone asks to be the camera. On success the prompt is open; nothing is allowed. */
+    fun ask(abilities: Abilities, deviceId: String, displayName: String, params: StreamParams): AskResult {
+        if (isActive) return AskResult.Refused(AskError.Busy)
+        // Every camera session needs its own Allow: drop a leftover grant.
+        abilities.stop(deviceId, Ability.CAMERA)
+        val id = when (val r = abilities.request(deviceId, displayName, Ability.CAMERA, Scope.SESSION)) {
+            is RequestResult.Prompted -> r.prompt.id
+            is RequestResult.Refused ->
+                return AskResult.Refused(if (r.error == RequestError.Busy) AskError.Busy else AskError.Request(r.error))
+        }
+        owner = Owner(deviceId, displayName, id, params)
+        queue = FrameQueue(QUEUE_FRAMES)
+        watchdog = null
+        state = CameraState.Asked
+        return AskResult.Asked(id)
+    }
+
+    /** The person's answer. Only an answer to our own prompt does anything. */
+    fun decide(abilities: Abilities, id: PromptId, allow: Boolean): DecideResult {
+        if (state != CameraState.Asked || owner?.prompt != id) return DecideResult.STALE
+        return when (val o = abilities.decide(id, allow)) {
+            Outcome.Stale -> DecideResult.STALE
+            is Outcome.Denied -> {
+                finish(abilities, StopReason.DENIED)
+                DecideResult.DENIED
+            }
+            is Outcome.Granted -> {
+                if (o.grant.ability != Ability.CAMERA) {
+                    // Not possible for our prompt; never trust it as ours.
+                    abilities.stop(o.grant.deviceId, o.grant.ability)
+                    finish(abilities, StopReason.DENIED)
+                    return DecideResult.DENIED
+                }
+                owner?.prompt = null
+                state = CameraState.Allowed
+                DecideResult.ALLOWED
+            }
+        }
+    }
+
+    /** Open the device and start accepting frames. A refused device ends the session. */
+    fun start(abilities: Abilities, now: Long): StartResult {
+        val o = owner
+        if (o == null || state != CameraState.Allowed) return StartResult.NotAllowed
+        if (!abilities.isGranted(o.deviceId, Ability.CAMERA)) {
+            finish(abilities, StopReason.REVOKED)
+            return StartResult.NotAllowed
+        }
+        val err = sink.refusal() ?: sink.open(o.params)
+        if (err != null) {
+            finish(abilities, StopReason.DEVICE_FAILED)
+            return StartResult.Device(err)
+        }
+        watchdog = Watchdog(cfg, o.params, now)
+        state = CameraState.Streaming
+        return StartResult.Started
+    }
+
+    /** A frame from [deviceId]. Accepted only while streaming, from the owner, with the grant held. */
+    fun onFrame(abilities: Abilities, deviceId: String, frame: Frame, now: Long): FrameResult {
+        val o = owner?.takeIf { isActive } ?: return FrameResult.NotStreaming
+        if (o.deviceId != deviceId) return FrameResult.NotOwner
+        if (state != CameraState.Streaming) return FrameResult.NotStreaming
+        if (!abilities.isGranted(deviceId, Ability.CAMERA)) {
+            finish(abilities, StopReason.REVOKED)
+            return FrameResult.Ended(StopReason.REVOKED)
+        }
+        val dog = watchdog ?: return FrameResult.NotStreaming
+        val refused = dog.admit(frame.size, now)
+        if (refused != null) {
+            if (dog.isMisbehaving) {
+                finish(abilities, StopReason.MISBEHAVING)
+                return FrameResult.Ended(StopReason.MISBEHAVING)
+            }
+            return FrameResult.Refused(refused)
+        }
+        queue.push(frame)
+        return FrameResult.Accepted
+    }
+
+    /** Write queued frames to the device. Returns how many. A failed write ends the session. */
+    fun pump(abilities: Abilities): Int {
+        if (state != CameraState.Streaming) return 0
+        var written = 0
+        while (true) {
+            val frame = queue.pop() ?: break
+            if (sink.write(frame.bytes()) != null) {
+                finish(abilities, StopReason.DEVICE_FAILED)
+                break
+            }
+            written += 1
+        }
+        return written
+    }
+
+    /** Call on a timer. Ends a stream that has gone quiet. Returns whether it did. */
+    fun tick(abilities: Abilities, now: Long): Boolean {
+        if (state == CameraState.Streaming && watchdog?.isStalled(now) == true) {
+            finish(abilities, StopReason.STALLED)
+            return true
+        }
+        return false
+    }
+
+    /** Stop, pressed on either device. Only the owner's stop does anything. */
+    fun stop(abilities: Abilities, deviceId: String): Boolean = endFor(abilities, deviceId, StopReason.STOPPED)
+
+    /** The session with [deviceId] ended or it was forgotten. Only the owner's matters. */
+    fun endSession(abilities: Abilities, deviceId: String): Boolean =
+        endFor(abilities, deviceId, StopReason.SESSION_ENDED)
+
+    private fun endFor(abilities: Abilities, deviceId: String, why: StopReason): Boolean {
+        val mine = isActive && owner?.deviceId == deviceId
+        if (mine) finish(abilities, why)
+        return mine
+    }
+
+    /** The one way out: close the device, revoke the grant, remove our prompt, drop queued frames. */
+    private fun finish(abilities: Abilities, why: StopReason) {
+        sink.close()
+        owner?.let { o ->
+            owner = null
+            abilities.stop(o.deviceId, Ability.CAMERA)
+            if (o.prompt != null) abilities.withdraw(o.deviceId)
+        }
+        queue.clear()
+        watchdog = null
+        state = CameraState.Stopped(why)
+    }
+
+    /** No frame, no name: the state and counters only. */
+    override fun toString(): String = "CameraLink(state=$state, queue=${queue.counters})"
+}

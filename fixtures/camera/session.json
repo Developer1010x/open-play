@@ -1,0 +1,4023 @@
+{
+  "cases": [
+    {
+      "device": "ok",
+      "name": "no_frame_before_allow",
+      "steps": [
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "idle"
+          },
+          "count": 1,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 5,
+          "now": 0,
+          "op": "frame",
+          "result": [
+            "not_streaming"
+          ]
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "name": "Phone A",
+          "op": "ask",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "count": 1,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 5,
+          "now": 1,
+          "op": "frame",
+          "result": [
+            "not_streaming"
+          ]
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "now": 1,
+          "op": "start",
+          "result": "not_allowed"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "op": "pump",
+          "result": 0
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "now": 9223372036854775807,
+          "op": "tick",
+          "result": false
+        }
+      ]
+    },
+    {
+      "device": "ok",
+      "name": "allowed_but_not_started",
+      "steps": [
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "name": "Phone A",
+          "op": "ask",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "allowed"
+          },
+          "allow": true,
+          "op": "decide",
+          "result": "allowed",
+          "step": 0
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "allowed"
+          },
+          "count": 1,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 5,
+          "now": 0,
+          "op": "frame",
+          "result": [
+            "not_streaming"
+          ]
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "allowed"
+          },
+          "allow": false,
+          "op": "decide",
+          "result": "stale",
+          "step": 0
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "allowed"
+          },
+          "now": 10000,
+          "op": "tick",
+          "result": false
+        }
+      ]
+    },
+    {
+      "device": "ok",
+      "name": "full_path",
+      "steps": [
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "name": "Phone A",
+          "op": "ask",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "allowed"
+          },
+          "allow": true,
+          "op": "decide",
+          "result": "allowed",
+          "step": 0
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "streaming"
+          },
+          "now": 0,
+          "op": "start",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 2,
+              "pushed": 2
+            },
+            "state": "streaming"
+          },
+          "count": 2,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 5,
+          "now": 10,
+          "op": "frame",
+          "result": [
+            "ok",
+            "ok"
+          ]
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 2,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 2,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 2
+            },
+            "state": "streaming"
+          },
+          "op": "pump",
+          "result": 2
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 2,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 2,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 2
+            },
+            "state": "streaming"
+          },
+          "op": "pump",
+          "result": 0
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 1,
+              "frames_written": 2,
+              "open": false,
+              "opens": 1
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 2,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 2
+            },
+            "state": "stopped:stopped"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "op": "stop",
+          "result": true
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 1,
+              "frames_written": 2,
+              "open": false,
+              "opens": 1
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 2,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 2
+            },
+            "state": "stopped:stopped"
+          },
+          "count": 1,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 5,
+          "now": 30,
+          "op": "frame",
+          "result": [
+            "not_streaming"
+          ]
+        }
+      ]
+    },
+    {
+      "device": "ok",
+      "name": "deny",
+      "steps": [
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "name": "Phone A",
+          "op": "ask",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "stopped:denied"
+          },
+          "allow": false,
+          "op": "decide",
+          "result": "denied",
+          "step": 0
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "stopped:denied"
+          },
+          "now": 0,
+          "op": "start",
+          "result": "not_allowed"
+        }
+      ]
+    },
+    {
+      "device": "ok",
+      "name": "no_timeout_accepts",
+      "steps": [
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "name": "Phone A",
+          "op": "ask",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "now": 1000000000,
+          "op": "tick",
+          "result": false
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "now": 1000000000,
+          "op": "start",
+          "result": "not_allowed"
+        }
+      ]
+    },
+    {
+      "device": "ok",
+      "name": "second_phone_busy",
+      "steps": [
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "name": "Phone A",
+          "op": "ask",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "allowed"
+          },
+          "allow": true,
+          "op": "decide",
+          "result": "allowed",
+          "step": 0
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "streaming"
+          },
+          "now": 0,
+          "op": "start",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "streaming"
+          },
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "name": "Phone B",
+          "op": "ask",
+          "result": "busy"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "streaming"
+          },
+          "count": 1,
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "len": 5,
+          "now": 5,
+          "op": "frame",
+          "result": [
+            "not_owner"
+          ]
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "streaming"
+          },
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "op": "stop",
+          "result": false
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "streaming"
+          },
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "op": "end_session",
+          "result": false
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "streaming"
+          },
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "op": "revoke",
+          "result": false
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 1,
+              "pushed": 1
+            },
+            "state": "streaming"
+          },
+          "count": 1,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 5,
+          "now": 6,
+          "op": "frame",
+          "result": [
+            "ok"
+          ]
+        }
+      ]
+    },
+    {
+      "device": "ok",
+      "name": "busy_while_asked",
+      "steps": [
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "name": "Phone A",
+          "op": "ask",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "name": "Phone B",
+          "op": "ask",
+          "result": "busy"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "op": "end_session",
+          "result": false
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "allowed"
+          },
+          "allow": true,
+          "op": "decide",
+          "result": "allowed",
+          "step": 0
+        }
+      ]
+    },
+    {
+      "device": "ok",
+      "name": "another_prompt_open",
+      "steps": [
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "clipboard",
+              "device": "openplay-fedcba9876543210fedcba9876543210"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "idle"
+          },
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "op": "other_prompt",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "clipboard",
+              "device": "openplay-fedcba9876543210fedcba9876543210"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "idle"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "name": "Phone A",
+          "op": "ask",
+          "result": "busy"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "clipboard",
+              "device": "openplay-fedcba9876543210fedcba9876543210"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "idle"
+          },
+          "allow": true,
+          "op": "decide",
+          "result": "stale",
+          "step": 0
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "clipboard",
+              "device": "openplay-fedcba9876543210fedcba9876543210"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "idle"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "name": "Phone A",
+          "op": "ask",
+          "result": "busy"
+        }
+      ]
+    },
+    {
+      "device": "ok",
+      "name": "bad_name",
+      "steps": [
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "idle"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "name": "Bad‮Name",
+          "op": "ask",
+          "result": "invalid:display_name must not contain control, bidi, zero-width or other hidden characters"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "idle"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "name": "",
+          "op": "ask",
+          "result": "invalid:display_name must not be empty"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "name": "Phone A",
+          "op": "ask",
+          "result": "ok"
+        }
+      ]
+    },
+    {
+      "device": "ok",
+      "name": "stop_then_fresh_ask",
+      "steps": [
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "name": "Phone A",
+          "op": "ask",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "allowed"
+          },
+          "allow": true,
+          "op": "decide",
+          "result": "allowed",
+          "step": 0
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "streaming"
+          },
+          "now": 0,
+          "op": "start",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 1,
+              "frames_written": 0,
+              "open": false,
+              "opens": 1
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "stopped:stopped"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "op": "stop",
+          "result": true
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 1,
+              "frames_written": 0,
+              "open": false,
+              "opens": 1
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "stopped:stopped"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "op": "stop",
+          "result": false
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 1,
+              "frames_written": 0,
+              "open": false,
+              "opens": 1
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-fedcba9876543210fedcba9876543210"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "name": "Phone B",
+          "op": "ask",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 1,
+              "frames_written": 0,
+              "open": false,
+              "opens": 1
+            },
+            "granted": [
+              false,
+              true
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "allowed"
+          },
+          "allow": true,
+          "op": "decide",
+          "result": "allowed",
+          "step": 5
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 1,
+              "frames_written": 0,
+              "open": true,
+              "opens": 2
+            },
+            "granted": [
+              false,
+              true
+            ],
+            "indicator": "Phone B's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "streaming"
+          },
+          "now": 100,
+          "op": "start",
+          "result": "ok"
+        }
+      ]
+    },
+    {
+      "device": "ok",
+      "name": "owner_leaves_while_asked",
+      "steps": [
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "name": "Phone A",
+          "op": "ask",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "stopped:session_ended"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "op": "end_session",
+          "result": true
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "stopped:session_ended"
+          },
+          "allow": true,
+          "op": "decide",
+          "result": "stale",
+          "step": 0
+        }
+      ]
+    },
+    {
+      "device": "ok",
+      "name": "owner_leaves_while_allowed",
+      "steps": [
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "name": "Phone A",
+          "op": "ask",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "allowed"
+          },
+          "allow": true,
+          "op": "decide",
+          "result": "allowed",
+          "step": 0
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "stopped:session_ended"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "op": "end_session",
+          "result": true
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "stopped:session_ended"
+          },
+          "now": 0,
+          "op": "start",
+          "result": "not_allowed"
+        }
+      ]
+    },
+    {
+      "device": "ok",
+      "name": "revoked_while_allowed",
+      "steps": [
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "name": "Phone A",
+          "op": "ask",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "allowed"
+          },
+          "allow": true,
+          "op": "decide",
+          "result": "allowed",
+          "step": 0
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "allowed"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "op": "revoke",
+          "result": true
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "stopped:revoked"
+          },
+          "now": 0,
+          "op": "start",
+          "result": "not_allowed"
+        }
+      ]
+    },
+    {
+      "device": "ok",
+      "name": "revoked_while_streaming",
+      "steps": [
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "name": "Phone A",
+          "op": "ask",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "allowed"
+          },
+          "allow": true,
+          "op": "decide",
+          "result": "allowed",
+          "step": 0
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "streaming"
+          },
+          "now": 0,
+          "op": "start",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 1,
+              "pushed": 1
+            },
+            "state": "streaming"
+          },
+          "count": 1,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 5,
+          "now": 1,
+          "op": "frame",
+          "result": [
+            "ok"
+          ]
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 1,
+              "pushed": 1
+            },
+            "state": "streaming"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "op": "revoke",
+          "result": true
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 1,
+              "frames_written": 0,
+              "open": false,
+              "opens": 1
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 1
+            },
+            "state": "stopped:revoked"
+          },
+          "count": 1,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 5,
+          "now": 2,
+          "op": "frame",
+          "result": [
+            "ended:revoked"
+          ]
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 1,
+              "frames_written": 0,
+              "open": false,
+              "opens": 1
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 1
+            },
+            "state": "stopped:revoked"
+          },
+          "op": "pump",
+          "result": 0
+        }
+      ]
+    },
+    {
+      "device": "ok",
+      "name": "stall",
+      "steps": [
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "name": "Phone A",
+          "op": "ask",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "allowed"
+          },
+          "allow": true,
+          "op": "decide",
+          "result": "allowed",
+          "step": 0
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "streaming"
+          },
+          "now": 0,
+          "op": "start",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 1,
+              "pushed": 1
+            },
+            "state": "streaming"
+          },
+          "count": 1,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 5,
+          "now": 1000,
+          "op": "frame",
+          "result": [
+            "ok"
+          ]
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 1,
+              "pushed": 1
+            },
+            "state": "streaming"
+          },
+          "now": 3999,
+          "op": "tick",
+          "result": false
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 1,
+              "frames_written": 0,
+              "open": false,
+              "opens": 1
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 1
+            },
+            "state": "stopped:stalled"
+          },
+          "now": 4000,
+          "op": "tick",
+          "result": true
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 1,
+              "frames_written": 0,
+              "open": false,
+              "opens": 1
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 1
+            },
+            "state": "stopped:stalled"
+          },
+          "now": 5000,
+          "op": "tick",
+          "result": false
+        }
+      ]
+    },
+    {
+      "device": "ok",
+      "name": "bad_frames_end_it",
+      "steps": [
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "name": "Phone A",
+          "op": "ask",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "allowed"
+          },
+          "allow": true,
+          "op": "decide",
+          "result": "allowed",
+          "step": 0
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "streaming"
+          },
+          "now": 0,
+          "op": "start",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "streaming"
+          },
+          "count": 1,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 0,
+          "now": 1,
+          "op": "frame",
+          "result": [
+            "refused:empty"
+          ]
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "streaming"
+          },
+          "count": 28,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 0,
+          "now": 2,
+          "op": "frame",
+          "result": [
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty"
+          ]
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 1,
+              "pushed": 1
+            },
+            "state": "streaming"
+          },
+          "count": 1,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 5,
+          "now": 3,
+          "op": "frame",
+          "result": [
+            "ok"
+          ]
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 1,
+              "frames_written": 0,
+              "open": false,
+              "opens": 1
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 1
+            },
+            "state": "stopped:misbehaving"
+          },
+          "count": 30,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 0,
+          "now": 4,
+          "op": "frame",
+          "result": [
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "refused:empty",
+            "ended:misbehaving"
+          ]
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 1,
+              "frames_written": 0,
+              "open": false,
+              "opens": 1
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 1
+            },
+            "state": "stopped:misbehaving"
+          },
+          "count": 1,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 0,
+          "now": 5,
+          "op": "frame",
+          "result": [
+            "not_streaming"
+          ]
+        }
+      ]
+    },
+    {
+      "device": "ok",
+      "name": "too_fast_frames",
+      "steps": [
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "name": "Phone A",
+          "op": "ask",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "allowed"
+          },
+          "allow": true,
+          "op": "decide",
+          "result": "allowed",
+          "step": 0
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "streaming"
+          },
+          "now": 0,
+          "op": "start",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 52,
+              "len": 8,
+              "pushed": 60
+            },
+            "state": "streaming"
+          },
+          "count": 62,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 5,
+          "now": 10,
+          "op": "frame",
+          "result": [
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "refused:too_fast",
+            "refused:too_fast"
+          ]
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 53,
+              "len": 8,
+              "pushed": 61
+            },
+            "state": "streaming"
+          },
+          "count": 1,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 5,
+          "now": 1010,
+          "op": "frame",
+          "result": [
+            "ok"
+          ]
+        }
+      ]
+    },
+    {
+      "device": "ok",
+      "name": "oversized_frame",
+      "steps": [
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "name": "Phone A",
+          "op": "ask",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "allowed"
+          },
+          "allow": true,
+          "op": "decide",
+          "result": "allowed",
+          "step": 0
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "streaming"
+          },
+          "now": 0,
+          "op": "start",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "streaming"
+          },
+          "count": 1,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 4194305,
+          "now": 10,
+          "op": "frame",
+          "result": [
+            "refused:too_large"
+          ]
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 1,
+              "pushed": 1
+            },
+            "state": "streaming"
+          },
+          "count": 1,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 4194304,
+          "now": 11,
+          "op": "frame",
+          "result": [
+            "ok"
+          ]
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 1,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 1,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 1
+            },
+            "state": "streaming"
+          },
+          "op": "pump",
+          "result": 1
+        }
+      ]
+    },
+    {
+      "device": "ok",
+      "name": "full_queue_drops_oldest",
+      "steps": [
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "name": "Phone A",
+          "op": "ask",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "allowed"
+          },
+          "allow": true,
+          "op": "decide",
+          "result": "allowed",
+          "step": 0
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "streaming"
+          },
+          "now": 0,
+          "op": "start",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 1,
+              "pushed": 1
+            },
+            "state": "streaming"
+          },
+          "count": 1,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 5,
+          "now": 0,
+          "op": "frame",
+          "result": [
+            "ok"
+          ]
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 2,
+              "pushed": 2
+            },
+            "state": "streaming"
+          },
+          "count": 1,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 5,
+          "now": 100,
+          "op": "frame",
+          "result": [
+            "ok"
+          ]
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 3,
+              "pushed": 3
+            },
+            "state": "streaming"
+          },
+          "count": 1,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 5,
+          "now": 200,
+          "op": "frame",
+          "result": [
+            "ok"
+          ]
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 4,
+              "pushed": 4
+            },
+            "state": "streaming"
+          },
+          "count": 1,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 5,
+          "now": 300,
+          "op": "frame",
+          "result": [
+            "ok"
+          ]
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 5,
+              "pushed": 5
+            },
+            "state": "streaming"
+          },
+          "count": 1,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 5,
+          "now": 400,
+          "op": "frame",
+          "result": [
+            "ok"
+          ]
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 6,
+              "pushed": 6
+            },
+            "state": "streaming"
+          },
+          "count": 1,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 5,
+          "now": 500,
+          "op": "frame",
+          "result": [
+            "ok"
+          ]
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 7,
+              "pushed": 7
+            },
+            "state": "streaming"
+          },
+          "count": 1,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 5,
+          "now": 600,
+          "op": "frame",
+          "result": [
+            "ok"
+          ]
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 8,
+              "pushed": 8
+            },
+            "state": "streaming"
+          },
+          "count": 1,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 5,
+          "now": 700,
+          "op": "frame",
+          "result": [
+            "ok"
+          ]
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 1,
+              "len": 8,
+              "pushed": 9
+            },
+            "state": "streaming"
+          },
+          "count": 1,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 5,
+          "now": 800,
+          "op": "frame",
+          "result": [
+            "ok"
+          ]
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 2,
+              "len": 8,
+              "pushed": 10
+            },
+            "state": "streaming"
+          },
+          "count": 1,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 5,
+          "now": 900,
+          "op": "frame",
+          "result": [
+            "ok"
+          ]
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 3,
+              "len": 8,
+              "pushed": 11
+            },
+            "state": "streaming"
+          },
+          "count": 1,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 5,
+          "now": 1000,
+          "op": "frame",
+          "result": [
+            "ok"
+          ]
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 8,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 8,
+              "dropped_oldest": 3,
+              "len": 0,
+              "pushed": 11
+            },
+            "state": "streaming"
+          },
+          "op": "pump",
+          "result": 8
+        }
+      ]
+    },
+    {
+      "device": "ok",
+      "name": "leftover_grant_does_not_skip_allow",
+      "steps": [
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "idle"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "op": "leftover_grant",
+          "result": true
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "name": "Phone A",
+          "op": "ask",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "now": 0,
+          "op": "start",
+          "result": "not_allowed"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "allowed"
+          },
+          "allow": true,
+          "op": "decide",
+          "result": "allowed",
+          "step": 1
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "streaming"
+          },
+          "now": 0,
+          "op": "start",
+          "result": "ok"
+        }
+      ]
+    },
+    {
+      "device": "none_chosen",
+      "name": "device_none_chosen",
+      "steps": [
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "name": "Phone A",
+          "op": "ask",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "allowed"
+          },
+          "allow": true,
+          "op": "decide",
+          "result": "allowed",
+          "step": 0
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "stopped:device_failed"
+          },
+          "now": 0,
+          "op": "start",
+          "result": "device:none_chosen"
+        }
+      ]
+    },
+    {
+      "device": "not_chosen",
+      "name": "device_not_chosen",
+      "steps": [
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "name": "Phone A",
+          "op": "ask",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "allowed"
+          },
+          "allow": true,
+          "op": "decide",
+          "result": "allowed",
+          "step": 0
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "stopped:device_failed"
+          },
+          "now": 0,
+          "op": "start",
+          "result": "device:not_chosen"
+        }
+      ]
+    },
+    {
+      "device": "not_loopback",
+      "name": "device_not_loopback",
+      "steps": [
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "name": "Phone A",
+          "op": "ask",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "allowed"
+          },
+          "allow": true,
+          "op": "decide",
+          "result": "allowed",
+          "step": 0
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "stopped:device_failed"
+          },
+          "now": 0,
+          "op": "start",
+          "result": "device:not_loopback"
+        }
+      ]
+    },
+    {
+      "device": "fail_writes",
+      "name": "device_write_fails",
+      "steps": [
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": {
+              "ability": "camera",
+              "device": "openplay-0123456789abcdef0123456789abcdef"
+            },
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "asked"
+          },
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "name": "Phone A",
+          "op": "ask",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": false,
+              "opens": 0
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "allowed"
+          },
+          "allow": true,
+          "op": "decide",
+          "result": "allowed",
+          "step": 0
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 0
+            },
+            "state": "streaming"
+          },
+          "now": 0,
+          "op": "start",
+          "result": "ok"
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 0,
+              "frames_written": 0,
+              "open": true,
+              "opens": 1
+            },
+            "granted": [
+              true,
+              false
+            ],
+            "indicator": "Phone A's camera is on",
+            "prompt": null,
+            "queue": {
+              "delivered": 0,
+              "dropped_oldest": 0,
+              "len": 2,
+              "pushed": 2
+            },
+            "state": "streaming"
+          },
+          "count": 2,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 5,
+          "now": 1,
+          "op": "frame",
+          "result": [
+            "ok",
+            "ok"
+          ]
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 1,
+              "frames_written": 0,
+              "open": false,
+              "opens": 1
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 1,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 2
+            },
+            "state": "stopped:device_failed"
+          },
+          "op": "pump",
+          "result": 0
+        },
+        {
+          "after": {
+            "camera": {
+              "closes": 1,
+              "frames_written": 0,
+              "open": false,
+              "opens": 1
+            },
+            "granted": [
+              false,
+              false
+            ],
+            "indicator": null,
+            "prompt": null,
+            "queue": {
+              "delivered": 1,
+              "dropped_oldest": 0,
+              "len": 0,
+              "pushed": 2
+            },
+            "state": "stopped:device_failed"
+          },
+          "count": 1,
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "len": 5,
+          "now": 2,
+          "op": "frame",
+          "result": [
+            "not_streaming"
+          ]
+        }
+      ]
+    }
+  ],
+  "params": {
+    "bitrate_kbps": 4000,
+    "codec": "h264",
+    "fps": 30,
+    "height": 720,
+    "width": 1280
+  }
+}

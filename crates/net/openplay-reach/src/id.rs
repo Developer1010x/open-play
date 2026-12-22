@@ -98,6 +98,10 @@ fn times_two(value: u8) -> u8 {
     }
 }
 
+/// Writes or checks `fixtures/reach/`. A child of this module, to see the values.
+#[cfg(test)]
+mod fixtures;
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,0 +1,1164 @@
+{
+  "cases": [],
+  "queues": [
+    {
+      "capacity": 2,
+      "name": "drops_oldest",
+      "steps": [
+        {
+          "after": {
+            "delivered": 0,
+            "dropped_oldest": 0,
+            "len": 1,
+            "pushed": 1
+          },
+          "byte": 1,
+          "op": "push",
+          "result": null
+        },
+        {
+          "after": {
+            "delivered": 0,
+            "dropped_oldest": 0,
+            "len": 2,
+            "pushed": 2
+          },
+          "byte": 2,
+          "op": "push",
+          "result": null
+        },
+        {
+          "after": {
+            "delivered": 0,
+            "dropped_oldest": 1,
+            "len": 2,
+            "pushed": 3
+          },
+          "byte": 3,
+          "op": "push",
+          "result": null
+        },
+        {
+          "after": {
+            "delivered": 1,
+            "dropped_oldest": 1,
+            "len": 1,
+            "pushed": 3
+          },
+          "op": "pop",
+          "result": 2
+        },
+        {
+          "after": {
+            "delivered": 2,
+            "dropped_oldest": 1,
+            "len": 0,
+            "pushed": 3
+          },
+          "op": "pop",
+          "result": 3
+        },
+        {
+          "after": {
+            "delivered": 2,
+            "dropped_oldest": 1,
+            "len": 0,
+            "pushed": 3
+          },
+          "op": "pop",
+          "result": null
+        }
+      ]
+    },
+    {
+      "capacity": 0,
+      "name": "capacity_zero_is_one",
+      "steps": [
+        {
+          "after": {
+            "delivered": 0,
+            "dropped_oldest": 0,
+            "len": 1,
+            "pushed": 1
+          },
+          "byte": 1,
+          "op": "push",
+          "result": null
+        },
+        {
+          "after": {
+            "delivered": 0,
+            "dropped_oldest": 1,
+            "len": 1,
+            "pushed": 2
+          },
+          "byte": 2,
+          "op": "push",
+          "result": null
+        },
+        {
+          "after": {
+            "delivered": 0,
+            "dropped_oldest": 2,
+            "len": 1,
+            "pushed": 3
+          },
+          "byte": 3,
+          "op": "push",
+          "result": null
+        },
+        {
+          "after": {
+            "delivered": 1,
+            "dropped_oldest": 2,
+            "len": 0,
+            "pushed": 3
+          },
+          "op": "pop",
+          "result": 3
+        },
+        {
+          "after": {
+            "delivered": 1,
+            "dropped_oldest": 2,
+            "len": 0,
+            "pushed": 3
+          },
+          "op": "pop",
+          "result": null
+        }
+      ]
+    },
+    {
+      "capacity": 8,
+      "name": "clear_keeps_counters",
+      "steps": [
+        {
+          "after": {
+            "delivered": 0,
+            "dropped_oldest": 0,
+            "len": 1,
+            "pushed": 1
+          },
+          "byte": 1,
+          "op": "push",
+          "result": null
+        },
+        {
+          "after": {
+            "delivered": 0,
+            "dropped_oldest": 0,
+            "len": 2,
+            "pushed": 2
+          },
+          "byte": 2,
+          "op": "push",
+          "result": null
+        },
+        {
+          "after": {
+            "delivered": 0,
+            "dropped_oldest": 0,
+            "len": 0,
+            "pushed": 2
+          },
+          "op": "clear",
+          "result": null
+        },
+        {
+          "after": {
+            "delivered": 0,
+            "dropped_oldest": 0,
+            "len": 0,
+            "pushed": 2
+          },
+          "op": "pop",
+          "result": null
+        },
+        {
+          "after": {
+            "delivered": 0,
+            "dropped_oldest": 0,
+            "len": 1,
+            "pushed": 3
+          },
+          "byte": 3,
+          "op": "push",
+          "result": null
+        },
+        {
+          "after": {
+            "delivered": 1,
+            "dropped_oldest": 0,
+            "len": 0,
+            "pushed": 3
+          },
+          "op": "pop",
+          "result": 3
+        }
+      ]
+    },
+    {
+      "capacity": 8,
+      "name": "session_sized_queue",
+      "steps": [
+        {
+          "after": {
+            "delivered": 0,
+            "dropped_oldest": 0,
+            "len": 1,
+            "pushed": 1
+          },
+          "byte": 1,
+          "op": "push",
+          "result": null
+        },
+        {
+          "after": {
+            "delivered": 0,
+            "dropped_oldest": 0,
+            "len": 2,
+            "pushed": 2
+          },
+          "byte": 2,
+          "op": "push",
+          "result": null
+        },
+        {
+          "after": {
+            "delivered": 0,
+            "dropped_oldest": 0,
+            "len": 3,
+            "pushed": 3
+          },
+          "byte": 3,
+          "op": "push",
+          "result": null
+        },
+        {
+          "after": {
+            "delivered": 0,
+            "dropped_oldest": 0,
+            "len": 4,
+            "pushed": 4
+          },
+          "byte": 4,
+          "op": "push",
+          "result": null
+        },
+        {
+          "after": {
+            "delivered": 0,
+            "dropped_oldest": 0,
+            "len": 5,
+            "pushed": 5
+          },
+          "byte": 5,
+          "op": "push",
+          "result": null
+        },
+        {
+          "after": {
+            "delivered": 0,
+            "dropped_oldest": 0,
+            "len": 6,
+            "pushed": 6
+          },
+          "byte": 6,
+          "op": "push",
+          "result": null
+        },
+        {
+          "after": {
+            "delivered": 0,
+            "dropped_oldest": 0,
+            "len": 7,
+            "pushed": 7
+          },
+          "byte": 7,
+          "op": "push",
+          "result": null
+        },
+        {
+          "after": {
+            "delivered": 0,
+            "dropped_oldest": 0,
+            "len": 8,
+            "pushed": 8
+          },
+          "byte": 8,
+          "op": "push",
+          "result": null
+        },
+        {
+          "after": {
+            "delivered": 0,
+            "dropped_oldest": 1,
+            "len": 8,
+            "pushed": 9
+          },
+          "byte": 9,
+          "op": "push",
+          "result": null
+        },
+        {
+          "after": {
+            "delivered": 0,
+            "dropped_oldest": 2,
+            "len": 8,
+            "pushed": 10
+          },
+          "byte": 10,
+          "op": "push",
+          "result": null
+        },
+        {
+          "after": {
+            "delivered": 0,
+            "dropped_oldest": 3,
+            "len": 8,
+            "pushed": 11
+          },
+          "byte": 11,
+          "op": "push",
+          "result": null
+        },
+        {
+          "after": {
+            "delivered": 1,
+            "dropped_oldest": 3,
+            "len": 7,
+            "pushed": 11
+          },
+          "op": "pop",
+          "result": 4
+        }
+      ]
+    }
+  ],
+  "watchdog_default": {
+    "max_bad_in_row": 30,
+    "max_frame_bytes": 4194304,
+    "stall_ms": 3000
+  },
+  "watchdogs": [
+    {
+      "config": {
+        "max_bad_in_row": 30,
+        "max_frame_bytes": 4194304,
+        "stall_ms": 3000
+      },
+      "fps": 30,
+      "name": "empty_and_oversized",
+      "start": 0,
+      "steps": [
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 1,
+            "refused_fast": 0,
+            "refused_large": 0
+          },
+          "len": 0,
+          "now": 1,
+          "op": "admit",
+          "results": [
+            "empty"
+          ]
+        },
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 1,
+            "refused_fast": 0,
+            "refused_large": 1
+          },
+          "len": 4194305,
+          "now": 2,
+          "op": "admit",
+          "results": [
+            "too_large"
+          ]
+        },
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 1,
+            "refused_fast": 0,
+            "refused_large": 1
+          },
+          "len": 4194304,
+          "now": 3,
+          "op": "admit",
+          "results": [
+            "ok"
+          ]
+        },
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 1,
+            "refused_fast": 0,
+            "refused_large": 1
+          },
+          "len": 1,
+          "now": 4,
+          "op": "admit",
+          "results": [
+            "ok"
+          ]
+        }
+      ]
+    },
+    {
+      "config": {
+        "max_bad_in_row": 30,
+        "max_frame_bytes": 4194304,
+        "stall_ms": 3000
+      },
+      "fps": 5,
+      "name": "rate_is_twice_fps_per_fixed_window",
+      "start": 0,
+      "steps": [
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 0,
+            "refused_fast": 0,
+            "refused_large": 0
+          },
+          "len": 10,
+          "now": 0,
+          "op": "admit",
+          "results": [
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok"
+          ]
+        },
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 0,
+            "refused_fast": 1,
+            "refused_large": 0
+          },
+          "len": 10,
+          "now": 999,
+          "op": "admit",
+          "results": [
+            "too_fast"
+          ]
+        },
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 0,
+            "refused_fast": 2,
+            "refused_large": 0
+          },
+          "len": 10,
+          "now": 1000,
+          "op": "admit",
+          "results": [
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "too_fast"
+          ]
+        },
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 0,
+            "refused_fast": 3,
+            "refused_large": 0
+          },
+          "len": 10,
+          "now": 1500,
+          "op": "admit",
+          "results": [
+            "too_fast"
+          ]
+        },
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 0,
+            "refused_fast": 3,
+            "refused_large": 0
+          },
+          "len": 10,
+          "now": 2000,
+          "op": "admit",
+          "results": [
+            "ok"
+          ]
+        }
+      ]
+    },
+    {
+      "config": {
+        "max_bad_in_row": 30,
+        "max_frame_bytes": 4194304,
+        "stall_ms": 3000
+      },
+      "fps": 1,
+      "name": "refused_frames_do_not_use_the_window",
+      "start": 0,
+      "steps": [
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 5,
+            "refused_fast": 0,
+            "refused_large": 0
+          },
+          "len": 0,
+          "now": 0,
+          "op": "admit",
+          "results": [
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty"
+          ]
+        },
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 5,
+            "refused_fast": 0,
+            "refused_large": 5
+          },
+          "len": 4194305,
+          "now": 0,
+          "op": "admit",
+          "results": [
+            "too_large",
+            "too_large",
+            "too_large",
+            "too_large",
+            "too_large"
+          ]
+        },
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 5,
+            "refused_fast": 1,
+            "refused_large": 5
+          },
+          "len": 10,
+          "now": 0,
+          "op": "admit",
+          "results": [
+            "ok",
+            "ok",
+            "too_fast"
+          ]
+        }
+      ]
+    },
+    {
+      "config": {
+        "max_bad_in_row": 30,
+        "max_frame_bytes": 4194304,
+        "stall_ms": 3000
+      },
+      "fps": 60,
+      "name": "max_fps_window",
+      "start": 0,
+      "steps": [
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 0,
+            "refused_fast": 1,
+            "refused_large": 0
+          },
+          "len": 10,
+          "now": 0,
+          "op": "admit",
+          "results": [
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "ok",
+            "too_fast"
+          ]
+        }
+      ]
+    },
+    {
+      "config": {
+        "max_bad_in_row": 30,
+        "max_frame_bytes": 4194304,
+        "stall_ms": 3000
+      },
+      "fps": 30,
+      "name": "stall_limit",
+      "start": 0,
+      "steps": [
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 0,
+            "refused_fast": 0,
+            "refused_large": 0
+          },
+          "now": 2999,
+          "op": "stalled",
+          "result": false
+        },
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 0,
+            "refused_fast": 0,
+            "refused_large": 0
+          },
+          "now": 3000,
+          "op": "stalled",
+          "result": true
+        },
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 0,
+            "refused_fast": 0,
+            "refused_large": 0
+          },
+          "len": 10,
+          "now": 2000,
+          "op": "admit",
+          "results": [
+            "ok"
+          ]
+        },
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 0,
+            "refused_fast": 0,
+            "refused_large": 0
+          },
+          "now": 4999,
+          "op": "stalled",
+          "result": false
+        },
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 0,
+            "refused_fast": 0,
+            "refused_large": 0
+          },
+          "now": 5000,
+          "op": "stalled",
+          "result": true
+        },
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 0,
+            "refused_fast": 0,
+            "refused_large": 0
+          },
+          "now": 0,
+          "op": "stalled",
+          "result": false
+        }
+      ]
+    },
+    {
+      "config": {
+        "max_bad_in_row": 30,
+        "max_frame_bytes": 4194304,
+        "stall_ms": 3000
+      },
+      "fps": 30,
+      "name": "a_refused_frame_does_not_reset_the_stall",
+      "start": 0,
+      "steps": [
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 1,
+            "refused_fast": 0,
+            "refused_large": 0
+          },
+          "len": 0,
+          "now": 2500,
+          "op": "admit",
+          "results": [
+            "empty"
+          ]
+        },
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 1,
+            "refused_fast": 0,
+            "refused_large": 0
+          },
+          "now": 3000,
+          "op": "stalled",
+          "result": true
+        }
+      ]
+    },
+    {
+      "config": {
+        "max_bad_in_row": 30,
+        "max_frame_bytes": 4194304,
+        "stall_ms": 3000
+      },
+      "fps": 1,
+      "name": "a_too_fast_frame_does_not_reset_the_stall",
+      "start": 0,
+      "steps": [
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 0,
+            "refused_fast": 0,
+            "refused_large": 0
+          },
+          "len": 10,
+          "now": 0,
+          "op": "admit",
+          "results": [
+            "ok",
+            "ok"
+          ]
+        },
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 0,
+            "refused_fast": 1,
+            "refused_large": 0
+          },
+          "len": 10,
+          "now": 900,
+          "op": "admit",
+          "results": [
+            "too_fast"
+          ]
+        },
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 0,
+            "refused_fast": 1,
+            "refused_large": 0
+          },
+          "now": 3000,
+          "op": "stalled",
+          "result": true
+        }
+      ]
+    },
+    {
+      "config": {
+        "max_bad_in_row": 30,
+        "max_frame_bytes": 4194304,
+        "stall_ms": 3000
+      },
+      "fps": 1,
+      "name": "clock_going_back_is_not_a_new_window",
+      "start": 5000,
+      "steps": [
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 0,
+            "refused_fast": 0,
+            "refused_large": 0
+          },
+          "len": 10,
+          "now": 5000,
+          "op": "admit",
+          "results": [
+            "ok",
+            "ok"
+          ]
+        },
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 0,
+            "refused_fast": 1,
+            "refused_large": 0
+          },
+          "len": 10,
+          "now": 1000,
+          "op": "admit",
+          "results": [
+            "too_fast"
+          ]
+        },
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 0,
+            "refused_fast": 1,
+            "refused_large": 0
+          },
+          "now": 1000,
+          "op": "stalled",
+          "result": false
+        }
+      ]
+    },
+    {
+      "config": {
+        "max_bad_in_row": 30,
+        "max_frame_bytes": 4194304,
+        "stall_ms": 3000
+      },
+      "fps": 30,
+      "name": "a_run_of_bad_frames",
+      "start": 0,
+      "steps": [
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 29,
+            "refused_fast": 0,
+            "refused_large": 0
+          },
+          "len": 0,
+          "now": 1,
+          "op": "admit",
+          "results": [
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty"
+          ]
+        },
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 29,
+            "refused_fast": 0,
+            "refused_large": 0
+          },
+          "len": 10,
+          "now": 2,
+          "op": "admit",
+          "results": [
+            "ok"
+          ]
+        },
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 58,
+            "refused_fast": 0,
+            "refused_large": 0
+          },
+          "len": 0,
+          "now": 3,
+          "op": "admit",
+          "results": [
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty",
+            "empty"
+          ]
+        },
+        {
+          "after": {
+            "misbehaving": true,
+            "refused_empty": 59,
+            "refused_fast": 0,
+            "refused_large": 0
+          },
+          "len": 0,
+          "now": 3,
+          "op": "admit",
+          "results": [
+            "empty"
+          ]
+        },
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 59,
+            "refused_fast": 0,
+            "refused_large": 0
+          },
+          "len": 10,
+          "now": 4,
+          "op": "admit",
+          "results": [
+            "ok"
+          ]
+        }
+      ]
+    },
+    {
+      "config": {
+        "max_bad_in_row": 2,
+        "max_frame_bytes": 8,
+        "stall_ms": 100
+      },
+      "fps": 2,
+      "name": "small_config",
+      "start": 0,
+      "steps": [
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 0,
+            "refused_fast": 0,
+            "refused_large": 0
+          },
+          "len": 8,
+          "now": 0,
+          "op": "admit",
+          "results": [
+            "ok"
+          ]
+        },
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 0,
+            "refused_fast": 0,
+            "refused_large": 1
+          },
+          "len": 9,
+          "now": 1,
+          "op": "admit",
+          "results": [
+            "too_large"
+          ]
+        },
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 0,
+            "refused_fast": 1,
+            "refused_large": 1
+          },
+          "len": 8,
+          "now": 2,
+          "op": "admit",
+          "results": [
+            "ok",
+            "ok",
+            "ok",
+            "too_fast"
+          ]
+        },
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 0,
+            "refused_fast": 1,
+            "refused_large": 1
+          },
+          "now": 99,
+          "op": "stalled",
+          "result": false
+        },
+        {
+          "after": {
+            "misbehaving": false,
+            "refused_empty": 0,
+            "refused_fast": 1,
+            "refused_large": 1
+          },
+          "now": 100,
+          "op": "stalled",
+          "result": false
+        }
+      ]
+    }
+  ]
+}

@@ -18,3 +18,10 @@ serde_json = { workspace = true }
 rand = { workspace = true }
 thiserror = { workspace = true }
 url = { workspace = true }
+
+[dev-dependencies]
+# Only for examples/reach_probe.rs (Android interop) and the fixture writer.
+openplay-crypto = { workspace = true }
+openplay-protocol = { workspace = true }
+openplay-signaling = { workspace = true }
+tempfile = { workspace = true }

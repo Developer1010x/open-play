@@ -1,0 +1,149 @@
+{
+  "about": "RelayAddress::from_str of what a user types: `ok` with the address shown, or `error` with Rust's message. A port may refuse more than Rust only for the inputs it names.",
+  "cases": [
+    {
+      "ok": "wss://relay.example.org",
+      "typed": "relay.example.org"
+    },
+    {
+      "ok": "wss://relay.example.org:8443",
+      "typed": " relay.example.org:8443 "
+    },
+    {
+      "ok": "wss://relay.example.org",
+      "typed": "wss://relay.example.org/"
+    },
+    {
+      "ok": "wss://relay.example.org",
+      "typed": "wss://relay.example.org"
+    },
+    {
+      "ok": "wss://relay.example.org",
+      "typed": "wss://relay.example.org:443"
+    },
+    {
+      "ok": "wss://relay.example.org",
+      "typed": "WSS://Relay.Example.ORG"
+    },
+    {
+      "ok": "wss://relay.example.org:0",
+      "typed": "relay.example.org:0"
+    },
+    {
+      "ok": "wss://relay.example.org:65535",
+      "typed": "relay.example.org:65535"
+    },
+    {
+      "error": "Not a relay address: it cannot be read",
+      "typed": "relay.example.org:65536"
+    },
+    {
+      "ok": "ws://127.0.0.1:9000",
+      "typed": "ws://127.0.0.1:9000"
+    },
+    {
+      "ok": "ws://127.0.0.1",
+      "typed": "ws://127.0.0.1"
+    },
+    {
+      "ok": "ws://127.0.0.1",
+      "typed": "ws://127.0.0.1:80"
+    },
+    {
+      "ok": "ws://127.255.255.254:9000",
+      "typed": "ws://127.255.255.254:9000"
+    },
+    {
+      "ok": "ws://[::1]:9000",
+      "typed": "ws://[::1]:9000"
+    },
+    {
+      "ok": "ws://[::1]:9000",
+      "typed": "ws://[0:0:0:0:0:0:0:1]:9000"
+    },
+    {
+      "ok": "wss://[::1]",
+      "typed": "wss://[::1]"
+    },
+    {
+      "ok": "wss://192.168.1.4",
+      "typed": "wss://192.168.1.4"
+    },
+    {
+      "error": "Not a relay address: it cannot be read",
+      "typed": ""
+    },
+    {
+      "error": "Not a relay address: it cannot be read",
+      "typed": "   "
+    },
+    {
+      "error": "Not a relay address: it must start with wss://",
+      "typed": "ws://relay.example.org"
+    },
+    {
+      "error": "Not a relay address: it must start with wss://",
+      "typed": "ws://localhost:9000"
+    },
+    {
+      "error": "Not a relay address: it must start with wss://",
+      "typed": "ws://192.168.1.4:9000"
+    },
+    {
+      "error": "Not a relay address: it must start with wss://",
+      "typed": "ws://127.0.0.1.example.org"
+    },
+    {
+      "error": "Not a relay address: it must start with wss://",
+      "typed": "ws://[::2]:9000"
+    },
+    {
+      "error": "Not a relay address: it must start with wss://",
+      "typed": "https://relay.example.org"
+    },
+    {
+      "error": "Not a relay address: it must start with wss://",
+      "typed": "http://127.0.0.1:9000"
+    },
+    {
+      "error": "Not a relay address: only a name and a port are allowed",
+      "typed": "wss://user:secret@relay.example.org"
+    },
+    {
+      "error": "Not a relay address: only a name and a port are allowed",
+      "typed": "wss://user@relay.example.org"
+    },
+    {
+      "error": "Not a relay address: only a name and a port are allowed",
+      "typed": "wss://relay.example.org/park"
+    },
+    {
+      "error": "Not a relay address: only a name and a port are allowed",
+      "typed": "wss://relay.example.org?x=1"
+    },
+    {
+      "error": "Not a relay address: only a name and a port are allowed",
+      "typed": "wss://relay.example.org/?x=1"
+    },
+    {
+      "error": "Not a relay address: only a name and a port are allowed",
+      "typed": "wss://relay.example.org#top"
+    },
+    {
+      "error": "Not a relay address: it cannot be read",
+      "typed": "wss://"
+    },
+    {
+      "ok": "wss://path",
+      "typed": "wss:///path"
+    },
+    {
+      "error": "Not a relay address: it cannot be read",
+      "typed": "relay example.org"
+    },
+    {
+      "error": "Not a relay address: it cannot be read",
+      "typed": "relay.example.org:port"
+    }
+  ]
+}

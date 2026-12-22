@@ -55,9 +55,9 @@ jobs:
       # against Android: check every Java API they call exists at the app's minSdk.
       - name: Core modules use only Java APIs Android has at minSdk
         run: |
-          ./android/gradlew -p android --console=plain \
-            :core-protocol:classes :core-net:classes :core-crypto:classes \
-            :core-abilities:classes :core-links:classes :core-notices:classes
+          # `classes` from the root compiles every plain-JVM module, so a new
+          # core-* module is checked without being listed here.
+          ./android/gradlew -p android --console=plain classes
           min_sdk=$(sed -n 's/.*minSdk = \([0-9]*\).*/\1/p' android/app/build.gradle.kts)
           scripts/android-api-check "$ANDROID_HOME/platforms/android-36/data/api-versions.xml" \
             "$min_sdk" android/core-*/build/classes/kotlin/main

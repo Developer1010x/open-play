@@ -45,7 +45,10 @@ fn check_fixture(name: &str, fresh: Value) {
         return;
     }
     let (saved_cases, fresh_cases) = (&saved["cases"], &fresh["cases"]);
-    let first = (0..)
+    // Bounded: when only something outside "cases" differs, every index
+    // compares equal and an open range would never end.
+    let len = |v: &Value| v.as_array().map_or(0, Vec::len);
+    let first = (0..len(saved_cases).max(len(fresh_cases)))
         .find(|&i| saved_cases.get(i) != fresh_cases.get(i))
         .filter(|_| saved_cases.is_array());
     let detail = match first {

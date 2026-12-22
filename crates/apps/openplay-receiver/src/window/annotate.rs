@@ -6,6 +6,8 @@
 //! sender they were drawn on leaves. Tidying a shape ([`tidy`]) is plain
 //! geometry on this machine, too.
 
+#[cfg(test)]
+mod fixtures;
 mod tidy;
 
 use std::collections::HashMap;

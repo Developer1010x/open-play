@@ -1,0 +1,96 @@
+{
+  "cases": [
+    {
+      "code": 0,
+      "expect": "rejected",
+      "reject": "not_allowed"
+    },
+    {
+      "code": 1,
+      "expect": "rejected",
+      "reject": "not_allowed"
+    },
+    {
+      "code": 271,
+      "expect": "rejected",
+      "reject": "not_allowed"
+    },
+    {
+      "code": 272,
+      "expect": "ok"
+    },
+    {
+      "code": 273,
+      "expect": "ok"
+    },
+    {
+      "code": 274,
+      "expect": "ok"
+    },
+    {
+      "code": 275,
+      "expect": "ok"
+    },
+    {
+      "code": 276,
+      "expect": "ok"
+    },
+    {
+      "code": 277,
+      "expect": "ok"
+    },
+    {
+      "code": 278,
+      "expect": "ok"
+    },
+    {
+      "code": 279,
+      "expect": "ok"
+    },
+    {
+      "code": 280,
+      "expect": "rejected",
+      "reject": "not_allowed"
+    },
+    {
+      "code": 330,
+      "expect": "rejected",
+      "reject": "not_allowed"
+    },
+    {
+      "code": 2147483647,
+      "expect": "rejected",
+      "reject": "not_allowed"
+    },
+    {
+      "code": 2147483648,
+      "expect": "rejected",
+      "reject": "out_of_range"
+    },
+    {
+      "code": 4294967295,
+      "expect": "rejected",
+      "reject": "out_of_range"
+    }
+  ],
+  "config_default": {
+    "flood_windows": 3,
+    "idle_end_ms": 600000,
+    "start_timeout_ms": 60000,
+    "watchdog_end_ms": 10000,
+    "watchdog_release_ms": 2000
+  },
+  "limits": {
+    "btn_first": 272,
+    "btn_last": 279,
+    "button_budget": 100,
+    "key_budget": 200,
+    "max_held": 32,
+    "max_motion_per_event": 500.0,
+    "max_motion_per_tick": 1000.0,
+    "max_scroll_per_event": 100.0,
+    "motion_budget": 1000,
+    "motion_tick_ms": 8,
+    "window_ms": 1000
+  }
+}

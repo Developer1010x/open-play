@@ -1,0 +1,1021 @@
+{
+  "about": "Reach IDs: `cases` gives the 10 values (0..31) and to_text(); `parsed` gives ReachId::from_str of typed text, `ok` with to_text() or `error` with Rust's message.",
+  "alphabet": "0123456789ABCDEFGHJKMNPQRSTVWXYZ",
+  "cases": [
+    {
+      "text": "0000-0000-000",
+      "values": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "text": "ZZZZ-ZZZZ-ZZ4",
+      "values": [
+        31,
+        31,
+        31,
+        31,
+        31,
+        31,
+        31,
+        31,
+        31,
+        31
+      ]
+    },
+    {
+      "text": "0000-0000-012",
+      "values": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "text": "0000-0000-0G5",
+      "values": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        16
+      ]
+    },
+    {
+      "text": "1000-0000-00H",
+      "values": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "text": "01AB-01CD-01H",
+      "values": [
+        0,
+        1,
+        10,
+        11,
+        0,
+        1,
+        12,
+        13,
+        0,
+        1
+      ]
+    },
+    {
+      "text": "0123-4567-890",
+      "values": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ]
+    },
+    {
+      "text": "PQRS-TVWX-YZ4",
+      "values": [
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31
+      ]
+    },
+    {
+      "text": "H7XM-C9K7-4WZ",
+      "values": [
+        17,
+        7,
+        29,
+        20,
+        12,
+        9,
+        19,
+        7,
+        4,
+        28
+      ]
+    },
+    {
+      "text": "RFBW-568S-86D",
+      "values": [
+        24,
+        15,
+        11,
+        28,
+        5,
+        6,
+        8,
+        25,
+        8,
+        6
+      ]
+    },
+    {
+      "text": "A42V-9X19-1TR",
+      "values": [
+        10,
+        4,
+        2,
+        27,
+        9,
+        29,
+        1,
+        9,
+        1,
+        26
+      ]
+    },
+    {
+      "text": "YWER-PK62-9CW",
+      "values": [
+        30,
+        28,
+        14,
+        24,
+        22,
+        19,
+        6,
+        2,
+        9,
+        12
+      ]
+    },
+    {
+      "text": "S2ME-9AFS-90K",
+      "values": [
+        25,
+        2,
+        20,
+        14,
+        9,
+        10,
+        15,
+        25,
+        9,
+        0
+      ]
+    },
+    {
+      "text": "6EQD-RYS5-HM3",
+      "values": [
+        6,
+        14,
+        23,
+        13,
+        24,
+        30,
+        25,
+        5,
+        17,
+        20
+      ]
+    },
+    {
+      "text": "TM81-1DRA-NH2",
+      "values": [
+        26,
+        20,
+        8,
+        1,
+        1,
+        13,
+        24,
+        10,
+        21,
+        17
+      ]
+    },
+    {
+      "text": "YMJ1-QBA5-QNP",
+      "values": [
+        30,
+        20,
+        18,
+        1,
+        23,
+        11,
+        10,
+        5,
+        23,
+        21
+      ]
+    },
+    {
+      "text": "XR9T-PSAG-BJA",
+      "values": [
+        29,
+        24,
+        9,
+        26,
+        22,
+        25,
+        10,
+        16,
+        11,
+        18
+      ]
+    },
+    {
+      "text": "48J6-BT3Y-TH4",
+      "values": [
+        4,
+        8,
+        18,
+        6,
+        11,
+        26,
+        3,
+        30,
+        26,
+        17
+      ]
+    },
+    {
+      "text": "JGBP-9KRY-85Y",
+      "values": [
+        18,
+        16,
+        11,
+        22,
+        9,
+        19,
+        24,
+        30,
+        8,
+        5
+      ]
+    },
+    {
+      "text": "MJWR-82Z0-F9D",
+      "values": [
+        20,
+        18,
+        28,
+        24,
+        8,
+        2,
+        31,
+        0,
+        15,
+        9
+      ]
+    },
+    {
+      "text": "NYHY-2A00-D30",
+      "values": [
+        21,
+        30,
+        17,
+        30,
+        2,
+        10,
+        0,
+        0,
+        13,
+        3
+      ]
+    },
+    {
+      "text": "M0NP-7BNF-FY0",
+      "values": [
+        20,
+        0,
+        21,
+        22,
+        7,
+        11,
+        21,
+        15,
+        15,
+        30
+      ]
+    },
+    {
+      "text": "S2Z8-XRWX-AVT",
+      "values": [
+        25,
+        2,
+        31,
+        8,
+        29,
+        24,
+        28,
+        29,
+        10,
+        27
+      ]
+    },
+    {
+      "text": "00G0-HE3Q-YBV",
+      "values": [
+        0,
+        0,
+        16,
+        0,
+        17,
+        14,
+        3,
+        23,
+        30,
+        11
+      ]
+    },
+    {
+      "text": "NMZE-PVAB-ED4",
+      "values": [
+        21,
+        20,
+        31,
+        14,
+        22,
+        27,
+        10,
+        11,
+        14,
+        13
+      ]
+    },
+    {
+      "text": "N3PN-FETH-W48",
+      "values": [
+        21,
+        3,
+        22,
+        21,
+        15,
+        14,
+        26,
+        17,
+        28,
+        4
+      ]
+    },
+    {
+      "text": "F0ME-NGVG-B5A",
+      "values": [
+        15,
+        0,
+        20,
+        14,
+        21,
+        16,
+        27,
+        16,
+        11,
+        5
+      ]
+    },
+    {
+      "text": "YKM9-JKDQ-DDS",
+      "values": [
+        30,
+        19,
+        20,
+        9,
+        18,
+        19,
+        13,
+        23,
+        13,
+        13
+      ]
+    },
+    {
+      "text": "B517-QMWX-ASF",
+      "values": [
+        11,
+        5,
+        1,
+        7,
+        23,
+        20,
+        28,
+        29,
+        10,
+        25
+      ]
+    },
+    {
+      "text": "1F69-4BT7-7VW",
+      "values": [
+        1,
+        15,
+        6,
+        9,
+        4,
+        11,
+        26,
+        7,
+        7,
+        27
+      ]
+    },
+    {
+      "text": "KDQF-2V69-J25",
+      "values": [
+        19,
+        13,
+        23,
+        15,
+        2,
+        27,
+        6,
+        9,
+        18,
+        2
+      ]
+    },
+    {
+      "text": "7B6G-C0NS-ZCC",
+      "values": [
+        7,
+        11,
+        6,
+        16,
+        12,
+        0,
+        21,
+        25,
+        31,
+        12
+      ]
+    },
+    {
+      "text": "4A2N-7D7F-RVS",
+      "values": [
+        4,
+        10,
+        2,
+        21,
+        7,
+        13,
+        7,
+        15,
+        24,
+        27
+      ]
+    },
+    {
+      "text": "E8K5-2RQ1-J6V",
+      "values": [
+        14,
+        8,
+        19,
+        5,
+        2,
+        24,
+        23,
+        1,
+        18,
+        6
+      ]
+    },
+    {
+      "text": "XNHT-P4D7-6WD",
+      "values": [
+        29,
+        21,
+        17,
+        26,
+        22,
+        4,
+        13,
+        7,
+        6,
+        28
+      ]
+    },
+    {
+      "text": "FN2V-QFA4-NH9",
+      "values": [
+        15,
+        21,
+        2,
+        27,
+        23,
+        15,
+        10,
+        4,
+        21,
+        17
+      ]
+    },
+    {
+      "text": "767F-37P6-BK2",
+      "values": [
+        7,
+        6,
+        7,
+        15,
+        3,
+        7,
+        22,
+        6,
+        11,
+        19
+      ]
+    },
+    {
+      "text": "F367-2NJV-WM4",
+      "values": [
+        15,
+        3,
+        6,
+        7,
+        2,
+        21,
+        18,
+        27,
+        28,
+        20
+      ]
+    },
+    {
+      "text": "3K5E-T4SN-77J",
+      "values": [
+        3,
+        19,
+        5,
+        14,
+        26,
+        4,
+        25,
+        21,
+        7,
+        7
+      ]
+    },
+    {
+      "text": "7AZZ-B7VA-BGR",
+      "values": [
+        7,
+        10,
+        31,
+        31,
+        11,
+        7,
+        27,
+        10,
+        11,
+        16
+      ]
+    },
+    {
+      "text": "P9MR-4GKJ-KCW",
+      "values": [
+        22,
+        9,
+        20,
+        24,
+        4,
+        16,
+        19,
+        18,
+        19,
+        12
+      ]
+    },
+    {
+      "text": "JY4Q-RF6Y-ZYR",
+      "values": [
+        18,
+        30,
+        4,
+        23,
+        24,
+        15,
+        6,
+        30,
+        31,
+        30
+      ]
+    },
+    {
+      "text": "PCMH-QYH9-K6F",
+      "values": [
+        22,
+        12,
+        20,
+        17,
+        23,
+        30,
+        17,
+        9,
+        19,
+        6
+      ]
+    },
+    {
+      "text": "TFGW-TWH8-VAT",
+      "values": [
+        26,
+        15,
+        16,
+        28,
+        26,
+        28,
+        17,
+        8,
+        27,
+        10
+      ]
+    },
+    {
+      "text": "JG7Y-111J-WZY",
+      "values": [
+        18,
+        16,
+        7,
+        30,
+        1,
+        1,
+        1,
+        18,
+        28,
+        31
+      ]
+    },
+    {
+      "text": "23ED-N09W-JDE",
+      "values": [
+        2,
+        3,
+        14,
+        13,
+        21,
+        0,
+        9,
+        28,
+        18,
+        13
+      ]
+    },
+    {
+      "text": "3KVT-H2R8-47R",
+      "values": [
+        3,
+        19,
+        27,
+        26,
+        17,
+        2,
+        24,
+        8,
+        4,
+        7
+      ]
+    },
+    {
+      "text": "JN5X-HBH8-QDX",
+      "values": [
+        18,
+        21,
+        5,
+        29,
+        17,
+        11,
+        17,
+        8,
+        23,
+        13
+      ]
+    }
+  ],
+  "debug_of_first_case": "ReachId(00…)",
+  "parsed": [
+    {
+      "ok": "01AB-01CD-01H",
+      "typed": "01AB-01CD-01H"
+    },
+    {
+      "ok": "01AB-01CD-01H",
+      "typed": "01ab-01cd-01h"
+    },
+    {
+      "ok": "01AB-01CD-01H",
+      "typed": "01AB01CD01H"
+    },
+    {
+      "ok": "01AB-01CD-01H",
+      "typed": "01AB 01CD 01H"
+    },
+    {
+      "ok": "01AB-01CD-01H",
+      "typed": "  01AB-01CD-01H\t\n"
+    },
+    {
+      "ok": "01AB-01CD-01H",
+      "typed": "O1AB-O1CD-O1H"
+    },
+    {
+      "ok": "01AB-01CD-01H",
+      "typed": "o1AB-o1CD-o1H"
+    },
+    {
+      "ok": "01AB-01CD-01H",
+      "typed": "0IAB-0ICD-0IH"
+    },
+    {
+      "ok": "01AB-01CD-01H",
+      "typed": "0lAB-0lCD-0lH"
+    },
+    {
+      "ok": "01AB-01CD-01H",
+      "typed": "0LAB-0LCD-0LH"
+    },
+    {
+      "ok": "01AB-01CD-01H",
+      "typed": "01AB--01CD--01H"
+    },
+    {
+      "ok": "01AB-01CD-01H",
+      "typed": "-01AB-01CD-01H-"
+    },
+    {
+      "ok": "01AB-01CD-01H",
+      "typed": "01AB 01CD 01H"
+    },
+    {
+      "ok": "01AB-01CD-01H",
+      "typed": "01AB 01CD 01H"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "01AB‐01CD‐01H"
+    },
+    {
+      "ok": "01AB-01CD-01H",
+      "typed": "01AB\u000b01CD\u000b01H"
+    },
+    {
+      "ok": "01AB-01CD-01H",
+      "typed": "01AB01CD01H"
+    },
+    {
+      "ok": "01AB-01CD-01H",
+      "typed": "01AB 01CD 01H"
+    },
+    {
+      "ok": "01AB-01CD-01H",
+      "typed": "01AB 01CD 01H"
+    },
+    {
+      "ok": "01AB-01CD-01H",
+      "typed": "01AB 01CD 01H"
+    },
+    {
+      "ok": "01AB-01CD-01H",
+      "typed": "01AB 01CD 01H"
+    },
+    {
+      "ok": "01AB-01CD-01H",
+      "typed": "01AB 01CD 01H"
+    },
+    {
+      "ok": "01AB-01CD-01H",
+      "typed": "01AB 01CD 01H"
+    },
+    {
+      "ok": "01AB-01CD-01H",
+      "typed": "01AB 01CD 01H"
+    },
+    {
+      "ok": "01AB-01CD-01H",
+      "typed": "01AB　01CD　01H"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "01AB᠎01CD᠎01H"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "01AB​01CD​01H"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "01AB﻿01CD﻿01H"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "01AB\u001c01CD\u001c01H"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "0ıAB-0ıCD-0ıH"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "0İAB-0İCD-0İH"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "01ＡB-01CD-01H"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "01AB_01CD_01H"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "01AB.01CD.01H"
+    },
+    {
+      "ok": "73Y2-K50Z-8ER",
+      "typed": "73Y2-K50Z-8ER"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": ""
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "-"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "   "
+    },
+    {
+      "ok": "0000-0000-000",
+      "typed": "0000-0000-000"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "0000-0000-001"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "0000-0000-00"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "0000-0000-0000"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "UUUU-UUUU-UUU"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "uuuu-uuuu-uuu"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "éééé-éééé-ééé"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "０000-0000-000"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "01AB-01CD-01H0"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "1AB-01CD-01H"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "ZZZZ-ZZZZ-ZZZ"
+    },
+    {
+      "ok": "0000-0000-0G5",
+      "typed": "0000-0000-0G5"
+    },
+    {
+      "ok": "0000-0000-0G5",
+      "typed": "0000-0000-0g5"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "0000-0000-0G6"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "Z3Y2K50Z8ER"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "7ZY2K50Z8ER"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "37Y2K50Z8ER"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "73Z2K50Z8ER"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "7Y32K50Z8ER"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "73YZK50Z8ER"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "732YK50Z8ER"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "73Y2Z50Z8ER"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "73YK250Z8ER"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "73Y2KZ0Z8ER"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "73Y25K0Z8ER"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "73Y2K5ZZ8ER"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "73Y2K05Z8ER"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "73Y2K50Y8ER"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "73Y2K5Z08ER"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "73Y2K50ZZER"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "73Y2K508ZER"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "73Y2K50Z8ZR"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "73Y2K50ZE8R"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "73Y2K50Z8EZ"
+    },
+    {
+      "error": "This is not a valid Reach ID. Check it for a typing mistake",
+      "typed": "73Y2K50Z8RE"
+    }
+  ]
+}

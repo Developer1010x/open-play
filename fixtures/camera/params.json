@@ -1,0 +1,483 @@
+{
+  "cases": [
+    {
+      "expect": "ok",
+      "input": {
+        "bitrate_kbps": 4000,
+        "codec": "h264",
+        "fps": 30,
+        "height": 720,
+        "width": 1280
+      },
+      "name": "normal_720p"
+    },
+    {
+      "expect": "ok",
+      "input": {
+        "bitrate_kbps": 4000,
+        "codec": "H264",
+        "fps": 30,
+        "height": 720,
+        "width": 1280
+      },
+      "name": "upper_case_codec"
+    },
+    {
+      "expect": "ok",
+      "input": {
+        "bitrate_kbps": 1000,
+        "codec": "h264",
+        "fps": 15,
+        "height": 480,
+        "width": 640
+      },
+      "name": "vga_15fps"
+    },
+    {
+      "expect": "ok",
+      "input": {
+        "bitrate_kbps": 100,
+        "codec": "h264",
+        "fps": 1,
+        "height": 120,
+        "width": 160
+      },
+      "name": "all_minimums"
+    },
+    {
+      "expect": "ok",
+      "input": {
+        "bitrate_kbps": 50000,
+        "codec": "h264",
+        "fps": 60,
+        "height": 2160,
+        "width": 3840
+      },
+      "name": "all_maximums"
+    },
+    {
+      "expect": "ok",
+      "input": {
+        "bitrate_kbps": 8000,
+        "codec": "h264",
+        "fps": 30,
+        "height": 1920,
+        "width": 1080
+      },
+      "name": "portrait_1080x1920"
+    },
+    {
+      "error": "codec",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 4000,
+        "codec": "vp8",
+        "fps": 30,
+        "height": 720,
+        "width": 1280
+      },
+      "message": "only H.264 is accepted",
+      "name": "codec_vp8"
+    },
+    {
+      "error": "codec",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 4000,
+        "codec": "h265",
+        "fps": 30,
+        "height": 720,
+        "width": 1280
+      },
+      "message": "only H.264 is accepted",
+      "name": "codec_h265"
+    },
+    {
+      "error": "codec",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 4000,
+        "codec": "",
+        "fps": 30,
+        "height": 720,
+        "width": 1280
+      },
+      "message": "only H.264 is accepted",
+      "name": "codec_empty"
+    },
+    {
+      "error": "codec",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 4000,
+        "codec": "h264 ",
+        "fps": 30,
+        "height": 720,
+        "width": 1280
+      },
+      "message": "only H.264 is accepted",
+      "name": "codec_trailing_space"
+    },
+    {
+      "error": "codec",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 4000,
+        "codec": " h264",
+        "fps": 30,
+        "height": 720,
+        "width": 1280
+      },
+      "message": "only H.264 is accepted",
+      "name": "codec_leading_space"
+    },
+    {
+      "error": "codec",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 4000,
+        "codec": "h26４",
+        "fps": 30,
+        "height": 720,
+        "width": 1280
+      },
+      "message": "only H.264 is accepted",
+      "name": "codec_fullwidth_digit"
+    },
+    {
+      "error": "codec",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 4000,
+        "codec": "h.264",
+        "fps": 30,
+        "height": 720,
+        "width": 1280
+      },
+      "message": "only H.264 is accepted",
+      "name": "codec_dotted"
+    },
+    {
+      "error": "codec",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 4000,
+        "codec": "avc",
+        "fps": 30,
+        "height": 720,
+        "width": 1280
+      },
+      "message": "only H.264 is accepted",
+      "name": "codec_avc"
+    },
+    {
+      "error": "codec",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 4000,
+        "codec": "Hİ264",
+        "fps": 30,
+        "height": 720,
+        "width": 1280
+      },
+      "message": "only H.264 is accepted",
+      "name": "codec_non_ascii_letter"
+    },
+    {
+      "error": "codec",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 0,
+        "codec": "vp9",
+        "fps": 0,
+        "height": 0,
+        "width": 0
+      },
+      "message": "only H.264 is accepted",
+      "name": "codec_bad_and_width_bad"
+    },
+    {
+      "error": "width",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 4000,
+        "codec": "h264",
+        "fps": 30,
+        "height": 720,
+        "width": 0
+      },
+      "message": "the width is outside 160..=3840",
+      "name": "width_zero"
+    },
+    {
+      "error": "width",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 4000,
+        "codec": "h264",
+        "fps": 30,
+        "height": 720,
+        "width": 158
+      },
+      "message": "the width is outside 160..=3840",
+      "name": "width_just_below"
+    },
+    {
+      "error": "width",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 4000,
+        "codec": "h264",
+        "fps": 30,
+        "height": 720,
+        "width": 3842
+      },
+      "message": "the width is outside 160..=3840",
+      "name": "width_just_above"
+    },
+    {
+      "error": "width",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 4000,
+        "codec": "h264",
+        "fps": 30,
+        "height": 720,
+        "width": 4294967295
+      },
+      "message": "the width is outside 160..=3840",
+      "name": "width_u32_max"
+    },
+    {
+      "error": "height",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 4000,
+        "codec": "h264",
+        "fps": 30,
+        "height": 0,
+        "width": 1280
+      },
+      "message": "the height is outside 120..=2160",
+      "name": "height_zero"
+    },
+    {
+      "error": "height",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 4000,
+        "codec": "h264",
+        "fps": 30,
+        "height": 118,
+        "width": 1280
+      },
+      "message": "the height is outside 120..=2160",
+      "name": "height_just_below"
+    },
+    {
+      "error": "height",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 4000,
+        "codec": "h264",
+        "fps": 30,
+        "height": 2162,
+        "width": 1280
+      },
+      "message": "the height is outside 120..=2160",
+      "name": "height_just_above"
+    },
+    {
+      "error": "height",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 4000,
+        "codec": "h264",
+        "fps": 30,
+        "height": 4294967295,
+        "width": 1280
+      },
+      "message": "the height is outside 120..=2160",
+      "name": "height_u32_max"
+    },
+    {
+      "error": "width",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 4000,
+        "codec": "h264",
+        "fps": 30,
+        "height": 0,
+        "width": 0
+      },
+      "message": "the width is outside 160..=3840",
+      "name": "width_and_height_bad"
+    },
+    {
+      "error": "odd",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 4000,
+        "codec": "h264",
+        "fps": 30,
+        "height": 720,
+        "width": 1281
+      },
+      "message": "the width and height must be even numbers",
+      "name": "odd_width"
+    },
+    {
+      "error": "odd",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 4000,
+        "codec": "h264",
+        "fps": 30,
+        "height": 721,
+        "width": 1280
+      },
+      "message": "the width and height must be even numbers",
+      "name": "odd_height"
+    },
+    {
+      "error": "odd",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 4000,
+        "codec": "h264",
+        "fps": 30,
+        "height": 720,
+        "width": 161
+      },
+      "message": "the width and height must be even numbers",
+      "name": "odd_min_width"
+    },
+    {
+      "error": "odd",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 4000,
+        "codec": "h264",
+        "fps": 0,
+        "height": 720,
+        "width": 1281
+      },
+      "message": "the width and height must be even numbers",
+      "name": "odd_width_bad_fps"
+    },
+    {
+      "error": "fps",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 4000,
+        "codec": "h264",
+        "fps": 0,
+        "height": 720,
+        "width": 1280
+      },
+      "message": "the frame rate is outside 1..=60",
+      "name": "fps_zero"
+    },
+    {
+      "error": "fps",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 4000,
+        "codec": "h264",
+        "fps": 61,
+        "height": 720,
+        "width": 1280
+      },
+      "message": "the frame rate is outside 1..=60",
+      "name": "fps_just_above"
+    },
+    {
+      "error": "fps",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 4000,
+        "codec": "h264",
+        "fps": 4294967295,
+        "height": 720,
+        "width": 1280
+      },
+      "message": "the frame rate is outside 1..=60",
+      "name": "fps_u32_max"
+    },
+    {
+      "error": "bitrate",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 0,
+        "codec": "h264",
+        "fps": 30,
+        "height": 720,
+        "width": 1280
+      },
+      "message": "the bit rate is outside 100..=50000 kbit/s",
+      "name": "bitrate_zero"
+    },
+    {
+      "error": "bitrate",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 99,
+        "codec": "h264",
+        "fps": 30,
+        "height": 720,
+        "width": 1280
+      },
+      "message": "the bit rate is outside 100..=50000 kbit/s",
+      "name": "bitrate_just_below"
+    },
+    {
+      "error": "bitrate",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 50001,
+        "codec": "h264",
+        "fps": 30,
+        "height": 720,
+        "width": 1280
+      },
+      "message": "the bit rate is outside 100..=50000 kbit/s",
+      "name": "bitrate_just_above"
+    },
+    {
+      "error": "bitrate",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 4294967295,
+        "codec": "h264",
+        "fps": 30,
+        "height": 720,
+        "width": 1280
+      },
+      "message": "the bit rate is outside 100..=50000 kbit/s",
+      "name": "bitrate_u32_max"
+    },
+    {
+      "error": "fps",
+      "expect": "refused",
+      "input": {
+        "bitrate_kbps": 0,
+        "codec": "h264",
+        "fps": 0,
+        "height": 720,
+        "width": 1280
+      },
+      "message": "the frame rate is outside 1..=60",
+      "name": "fps_and_bitrate_bad"
+    }
+  ],
+  "limits": {
+    "max_bitrate_kbps": 50000,
+    "max_fps": 60,
+    "max_height": 2160,
+    "max_width": 3840,
+    "min_bitrate_kbps": 100,
+    "min_fps": 1,
+    "min_height": 120,
+    "min_width": 160
+  }
+}

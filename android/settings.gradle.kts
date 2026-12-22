@@ -37,6 +37,10 @@ include(":core-crypto")
 include(":core-abilities")
 include(":core-links")
 include(":core-notices")
+include(":core-input")
+include(":core-camera")
+include(":core-drawing")
+include(":core-reach")
 
 // The app needs the Android SDK; the pure modules above do not, and must keep
 // building and testing without it (the Mac, and the core-protocol/core-net CI job).

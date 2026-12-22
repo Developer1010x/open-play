@@ -6,9 +6,11 @@ name: Android core
 # fingerprint, the TLS WebSocket server and the session loop, also run against
 # the real Rust client by scripts/android-net-interop), android/core-crypto (the
 # JNI pairing engine, run with a Rust sender by scripts/android-pairing-interop),
-# and android/core-abilities, core-links and core-notices (abilities, Shared
-# Clipboard and Quick Send, Notice Sync; each replays fixtures that
-# openplay-abilities writes). Not yet a required check.
+# and android/core-abilities, core-links, core-notices, core-input, core-camera
+# and core-drawing (abilities, Shared Clipboard and Quick Send, Notice Sync,
+# touch control, Camera Link, drawing; each replays fixtures that Rust writes),
+# and android/core-reach (Reach's client side, run against the real relay and
+# Rust client by scripts/android-reach-interop). Not yet a required check.
 
 on:
   workflow_dispatch:
@@ -30,6 +32,14 @@ on:
       # android/core-notices replays the vectors notice_sync writes.
       - "crates/abilities/openplay-abilities/src/notice_sync/**"
       - "crates/abilities/openplay-abilities/tests/notice_fixtures.rs"
+      # android/core-drawing replays the vectors the receiver's drawing writes.
+      - "crates/apps/openplay-receiver/src/window/annotate.rs"
+      - "crates/apps/openplay-receiver/src/window/annotate/**"
+      - "crates/apps/openplay-receiver/src/window/layout.rs"
+      # android/core-reach replays fixtures/reach and runs against the real relay.
+      - "crates/net/openplay-reach/**"
+      - "tools/openplay-relay/**"
+      - "scripts/android-reach-interop"
   pull_request:
     paths:
       - "android/**"
@@ -47,6 +57,14 @@ on:
       # android/core-notices replays the vectors notice_sync writes.
       - "crates/abilities/openplay-abilities/src/notice_sync/**"
       - "crates/abilities/openplay-abilities/tests/notice_fixtures.rs"
+      # android/core-drawing replays the vectors the receiver's drawing writes.
+      - "crates/apps/openplay-receiver/src/window/annotate.rs"
+      - "crates/apps/openplay-receiver/src/window/annotate/**"
+      - "crates/apps/openplay-receiver/src/window/layout.rs"
+      # android/core-reach replays fixtures/reach and runs against the real relay.
+      - "crates/net/openplay-reach/**"
+      - "tools/openplay-relay/**"
+      - "scripts/android-reach-interop"
 
 permissions:
   contents: read
@@ -92,3 +110,8 @@ jobs:
       # (Allow, the code shown in Kotlin, the receiver's proof) against it.
       - name: Rust sender against the Kotlin gate
         run: sh scripts/android-pairing-interop
+
+      # A Kotlin receiver and a Kotlin sender against the real relay and the real
+      # Rust Reach client: each side's session request reaches the other's server.
+      - name: Kotlin Reach client against the Rust relay
+        run: sh scripts/android-reach-interop

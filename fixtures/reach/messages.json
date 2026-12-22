@@ -1,0 +1,393 @@
+{
+  "about": "Relay control messages. `written`: serde_json::to_string of each RelayMessage. `read`: serde_json::from_str::<RelayMessage>, `ok` null when refused. `connect_request`: what a sender sends, and ConnectRequest::parse of inputs (`id` null when refused).",
+  "connect_path": "/connect",
+  "connect_request": {
+    "for": "01AB-01CD-01H",
+    "parse": [
+      {
+        "id": "01AB-01CD-01H",
+        "input": "{\"id\":\"01AB-01CD-01H\"}"
+      },
+      {
+        "id": "01AB-01CD-01H",
+        "input": "{\"id\":\"01ab-01cd-01h\"}"
+      },
+      {
+        "id": "01AB-01CD-01H",
+        "input": "{\"id\":\"01AB-01CD-01H\",\"more\":1}"
+      },
+      {
+        "id": null,
+        "input": "{\"id\":\"01AB-01CD-01H\",\"id\":\"01AB-01CD-01H\"}"
+      },
+      {
+        "id": null,
+        "input": "{\"id\":\"0000-0000-001\"}"
+      },
+      {
+        "id": null,
+        "input": "{\"id\":7}"
+      },
+      {
+        "id": null,
+        "input": "{}"
+      },
+      {
+        "id": null,
+        "input": "0000-0000-000"
+      },
+      {
+        "id": null,
+        "input": ""
+      }
+    ],
+    "wire": "{\"id\":\"01AB-01CD-01H\"}"
+  },
+  "max_frame_bytes": 65536,
+  "max_id_ttl_secs": 86400,
+  "park_path": "/park",
+  "ping_interval_secs": 30,
+  "read": [
+    {
+      "input": "{\"parked\":{\"id\":\"0000-0000-000\",\"ttl_secs\":900}}",
+      "ok": {
+        "id": "0000-0000-000",
+        "kind": "parked",
+        "ttl_secs": 900
+      }
+    },
+    {
+      "input": " { \"parked\" : { \"ttl_secs\" : 1 , \"id\" : \"x\" } } ",
+      "ok": {
+        "id": "x",
+        "kind": "parked",
+        "ttl_secs": 1
+      }
+    },
+    {
+      "input": "{\"parked\":{\"id\":\"0000-0000-000\",\"ttl_secs\":900,\"extra\":1}}",
+      "ok": {
+        "id": "0000-0000-000",
+        "kind": "parked",
+        "ttl_secs": 900
+      }
+    },
+    {
+      "input": "{\"parked\":{\"id\":\"0000-0000-000\"}}",
+      "ok": null
+    },
+    {
+      "input": "{\"parked\":{\"ttl_secs\":900}}",
+      "ok": null
+    },
+    {
+      "input": "{\"parked\":{\"id\":\"0000-0000-000\",\"ttl_secs\":-1}}",
+      "ok": null
+    },
+    {
+      "input": "{\"parked\":{\"id\":\"0000-0000-000\",\"ttl_secs\":1.0}}",
+      "ok": null
+    },
+    {
+      "input": "{\"parked\":{\"id\":\"0000-0000-000\",\"ttl_secs\":1e3}}",
+      "ok": null
+    },
+    {
+      "input": "{\"parked\":{\"id\":\"0000-0000-000\",\"ttl_secs\":\"900\"}}",
+      "ok": null
+    },
+    {
+      "input": "{\"parked\":{\"id\":\"0000-0000-000\",\"ttl_secs\":18446744073709551615}}",
+      "ok": {
+        "id": "0000-0000-000",
+        "kind": "parked",
+        "ttl_secs": 18446744073709551615
+      }
+    },
+    {
+      "input": "{\"parked\":{\"id\":\"0000-0000-000\",\"ttl_secs\":18446744073709551616}}",
+      "ok": null
+    },
+    {
+      "input": "{\"parked\":{\"id\":\"0000-0000-000\",\"ttl_secs\":86401}}",
+      "ok": {
+        "id": "0000-0000-000",
+        "kind": "parked",
+        "ttl_secs": 86401
+      }
+    },
+    {
+      "input": "{\"parked\":{\"id\":\"0000-0000-000\",\"id\":\"0000-0000-000\",\"ttl_secs\":9}}",
+      "ok": null
+    },
+    {
+      "input": "{\"parked\":{\"id\":null,\"ttl_secs\":900}}",
+      "ok": null
+    },
+    {
+      "input": "{\"parked\":[\"0000-0000-000\",900]}",
+      "ok": {
+        "id": "0000-0000-000",
+        "kind": "parked",
+        "ttl_secs": 900
+      }
+    },
+    {
+      "input": "{\"parked\":null}",
+      "ok": null
+    },
+    {
+      "input": "{\"parked\":[\"0000-0000-000\",900,1]}",
+      "ok": null
+    },
+    {
+      "input": "{\"parked\":[\"0000-0000-000\"]}",
+      "ok": null
+    },
+    {
+      "input": "{\"parked\":[]}",
+      "ok": null
+    },
+    {
+      "input": "{\"parked\":{\"id\":\"0000-0000-000\",\"ttl_secs\":900,\"ttl_secs\":900}}",
+      "ok": null
+    },
+    {
+      "input": "{\"parked\":{\"id\":\"0000-0000-000\",\"ttl_secs\":0}}",
+      "ok": {
+        "id": "0000-0000-000",
+        "kind": "parked",
+        "ttl_secs": 0
+      }
+    },
+    {
+      "input": "{\"parked\":{\"id\":\"\",\"ttl_secs\":900}}",
+      "ok": {
+        "id": "",
+        "kind": "parked",
+        "ttl_secs": 900
+      }
+    },
+    {
+      "input": "{\"parked\":{\"id\":\"0000-0000-000\",\"ttl_secs\":900,\"extra\":{\"deep\":[1,2,{\"a\":null}]}}}",
+      "ok": {
+        "id": "0000-0000-000",
+        "kind": "parked",
+        "ttl_secs": 900
+      }
+    },
+    {
+      "input": "{\"parked\":{\"id\":\"0000-0000-000\",\"ttl_secs\":0900}}",
+      "ok": null
+    },
+    {
+      "input": "{\"paired\":true}",
+      "ok": {
+        "kind": "paired",
+        "value": true
+      }
+    },
+    {
+      "input": "{\"paired\":false}",
+      "ok": {
+        "kind": "paired",
+        "value": false
+      }
+    },
+    {
+      "input": "{\"paired\":1}",
+      "ok": null
+    },
+    {
+      "input": "{\"paired\":\"true\"}",
+      "ok": null
+    },
+    {
+      "input": "{\"paired\":null}",
+      "ok": null
+    },
+    {
+      "input": "{\"paired\":true,\"paired\":true}",
+      "ok": null
+    },
+    {
+      "input": "{\"paired\":true,\"error\":\"no\"}",
+      "ok": null
+    },
+    {
+      "input": "{\"error\":\"no\"}",
+      "ok": {
+        "kind": "error",
+        "refusal": "no"
+      }
+    },
+    {
+      "input": "{\"error\":\"busy\"}",
+      "ok": {
+        "kind": "error",
+        "refusal": "busy"
+      }
+    },
+    {
+      "input": "{\"error\":\"expired\"}",
+      "ok": {
+        "kind": "error",
+        "refusal": "expired"
+      }
+    },
+    {
+      "input": "{\"error\":\"No\"}",
+      "ok": null
+    },
+    {
+      "input": "{\"error\":\"nope\"}",
+      "ok": null
+    },
+    {
+      "input": "{\"error\":0}",
+      "ok": null
+    },
+    {
+      "input": "{\"error\":{\"no\":null}}",
+      "ok": {
+        "kind": "error",
+        "refusal": "no"
+      }
+    },
+    {
+      "input": "{\"error\":{\"no\":null,\"busy\":null}}",
+      "ok": null
+    },
+    {
+      "input": "{\"error\":{\"no\":1}}",
+      "ok": null
+    },
+    {
+      "input": "{\"error\":{}}",
+      "ok": null
+    },
+    {
+      "input": "{\"error\":[\"no\"]}",
+      "ok": null
+    },
+    {
+      "input": "{\"paired\":true,\"paired\":false}",
+      "ok": null
+    },
+    {
+      "input": "{\"paired\":{\"true\":null}}",
+      "ok": null
+    },
+    {
+      "input": "{\"paired\":[true]}",
+      "ok": null
+    },
+    {
+      "input": "{\"paired\":true}\n",
+      "ok": {
+        "kind": "paired",
+        "value": true
+      }
+    },
+    {
+      "input": "{\"paired\":true}\u000b",
+      "ok": null
+    },
+    {
+      "input": "\"paired\"",
+      "ok": null
+    },
+    {
+      "input": "{\"unknown\":true}",
+      "ok": null
+    },
+    {
+      "input": "{}",
+      "ok": null
+    },
+    {
+      "input": "[]",
+      "ok": null
+    },
+    {
+      "input": "null",
+      "ok": null
+    },
+    {
+      "input": "",
+      "ok": null
+    },
+    {
+      "input": "{\"paired\":true} x",
+      "ok": null
+    },
+    {
+      "input": "{\"paired\":true,}",
+      "ok": null
+    },
+    {
+      "input": "{\"error\":\"n\\u006f\"}",
+      "ok": {
+        "kind": "error",
+        "refusal": "no"
+      }
+    },
+    {
+      "input": "﻿{\"paired\":true}",
+      "ok": null
+    }
+  ],
+  "written": [
+    {
+      "message": {
+        "id": "0000-0000-000",
+        "kind": "parked",
+        "ttl_secs": 900
+      },
+      "wire": "{\"parked\":{\"id\":\"0000-0000-000\",\"ttl_secs\":900}}"
+    },
+    {
+      "message": {
+        "id": "01AB-01CD-01H",
+        "kind": "parked",
+        "ttl_secs": 86400
+      },
+      "wire": "{\"parked\":{\"id\":\"01AB-01CD-01H\",\"ttl_secs\":86400}}"
+    },
+    {
+      "message": {
+        "kind": "paired",
+        "value": true
+      },
+      "wire": "{\"paired\":true}"
+    },
+    {
+      "message": {
+        "kind": "paired",
+        "value": false
+      },
+      "wire": "{\"paired\":false}"
+    },
+    {
+      "message": {
+        "kind": "error",
+        "refusal": "no"
+      },
+      "wire": "{\"error\":\"no\"}"
+    },
+    {
+      "message": {
+        "kind": "error",
+        "refusal": "busy"
+      },
+      "wire": "{\"error\":\"busy\"}"
+    },
+    {
+      "message": {
+        "kind": "error",
+        "refusal": "expired"
+      },
+      "wire": "{\"error\":\"expired\"}"
+    }
+  ]
+}

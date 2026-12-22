@@ -22,6 +22,10 @@ issues #184 A1, #185 A2, #186 A3, #187 A4).
 | `core-abilities` | Pure Kotlin/JVM, depends on `core-protocol` only. The ability rules of `crates/abilities/openplay-abilities` (`ability.rs`, `grants.rs`, the traits of `platform/mod.rs`), shared by Quick Send, Shared Clipboard, Pick Up, Notice Sync and touch control (#195-#199): `Ability` and its wire names, per-device grants (session by default, "always" only for `LINK` and `FILES` and only for a remembered device), and the one ability consent prompt (see "Ability rules" below). |
 | `core-links` | Pure Kotlin/JVM, no library beyond the JDK (and `core-protocol` for `checkName`). Shared Clipboard and Quick Send on their data channels: every frame of the `clipboard` and `files` channels, both ends of each, the same limits, refusals and timeouts as Rust, file name sanitising, and `DirectorySink` (a folder that is never overwritten or left). Also Pick Up's link check and pending-link prompt (`pickup/`, see "Pick Up (core-links)" below). Driven through `DataChannel`, which the app implements over its WebRTC library; WebRTC itself is not here. See "Shared Clipboard and Quick Send (core-links)" below. |
 | `core-notices` | Pure Kotlin/JVM, no Android classes (issue #198). The phone side of Notice Sync, ported from `crates/abilities/openplay-abilities/src/notice_sync`: `sanitize` with the same cleaning and limits, `AppAllowList` (empty by default), and `NoticeSource`, which applies the computer's checks in its order (grant, shape, allow list, per-app and global rate limits on an injected clock) so that nothing is sent for an app the person did not allow. Section "Notice Sync (core-notices)" below. |
+| `core-input` | Pure Kotlin/JVM, no Android classes (issue #199), depends on `core-abilities`. The phone's half of touch control: `SenderInput` ported from `input/sender.rs`, the host's limits (`InputLimits`, `checkButton`), `TouchTrackpad` (touches to relative motion, left click, long-press drag and two-finger scroll), and `TouchControl`, which releases everything on Stop, on revoke and when the link drops. Section "Touch control (core-input)" below. |
+| `core-camera` | Pure Kotlin/JVM, no Android classes (issue #191). Camera Link, the phone as the computer's webcam, ported from `crates/abilities/openplay-abilities/src/camera_link`: `StreamParams` with the same limits, `FrameQueue` and `Watchdog`, the computer's `CameraLink` session, and `CameraShare`, the phone's end, which opens the camera only after the computer's Allow and never sends a frame the computer would refuse. The camera is the `CameraCapture` interface. Section "Camera Link (core-camera)" below. |
+| `core-drawing` | Pure Kotlin/JVM, no library beyond the JDK (issue #193). Presenter drawing over the video, ported from the receiver window (`crates/apps/openplay-receiver/src/window/annotate.rs`, `annotate/tidy.rs`, `layout.rs`): `Board` (strokes per sender, the five pens, undo on any tile, clear, the stroke and point limits, the 1-pixel step), `Tidy` (a finished stroke snapped to a line, arrow, box or ellipse), `Mapping` (where the picture goes in a view, letterboxed on whole pixels, and a touch to 0..1 across the picture and back) and `Presenter` (two fingers make no ink, Draw needs a sender, the spotlight order). Local only: nothing is sent or saved. Section "Drawing (core-drawing)" below. |
+| `core-reach` | Pure Kotlin/JVM, no library beyond the JDK (issue #200, EXPERIMENTAL). The client side of Reach, ported from `crates/net/openplay-reach`: `ReachId` (generate, parse with the same forgiving typing, the same check character), `RelayAddress` (`wss://`, `ws://` only for a loopback IP), the relay's control messages (`RelayMessage`, `ConnectRequest`, read by its own copy of `StrictJson`), and `ReachClient`: `park()` as a receiver (then `Parked.paired()`), `connect(id)` as a sender, each giving a `RelayPipe` (binary WebSocket frames as a byte stream) over JDK TLS and its own WebSocket client. `ReachTarget.typed` is the only way to make a sender's target, and connects once. See "Reach (core-reach)" below. |
 
 The Rust originals: `crates/core/openplay-protocol/src/message.rs` (wire format and
 limits) and `crates/apps/openplay-receiver/src/net/gate.rs` (the gate).
@@ -46,6 +50,7 @@ From the repository root, as CI runs it (`.github/workflows/android-core.yml`):
 ./android/gradlew -p android test
 scripts/android-net-interop    # also needs cargo
 scripts/android-pairing-interop  # also needs cargo; builds the JNI library
+scripts/android-reach-interop  # also needs cargo; builds the relay and reach_probe
 ```
 
 ### The app (needs the Android SDK)
@@ -154,6 +159,9 @@ What runs:
   proof. Also a wrong code, a wrong then a right guess on one Allow (refused), a
   second sender (`busy`), and a remembered sender (Deny refuses it, Allow lets it
   in by the secret with no code).
+- `InputFixturesTest` (core-input): `fixtures/input/limits.json` (every host limit and
+  watchdog setting, `check_button` for each edge) and `sender.json` (scripted arm,
+  capture and release runs of the real `SenderInput`, state after every step).
 - `CryptoFixturesTest`: **disabled**. `fixtures/crypto/*.json` need the real
   SPAKE2, so they are checked by `cargo test -p openplay-crypto-jni` and the JNI
   smoke script until a JVM test can load the library.
@@ -318,7 +326,7 @@ the `Gate`; nothing in `core-net` answers a `session_request` by itself.
   content.
 
 Pick Up's link check and pending-link prompt (`link.rs`) are in `core-links`. Not ported here:
-the per-ability modules (`quick_send`, `clipboard`, `notice_sync`, `input`, `camera_link`).
+the per-ability modules (`quick_send`, `clipboard`, `notice_sync`, `input`); `camera_link` is in `core-camera`.
 
 ## Notice Sync (core-notices)
 
@@ -343,8 +351,154 @@ Not built: the `NotificationListenerService`, the allow-list screen and its
 storage, the transport (a data channel and a message format, which need a
 `PROTOCOL_VERSION` decision), and anything on a device.
 
+## Touch control (core-input)
+
+The Rust side is `crates/abilities/openplay-abilities/src/input` (logic only:
+no portal, no transport, never run on a real desktop). **Input events have no
+wire format yet**: `InputEvent` has no encoding, no data channel carries it, and
+there is no heartbeat message. So this module produces `OutboundInput` objects
+for an `InputSink`, not bytes, and the event notation in `fixtures/input/` is a
+test notation. `fixtures/input/` pins the limits and `SenderInput`;
+`InputFixturesTest` replays them, and a Rust test
+(`the_host_plays_every_release_the_sender_gives`) shows the host plays every
+release `SenderInput` gives.
+
+Trackpad mode only (#199 step 1), with the existing events:
+
+- One finger moves the pointer; a tap is a left click; a finger held still for
+  500 ms presses the left button and dragging drags; two fingers scroll. A
+  third finger, and a touch that starts on the letterbox bars, are ignored; a
+  drag out of the picture is held at the edge; a layout change ends the
+  gesture with a release (design note, 8.2 and 8.3).
+- Motion and scroll go out at most once per 17 ms (about 60 a second), cut per
+  axis to the host's clamps (500 motion, 100 scroll).
+- The phone keeps under half the host's per-window budget for each class, so
+  a stuck loop cannot make the host end the session; a release of something
+  sent as down always goes, the release of a press not sent never does.
+- Stop and revoke send the release of everything sent as down. Losing the link
+  releases locally and sends nothing; the computer releases by itself after
+  2 s with no input. A button held with nothing sent for 2 s is released by the
+  computer's watchdog, so the phone ends that drag too. A new grant is needed
+  after any of these, and nothing held carries over.
+
+Undecided, so not built: the wire format and the data channel's name; the
+heartbeat the host's watchdog expects (without it the host ends the session
+after 10 s); the scroll unit (the host passes the value to its injector
+unchanged, and no injector exists); `PointerAbsolute` and the 0..=65535
+mapping of design note 7.7 (needs a threat model update); keys from the phone
+(none in v1); the code every time for Input (an open decision in
+`input/mod.rs`). Not built either: the computer's injector (RemoteDesktop
+portal), the switch, badge and Stop in the app, and any run on a device.
+
+## Camera Link (core-camera)
+
+Issue #191. The Rust side is the computer's (`camera_link/`: unit-tested, no
+data channel, never received a frame from a phone); it has **no wire format
+yet**, so this module produces and judges objects, not bytes.
+`fixtures/camera/` (written by `cargo test -p openplay-abilities --test camera_fixtures`)
+pins the parameter rules, the queue and watchdog, and scripted runs of the
+real `CameraLink`; `CameraFixturesTest` replays every step, comparing the
+result, the state, the indicator, the grants, the open prompt, the device and
+the queue counters.
+
+- `StreamParams.of`: H.264 only (ASCII case-insensitive), 160..3840 x 120..2160,
+  even sizes, 1..60 fps, 100..50000 kbit/s. Refused, never clamped.
+- `FrameQueue`: 8 frames (`QUEUE_FRAMES`), the oldest dropped and counted.
+- `Watchdog`: frames of 1 byte to 4 MiB, at most `2 * fps` in a fixed
+  one-second window, 3 s without an accepted frame is a stall, 30 refused in a
+  row is misbehaviour.
+- `CameraLink`: the computer's session, rule for rule (one owner, `busy` for a
+  second phone, a fresh Allow every session, no timeout that accepts, only the
+  owner's Stop counts). The phone does not run it; `CameraShareTest` feeds the
+  phone's end into it in one JVM.
+- `CameraShare`, the phone's end: `request(params)`, then `onAnswer`, then
+  `start` opens the `CameraCapture`; encoded frames go through the computer's
+  own `Watchdog`, after a pacer that keeps its rate window, so nothing the
+  computer would refuse is queued. A camera running fast only loses frames
+  (`droppedTooFast`); a run of empty or oversized frames ends the share. Every
+  way out (Stop on either side, revoked, session gone, stall, camera failure)
+  closes the camera and drops the queue. `isCameraOn` is true whenever the
+  share streams or the camera is open.
+
+Not decided, so not built: how the request, the answer, Stop and the frames
+travel (a data channel or RTP, and its messages; a `PROTOCOL_VERSION`
+question). Not built: the CameraX/Camera2 and MediaCodec `CameraCapture`, the
+foreground service and its notification, the screens, the computer's
+v4l2loopback writer (`DevicePath`/`DevicePolicy` stay in Rust; they are the
+computer's), and anything on a device.
+
+## Drawing (core-drawing)
+
+Drawing on the desktop receiver never leaves the screen: strokes are in memory,
+go when cleared or when their sender leaves, and are never sent to a sender or
+saved. So there is **no wire format** to mirror, and this module pins rules, not
+bytes. `fixtures/drawing/` is written by
+`crates/apps/openplay-receiver/src/window/annotate/fixtures.rs`:
+`board.json` (scripted runs of `Board`, with the whole state after each step),
+`tidy.json` (strokes and the shape each becomes, or none) and `mapping.json`
+(`picture_rect` and `normalise`). `DrawingFixturesTest` replays them; the
+ported Rust unit tests are `BoardTest`, `TidyTest` and `MappingAndPresenterTest`.
+
+- Placement and mapping compare exactly. Points that went through `hypot`,
+  `sin` or `cos` compare within 1e-4 of the picture (1e-2 px for `Tidy`),
+  because Rust's libm and the JVM may differ in the last bit; which shape, how
+  many points and their order must be equal.
+- Turning the phone or the board needs nothing extra: strokes are kept in 0..1
+  across the picture, so a new view size and a new `Mapping.pictureRect` keep
+  them on the same spot. The desktop has no picture rotation, so neither has
+  this module. There is no rate limit in Rust either; the limits are
+  `MAX_STROKES` 500, `MAX_POINTS` 2000 and `MIN_STEP` 1 pixel, oldest first.
+- Who may draw: only the person at the board. `Presenter.toggleDrawing` does
+  nothing without a sender; `Presenter.inkPosition` drops a touch while two
+  fingers are down; while drawing, a touch on a tile is ink and never presses a
+  button (the view's job).
+- Not here: the `Canvas` view that paints `Board.ink`, touch input
+  (`MotionEvent` to `Board.pointer`), the pen bar, and anything on a device.
+
+## Reach (core-reach)
+
+EXPERIMENTAL, like Reach on the computer (`docs/relay-design.md`). What is ported,
+and the rules an app built on it must keep:
+
+- **Only from an ID the user typed.** `ReachTarget.typed(relay, id)` checks both
+  before anything goes on the network, with Rust's texts for the user. Nothing from
+  the network makes a target.
+- **Unpinned.** The pipe leads to whoever holds the ID; the relay is not trusted.
+  The inner TLS is unpinned and the code exchange, bound to the certificate seen,
+  is what authenticates the receiver. The relay's own TLS (`wss://`) is checked
+  against the system's trusted certificates and the name, which only protects the
+  ID on its way.
+- **Allow and the code every time; nothing remembered.** The sender's
+  `SessionRequest` says `paired: false` and no secret is saved; the receiver must
+  never let a relayed sender skip the code, and must never offer to remember it
+  (`gate.rs`: `via_relay`). The Kotlin `Gate` does not know about relayed
+  connections yet (see "What is missing").
+- **No reconnect.** An ID works once at the relay; `ReachTarget.connect` throws
+  `ReachError.USED` on a second call without touching the network.
+- **Signaling only.** The relay carries the inner signaling connection, never
+  video. An ID is never logged: `ReachId.toString()` shows two characters.
+
+Shared vectors: `ReachFixturesTest` replays `fixtures/reach/ids.json`,
+`messages.json` and `addresses.json` (written by
+`crates/net/openplay-reach/src/id/fixtures.rs`). `RelayAddress` reads a strict
+subset of what Rust's `url` crate accepts; the one fixture it refuses and Rust
+accepts is named in the test (`wss:///path`).
+
+Interop (`scripts/android-reach-interop`, loopback, one Mac): the real Rust relay
+binary runs; a Kotlin receiver parks and the Rust `reach_probe` sender connects
+through it, and its `SessionRequest` reaches `core-net`'s `SignalingServer`; a Rust
+receiver (the real `SignalingServer`, fed the pipe) parks and a Kotlin sender's
+request reaches it. Inside the tests the inner TLS is carried to an ordinary
+socket by a byte bridge, because `core-net`'s server takes TCP connections only.
+
 ## What is missing
 
+- **Reach in the app (#200).** Feeding a `RelayPipe` to `SignalingServer`
+  (Rust's `StreamFeed`, with an address of its own per relayed connection, not a
+  loopback bridge), the `via_relay` rules in the Kotlin `Gate` (no remembered
+  device, no "remember", the Reach prompt text, the wait after a refusal), TLS
+  over a pipe on Android (Conscrypt; only the JDK was used), STUN, the Reach
+  screens, and phone media. Never tried between two networks, nor on a device.
 - **Everything in the app beyond the skeleton**: the network permissions, the
   Ready screen, the Allow and code screens, libwebrtc, Share, and the
   `NsdManager` implementation of `ReceiverAdvertiser`.
