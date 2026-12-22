@@ -1,7 +1,8 @@
 # Architecture
 
-OpenPlay is a flat Cargo workspace of fifteen crates. Three are programs and each
-library is used by at least one of them. `openplay-app` (binary `openplay`, the PC
+OpenPlay is a flat Cargo workspace of eighteen crates. Three are programs and each
+library is used by at least one of them, except `openplay-crypto-jni`, which
+is for the Android app. `openplay-app` (binary `openplay`, the PC
 app) uses `openplay-sender` and `openplay-receiver` as libraries.
 
 For what actually works today versus what is merely connected, see the Status
@@ -49,6 +50,7 @@ receiver displays one, so the receiver does not depend on it.
 | `openplay-discovery` | mDNS advertisement and browsing |
 | `openplay-protocol` | `SignalingMessage` wire format and connection state machines. The messages are used; **the state machines still have no callers** |
 | `openplay-crypto` | Certificate lifecycle, `tls.rs` (server, pinned and unpinned client configs) and `pairing.rs` (SPAKE2 code, remembered devices) |
+| `openplay-crypto-jni` | `pairing.rs` compiled in with `#[path]`, a handle-based facade and JNI functions for the Android app (#184). Host-tested and called from a desktop JVM; never built for Android |
 | `openplay-capture` | Screen capture abstraction |
 | `openplay-common` | `AppConfig`, XDG paths, logging, shared constants |
 | `openplay-abilities` | Abilities, grants and the ability consent prompt; OS service traits with fakes. No caller yet |

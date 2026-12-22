@@ -3347,6 +3347,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "openplay-crypto-jni"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "hmac",
+ "jni",
+ "openplay-crypto",
+ "rand 0.8.8",
+ "serde_json",
+ "sha2",
+ "spake2",
+ "tempfile",
+ "tracing",
+ "zeroize",
+]
+
+[[package]]
 name = "openplay-discovery"
 version = "0.2.0"
 dependencies = [
