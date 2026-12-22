@@ -115,12 +115,9 @@ impl ReceiverWindow {
         match &view.texture {
             Some(texture) => {
                 let size = texture.size_vec2();
-                picture = if self.second_screen == Some(tile.id) {
-                    layout::unscaled(rect, size, ui.ctx().pixels_per_point())
-                } else {
-                    let scale = (rect.width() / size.x).min(rect.height() / size.y);
-                    egui::Rect::from_center_size(rect.center(), size * scale)
-                };
+                // Every tile, not only a second screen: 1:1 when it fits, and
+                // on whole pixels, as `tests::pictures_are_painted_...` checks.
+                picture = layout::picture_rect(rect, size, ui.ctx().pixels_per_point());
                 painter.image(
                     texture.id(),
                     picture,
@@ -934,6 +931,107 @@ mod tests {
         let found = texts.iter().find(|(text, ..)| text == wanted);
         let (_, pos, width) = found.unwrap_or_else(|| panic!("no {wanted:?} in {texts:?}"));
         (*pos, *width)
+    }
+
+    /// Where the picture of each tile is painted, in points: one frame of
+    /// `count` tiles of a `image` picture in a `window` at `pixels_per_point`.
+    fn painted(
+        screen: egui::Vec2,
+        pixels_per_point: f32,
+        image: [u32; 2],
+        count: u64,
+    ) -> Vec<egui::Rect> {
+        let ctx = egui::Context::default();
+        let mut w = window(&ctx);
+        let tiles: Vec<Tile> = (1..=count).map(tile).collect();
+        for t in &tiles {
+            let mut slot = t.frame.lock().unwrap();
+            slot.frame = Some(openplay_pipeline::VideoFrame {
+                width: image[0],
+                height: image[1],
+                rgba: vec![0; (image[0] * image[1] * 4) as usize],
+            });
+            slot.sequence = 1;
+        }
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
+            ..Default::default()
+        };
+        input
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .native_pixels_per_point = Some(pixels_per_point);
+        let mut seen_ppp = 0.0;
+        let output = ctx.run(input, |ctx| {
+            seen_ppp = ctx.pixels_per_point();
+            egui::CentralPanel::default()
+                .frame(egui::Frame::none())
+                .show(ctx, |ui| w.video_page(ui, &tiles));
+        });
+        assert_eq!(seen_ppp, pixels_per_point);
+        let mut rects = Vec::new();
+        for clipped in &output.shapes {
+            if let egui::Shape::Mesh(mesh) = &clipped.shape {
+                if matches!(mesh.texture_id, egui::TextureId::Managed(id) if id > 0) {
+                    let mut r = egui::Rect::NOTHING;
+                    for v in &mesh.vertices {
+                        r.extend_with(v.pos);
+                    }
+                    rects.push(r);
+                }
+            }
+        }
+        assert_eq!(rects.len(), count as usize, "one picture per tile");
+        rects
+    }
+
+    #[test]
+    fn pictures_are_painted_on_whole_pixels_and_one_to_one_when_they_fit() {
+        let cases = [
+            // A 1440x900 sender on a receiver of exactly that size.
+            (egui::vec2(1440.0, 900.0), 1.0, [1440, 900], 1),
+            // The same on a 2x screen of 720x450 points.
+            (egui::vec2(720.0, 450.0), 2.0, [1440, 900], 1),
+            // A window two pixels wider: still drawn 1:1, centred.
+            (egui::vec2(1442.0, 900.0), 1.0, [1440, 900], 1),
+            // Scaled: a MacBook Air window, two senders, a 125 % screen.
+            (egui::vec2(1470.0, 919.0), 2.0, [1440, 900], 1),
+            (egui::vec2(1200.0, 600.0), 1.0, [1440, 900], 2),
+            (egui::vec2(1201.0, 777.0), 1.25, [1366, 768], 3),
+        ];
+        for (window, ppp, image, count) in cases {
+            for r in painted(window, ppp, image, count) {
+                let px = [r.min.x, r.min.y, r.max.x, r.max.y].map(|v| v * ppp);
+                let off = px.iter().map(|v| (v - v.round()).abs()).fold(0.0, f32::max);
+                let scale = r.width() * ppp / image[0] as f32;
+                let aspect = (r.width() / r.height()) / (image[0] as f32 / image[1] as f32);
+                eprintln!(
+                    "{window:?} at {ppp}x, {image:?} x{count}: corner off a pixel by {off:.3}, \
+                     scale {scale:.4}, aspect error {:.4}",
+                    (aspect - 1.0).abs()
+                );
+                assert!(off < 0.01, "{r:?} is not on whole pixels");
+                // Within a pixel of the right shape.
+                assert!((r.width() * ppp - scale * image[0] as f32).abs() < 1.0);
+                assert!((r.height() * ppp - scale * image[1] as f32).abs() < 1.0);
+                if (scale - 1.0).abs() < 0.01 {
+                    assert_eq!(r.size() * ppp, egui::vec2(image[0] as f32, image[1] as f32));
+                }
+            }
+        }
+        let one = painted(egui::vec2(1440.0, 900.0), 1.0, [1440, 900], 1)[0];
+        assert_eq!(
+            one.size(),
+            egui::vec2(1440.0, 900.0),
+            "a picture that fits is 1:1"
+        );
+        let near = painted(egui::vec2(1442.0, 900.0), 1.0, [1440, 900], 1)[0];
+        assert_eq!(
+            near.size(),
+            egui::vec2(1440.0, 900.0),
+            "a picture that nearly fits is 1:1"
+        );
     }
 
     #[test]

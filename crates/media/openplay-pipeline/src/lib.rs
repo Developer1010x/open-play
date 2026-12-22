@@ -43,7 +43,7 @@ pub use miracast_sender_pipeline::MiracastSenderPipeline;
 pub use receiver_pipeline::{
     AudioControl, CaptionTap, FrameHandler, ReceiverPipeline, VideoFrame, CAPTION_SAMPLE_RATE,
 };
-pub use sender_pipeline::{attach_audio, system_audio_source, SenderPipeline};
+pub use sender_pipeline::{attach_audio, system_audio_source, video_has_nack, SenderPipeline};
 pub use sound_sender_pipeline::SoundSenderPipeline;
 pub use stats::StreamCounters;
 pub use webrtc::{
