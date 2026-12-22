@@ -235,7 +235,7 @@ impl ReceiverWindow {
 }
 
 /// A question in the middle of the screen, over whatever is shown.
-fn question_window(ctx: &egui::Context, id: &str, contents: impl FnOnce(&mut egui::Ui)) {
+pub(super) fn question_window(ctx: &egui::Context, id: &str, contents: impl FnOnce(&mut egui::Ui)) {
     egui::Window::new(id)
         .title_bar(false)
         .resizable(false)
@@ -248,7 +248,7 @@ fn question_window(ctx: &egui::Context, id: &str, contents: impl FnOnce(&mut egu
 }
 
 /// A green and a red button, centred. Returns which was clicked.
-fn two_buttons(ui: &mut egui::Ui, yes: &str, no: &str, enabled: bool) -> (bool, bool) {
+pub(super) fn two_buttons(ui: &mut egui::Ui, yes: &str, no: &str, enabled: bool) -> (bool, bool) {
     let mut clicked = (false, false);
     ui.horizontal(|ui| {
         let button = Vec2::new(140.0, theme::TOUCH_TARGET);

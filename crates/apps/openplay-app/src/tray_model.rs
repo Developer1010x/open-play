@@ -17,7 +17,8 @@ pub struct TrayState {
     /// The casts running from this computer, as `(receiver key, name)`.
     pub casts: Vec<(String, String)>,
     pub receiving: bool,
-    /// Somebody is waiting for this computer's answer to a cast.
+    /// Somebody is waiting for this computer's answer: to a cast, or to a
+    /// files or clipboard question over a cast.
     pub cast_request: bool,
     /// Screens found on the network, as `(key, label)`, for the "Cast to" list.
     pub screens: Vec<(String, String)>,
@@ -136,7 +137,7 @@ pub fn menu(state: &TrayState) -> Vec<MenuEntry> {
     let mut entries = Vec::new();
     if state.cast_request {
         entries.push(action(
-            "Someone wants to cast — show the prompt",
+            "A device is waiting for an answer — show",
             TrayCommand::ShowCastPrompt,
         ));
         entries.push(MenuEntry::Separator);

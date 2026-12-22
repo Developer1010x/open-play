@@ -113,7 +113,7 @@ impl ksni::Tray for OpenPlayTray {
 
     fn tool_tip(&self) -> ksni::ToolTip {
         let description = if self.state.cast_request {
-            "Someone wants to cast to this computer"
+            "A device is waiting for an answer"
         } else if !self.state.casts.is_empty() {
             "Sharing your screen"
         } else if self.state.receiving {

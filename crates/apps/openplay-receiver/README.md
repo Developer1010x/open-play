@@ -67,6 +67,9 @@ room_admin_pin = "2468"   # 4 to 12 digits
   is meant to land on the dim layer, not a button under it.
 - Room mode never accepts a sender. **Allow** and the code work exactly as
   without it.
+- With `room_mode = true` the receiver does not share its clipboard (Shared
+  Clipboard is answered "not supported"), because text would stay on the board
+  for the next guest. This holds in the combined app too, and without a PIN.
 - The PIN is stored as plain text, so the system file should be readable only by
   the receiver's user (`chmod 640`, group of that user).
 - Autostart: copy `data/autostart/org.openplay.OpenPlay.Receiver.desktop`

@@ -9,6 +9,8 @@ mod splash;
 pub use shell::{window_icon, Shell};
 pub use shortcuts::{block_button_keys, refusal, with_key, Action, Host};
 
+use std::time::{Duration, Instant};
+
 use egui::{Color32, Margin, Response, RichText, Rounding, Stroke, Ui, Vec2};
 
 pub const BACKGROUND: Color32 = Color32::from_rgb(15, 17, 23);
@@ -379,6 +381,57 @@ pub fn stat(ui: &mut Ui, value: &str, caption: &str) {
         ui.label(RichText::new(value).size(17.0).strong());
         ui.label(RichText::new(caption).size(11.0).color(MUTED));
     });
+}
+
+fn clipboard_write_id() -> egui::Id {
+    egui::Id::new("openplay-clipboard-written")
+}
+
+/// Whether nothing was put on the system clipboard yet in this frame. A
+/// second write in one frame would replace the first unseen, so text that
+/// arrives while one was written waits for the next frame.
+pub fn clipboard_free(ctx: &egui::Context) -> bool {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<u64>(clipboard_write_id())) != Some(pass)
+}
+
+/// Puts `text` on the system clipboard. Check [`clipboard_free`] first.
+pub fn copy_text(ctx: &egui::Context, text: String) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.copy_text(text);
+    ctx.data_mut(|d| d.insert_temp(clipboard_write_id(), pass));
+}
+
+/// How long a [`Notice`] stays once it has been seen.
+const NOTICE_TIME: Duration = Duration::from_secs(6);
+
+/// A sentence the person must get to see. Its time starts only when it was
+/// drawn in a focused window, so it cannot run out on a page or in a window
+/// nobody looks at.
+pub struct Notice {
+    text: String,
+    seen: Option<Instant>,
+}
+
+impl Notice {
+    pub fn new(text: String) -> Self {
+        Self { text, seen: None }
+    }
+
+    /// Whether it has been on screen long enough and can go.
+    pub fn is_over(&self, now: Instant) -> bool {
+        self.seen
+            .is_some_and(|seen| now.duration_since(seen) >= NOTICE_TIME)
+    }
+
+    pub fn show(&mut self, ui: &mut Ui, now: Instant) {
+        let label = ui.label(RichText::new(&self.text).small().color(TEXT));
+        // A new egui window draws its first frame invisibly.
+        if self.seen.is_none() && ui.is_rect_visible(label.rect) && ui.input(|input| input.focused)
+        {
+            self.seen = Some(now);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -803,5 +856,45 @@ mod tests {
                 "{expected:?} not drawn in {text:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_clipboard_is_written_once_per_frame() {
+        let ctx = egui::Context::default();
+        let mut seen = Vec::new();
+        for _ in 0..2 {
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                seen.push(clipboard_free(ctx));
+                copy_text(ctx, "first".into());
+                seen.push(clipboard_free(ctx));
+            });
+            assert_eq!(output.platform_output.copied_text, "first");
+        }
+        assert_eq!(seen, [true, false, true, false]);
+    }
+
+    #[test]
+    fn a_notice_waits_until_it_was_seen_in_a_focused_window() {
+        let ctx = egui::Context::default();
+        let start = Instant::now();
+        let mut notice = Notice::new("Text arrived".to_string());
+        let mut draw = |focused: bool, now: Instant| {
+            let input = egui::RawInput {
+                focused,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| notice.show(ui, now));
+            });
+            (
+                notice.is_over(now + NOTICE_TIME / 2),
+                notice.is_over(now + NOTICE_TIME),
+            )
+        };
+        // Nobody can see it: its time does not run.
+        assert_eq!(draw(false, start), (false, false));
+        // Seen an hour later: from then on.
+        let later = start + Duration::from_secs(3600);
+        assert_eq!(draw(true, later), (false, true));
     }
 }

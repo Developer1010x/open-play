@@ -20,6 +20,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use openplay_abilities::clipboard::CLIPBOARD_CHANNEL_LABEL;
 use openplay_abilities::input::Millis;
 use openplay_abilities::quick_send::{
     Channel, FailCode, Flush, IncomingOffer, Limits, Outbox, QuickSend, Receiver, ReceiverEvent,
@@ -43,6 +44,11 @@ const DATA_FRAME: u8 = 0x02;
 
 /// How often a running transfer checks the clock and updates the progress.
 const TICK: Duration = Duration::from_millis(200);
+
+/// Questions of one kind a device may take back unanswered in one cast. After
+/// that its next request is denied: asking and stopping in turns must not put
+/// the question on screen for ever, until someone presses Allow by mistake.
+pub(super) const MAX_WITHDRAWN_QUESTIONS: u32 = 3;
 
 /// Numbers every offer of every transfer, so that an Accept or Decline names
 /// the offer the person read.
@@ -146,6 +152,8 @@ pub(super) struct FilesLink {
     /// screen until someone presses Allow by mistake.
     denied: bool,
     prompt: Option<PromptId>,
+    /// Questions the device took back before a person answered.
+    withdrawn: u32,
     transfer: Option<mpsc::UnboundedSender<TransferCommand>>,
 }
 
@@ -211,6 +219,11 @@ impl SessionLoop {
             debug!(%connection, "Ignoring an ability message with no approved session");
             return;
         };
+        if ability.kind == CLIPBOARD_CHANNEL_LABEL {
+            let name = active.display_name.clone();
+            self.handle_clipboard_ability(connection, reply, &name, ability.action);
+            return;
+        }
         if ability.kind != FILES_CHANNEL_LABEL {
             if let Some(answer) = ability.unsupported_reply() {
                 debug!(%connection, kind = %ability.kind, "Ability asked for; not supported");
@@ -225,6 +238,12 @@ impl SessionLoop {
             }
             AbilityAction::Stop => {
                 info!(%connection, "Sender stopped sending files");
+                if let Some(link) = self.files.links.get_mut(&connection) {
+                    if link.prompt.is_some() {
+                        link.withdrawn += 1;
+                        link.denied |= link.withdrawn >= MAX_WITHDRAWN_QUESTIONS;
+                    }
+                }
                 self.stop_files(connection);
             }
             // Only a receiver grants or denies; and an action this build does
@@ -340,6 +359,10 @@ impl SessionLoop {
 
     /// A data channel the sender opened and the accept rule let through.
     pub(super) fn handle_channel(&mut self, connection: ConnectionId, opened: OpenedChannel) {
+        if opened.0.label() == CLIPBOARD_CHANNEL_LABEL {
+            self.handle_clipboard_channel(connection, opened);
+            return;
+        }
         let (channel, events) = opened;
         if channel.label() != FILES_CHANNEL_LABEL {
             // The base channel. Nothing uses it; it only keeps the data
@@ -403,8 +426,17 @@ impl SessionLoop {
             // removes its half file and frees the slot.
             link.transfer = None;
         }
+        // Only the files grant and a files question. This connection may
+        // also share clipboards, and that is not ours to end.
         if let Ok(mut abilities) = self.files.rules.abilities.lock() {
-            abilities.end_session(&grant_key(connection));
+            let key = grant_key(connection);
+            abilities.stop(&key, Ability::Files);
+            if abilities
+                .prompt()
+                .is_some_and(|p| p.device_id() == key && p.ability() == Ability::Files)
+            {
+                abilities.withdraw(&key);
+            }
         }
         edit_view(&self.files.view, |view| {
             if view
