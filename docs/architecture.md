@@ -41,7 +41,7 @@ receiver displays one, so the receiver does not depend on it.
 | `openplay-app` | Program `openplay`. The PC app: Share and Receive pages in one window |
 | `openplay-sender` | Program and library. egui UI, receiver list, `casting/` for all three protocols (one file each; `openplay/` split by concern), `control.rs` (stop, time limit, code, live numbers) |
 | `openplay-receiver` | Program and library. egui window (waiting, prompt, code, video) plus `net/` — advertisement, signalling server, session loop |
-| `openplay-ui` | Theme and widgets of both windows. egui only |
+| `openplay-ui` | Theme and widgets of the windows, shortcuts, settings page, opening animation and app icon. egui and `openplay-common` |
 | `openplay-airplay` | AirPlay: HAP pairing, SRP, NTP, mirror stream, TLV8. Also `fairplay.rs`, which has no callers |
 | `openplay-miracast` | Miracast/WFD: RTSP, WFD params, Wi-Fi Direct (Linux) |
 | `openplay-dlna` | Play a file on a UPnP/DLNA TV: SSDP search, device description, AVTransport SOAP, and a one-file HTTP server with Range support. Used by the sender's `app/media.rs`. Not tried on a real TV |

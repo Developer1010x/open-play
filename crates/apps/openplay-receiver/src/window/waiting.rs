@@ -77,20 +77,24 @@ impl ReceiverWindow {
             // Keep the two buttons in the centre.
             ui.add_space(((ui.available_width() - 320.0) / 2.0).max(0.0));
             let label = if is_fullscreen(ui.ctx()) {
-                "Leave fullscreen (Esc)"
+                "Leave fullscreen (Esc)".to_string()
             } else {
-                "Fullscreen (F11)"
+                theme::with_key(ui.ctx(), "Fullscreen", theme::Action::Fullscreen)
             };
             if ui.button(label).clicked() {
                 toggle_fullscreen(ui.ctx());
             }
             if ui
-                .selectable_label(self.show_stats, "Show stats (S)")
+                .selectable_label(
+                    self.show_stats,
+                    theme::with_key(ui.ctx(), "Show stats", theme::Action::Stats),
+                )
                 .clicked()
             {
                 self.show_stats = !self.show_stats;
             }
         });
+        self.settings_button(ui);
     }
 
     fn forget_button(&self, ui: &mut egui::Ui) {
