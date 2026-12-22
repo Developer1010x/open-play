@@ -1,8 +1,12 @@
-# Each version was checked on Maven Central before it was used (android/README.md).
+# Each version was checked on Maven Central (or Google's Maven for AGP) before it
+# was used (android/README.md).
 [versions]
 kotlin = "2.5.0"
 kotlinx-serialization = "1.13.0"
 junit = "5.14.5"
+# AGP 9.5.3: needs Gradle 9.6 or later and JDK 17, supports up to API 37, and
+# compiles Kotlin itself (built-in Kotlin, so no kotlin-android plugin).
+agp = "9.5.3"
 
 [libraries]
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
@@ -12,3 +16,4 @@ junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+android-application = { id = "com.android.application", version.ref = "agp" }
