@@ -1200,16 +1200,7 @@ fn the_files_permission_ends_with_the_session_and_with_stop() {
     drain(&mut rx);
     assert!(granted(&session) && flag.load(Ordering::SeqCst));
 
-    // Stop on this device: the sender is told, the cast carries on.
-    session.stop_files_and_tell(id);
-    assert_eq!(rx.try_recv().ok(), files_answer(AbilityAction::Stop));
-    assert!(!granted(&session) && !flag.load(Ordering::SeqCst));
-    assert_eq!(session.active.len(), 1);
-
-    // Granted again, then the sender itself says stop.
-    send_as_owner(&mut session, files_request());
-    answer_files(&mut session, id, true);
-    assert!(granted(&session));
+    // The sender itself says stop.
     send_as_owner(&mut session, ability("files", AbilityAction::Stop));
     assert!(!granted(&session) && !flag.load(Ordering::SeqCst));
 
@@ -1220,6 +1211,36 @@ fn the_files_permission_ends_with_the_session_and_with_stop() {
     session.tear_down(id, SessionEndReason::UserStopped);
     assert!(!granted(&session) && !flag.load(Ordering::SeqCst));
     assert!(session.files.links.is_empty());
+}
+
+/// Stop pressed on the receiver: the sender is told, the cast carries on, and
+/// the sender cannot put the question straight back on screen.
+#[test]
+fn stop_on_the_receiver_is_not_followed_by_the_same_question() {
+    let mut session = loop_under_test();
+    let mut rx = join(&mut session, 1);
+    drain(&mut rx);
+    let id = ConnectionId::for_test(1);
+    let flag = files_flag(&mut session);
+
+    send_as_owner(&mut session, files_request());
+    answer_files(&mut session, id, true);
+    drain(&mut rx);
+    assert!(flag.load(Ordering::SeqCst));
+
+    session.stop_files_and_tell(id);
+    assert_eq!(rx.try_recv().ok(), files_answer(AbilityAction::Stop));
+    assert!(!flag.load(Ordering::SeqCst));
+    assert_eq!(session.active.len(), 1);
+
+    // Asking again gets a refusal, and nothing appears on screen.
+    send_as_owner(&mut session, files_request());
+    assert!(files_view(&session).ask.is_none());
+    assert!(matches!(
+        rx.try_recv().ok(),
+        Some(SignalingMessage::Ability { .. })
+    ));
+    assert!(!flag.load(Ordering::SeqCst));
 }
 
 /// A question whose sender left must not stay on screen, or keep everyone

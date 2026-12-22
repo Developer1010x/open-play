@@ -15,6 +15,14 @@ Everything below is on `master` and is **not in any release yet**. When the
 version is chosen, move these lines under `## [x.y.z] - date` (see
 `docs/releasing.md`).
 
+### Fixed
+- **Quick Send** (#96): a transfer of several files no longer fails with "the
+  sender went quiet" when the disk is slow to save one file (the time spent
+  saving is not the sender's silence); "Stop files from this device" now stays
+  stopped for the rest of the session instead of letting the sender ask again at
+  once; a very long file name is cut short on the Accept page so the buttons stay
+  on screen.
+
 ### Added
 - **Shared Clipboard: Stop is there from Allow, text with a line break is shown, and the internet is mentioned (built and unit tested, not tried on a real desktop).** The receiver shows the permission, with Stop, as soon as Allow is pressed and not only when the sender opens its channel. Text from the other device that contains a line break (what a terminal runs when pasted) now shows its first line and a warning; single-line text is still not shown, as it may be a password. When a cast comes through the relay, the receiver's question and the sender's clipboard line say that clipboard text crosses the internet. Refs #97
 - **Shared Clipboard no longer loses text on Wayland or overwrites a newer copy (built and unit tested, not tried on a real desktop).** Text from the other device is put on the clipboard only while the window has focus, so the notice "was put on the clipboard" is true. Text that waited more than 60 seconds is dropped with a sentence instead, because it would replace something copied since. Refs #97

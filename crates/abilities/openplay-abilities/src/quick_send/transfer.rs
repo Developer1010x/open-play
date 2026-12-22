@@ -457,6 +457,16 @@ impl QuickSend {
         })
     }
 
+    /// A file reached its real name at `now`. The time the disk took is not the
+    /// sender's silence, so the stall clock starts again from here.
+    pub fn file_saved(&mut self, now: Millis) {
+        if let Some(a) = self.active.as_mut() {
+            if a.state == TransferState::Accepted {
+                a.last_progress = now;
+            }
+        }
+    }
+
     /// Time passes. A file in progress with no byte for `stall_ms` fails. An
     /// offer waiting for a person is never touched, and a clock that jumps
     /// either way accepts nothing. Returns the failure, if any.
@@ -767,6 +777,32 @@ mod tests {
         clock.0 = 1_000 + 60_000;
         assert_eq!(qs.tick(clock.now()), Some(FailReason::Stalled));
         assert!(!qs.is_busy());
+    }
+
+    #[test]
+    fn a_slow_disk_between_files_is_not_a_stall() {
+        let (ab, mut clock) = (granted(), FakeClock(1_000));
+        let mut qs = QuickSend::new(Limits::default());
+        let o = qs
+            .offer(
+                &ab,
+                "dev",
+                "Laptop",
+                &[file("a", b"x"), file("b", b"y")],
+                clock.now(),
+            )
+            .unwrap();
+        qs.decide(&ab, o.id, true, clock.now());
+        qs.begin_file(o.id, clock.now()).unwrap();
+        qs.chunk(o.id, b"x", clock.now()).unwrap();
+        qs.end_file(o.id).unwrap();
+        // The disk takes 50 s; the stall limit is 60 s.
+        clock.0 += 50_000;
+        qs.file_saved(clock.now());
+        clock.0 += 50_000;
+        assert_eq!(qs.tick(clock.now()), None);
+        clock.0 += 10_000;
+        assert_eq!(qs.tick(clock.now()), Some(FailReason::Stalled));
     }
 
     #[test]
