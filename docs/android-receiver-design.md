@@ -212,6 +212,12 @@ Android runs a **TLS WebSocket server** (`wss://`) with a self-signed ECDSA P-25
 certificate. The Rust equivalent is `SignalingServer` with
 `CertificateManager::server_config()` (`crates/core/openplay-crypto/src/tls.rs:37`).
 
+**Built (JVM only, #186):** `android/core-net` has the certificate, its `fp` and
+this server with every limit below; `android/README.md` lists where each is
+enforced, and `scripts/android-net-interop` runs the real Rust client against it
+over loopback (pinned connect works, a wrong fingerprint is refused). Not built:
+the `NsdManager` advertisement, and nothing has run on a phone.
+
 Server hardening to mirror (`crates/net/openplay-signaling/src/server.rs`):
 
 | Rule | Value | Source |
