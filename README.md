@@ -177,7 +177,8 @@ The full table, with the files behind each row, is in [docs/REQUIREMENTS.md](doc
 - **No time limit** unless you set "Stop after N min". A lost OpenPlay cast reconnects until you press Stop (Allow is asked again).
 - **Pauses the sender's notifications while casting** on KDE and GNOME, and restores them after.
 - **A better receiver for a board**: up to 5 senders in a grid, each with its own Allow and Disconnect; presenter control (spotlight one, swap, remove); drawing over the video with colours, undo and tidy shapes; touch-friendly buttons; fullscreen (F11) and a stats overlay (S); a locked **room mode** behind an admin PIN with a waiting page that dims when idle.
-- **Linux tray icon** with the screens found on the network, Stop casting, Receive on/off, Settings and Quit. The tray never accepts a cast for you.
+- **Linux tray icon** with the screens found on the network, Stop casting to each receiver and Stop all, Receive on/off, Disconnect each sender, Mute, quality, computer sound, pausing notifications, Settings, the shortcut list and Quit. The tray never accepts a cast for you.
+- **Keyboard shortcuts you can change** on the Settings page, an **app icon in seven colours**, a short **opening animation** (off with "Less motion"), and colours, ticks and crosses that work with colour blindness. Built and unit tested; not yet tried on a real screen.
 - **Command line** (`openplay list`, `openplay cast`) for scripts and headless use.
 - **Lightweight egui windows**, no browser runtime.
 
@@ -239,7 +240,9 @@ On a Wayland session the window cannot be hidden and a minimised window cannot b
 
 It has two pages. **Share my screen** lists the receivers and the options (quality, computer sound, Sound only, Second Screen, a time limit, crop). **Receive** turns this computer into a receiver.
 
-On Linux it also puts an OpenPlay icon in the system tray (a StatusNotifierItem) with **Cast to** (the screens found; picking one selects it in the window, where you press Start), **Stop casting**, **Receive** on/off, **Settings**, **Open OpenPlay** and **Quit**. When someone asks to cast, the tray only opens the window with the real prompt.
+On Linux it also puts an OpenPlay icon in the system tray (a StatusNotifierItem) with **Cast to** (the screens found; picking one selects it in the window, where you press Start), **Stop casting to** each receiver and **Stop all**, **Receive** on/off, **Disconnect** each sender shown here, **Mute**, **Quality** and **Share computer sound** (both for the next cast while one runs), **Pause notifications while casting**, **Settings…**, **Keyboard shortcuts**, **Open OpenPlay** and **Quit**. Names from the network are cleaned, shortened and put in quotes. When someone asks to cast, the tray only opens the window with the real prompt; it never accepts, shows a code or answers a question.
+
+Every window has a **Settings** button: the app icon's colour (seven, shown as pictures with their names), "Less motion", and every keyboard shortcut with **Change**, **Reset** and **Reset all**. F1 lists the shortcuts. See [docs/configuration.md](docs/configuration.md#notes-on-individual-keys).
 
 - **KDE** shows the icon as it is.
 - **GNOME** shows it only with the AppIndicator extension (`gnome-shell-extension-appindicator`; Ubuntu has it on, Fedora does not). Without a tray host there is no icon, OpenPlay logs why at startup, and closing the window quits.

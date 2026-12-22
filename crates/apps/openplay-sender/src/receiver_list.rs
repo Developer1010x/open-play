@@ -252,7 +252,8 @@ pub(crate) fn usable_ip(ip: &IpAddr) -> bool {
     !(ip.is_unspecified() || ip.is_loopback() || ip.is_multicast())
 }
 
-pub(crate) fn clean_name(name: &str) -> String {
+/// A name from the network as one safe line: no hidden characters, not too long.
+pub fn clean_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .filter(|c| !is_hidden_char(*c))
