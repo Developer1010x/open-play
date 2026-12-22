@@ -1,0 +1,513 @@
+package org.openplay.core.protocol
+
+import java.net.InetAddress
+
+/** One signaling connection, as the server numbers them. */
+typealias ConnectionId = Long
+
+/**
+ * Names one question on screen: a cast prompt, or the code shown after Allow.
+ * Each one gets a new id that the gate never hands out again, so an answer
+ * meant for one question can never answer another, even if the server reuses
+ * a [ConnectionId]. (The Rust receiver never reuses connection ids,
+ * `openplay-signaling` server.rs:311, and #182 names each question,
+ * window/question.rs.)
+ */
+@JvmInline
+value class PromptId(val value: Long)
+
+/** Where the gate's replies go. The signaling server implements it. */
+interface GateTransport {
+    fun send(connection: ConnectionId, message: SignalingMessage)
+
+    /** Closes the connection after what was sent. */
+    fun close(connection: ConnectionId)
+}
+
+/** What the receiver's screen shows (`Status` in the Rust receiver's `net/mod.rs`). */
+sealed interface GateStatus {
+    data object Waiting : GateStatus
+
+    /** A sender asks to cast. Answer with [Gate.decide] and this [prompt]. */
+    data class PendingConsent(val senderName: String, val connection: ConnectionId, val prompt: PromptId) : GateStatus
+
+    /** Allow was pressed and the code is typed at the sender. Deny with this [prompt] cancels it. */
+    data class ShowingCode(
+        val senderName: String,
+        val code: String,
+        val connection: ConnectionId,
+        val prompt: PromptId,
+    ) : GateStatus
+}
+
+/**
+ * The receiver's settings the gate needs. `maxScreens` is 1 on a phone
+ * (docs/android-receiver-design.md, section 5, step 5; decision 6); the Rust
+ * receiver's default is 4 and its limit 5.
+ */
+data class GateConfig(
+    /** Sent as `receiver_id` in `session_accept`. */
+    val receiverName: String,
+    val framerate: UInt = 30u,
+    val maxBitrateKbps: UInt = 6000u,
+    val maxScreens: Int = 1,
+    /** The media layer can carry data channels. False until it can. */
+    val dataChannels: Boolean = false,
+) {
+    init {
+        require(maxScreens in 1..5) { "maxScreens must be between 1 and 5" }
+    }
+}
+
+/** A sender let through both gates. */
+data class Admitted(
+    val connection: ConnectionId,
+    val displayName: String,
+    val framerate: UInt,
+    val audio: Boolean,
+)
+
+/**
+ * The two gates in front of the screen: Allow, then the code (or the proof of a
+ * remembered sender). A port of `crates/apps/openplay-receiver/src/net/gate.rs`
+ * and the gate parts of `session.rs` (`SessionEnd`, abilities, dead connections).
+ *
+ * - Nothing is accepted without a passing proof, and nothing times out into a yes.
+ * - Remembered senders skip the code, never Allow.
+ * - One guess per Allow: the first `pairing_response` or `auth_response` spends it.
+ * - A prompt or code on screen is exclusive: another sender gets `busy`.
+ * - A refused source waits (10 s, doubling to 120 s) before it can ask again.
+ * - Any failure after Allow (an engine or transport throw, an `Error`) ends in a
+ *   refusal: the connection is closed, the cool-down starts, the handle is
+ *   freed, and the prompt or code leaves the screen. It never ends in a yes.
+ *
+ * **Threading.** One thread owns the gate, as one task owns the Rust session
+ * loop: [onMessage], [decide], [connectionClosed] and [endSession] must all be
+ * called on it; the UI posts its taps there. [status] alone may be read from any
+ * thread (it is `@Volatile`); the UI draws from it and answers with the
+ * [PromptId] it drew.
+ *
+ * Messages other than the gate's own (SDP, ICE, ping) are not handled here; the
+ * media layer takes them only for a connection where [isAdmitted] is true.
+ */
+class Gate(
+    private val config: GateConfig,
+    private val engine: PairingEngine,
+    private val remembered: RememberedSenders,
+    /** The fingerprint of the certificate the signaling server presents. */
+    private val fingerprint: String,
+    private val transport: GateTransport,
+    /** A monotonic clock in milliseconds, for the cool-down only. */
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+    /** Told about every failure the gate handled by refusing or carrying on, for the log. */
+    private val onFailure: (Throwable) -> Unit = {},
+) {
+    private sealed interface Stage {
+        data object Consent : Stage
+
+        class Code(val handle: Long) : Stage
+
+        class Remembered(val handle: Long) : Stage
+    }
+
+    private class Pending(
+        val peer: InetAddress,
+        val displayName: String,
+        val framerate: UInt,
+        val audio: Boolean,
+        val senderId: String,
+        val paired: Boolean,
+        var prompt: PromptId,
+        var remember: Boolean = false,
+        var stage: Stage = Stage.Consent,
+    )
+
+    private class Cooldown(val until: Long, val delay: Long, val last: Long)
+
+    private val pending = LinkedHashMap<ConnectionId, Pending>()
+    private val active = mutableListOf<Admitted>()
+    private val cooldowns = HashMap<InetAddress, Cooldown>()
+    private val fingerprintBytes = fingerprint.toByteArray(Charsets.US_ASCII)
+    private var lastPrompt = 0L
+
+    @Volatile
+    var status: GateStatus = GateStatus.Waiting
+        private set
+
+    /** Senders on screen, in joining order. */
+    val admitted: List<Admitted> get() = active.toList()
+
+    fun isAdmitted(connection: ConnectionId): Boolean = active.any { it.connection == connection }
+
+    /**
+     * Handles one message from the network. It is validated here again, so a
+     * caller that forgot cannot get a broken message past the gate; one that
+     * fails is dropped with no reply, as in Rust.
+     */
+    fun onMessage(connection: ConnectionId, peer: InetAddress, message: SignalingMessage) {
+        try {
+            message.validate()
+        } catch (_: ValidationException) {
+            return
+        }
+        when (message) {
+            is SignalingMessage.SessionRequest -> handleSessionRequest(connection, peer, message)
+            is SignalingMessage.PairingResponse ->
+                handleCodeAnswer(connection, message.senderPubEcdh, message.pinProof)
+            is SignalingMessage.AuthResponse -> handleRememberedAnswer(connection, message.nonce, message.proof)
+            is SignalingMessage.SessionEnd -> {
+                // Only the owner can end its session; anyone else is ignored.
+                if (isAdmitted(connection)) tearDown(connection, SessionEndReason.USER_STOPPED)
+                // A sender that gives up while asking takes its prompt or code with it.
+                pending.remove(connection)?.let {
+                    freeStage(it)
+                    resetStatus()
+                }
+            }
+            is SignalingMessage.Ability -> {
+                // An ability needs a session first; a stranger learns nothing.
+                // This build has no abilities, so a request is `unsupported`.
+                if (!isAdmitted(connection)) return
+                message.ability.unsupportedReply()?.let { deliver(connection, it) }
+            }
+            else -> Unit
+        }
+    }
+
+    /**
+     * The person's answer to the question named by [prompt]: Allow or Deny on
+     * [GateStatus.PendingConsent], or Deny on [GateStatus.ShowingCode] to cancel
+     * the code. An answer whose prompt is no longer on screen is ignored.
+     */
+    fun decide(connection: ConnectionId, prompt: PromptId, accept: Boolean, remember: Boolean) {
+        val p = pending[connection] ?: return
+        if (p.prompt != prompt) return // a tap meant for a question that is gone
+        if (!accept) {
+            pending.remove(connection)
+            freeStage(p)
+            refuse(connection, p, RejectReason.DENIED)
+            return
+        }
+        if (p.stage != Stage.Consent) return // already approved
+        p.remember = remember
+        try {
+            approve(connection, p)
+        } catch (t: Throwable) {
+            // Rust cannot fail here. "busy" asks the sender to try later, without
+            // claiming that the person said no or that the code was wrong.
+            pending.remove(connection)
+            freeStage(p)
+            refuse(connection, p, RejectReason.BUSY)
+            rethrowIfError(t)
+        }
+    }
+
+    /** The connection went away (the Rust liveness tick). Its prompt, code or session ends. */
+    fun connectionClosed(connection: ConnectionId) {
+        pending.remove(connection)?.let {
+            freeStage(it)
+            resetStatus()
+        }
+        if (isAdmitted(connection)) tearDown(connection, SessionEndReason.NETWORK_LOST)
+    }
+
+    /** The person takes one sender off the screen. The others carry on. */
+    fun endSession(connection: ConnectionId) = tearDown(connection, SessionEndReason.USER_STOPPED)
+
+    // ── gate.rs ──
+
+    private fun handleSessionRequest(connection: ConnectionId, peer: InetAddress, r: SignalingMessage.SessionRequest) {
+        if (r.protocolVersion != PROTOCOL_VERSION) {
+            deliver(connection, SignalingMessage.SessionReject(RejectReason.VERSION_MISMATCH))
+            return
+        }
+        if ("h264" !in r.capabilities.videoCodecs) {
+            deliver(connection, SignalingMessage.SessionReject(RejectReason.NO_COMPATIBLE_CODECS))
+            return
+        }
+        // A sender already on screen, or one with a prompt: ignored, so the name
+        // cannot change under the person's click. The first request stays.
+        if (isAdmitted(connection) || pending.containsKey(connection)) return
+
+        if (inCooldown(peer)) {
+            deliver(connection, SignalingMessage.SessionReject(RejectReason.BUSY))
+            closeQuietly(connection)
+            return
+        }
+        if (active.size >= config.maxScreens) {
+            deliver(connection, SignalingMessage.SessionReject(RejectReason.BUSY))
+            return
+        }
+        // A prompt on screen is as exclusive as a session.
+        if (pending.isNotEmpty()) {
+            deliver(connection, SignalingMessage.SessionReject(RejectReason.BUSY))
+            return
+        }
+
+        val framerate = minOf(r.capabilities.maxFramerate ?: config.framerate, config.framerate)
+        val p = Pending(
+            peer = peer,
+            displayName = r.displayName,
+            framerate = framerate,
+            audio = "opus" in r.capabilities.audioCodecs,
+            senderId = r.senderId,
+            paired = r.paired,
+            prompt = nextPrompt(),
+        )
+        pending[connection] = p
+        status = GateStatus.PendingConsent(r.displayName, connection, p.prompt)
+    }
+
+    /** After Allow: a remembered sender is challenged, anyone else gets a code. */
+    private fun approve(connection: ConnectionId, p: Pending) {
+        // As Rust's PairedStore, a store that cannot be read counts as "not
+        // remembered": the sender is asked for the code instead.
+        val saved = if (p.paired) {
+            try {
+                remembered.secret(p.senderId)?.copyOf()
+            } catch (e: Exception) {
+                onFailure(e)
+                null
+            }
+        } else {
+            null
+        }
+        if (saved != null) {
+            val handle = try {
+                engine.authStart(PairingEngine.RECEIVER, saved, fingerprintBytes)
+            } finally {
+                saved.fill(0) // our copy, never the store's array
+            }
+            p.stage = Stage.Remembered(handle) // from here a failure frees it
+            val nonce = ascii(engine.authNonce(handle))
+            send(connection, SignalingMessage.AuthChallenge(nonce))
+            // The prompt is answered. Nothing more to show till the proof comes.
+            status = GateStatus.Waiting
+            return
+        }
+
+        val handle = engine.startReceiver(fingerprintBytes)
+        p.stage = Stage.Code(handle)
+        val codeBytes = engine.code(handle)
+        val code = try {
+            ascii(codeBytes)
+        } finally {
+            codeBytes.fill(0)
+        }
+        val message = ascii(engine.message(handle))
+        send(connection, SignalingMessage.PairingChallenge(message))
+        // The code is a new question: a tap meant for the prompt cannot answer it.
+        p.prompt = nextPrompt()
+        status = GateStatus.ShowingCode(p.displayName, code, connection, p.prompt)
+    }
+
+    /** One try: a wrong or broken answer ends the request, so each guess needs a new Allow. */
+    private fun handleCodeAnswer(connection: ConnectionId, message: String, proof: String) {
+        val p = pending[connection]
+        val stage = p?.stage as? Stage.Code ?: return // not asked for: ignored
+        pending.remove(connection)
+        val handle = stage.handle
+
+        var confirm: String? = null
+        var secret: ByteArray? = null
+        var fatal: Throwable? = null
+        try {
+            engine.finish(handle, message.toByteArray(Charsets.US_ASCII))
+            if (engine.checkProof(handle, proof.toByteArray(Charsets.US_ASCII))) {
+                confirm = ascii(engine.makeProof(handle))
+                if (p.remember) {
+                    // Remembering is best effort, as in Rust (gate.rs: a failed
+                    // `remember` is logged and the sender is still let in).
+                    secret = try {
+                        engine.rememberedSecret(handle)
+                    } catch (e: Exception) {
+                        onFailure(e)
+                        null
+                    }
+                }
+            }
+        } catch (e: Throwable) {
+            // A throw from the engine is a failed proof, never a pass.
+            confirm = null
+            if (e is Exception) onFailure(e) else fatal = e
+        } finally {
+            freeQuietly(handle)
+        }
+        if (confirm == null) {
+            secret?.fill(0)
+            refuse(connection, p, RejectReason.WRONG_CODE)
+            fatal?.let { throw it }
+            return
+        }
+
+        try {
+            send(connection, SignalingMessage.PairingConfirm(confirm, fingerprint))
+            admit(connection, p)
+        } catch (t: Throwable) {
+            secret?.fill(0)
+            refuse(connection, p, RejectReason.WRONG_CODE)
+            rethrowIfError(t)
+            return
+        }
+        secret?.let { s ->
+            rememberOnce(p.senderId, s)
+            s.fill(0)
+        }
+    }
+
+    /** The sender picks its own id, so it must never replace a saved entry. */
+    private fun rememberOnce(senderId: String, secret: ByteArray) {
+        try {
+            if (remembered.secret(senderId) == null) remembered.remember(senderId, secret.copyOf())
+        } catch (e: Exception) {
+            // A store that cannot be read is not written either: it might hold
+            // another device's entry under this id.
+            onFailure(e)
+        }
+    }
+
+    private fun handleRememberedAnswer(connection: ConnectionId, senderNonce: String, proof: String) {
+        val p = pending[connection]
+        val stage = p?.stage as? Stage.Remembered ?: return // not asked for: ignored
+        pending.remove(connection)
+        val handle = stage.handle
+
+        var ours: String? = null
+        var fatal: Throwable? = null
+        try {
+            engine.authSetPeerNonce(handle, senderNonce.toByteArray(Charsets.US_ASCII))
+            if (engine.authCheck(handle, proof.toByteArray(Charsets.US_ASCII))) ours = ascii(engine.authProof(handle))
+        } catch (e: Throwable) {
+            ours = null
+            if (e is Exception) onFailure(e) else fatal = e
+        } finally {
+            freeQuietly(handle)
+        }
+        if (ours == null) {
+            refuse(connection, p, RejectReason.NOT_PAIRED)
+            fatal?.let { throw it }
+            return
+        }
+        try {
+            send(connection, SignalingMessage.AuthConfirm(ours))
+            admit(connection, p)
+        } catch (t: Throwable) {
+            refuse(connection, p, RejectReason.NOT_PAIRED)
+            rethrowIfError(t)
+        }
+    }
+
+    /**
+     * Refuses a request already taken out of [pending] with its handle freed:
+     * reply, close, cool-down, and the prompt or code leaves the screen. Each
+     * step runs even if the transport throws.
+     */
+    private fun refuse(connection: ConnectionId, p: Pending, reason: RejectReason) {
+        try {
+            deliver(connection, SignalingMessage.SessionReject(reason))
+            closeQuietly(connection)
+        } finally {
+            startCooldown(p.peer)
+            resetStatus()
+        }
+    }
+
+    private fun inCooldown(ip: InetAddress): Boolean = cooldowns[ip]?.let { clock() < it.until } ?: false
+
+    /** 10 s, doubling on each repeat up to 2 min; forgotten after 10 min; at most 64 entries. */
+    private fun startCooldown(ip: InetAddress) {
+        val now = clock()
+        cooldowns.entries.removeIf { now - it.value.last >= FORGET_AFTER_MS }
+        if (cooldowns.size >= MAX_COOLDOWNS && ip !in cooldowns) {
+            cooldowns.minByOrNull { it.value.until }?.let { cooldowns.remove(it.key) }
+        }
+        val delay = cooldowns[ip]?.let { minOf(it.delay * 2, MAX_COOLDOWN_MS) } ?: FIRST_COOLDOWN_MS
+        cooldowns[ip] = Cooldown(until = now + delay, delay = delay, last = now)
+    }
+
+    /** Starts the session once the sender has crossed both gates. Throws if the accept cannot be sent. */
+    private fun admit(connection: ConnectionId, p: Pending) {
+        send(
+            connection,
+            SignalingMessage.SessionAccept(
+                receiverId = config.receiverName,
+                negotiated = NegotiatedParams(
+                    videoCodec = "h264",
+                    audioCodec = if (p.audio) "opus" else null,
+                    maxBitrateKbps = config.maxBitrateKbps,
+                    framerate = p.framerate,
+                ),
+                dataChannels = config.dataChannels,
+            ),
+        )
+        active += Admitted(connection, p.displayName, p.framerate, p.audio)
+        resetStatus()
+    }
+
+    private fun tearDown(connection: ConnectionId, reason: SessionEndReason) {
+        if (!active.removeIf { it.connection == connection }) return
+        try {
+            deliver(connection, SignalingMessage.SessionEnd(reason))
+            closeQuietly(connection)
+        } finally {
+            resetStatus()
+        }
+    }
+
+    /** Back to waiting, unless a prompt or code is on screen: one sender leaving never wipes another's. */
+    private fun resetStatus() {
+        if (pending.isEmpty()) status = GateStatus.Waiting
+    }
+
+    private fun nextPrompt() = PromptId(++lastPrompt)
+
+    private fun freeStage(p: Pending) {
+        when (val s = p.stage) {
+            is Stage.Code -> freeQuietly(s.handle)
+            is Stage.Remembered -> freeQuietly(s.handle)
+            Stage.Consent -> Unit
+        }
+        p.stage = Stage.Consent
+    }
+
+    private fun freeQuietly(handle: Long) {
+        try {
+            engine.free(handle)
+        } catch (e: Exception) {
+            onFailure(e)
+        }
+    }
+
+    /** A send the gate's decision depends on: a failure throws to the caller's clean-up. */
+    private fun send(connection: ConnectionId, message: SignalingMessage) = transport.send(connection, message)
+
+    /** A send nothing depends on (a refusal, an end, an ability answer): a failure is only reported. */
+    private fun deliver(connection: ConnectionId, message: SignalingMessage) {
+        try {
+            transport.send(connection, message)
+        } catch (e: Exception) {
+            onFailure(e)
+        }
+    }
+
+    private fun closeQuietly(connection: ConnectionId) {
+        try {
+            transport.close(connection)
+        } catch (e: Exception) {
+            onFailure(e)
+        }
+    }
+
+    private fun rethrowIfError(t: Throwable) {
+        if (t is Exception) onFailure(t) else throw t
+    }
+
+    private fun ascii(bytes: ByteArray) = String(bytes, Charsets.US_ASCII)
+
+    private companion object {
+        const val FIRST_COOLDOWN_MS = 10_000L
+        const val MAX_COOLDOWN_MS = 120_000L
+        const val FORGET_AFTER_MS = 600_000L
+        const val MAX_COOLDOWNS = 64
+    }
+}

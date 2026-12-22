@@ -1,0 +1,268 @@
+{
+  "about": "SPAKE2 (Ed25519 group) code exchange from pairing.rs, with fixed randomness. Receiver sends pairing_challenge{receiver_pub_ecdh}; sender answers pairing_response{sender_pub_ecdh, pin_proof}; receiver answers pairing_confirm{confirm} only if the pin_proof verifies, else session_reject{wrong_code}. Keys and proofs are lower-case hex.",
+  "cases": [
+    {
+      "confirm": "d02d88135154bcd609d862a6454dadf583bfcaca8f1a87a02eb373d7510dfe48",
+      "name": "right_code",
+      "pin_proof": "fb0456958aaef7aea5a86d1f9e2aa5b3afb600ed23da6c1727d6edcc14f5f1f8",
+      "proof_checks": [
+        {
+          "accepted": true,
+          "claimed_side": "sender",
+          "proof": "fb0456958aaef7aea5a86d1f9e2aa5b3afb600ed23da6c1727d6edcc14f5f1f8",
+          "verifier": "receiver",
+          "what": "the pin_proof"
+        },
+        {
+          "accepted": true,
+          "claimed_side": "sender",
+          "proof": "FB0456958AAEF7AEA5A86D1F9E2AA5B3AFB600ED23DA6C1727D6EDCC14F5F1F8",
+          "verifier": "receiver",
+          "what": "pin_proof in upper case"
+        },
+        {
+          "accepted": false,
+          "claimed_side": "receiver",
+          "proof": "fb0456958aaef7aea5a86d1f9e2aa5b3afb600ed23da6c1727d6edcc14f5f1f8",
+          "verifier": "sender",
+          "what": "pin_proof reflected back to the sender as a confirm"
+        },
+        {
+          "accepted": false,
+          "claimed_side": "sender",
+          "proof": "fa0456958aaef7aea5a86d1f9e2aa5b3afb600ed23da6c1727d6edcc14f5f1f8",
+          "verifier": "receiver",
+          "what": "pin_proof with one bit flipped"
+        },
+        {
+          "accepted": false,
+          "claimed_side": "sender",
+          "proof": "fb0456958aaef7aea5a86d1f9e2aa5b3afb600ed23da6c1727d6edcc14f5f1",
+          "verifier": "receiver",
+          "what": "pin_proof missing its last byte"
+        },
+        {
+          "accepted": false,
+          "claimed_side": "sender",
+          "proof": "fb0456958aaef7aea5a86d1f9e2aa5b3afb600ed23da6c1727d6edcc14f5f1f",
+          "verifier": "receiver",
+          "what": "pin_proof with an odd length"
+        },
+        {
+          "accepted": false,
+          "claimed_side": "sender",
+          "proof": "gb0456958aaef7aea5a86d1f9e2aa5b3afb600ed23da6c1727d6edcc14f5f1f8",
+          "verifier": "receiver",
+          "what": "pin_proof with a non-hex character"
+        },
+        {
+          "accepted": false,
+          "claimed_side": "sender",
+          "proof": "",
+          "verifier": "receiver",
+          "what": "empty proof"
+        }
+      ],
+      "receiver": {
+        "code": "123456",
+        "fingerprint_given": "d2127a0d3c42f6a7e674334fb93e2da1697e60ed65e907b0da73aa3a53ce585c",
+        "rng_bytes": "1fbec814b18b1d4c3eaa7cec41007e04bf0a98453b06ec7582aa29882c52eb7eb232b4635812333125e8b5ae3d8e7e4599a0df8274e488fc58e06320e32f28cb",
+        "seed": 2,
+        "spake2_role": "B (start_b)"
+      },
+      "receiver_accepts_pin_proof": true,
+      "receiver_identity_seen_by_receiver": "openplay-receiver:d2127a0d3c42f6a7e674334fb93e2da1697e60ed65e907b0da73aa3a53ce585c",
+      "receiver_identity_seen_by_sender": "openplay-receiver:d2127a0d3c42f6a7e674334fb93e2da1697e60ed65e907b0da73aa3a53ce585c",
+      "receiver_key": "7fa8fa25bb725cdaa70283dac9e45fef3998d9cf1c9a22dc186073bbab432266",
+      "receiver_pub_ecdh": "42a31a394be2a0ccf1807fd80d01a55b30cad6861a6618bb5984a46342f7ca1271",
+      "remembered_secret": "c10a955b05cb6844d6babe0d5e29768bbb3b1d92b0c0d7349105063298249e83",
+      "sender": {
+        "code": "123456",
+        "fingerprint_given": "D2:12:7A:0D:3C:42:F6:A7:E6:74:33:4F:B9:3E:2D:A1:69:7E:60:ED:65:E9:07:B0:DA:73:AA:3A:53:CE:58:5C",
+        "rng_bytes": "611830d3641a68f94a690dcc25d1f4b0dac948325ac18f6dd32564371735f32c54743dc5e24d2a413b159584c1226df6eccfc4caa8cd7b63c7cb56ff66cd60b5",
+        "seed": 1,
+        "spake2_role": "A (start_a)"
+      },
+      "sender_accepts_confirm": true,
+      "sender_identity": "openplay-sender",
+      "sender_key": "7fa8fa25bb725cdaa70283dac9e45fef3998d9cf1c9a22dc186073bbab432266",
+      "sender_pub_ecdh": "4196c2d0a55ee6ebea2d1729821df13e211461fea2009c43431f526d2d88f16815"
+    },
+    {
+      "confirm": "d58a134b8787bb9fa8860c843de593e013ffb4df0ec1acf75da68f3aadb77046",
+      "name": "code_with_leading_zeros",
+      "pin_proof": "acb5bda2e3a425cf71072c7f0ddefe48b5d25cd622fa7990ebd09d63ba4c4e8a",
+      "proof_checks": [
+        {
+          "accepted": true,
+          "claimed_side": "sender",
+          "proof": "acb5bda2e3a425cf71072c7f0ddefe48b5d25cd622fa7990ebd09d63ba4c4e8a",
+          "verifier": "receiver",
+          "what": "the pin_proof"
+        },
+        {
+          "accepted": true,
+          "claimed_side": "sender",
+          "proof": "ACB5BDA2E3A425CF71072C7F0DDEFE48B5D25CD622FA7990EBD09D63BA4C4E8A",
+          "verifier": "receiver",
+          "what": "pin_proof in upper case"
+        },
+        {
+          "accepted": false,
+          "claimed_side": "receiver",
+          "proof": "acb5bda2e3a425cf71072c7f0ddefe48b5d25cd622fa7990ebd09d63ba4c4e8a",
+          "verifier": "sender",
+          "what": "pin_proof reflected back to the sender as a confirm"
+        },
+        {
+          "accepted": false,
+          "claimed_side": "sender",
+          "proof": "adb5bda2e3a425cf71072c7f0ddefe48b5d25cd622fa7990ebd09d63ba4c4e8a",
+          "verifier": "receiver",
+          "what": "pin_proof with one bit flipped"
+        },
+        {
+          "accepted": false,
+          "claimed_side": "sender",
+          "proof": "acb5bda2e3a425cf71072c7f0ddefe48b5d25cd622fa7990ebd09d63ba4c4e",
+          "verifier": "receiver",
+          "what": "pin_proof missing its last byte"
+        },
+        {
+          "accepted": false,
+          "claimed_side": "sender",
+          "proof": "acb5bda2e3a425cf71072c7f0ddefe48b5d25cd622fa7990ebd09d63ba4c4e8",
+          "verifier": "receiver",
+          "what": "pin_proof with an odd length"
+        },
+        {
+          "accepted": false,
+          "claimed_side": "sender",
+          "proof": "gcb5bda2e3a425cf71072c7f0ddefe48b5d25cd622fa7990ebd09d63ba4c4e8a",
+          "verifier": "receiver",
+          "what": "pin_proof with a non-hex character"
+        },
+        {
+          "accepted": false,
+          "claimed_side": "sender",
+          "proof": "",
+          "verifier": "receiver",
+          "what": "empty proof"
+        }
+      ],
+      "receiver": {
+        "code": "000042",
+        "fingerprint_given": "D2:12:7A:0D:3C:42:F6:A7:E6:74:33:4F:B9:3E:2D:A1:69:7E:60:ED:65:E9:07:B0:DA:73:AA:3A:53:CE:58:5C",
+        "rng_bytes": "1fbec814b18b1d4c3eaa7cec41007e04bf0a98453b06ec7582aa29882c52eb7eb232b4635812333125e8b5ae3d8e7e4599a0df8274e488fc58e06320e32f28cb",
+        "seed": 2,
+        "spake2_role": "B (start_b)"
+      },
+      "receiver_accepts_pin_proof": true,
+      "receiver_identity_seen_by_receiver": "openplay-receiver:d2127a0d3c42f6a7e674334fb93e2da1697e60ed65e907b0da73aa3a53ce585c",
+      "receiver_identity_seen_by_sender": "openplay-receiver:d2127a0d3c42f6a7e674334fb93e2da1697e60ed65e907b0da73aa3a53ce585c",
+      "receiver_key": "5752e90147bed33ce97ea45b2715e0bc229180c9bc26ef145089a219bb946532",
+      "receiver_pub_ecdh": "420c87b3376844ba3ff001aae82600c57ca202a6aeb68de0a39bae6455f20aacae",
+      "remembered_secret": "2e6e309c7ca9091de53f09fad369586874268e4d7a8aa6e974ba664e6eff8f81",
+      "sender": {
+        "code": "000042",
+        "fingerprint_given": "D2:12:7A:0D:3C:42:F6:A7:E6:74:33:4F:B9:3E:2D:A1:69:7E:60:ED:65:E9:07:B0:DA:73:AA:3A:53:CE:58:5C",
+        "rng_bytes": "611830d3641a68f94a690dcc25d1f4b0dac948325ac18f6dd32564371735f32c54743dc5e24d2a413b159584c1226df6eccfc4caa8cd7b63c7cb56ff66cd60b5",
+        "seed": 1,
+        "spake2_role": "A (start_a)"
+      },
+      "sender_accepts_confirm": true,
+      "sender_identity": "openplay-sender",
+      "sender_key": "5752e90147bed33ce97ea45b2715e0bc229180c9bc26ef145089a219bb946532",
+      "sender_pub_ecdh": "419d26a884195f7d1d88209f14b123f01ea0a3accdaac30dfc68dc5eafd517fe5b"
+    },
+    {
+      "confirm": "39286828774eb71ebc39cf930ea1944c74ba8a968805d564b635cd62e9ffbfc9",
+      "name": "wrong_code",
+      "pin_proof": "39aa1dc2383caefb152dc60355a54ba174e92151311446941ca9496ef38838eb",
+      "receiver": {
+        "code": "654321",
+        "fingerprint_given": "D2:12:7A:0D:3C:42:F6:A7:E6:74:33:4F:B9:3E:2D:A1:69:7E:60:ED:65:E9:07:B0:DA:73:AA:3A:53:CE:58:5C",
+        "rng_bytes": "1fbec814b18b1d4c3eaa7cec41007e04bf0a98453b06ec7582aa29882c52eb7eb232b4635812333125e8b5ae3d8e7e4599a0df8274e488fc58e06320e32f28cb",
+        "seed": 2,
+        "spake2_role": "B (start_b)"
+      },
+      "receiver_accepts_pin_proof": false,
+      "receiver_identity_seen_by_receiver": "openplay-receiver:d2127a0d3c42f6a7e674334fb93e2da1697e60ed65e907b0da73aa3a53ce585c",
+      "receiver_identity_seen_by_sender": "openplay-receiver:d2127a0d3c42f6a7e674334fb93e2da1697e60ed65e907b0da73aa3a53ce585c",
+      "receiver_key": "e1934461d4e5056f2913014c71aa0bccee732163c0f6e2f623ce5e6742b78ad3",
+      "receiver_pub_ecdh": "4295f71c8750c2c04a55c29715dc5107601730e151973f90f360b3bf8addbd9dbf",
+      "sender": {
+        "code": "123456",
+        "fingerprint_given": "D2:12:7A:0D:3C:42:F6:A7:E6:74:33:4F:B9:3E:2D:A1:69:7E:60:ED:65:E9:07:B0:DA:73:AA:3A:53:CE:58:5C",
+        "rng_bytes": "611830d3641a68f94a690dcc25d1f4b0dac948325ac18f6dd32564371735f32c54743dc5e24d2a413b159584c1226df6eccfc4caa8cd7b63c7cb56ff66cd60b5",
+        "seed": 1,
+        "spake2_role": "A (start_a)"
+      },
+      "sender_accepts_confirm": false,
+      "sender_identity": "openplay-sender",
+      "sender_key": "a15eeab4bddd37d358ff5ab8fcfbebad9484cfb433ba47bb9ec81752f6214603",
+      "sender_pub_ecdh": "4196c2d0a55ee6ebea2d1729821df13e211461fea2009c43431f526d2d88f16815"
+    },
+    {
+      "confirm": "d02d88135154bcd609d862a6454dadf583bfcaca8f1a87a02eb373d7510dfe48",
+      "name": "right_code_over_a_relays_certificate",
+      "pin_proof": "96bb1fa01fd3cbc2b94743e4de3fce761719ae4bf49729c33f7c5aae1d78f157",
+      "receiver": {
+        "code": "123456",
+        "fingerprint_given": "D2:12:7A:0D:3C:42:F6:A7:E6:74:33:4F:B9:3E:2D:A1:69:7E:60:ED:65:E9:07:B0:DA:73:AA:3A:53:CE:58:5C",
+        "rng_bytes": "1fbec814b18b1d4c3eaa7cec41007e04bf0a98453b06ec7582aa29882c52eb7eb232b4635812333125e8b5ae3d8e7e4599a0df8274e488fc58e06320e32f28cb",
+        "seed": 2,
+        "spake2_role": "B (start_b)"
+      },
+      "receiver_accepts_pin_proof": false,
+      "receiver_identity_seen_by_receiver": "openplay-receiver:d2127a0d3c42f6a7e674334fb93e2da1697e60ed65e907b0da73aa3a53ce585c",
+      "receiver_identity_seen_by_sender": "openplay-receiver:5b751ecacf0a933983690937ffc08118d20558bf94fa200fc35db3f8fda3611e",
+      "receiver_key": "7fa8fa25bb725cdaa70283dac9e45fef3998d9cf1c9a22dc186073bbab432266",
+      "receiver_pub_ecdh": "42a31a394be2a0ccf1807fd80d01a55b30cad6861a6618bb5984a46342f7ca1271",
+      "sender": {
+        "code": "123456",
+        "fingerprint_given": "5B:75:1E:CA:CF:0A:93:39:83:69:09:37:FF:C0:81:18:D2:05:58:BF:94:FA:20:0F:C3:5D:B3:F8:FD:A3:61:1E",
+        "rng_bytes": "611830d3641a68f94a690dcc25d1f4b0dac948325ac18f6dd32564371735f32c54743dc5e24d2a413b159584c1226df6eccfc4caa8cd7b63c7cb56ff66cd60b5",
+        "seed": 1,
+        "spake2_role": "A (start_a)"
+      },
+      "sender_accepts_confirm": false,
+      "sender_identity": "openplay-sender",
+      "sender_key": "a677d7faa45522006217478f000f8fb56789a27f4da0e1a83086775d73f30623",
+      "sender_pub_ecdh": "4196c2d0a55ee6ebea2d1729821df13e211461fea2009c43431f526d2d88f16815"
+    }
+  ],
+  "code_digits": 6,
+  "malformed_peer_messages": [
+    {
+      "finish_refuses": true,
+      "receiver_pub_ecdh": "",
+      "what": "empty"
+    },
+    {
+      "finish_refuses": true,
+      "receiver_pub_ecdh": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+      "what": "not hex"
+    },
+    {
+      "finish_refuses": true,
+      "receiver_pub_ecdh": "2a31a394be2a0ccf1807fd80d01a55b30cad6861a6618bb5984a46342f7ca1271",
+      "what": "odd length"
+    },
+    {
+      "finish_refuses": true,
+      "receiver_pub_ecdh": "42a31a394be2a0ccf1807fd80d01a55b30cad6861a6618bb5984a46342f7ca12",
+      "what": "one byte short"
+    },
+    {
+      "finish_refuses": true,
+      "receiver_pub_ecdh": "42a31a394be2a0ccf1807fd80d01a55b30cad6861a6618bb5984a46342f7ca127100",
+      "what": "one byte long"
+    },
+    {
+      "finish_refuses": true,
+      "receiver_pub_ecdh": "4196c2d0a55ee6ebea2d1729821df13e211461fea2009c43431f526d2d88f16815",
+      "what": "the sender's own message reflected (side byte 0x41)"
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+# Gradle state and outputs (the wrapper jar in gradle/wrapper is kept).
+.gradle/
+build/
+.kotlin/
+local.properties
