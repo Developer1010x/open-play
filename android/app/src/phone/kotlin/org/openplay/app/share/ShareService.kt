@@ -188,7 +188,12 @@ class ShareService : Service() {
                 }
             },
             maxBitrateKbps = open.accepted.negotiated.maxBitrateKbps,
+            dataChannels = open.accepted.dataChannels,
         )
+        // Touch control, Camera Link and Notice Sync ride on this session: asked
+        // for after SessionAccept, each channel opened only after its grant.
+        val abilities = ShareAbilities(this, open.accepted.dataChannels, { connection.send(it) }, peer, ::log)
+        ShareAbilities.current = abilities
         ShareState.update { it.copy(phase = ShareState.Phase.SHARING, status = "Starting the video to $name...", wantsCode = false) }
         try {
             while (true) {
@@ -211,11 +216,15 @@ class ShareService : Service() {
                             return if (m.reason == SessionEndReason.NETWORK_LOST) Outcome.LOST else Outcome.RECEIVER_ENDED
                         }
                         is SignalingMessage.Ping -> connection.send(SignalingMessage.Pong(m.timestampMs, System.currentTimeMillis().toULong()))
+                        is SignalingMessage.Ability -> abilities.onSignaling(m.ability)
                         else -> peer.onSignaling(m)
                     }
                 }
             }
         } finally {
+            // The abilities' channels close before the peer they ride on.
+            ShareAbilities.current = null
+            abilities.end()
             peer.close()
         }
     }

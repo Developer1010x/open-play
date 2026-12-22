@@ -29,6 +29,32 @@
 //! then rewritten with the latest frame each second), and at the end
 //! `SUMMARY ...`. Exit 0 when at least `--min-frames` frames were decoded (0
 //! means any outcome passes), 1 otherwise, 2 on a startup error.
+//!
+//! # The phone abilities (`--features probe`)
+//!
+//! Built with the receiver's `probe` feature, the probe starts the receiver
+//! with [`openplay_receiver::probe::start_with_fakes`]: the same session loop,
+//! gate and touch control, Camera Link and Notice Sync hubs, with a fake input
+//! injector, a fake virtual camera and a fake desktop in place of the portal,
+//! v4l2loopback and D-Bus. It then also stands in for the person at the
+//! computer for the three abilities' questions:
+//!
+//! - `--allow-abilities input,camera,notices` / `--deny-abilities ...`: the
+//!   answer to each question (one not listed is left on screen unanswered);
+//!   an allowed touch control also gets its indicator marked drawn, and an
+//!   allowed Notice Sync its "Show this phone's notices" switch turned on.
+//! - `--stop-ability <kind> --stop-after <seconds>`: press the computer's Stop
+//!   for that ability once it has been on that long.
+//! - `--expect-keys 30,48`: report whether the key presses the host played
+//!   equal this list (no key code is ever printed).
+//! - `--notice-markers A,B`: report which of these test words appeared in the
+//!   notices shown (no notice text is ever printed).
+//! - `--camera-out <file>`: write the camera's access units, as received, to
+//!   a new 0600 file, for a decoder to check.
+//!
+//! It prints `ABILITY_ASKED <kind>`, `ABILITY_ALLOWED|ABILITY_DENIED <kind>`,
+//! `INPUT_INDICATOR_DRAWN`, `NOTICES_SWITCH_ON`, `ABILITY_STOPPED_HERE <kind>`,
+//! and once a second `INPUT ...`, `CAMERA ...`, `NOTICES ...` lines with counts.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -46,6 +72,23 @@ struct Args {
     remember: bool,
     min_frames: u64,
     snapshot: Option<PathBuf>,
+    /// The phone abilities' flags; used only with the `probe` feature.
+    allow_abilities: Vec<String>,
+    deny_abilities: Vec<String>,
+    stop_ability: Option<String>,
+    stop_after: u64,
+    expect_keys: Option<Vec<u32>>,
+    notice_markers: Vec<String>,
+    camera_out: Option<PathBuf>,
+}
+
+fn list(value: String) -> Vec<String> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -57,7 +100,15 @@ fn parse_args() -> Result<Args, String> {
         remember: false,
         min_frames: 0,
         snapshot: None,
+        allow_abilities: Vec::new(),
+        deny_abilities: Vec::new(),
+        stop_ability: None,
+        stop_after: 5,
+        expect_keys: None,
+        notice_markers: Vec::new(),
+        camera_out: None,
     };
+    let mut abilities_flag = false;
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
         let mut value = || it.next().ok_or(format!("{flag} needs a value"));
@@ -73,8 +124,43 @@ fn parse_args() -> Result<Args, String> {
                 args.min_frames = value()?.parse().map_err(|e| format!("--min-frames: {e}"))?;
             }
             "--snapshot" => args.snapshot = Some(PathBuf::from(value()?)),
+            "--allow-abilities" => {
+                abilities_flag = true;
+                args.allow_abilities = list(value()?);
+            }
+            "--deny-abilities" => {
+                abilities_flag = true;
+                args.deny_abilities = list(value()?);
+            }
+            "--stop-ability" => {
+                abilities_flag = true;
+                args.stop_ability = Some(value()?);
+            }
+            "--stop-after" => {
+                args.stop_after = value()?.parse().map_err(|e| format!("--stop-after: {e}"))?;
+            }
+            "--expect-keys" => {
+                abilities_flag = true;
+                let keys = list(value()?)
+                    .iter()
+                    .map(|k| k.parse::<u32>())
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|e| format!("--expect-keys: {e}"))?;
+                args.expect_keys = Some(keys);
+            }
+            "--notice-markers" => {
+                abilities_flag = true;
+                args.notice_markers = list(value()?);
+            }
+            "--camera-out" => {
+                abilities_flag = true;
+                args.camera_out = Some(PathBuf::from(value()?));
+            }
             other => return Err(format!("unknown argument {other}")),
         }
+    }
+    if abilities_flag && !cfg!(feature = "probe") {
+        return Err("the ability flags need `--features probe`".to_string());
     }
     Ok(args)
 }
@@ -153,7 +239,13 @@ fn main() -> ExitCode {
         eprintln!("receiver_probe: config: {e}");
         return ExitCode::from(2);
     }
-    let net = match openplay_receiver::start(&config) {
+    #[cfg(feature = "probe")]
+    let (fakes, mut phone) = phone::Phone::new(&args);
+    #[cfg(feature = "probe")]
+    let started = openplay_receiver::probe::start_with_fakes(&config, fakes);
+    #[cfg(not(feature = "probe"))]
+    let started = openplay_receiver::start(&config);
+    let net = match started {
         Ok(n) => n,
         Err(e) => {
             eprintln!("receiver_probe: start: {e:#}");
@@ -198,6 +290,9 @@ fn main() -> ExitCode {
             }
         }
 
+        #[cfg(feature = "probe")]
+        phone.poll(&net, &say, last_report.elapsed() >= Duration::from_secs(1));
+
         if last_report.elapsed() >= Duration::from_secs(1) {
             last_report = Instant::now();
             for tile in net.tiles() {
@@ -241,6 +336,8 @@ fn main() -> ExitCode {
         std::thread::sleep(Duration::from_millis(100));
     }
 
+    #[cfg(feature = "probe")]
+    phone.summary(&say);
     say(format!(
         "SUMMARY decoded={best_decoded} size={}x{} audio_bytes={best_audio} prompts={} codes={}",
         best_size.0,
@@ -252,6 +349,409 @@ fn main() -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(1)
+    }
+}
+
+/// The phone abilities against the receiver's real hubs, with fakes for the
+/// system services. Prints counts and test markers only: never a key code, a
+/// notice's text or a frame.
+#[cfg(feature = "probe")]
+mod phone {
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+    use std::time::Instant;
+
+    use openplay_abilities::camera_link::{DeviceError, DevicePath, StreamParams, VirtualCamera};
+    use openplay_abilities::platform::InputEvent;
+    use openplay_abilities::Ability;
+    use openplay_receiver::probe::{DesktopCall, FakeInputInjector, Fakes, ProbeCamera};
+    use openplay_receiver::NetHandle;
+
+    use super::{write_private, Args};
+
+    /// What the fake virtual camera was asked to do.
+    #[derive(Default)]
+    struct CameraLog {
+        opens: u32,
+        closes: u32,
+        writes: u64,
+        bytes: u64,
+        open: bool,
+        size: (u32, u32),
+        /// Key frames: access units holding an IDR slice (NAL type 5).
+        idr: u64,
+        /// From the first SPS seen: `profile_idc` and `constraint_set1_flag`.
+        sps: Option<(u8, bool)>,
+        out: Option<std::fs::File>,
+    }
+
+    struct ProbeVirtualCamera {
+        path: DevicePath,
+        log: Arc<Mutex<CameraLog>>,
+    }
+
+    /// The NAL unit types in an Annex B access unit, and the first SPS's
+    /// profile and constraint_set1 flag.
+    fn nal_types(au: &[u8]) -> (Vec<u8>, Option<(u8, bool)>) {
+        let mut types = Vec::new();
+        let mut sps = None;
+        let mut i = 0;
+        while i + 3 <= au.len() {
+            let start = if au[i..].starts_with(&[0, 0, 1]) {
+                3
+            } else if au[i..].starts_with(&[0, 0, 0, 1]) {
+                4
+            } else {
+                i += 1;
+                continue;
+            };
+            let at = i + start;
+            if let Some(&header) = au.get(at) {
+                let kind = header & 0x1f;
+                types.push(kind);
+                if kind == 7 && sps.is_none() {
+                    if let (Some(&profile), Some(&flags)) = (au.get(at + 1), au.get(at + 2)) {
+                        sps = Some((profile, flags & 0x40 != 0));
+                    }
+                }
+            }
+            i = at;
+        }
+        (types, sps)
+    }
+
+    impl VirtualCamera for ProbeVirtualCamera {
+        fn path(&self) -> &DevicePath {
+            &self.path
+        }
+        fn is_loopback(&self) -> bool {
+            true
+        }
+        fn is_open(&self) -> bool {
+            self.log.lock().map(|l| l.open).unwrap_or(false)
+        }
+        fn open(&mut self, params: &StreamParams) -> Result<(), DeviceError> {
+            let mut log = self.log.lock().map_err(|_| DeviceError::Io)?;
+            if log.open {
+                return Err(DeviceError::AlreadyOpen);
+            }
+            log.opens += 1;
+            log.open = true;
+            log.size = (params.width(), params.height());
+            Ok(())
+        }
+        fn write(&mut self, frame: &[u8]) -> Result<(), DeviceError> {
+            use std::io::Write;
+            let mut log = self.log.lock().map_err(|_| DeviceError::Io)?;
+            if !log.open {
+                return Err(DeviceError::Io);
+            }
+            log.writes += 1;
+            log.bytes += frame.len() as u64;
+            let (types, sps) = nal_types(frame);
+            if types.contains(&5) {
+                log.idr += 1;
+            }
+            if log.sps.is_none() {
+                log.sps = sps;
+            }
+            if let Some(out) = log.out.as_mut() {
+                out.write_all(frame).map_err(|_| DeviceError::Io)?;
+            }
+            Ok(())
+        }
+        fn close(&mut self) {
+            if let Ok(mut log) = self.log.lock() {
+                if log.open {
+                    log.open = false;
+                    log.closes += 1;
+                }
+            }
+        }
+    }
+
+    pub(super) struct Phone {
+        allow: Vec<String>,
+        deny: Vec<String>,
+        stop: Option<(String, u64)>,
+        expect_keys: Option<Vec<u32>>,
+        markers: Vec<String>,
+        input: Arc<FakeInputInjector>,
+        desktop: Arc<Mutex<Vec<DesktopCall>>>,
+        camera: Arc<Mutex<CameraLog>>,
+        answered: Vec<(u64, u64)>,
+        drawn: bool,
+        switched: bool,
+        on_since: Vec<(Ability, Instant)>,
+        stopped: Vec<Ability>,
+        last: String,
+    }
+
+    fn kind(ability: Ability) -> &'static str {
+        match ability {
+            Ability::Input => "input",
+            Ability::Camera => "camera",
+            Ability::Notices => "notices",
+            _ => "other",
+        }
+    }
+
+    impl Phone {
+        pub(super) fn new(args: &Args) -> (Fakes, Phone) {
+            let input = Arc::new(FakeInputInjector::default());
+            let desktop = Arc::new(Mutex::new(Vec::new()));
+            let out = args.camera_out.as_ref().and_then(|path: &PathBuf| {
+                write_private(path, b"").ok()?;
+                std::fs::OpenOptions::new().append(true).open(path).ok()
+            });
+            let camera = Arc::new(Mutex::new(CameraLog {
+                out,
+                ..CameraLog::default()
+            }));
+            let log = Arc::clone(&camera);
+            let fakes = Fakes {
+                input: Arc::clone(&input),
+                desktop: Arc::clone(&desktop),
+                camera: Arc::new(move || {
+                    let path = DevicePath::parse("/dev/video42").ok()?;
+                    let cam: ProbeCamera = Box::new(ProbeVirtualCamera {
+                        path,
+                        log: Arc::clone(&log),
+                    });
+                    Some(cam)
+                }),
+            };
+            let phone = Phone {
+                allow: args.allow_abilities.clone(),
+                deny: args.deny_abilities.clone(),
+                stop: args.stop_ability.clone().map(|k| (k, args.stop_after)),
+                expect_keys: args.expect_keys.clone(),
+                markers: args.notice_markers.clone(),
+                input,
+                desktop,
+                camera,
+                answered: Vec::new(),
+                drawn: false,
+                switched: false,
+                on_since: Vec::new(),
+                stopped: Vec::new(),
+                last: String::new(),
+            };
+            (fakes, phone)
+        }
+
+        pub(super) fn poll(&mut self, net: &NetHandle, say: &impl Fn(String), report: bool) {
+            let view = net.phone();
+            if let Some(ask) = &view.ask {
+                let key = (connection_number(&ask.connection), ask.prompt_number());
+                if !self.answered.contains(&key) {
+                    let k = kind(ask.ability);
+                    say(format!("ABILITY_ASKED {k}"));
+                    if self.allow.iter().any(|a| a == k) {
+                        self.answered.push(key);
+                        net.decide_phone(ask, true);
+                        say(format!("ABILITY_ALLOWED {k}"));
+                    } else if self.deny.iter().any(|a| a == k) {
+                        self.answered.push(key);
+                        net.decide_phone(ask, false);
+                        say(format!("ABILITY_DENIED {k}"));
+                    }
+                }
+            }
+            if let Some(shown) = &view.input {
+                if !shown.drawn && !self.drawn {
+                    self.drawn = true;
+                    net.input_indicator_drawn(shown.connection);
+                    say("INPUT_INDICATOR_DRAWN".to_string());
+                }
+                self.mark_on(Ability::Input);
+            } else {
+                self.drawn = false;
+                self.mark_off(Ability::Input);
+            }
+            if view.camera.is_some() {
+                self.mark_on(Ability::Camera);
+            } else {
+                self.mark_off(Ability::Camera);
+            }
+            match view.notices.first() {
+                Some(peer) => {
+                    if !peer.show && !self.switched {
+                        self.switched = true;
+                        net.show_notices(peer.connection, true);
+                        say("NOTICES_SWITCH_ON".to_string());
+                    }
+                    if peer.connected {
+                        self.mark_on(Ability::Notices);
+                    }
+                }
+                None => {
+                    self.switched = false;
+                    self.mark_off(Ability::Notices);
+                }
+            }
+            if let Some((k, after)) = self.stop.clone() {
+                let due = self
+                    .on_since
+                    .iter()
+                    .find(|(a, since)| kind(*a) == k && since.elapsed().as_secs() >= after)
+                    .map(|(a, _)| *a);
+                if let Some(ability) = due.filter(|a| !self.stopped.contains(a)) {
+                    let connection = view
+                        .input
+                        .as_ref()
+                        .map(|s| s.connection)
+                        .filter(|_| ability == Ability::Input)
+                        .or_else(|| {
+                            view.camera
+                                .as_ref()
+                                .map(|c| c.connection)
+                                .filter(|_| ability == Ability::Camera)
+                        })
+                        .or_else(|| {
+                            view.notices
+                                .first()
+                                .map(|n| n.connection)
+                                .filter(|_| ability == Ability::Notices)
+                        });
+                    if let Some(connection) = connection {
+                        self.stopped.push(ability);
+                        net.stop_phone(connection, ability);
+                        say(format!("ABILITY_STOPPED_HERE {k}"));
+                    }
+                }
+            }
+            if report {
+                let line = self.counts();
+                if line != self.last {
+                    say(line.clone());
+                    self.last = line;
+                }
+            }
+        }
+
+        fn mark_on(&mut self, ability: Ability) {
+            if !self.on_since.iter().any(|(a, _)| *a == ability) {
+                self.on_since.push((ability, Instant::now()));
+            }
+        }
+
+        fn mark_off(&mut self, ability: Ability) {
+            self.on_since.retain(|(a, _)| *a != ability);
+        }
+
+        fn counts(&self) -> String {
+            let events = self.input.injected();
+            let (mut keys, mut buttons, mut motion, mut scroll) = (0, 0, 0, 0);
+            let (mut motion_x, mut scroll_y) = (0.0f64, 0.0f64);
+            let mut pressed = Vec::new();
+            let mut held: Vec<(bool, u32)> = Vec::new();
+            for e in &events {
+                match e {
+                    InputEvent::Key { code, pressed: p } => {
+                        keys += 1;
+                        if *p {
+                            pressed.push(*code);
+                            held.push((false, *code));
+                        } else {
+                            held.retain(|h| *h != (false, *code));
+                        }
+                    }
+                    InputEvent::Button { code, pressed: p } => {
+                        buttons += 1;
+                        if *p {
+                            held.push((true, *code));
+                        } else {
+                            held.retain(|h| *h != (true, *code));
+                        }
+                    }
+                    InputEvent::PointerMotion { dx, .. } => {
+                        motion += 1;
+                        motion_x += dx;
+                    }
+                    InputEvent::Scroll { dy, .. } => {
+                        scroll += 1;
+                        scroll_y += dy;
+                    }
+                }
+            }
+            let keys_match = match &self.expect_keys {
+                Some(want) => format!(" keys_match={}", *want == pressed),
+                None => String::new(),
+            };
+            let cam = self.camera.lock();
+            let camera = match cam {
+                Ok(c) => format!(
+                    "CAMERA opens={} open={} closes={} size={}x{} frames={} bytes={} idr={} sps_profile={} constrained={}",
+                    c.opens,
+                    c.open,
+                    c.closes,
+                    c.size.0,
+                    c.size.1,
+                    c.writes,
+                    c.bytes,
+                    c.idr,
+                    c.sps.map_or(0, |s| s.0),
+                    c.sps.is_some_and(|s| s.1)
+                ),
+                Err(_) => "CAMERA poisoned".to_string(),
+            };
+            let calls = self.desktop.lock().map(|d| d.clone()).unwrap_or_default();
+            let mut shown = 0;
+            let mut withdrawn = 0;
+            let mut seen: Vec<&str> = Vec::new();
+            for call in &calls {
+                match call {
+                    DesktopCall::Show {
+                        app_name,
+                        summary,
+                        body,
+                        ..
+                    } => {
+                        shown += 1;
+                        for m in &self.markers {
+                            let hit = app_name.contains(m.as_str())
+                                || summary.contains(m.as_str())
+                                || body.contains(m.as_str());
+                            if hit && !seen.contains(&m.as_str()) {
+                                seen.push(m.as_str());
+                            }
+                        }
+                    }
+                    DesktopCall::Withdraw { .. } => withdrawn += 1,
+                }
+            }
+            format!(
+                "INPUT events={} keys={keys} buttons={buttons} motion={motion} motion_x_sum={motion_x:.0} scroll={scroll} scroll_y_sum={scroll_y:.0} held_now={}{keys_match}\n{camera}\nNOTICES shown={shown} withdrawn={withdrawn} markers_seen=[{}]",
+                events.len(),
+                held.len(),
+                seen.join(",")
+            )
+        }
+
+        pub(super) fn summary(&self, say: &impl Fn(String)) {
+            say(format!("ABILITIES_SUMMARY\n{}", self.counts()));
+        }
+    }
+
+    /// The number in a connection's `Debug` form, `ConnectionId(7)`.
+    fn connection_number(c: &openplay_receiver::ConnectionId) -> u64 {
+        super::connection_in(&format!("connection: {c:?}")).unwrap_or(0)
+    }
+
+    trait PromptNumber {
+        fn prompt_number(&self) -> u64;
+    }
+
+    impl PromptNumber for openplay_receiver::probe::PhoneAsk {
+        fn prompt_number(&self) -> u64 {
+            let s = format!("{:?}", self.prompt);
+            s.chars()
+                .filter(char::is_ascii_digit)
+                .collect::<String>()
+                .parse()
+                .unwrap_or(0)
+        }
     }
 }
 

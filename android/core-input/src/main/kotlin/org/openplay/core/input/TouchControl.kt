@@ -64,6 +64,17 @@ class TouchControl(
         emitAll(trackpad.onTouch(touch, now), now)
     }
 
+    /**
+     * A key from the phone's keyboard field: [code] is a Linux evdev key code.
+     * The same rules as touch: sent only while capturing and within the phone's
+     * budget, and a release only for a key that was sent as down. The host's
+     * allowlist and chord rules still decide what it plays.
+     */
+    fun onKey(code: Int, pressed: Boolean, now: Long) {
+        if (sender.state != SenderState.CAPTURING) return
+        emit(InputEvent.Key(code, pressed), now)
+    }
+
     /** Call often (a frame timer). */
     fun tick(now: Long) {
         if (sender.state != SenderState.CAPTURING) return

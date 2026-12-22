@@ -100,6 +100,10 @@ dependencies {
     // to offer the screen. The board check refuses both packages in its dex.
     "phoneImplementation"(project(":core-sender"))
     "phoneImplementation"(libs.webrtc.android)
+    // Touch control (#199) and Camera Link (#191) from the phone, during a share:
+    // phone only, like the share they ride on.
+    "phoneImplementation"(project(":core-input"))
+    "phoneImplementation"(project(":core-camera"))
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
@@ -175,7 +179,7 @@ abstract class VerifyBoardNoCapture : DefaultTask() {
                     problems.joinToString("\n  "),
             )
         }
-        out.writeText("board build: no capture permission, foreground service, MediaProjection, Share or Notice Sync code\n")
+        out.writeText("board build: no capture permission, foreground service, MediaProjection, camera, Share, Camera Link or Notice Sync code\n")
     }
 
     private fun indexOf(haystack: ByteArray, needle: ByteArray): Int {
@@ -207,6 +211,14 @@ abstract class VerifyBoardNoCapture : DefaultTask() {
             "Landroid/service/notification/NotificationListenerService;",
             "Lorg/openplay/app/notices/",
             "Lorg/openplay/core/notices/",
+            // Camera Link (#191): the phone as a webcam. The board never opens a
+            // camera: no Camera2 or Camera1 class, none of ours (libwebrtc's
+            // camera capturers are removed by board-r8.pro).
+            "Landroid/hardware/camera2/",
+            "Landroid/hardware/Camera;",
+            "Landroid/hardware/Camera\$",
+            "Lorg/openplay/app/webcam/",
+            "Lorg/openplay/core/camera/",
         )
 
         // Classes found only by name from native code, so R8 cannot see they are

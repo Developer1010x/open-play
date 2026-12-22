@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjection
 import java.io.Closeable
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -110,8 +111,12 @@ class ShareMedia(
     }
 
     /** A new offering peer on the same capture, for one signaling session. */
-    fun newPeer(signaling: (SignalingMessage) -> Unit, listener: SenderPeer.Listener, maxBitrateKbps: UInt): SenderPeer =
-        SenderPeer(factory, videoTrack, audioTrack, signaling, listener, maxBitrateKbps, log)
+    fun newPeer(
+        signaling: (SignalingMessage) -> Unit,
+        listener: SenderPeer.Listener,
+        maxBitrateKbps: UInt,
+        dataChannels: Boolean,
+    ): SenderPeer = SenderPeer(factory, videoTrack, audioTrack, signaling, listener, maxBitrateKbps, dataChannels, log)
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
@@ -132,6 +137,9 @@ class ShareMedia(
 
     companion object {
         private val initialized = AtomicBoolean(false)
+
+        /** `BASE_CHANNEL_LABEL` (data_channel.rs): set up for data, carries nothing. */
+        const val BASE_CHANNEL_LABEL = "openplay"
         const val MAX_LONG_SIDE = 1280
         const val FPS = 30
 
@@ -152,6 +160,11 @@ class ShareMedia(
  * receiver that arrive before its answer are held. No STUN or TURN: host
  * candidates only, as on the computer.
  *
+ * When the receiver said it carries data channels, the base channel
+ * (`openplay`, `BASE_CHANNEL_LABEL` in data_channel.rs) is opened before the
+ * offer, so the offer has a data section and an ability's channel can open
+ * later without a new offer ([openChannel]). It carries nothing.
+ *
  * Everything runs on one thread of its own. Logs carry states and sizes, never
  * SDP, candidates or addresses.
  */
@@ -162,6 +175,7 @@ class SenderPeer internal constructor(
     private val signaling: (SignalingMessage) -> Unit,
     private val listener: Listener,
     maxBitrateKbps: UInt,
+    private val dataChannels: Boolean,
     private val log: (String) -> Unit,
 ) : Closeable {
     interface Listener {
@@ -177,6 +191,8 @@ class SenderPeer internal constructor(
     private var pc: PeerConnection? = null
     private var remoteSet = false
     private val pending = ArrayList<IceCandidate>()
+    private var base: DataChannel? = null
+    private val opened = ArrayList<ShareDataChannel>()
 
     init {
         post {
@@ -202,6 +218,9 @@ class SenderPeer internal constructor(
             if (audio != null) {
                 val a = connection.addTransceiver(audio, RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.SEND_ONLY, streams))
                 limit(a, MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO, setOf("opus"))
+            }
+            if (dataChannels) {
+                base = connection.createDataChannel(ShareMedia.BASE_CHANNEL_LABEL, DataChannel.Init()) ?: return@post fail("create base data channel")
             }
             connection.createOffer(sdpObserver("create offer", ::onOffer), MediaConstraints())
         }
@@ -259,6 +278,24 @@ class SenderPeer internal constructor(
         }
     }
 
+    /**
+     * Opens the data channel labelled [label] (an ability the computer just
+     * granted), reliable and ordered. Its messages and its closing reach
+     * [owner]. Null without data channels, after [close], or on failure.
+     */
+    fun openChannel(label: String, owner: Executor, onClosed: (ShareDataChannel) -> Unit): ShareDataChannel? {
+        if (!dataChannels || closed.get()) return null
+        return try {
+            thread.submit<ShareDataChannel?> {
+                val rtc = pc?.createDataChannel(label, DataChannel.Init()) ?: return@submit null
+                ShareDataChannel(rtc, owner, onClosed).also { opened += it }
+            }.get()
+        } catch (e: Exception) {
+            log("data channel not opened: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
     private fun add(c: IceCandidate) {
         if (pc?.addIceCandidate(c) != true) log("remote candidate not added")
     }
@@ -267,6 +304,13 @@ class SenderPeer internal constructor(
         if (!closed.compareAndSet(false, true)) return
         try {
             thread.submit {
+                opened.forEach { it.close() }
+                opened.clear()
+                base?.let {
+                    it.close()
+                    it.dispose()
+                }
+                base = null
                 pc?.dispose()
                 pc = null
             }.get()

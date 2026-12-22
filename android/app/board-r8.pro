@@ -14,8 +14,11 @@
 # Everything of ours, whole (JNI, and names the board check greps for).
 -keep class org.openplay.** { *; }
 
-# All of libwebrtc but its screen capturer.
--keep class !org.webrtc.ScreenCapturerAndroid,!org.webrtc.ScreenCapturerAndroid$*,org.webrtc.** { *; }
+# All of libwebrtc but its screen capturer and its camera capturers (Camera1*,
+# Camera2*: the only classes that touch android.hardware.Camera and camera2,
+# which the board check refuses since Camera Link, #191). Nothing else in
+# libwebrtc refers to them.
+-keep class !org.webrtc.ScreenCapturerAndroid,!org.webrtc.ScreenCapturerAndroid$*,!org.webrtc.Camera1*,!org.webrtc.Camera2*,org.webrtc.** { *; }
 # libwebrtc's JNI helper: its native code looks up org.jni_zero.JniZero by name
 # while the library loads, and aborts the app if R8 removed it (seen on the
 # emulator, #188). The AAR ships no consumer rules, so keep the package whole.

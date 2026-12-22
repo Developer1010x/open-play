@@ -86,8 +86,9 @@ pub(super) enum Backend {
     /// The XDG RemoteDesktop portal.
     #[cfg(target_os = "linux")]
     Portal,
-    /// The fake injector; `bool`: whether it starts.
-    #[cfg(test)]
+    /// The fake injector; `bool`: whether it starts. Tests and the
+    /// `probe` feature (examples/receiver_probe) only.
+    #[cfg(any(test, feature = "probe"))]
     Fake(
         Arc<openplay_abilities::platform::fake::FakeInputInjector>,
         bool,
@@ -137,7 +138,7 @@ async fn run_backend(
                 }
             }
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "probe"))]
         Backend::Fake(injector, starts) => {
             if !starts {
                 let _ = started.send(Err(ServiceError::Refused));
@@ -152,7 +153,7 @@ async fn run_backend(
 }
 
 /// False if an event was refused.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", test, feature = "probe"))]
 async fn play<J: InputInjector>(
     injector: &J,
     mut events: mpsc::UnboundedReceiver<InputEvent>,

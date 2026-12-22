@@ -26,6 +26,12 @@ captions-download = ["captions", "openplay-captions/download"]
 # needs cmake and libclang (set LIBCLANG_PATH if it is not found). It adds the
 # model installer, so the window offers "Download model" when there is none.
 captions-whisper = ["captions-download", "openplay-captions/whisper"]
+# Test hooks for examples/receiver_probe only: the real receiver with fakes in
+# place of the input portal, v4l2loopback and desktop notifications, so the
+# Android phone's touch control, Camera Link and Notice Sync can be checked
+# against it. In no default build or release (CI compiles and lints it under
+# --all-features).
+probe = []
 
 [dependencies]
 openplay-common = { workspace = true }

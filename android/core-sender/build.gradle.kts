@@ -18,6 +18,8 @@ dependencies {
     // Every message is core-protocol's; `Pairing` (JNI) is core-crypto's.
     api(project(":core-protocol"))
     implementation(project(":core-crypto"))
+    // The ability data channels (#191, #198, #199) are core-links' DataChannel.
+    api(project(":core-links"))
 
     // The pin is tested against core-net's Kotlin signaling server; fixtures are JSON.
     testImplementation(project(":core-net"))

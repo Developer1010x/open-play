@@ -1,0 +1,17 @@
+Analyzing file:///home/hacker69i/w-apk-phone-abilities/run-031525/rx/camera.h264
+Done discovering file:///home/hacker69i/w-apk-phone-abilities/run-031525/rx/camera.h264
+
+Properties:
+  Duration: 0:00:00.000000000
+  Seekable: yes
+  Live: no
+  video #0: H.264 (Constrained Baseline Profile)
+    Stream ID: e928c84821e38359953e77f658f1a3c3b6223baa8806eb9ab97701b2e0c01338
+    Width: 1280
+    Height: 720
+    Depth: 24
+    Frame rate: 0/1
+    Pixel aspect ratio: 1/1
+    Interlaced: false
+    Bitrate: 0
+    Max bitrate: 0

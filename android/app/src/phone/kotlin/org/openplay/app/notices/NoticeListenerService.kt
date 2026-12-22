@@ -2,6 +2,7 @@ package org.openplay.app.notices
 
 import android.app.Notification
 import android.content.pm.PackageManager
+import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import org.openplay.core.notices.PostedNotification
@@ -27,7 +28,7 @@ class NoticeListenerService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        Notices.relay(this).onPosted(SbnView(sbn, packageManager))
+        Notices.relay(this).onPosted(SbnView(sbn, packageManager, lockScreenLimit(sbn.key)))
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
@@ -42,12 +43,36 @@ class NoticeListenerService : NotificationListenerService() {
             emptySet()
         }
 
-    private class SbnView(private val sbn: StatusBarNotification, private val pm: PackageManager) : NotificationView {
+    /**
+     * The stricter of the person's lock-screen settings for this notification
+     * (the channel's, and the system's override), or null when neither is set.
+     * The app's own visibility can only be made stricter by it, never looser.
+     */
+    private fun lockScreenLimit(key: String): Int? = try {
+        val ranking = Ranking()
+        if (!currentRanking.getRanking(key, ranking)) {
+            null
+        } else {
+            listOfNotNull<Int>(
+                (if (Build.VERSION.SDK_INT >= 31) ranking.lockscreenVisibilityOverride else NO_OVERRIDE).takeIf { it != NO_OVERRIDE },
+                ranking.channel?.lockscreenVisibility?.takeIf { it != NO_OVERRIDE },
+            ).minOrNull()
+        }
+    } catch (e: RuntimeException) {
+        // Unknown means as strict as possible: nothing is sent.
+        Notification.VISIBILITY_SECRET
+    }
+
+    private class SbnView(
+        private val sbn: StatusBarNotification,
+        private val pm: PackageManager,
+        private val limit: Int?,
+    ) : NotificationView {
         override val key: String get() = sbn.key
         override val packageName: String get() = sbn.packageName
         override val postTimeMs: Long get() = sbn.postTime
         override val visibility: PostedNotification.Visibility
-            get() = when (sbn.notification.visibility) {
+            get() = when (minOf(sbn.notification.visibility, limit ?: Int.MAX_VALUE)) {
                 Notification.VISIBILITY_SECRET -> PostedNotification.Visibility.SECRET
                 Notification.VISIBILITY_PRIVATE -> PostedNotification.Visibility.PRIVATE
                 else -> PostedNotification.Visibility.PUBLIC
@@ -60,9 +85,19 @@ class NoticeListenerService : NotificationListenerService() {
                 ?: sbn.notification.extras.getCharSequence(Notification.EXTRA_TEXT)
 
         override fun appLabel(): String = appLabel(pm, sbn.packageName)
+
+        override fun publicVersion(): PostedNotification.PublicVersion? {
+            val extras = sbn.notification.publicVersion?.extras ?: return null
+            val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+            val text = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString()
+            return PostedNotification.PublicVersion(title, text)
+        }
     }
 
     companion object {
+        /** `Ranking.VISIBILITY_NO_OVERRIDE` and `NotificationManager.VISIBILITY_NO_OVERRIDE`. */
+        private const val NO_OVERRIDE = -1000
+
         @Volatile
         private var connected: NoticeListenerService? = null
 

@@ -463,6 +463,15 @@ impl NetHandle {
 /// address by hand can still connect. So both parts report errors separately
 /// and the app is not aborted.
 pub fn start(config: &AppConfig) -> Result<NetHandle> {
+    start_inner(config, |_| {})
+}
+
+/// [`start`], with `install` run on the session loop before its first
+/// message: the `probe` feature puts fakes in place of the system services.
+fn start_inner(
+    config: &AppConfig,
+    install: impl FnOnce(&mut SessionLoop) + Send + 'static,
+) -> Result<NetHandle> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -582,6 +591,7 @@ pub fn start(config: &AppConfig) -> Result<NetHandle> {
         session.reach = loop_reach;
         session.clipboard.view = loop_clipboard;
         session.phone.set_view(loop_phone);
+        install(&mut session);
         session.run(incoming_rx, commands_rx).await;
     });
 
@@ -733,6 +743,44 @@ struct Cooldown {
     delay: std::time::Duration,
     /// Last refusal. After a quiet spell the entry is forgotten.
     last: std::time::Instant,
+}
+
+/// Test hooks for `examples/receiver_probe` only (feature `probe`, in no
+/// release build): the real receiver, its gate and its hubs, with fakes in
+/// place of the RemoteDesktop portal, the v4l2loopback device and the
+/// desktop's notifications, so a test can see what a phone sent through the
+/// receiver's own rules. Nothing here lets a device in: Allow, the code and
+/// each ability's question are the receiver's own.
+#[cfg(feature = "probe")]
+pub mod probe {
+    use super::*;
+
+    pub use super::notices::DesktopCall;
+    pub use super::PhoneAsk;
+    pub use openplay_abilities::platform::fake::FakeInputInjector;
+
+    /// The virtual camera the probe supplies in place of a v4l2loopback device.
+    pub type ProbeCamera = Box<dyn openplay_abilities::camera_link::VirtualCamera + Send>;
+
+    /// What stands in for the system services.
+    pub struct Fakes {
+        /// Gets every input event the host plays.
+        pub input: Arc<FakeInputInjector>,
+        /// Every notice shown and taken down.
+        pub desktop: Arc<Mutex<Vec<DesktopCall>>>,
+        /// Called when Camera Link looks for a device.
+        pub camera: Arc<dyn Fn() -> Option<ProbeCamera> + Send + Sync>,
+    }
+
+    /// [`start`](super::start) with [`Fakes`].
+    pub fn start_with_fakes(config: &AppConfig, fakes: Fakes) -> Result<NetHandle> {
+        super::start_inner(config, move |session| {
+            session.phone.input.backend = input::Backend::Fake(fakes.input, true);
+            session.phone.notices.desktop = notices::Desktop::Fake(fakes.desktop);
+            let find = fakes.camera;
+            session.phone.camera.find = Arc::new(move || find().map(camera::AnyCamera));
+        })
+    }
 }
 
 mod abilities;

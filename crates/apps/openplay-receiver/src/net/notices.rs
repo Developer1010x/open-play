@@ -35,7 +35,7 @@ use super::*;
 
 /// One call to the desktop, made outside every lock.
 #[derive(Clone, PartialEq, Eq)]
-pub(super) enum DesktopCall {
+pub enum DesktopCall {
     Show {
         /// The phone's notice id, for replace and withdraw.
         id: String,
@@ -66,8 +66,9 @@ pub(super) enum Desktop {
     None,
     #[cfg(target_os = "linux")]
     Dbus,
-    /// Records the calls, for tests. A shown notice gets the next number.
-    #[cfg(test)]
+    /// Records the calls, for tests and the `probe` feature. A shown notice
+    /// gets the next number.
+    #[cfg(any(test, feature = "probe"))]
     Fake(Arc<Mutex<Vec<DesktopCall>>>),
 }
 
@@ -91,7 +92,7 @@ struct Shown {
     dbus: Option<openplay_abilities::platform::DesktopNotifications>,
     /// The phone's id and the desktop's, oldest first.
     ids: VecDeque<(String, u32)>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "probe"))]
     next_fake: u32,
 }
 
@@ -102,7 +103,7 @@ impl Shown {
             #[cfg(target_os = "linux")]
             dbus: None,
             ids: VecDeque::new(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "probe"))]
             next_fake: 0,
         }
     }
@@ -171,7 +172,7 @@ impl Shown {
                 }
                 shown.ok()
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "probe"))]
             Desktop::Fake(calls) => {
                 let _ = replaces;
                 calls.lock().ok()?.push(DesktopCall::Show {
@@ -197,7 +198,7 @@ impl Shown {
                     let _ = dbus.close(desktop_id).await;
                 }
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "probe"))]
             Desktop::Fake(calls) => {
                 if let Ok(mut calls) = calls.lock() {
                     calls.push(DesktopCall::Withdraw {

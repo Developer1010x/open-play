@@ -37,11 +37,16 @@ class ShareActivity : Activity() {
     private lateinit var code: EditText
     private lateinit var stop: Button
     private lateinit var choose: LinearLayout
+    private lateinit var extras: LinearLayout
+    private lateinit var abilityStatus: TextView
+    private lateinit var notices: Switch
+    private var showingNotices = false
     private lateinit var browser: NsdBrowser
     private var pending: ReceiverTarget? = null
     private var tone: TestTone? = null
 
     private val listener: (ShareState.View) -> Unit = ::show
+    private val abilities: (AbilitiesState.View) -> Unit = ::showAbilities
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -76,6 +81,35 @@ class ShareActivity : Activity() {
             setOnClickListener { ShareService.stop(this@ShareActivity) }
         }
         column.addView(stop)
+
+        // While sharing: the phone abilities, each asked of the computer only
+        // when the person chooses it (#199, #191, #198).
+        extras = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        extras.addView(Button(this).apply {
+            text = "Control the computer"
+            setOnClickListener { startActivity(Intent(this@ShareActivity, ControlActivity::class.java)) }
+        })
+        extras.addView(Button(this).apply {
+            text = "Use as webcam"
+            setOnClickListener { startActivity(Intent(this@ShareActivity, org.openplay.app.webcam.WebcamActivity::class.java)) }
+        })
+        notices = Switch(this).apply {
+            text = "Send notifications to the computer"
+            isChecked = false
+            setOnCheckedChangeListener { _, on ->
+                if (showingNotices) return@setOnCheckedChangeListener
+                val a = ShareAbilities.current
+                if (on) a?.askNotices() else a?.stopNotices()
+            }
+        }
+        extras.addView(notices)
+        extras.addView(TextView(this).apply {
+            text = "Only apps you chose in Notice Sync are sent (none at first), and only while this switch is on. " +
+                "Private notifications go as their short public version; secret ones never."
+        })
+        abilityStatus = TextView(this)
+        extras.addView(abilityStatus)
+        column.addView(extras)
 
         choose = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         choose.addView(TextView(this).apply {
@@ -133,12 +167,14 @@ class ShareActivity : Activity() {
     override fun onStart() {
         super.onStart()
         ShareState.observe(listener)
+        AbilitiesState.observe(abilities)
         browser.start()
     }
 
     override fun onStop() {
         browser.stop()
         ShareState.unobserve(listener)
+        AbilitiesState.unobserve(abilities)
         super.onStop()
     }
 
@@ -158,6 +194,19 @@ class ShareActivity : Activity() {
         codeRow.visibility = if (view.wantsCode) View.VISIBLE else View.GONE
         stop.visibility = if (view.live) View.VISIBLE else View.GONE
         choose.visibility = if (view.live) View.GONE else View.VISIBLE
+        extras.visibility = if (view.phase == ShareState.Phase.SHARING) View.VISIBLE else View.GONE
+    }
+
+    private fun showAbilities(v: AbilitiesState.View) {
+        showingNotices = true
+        notices.isEnabled = v.available
+        notices.isChecked = v.notices != AbilitiesState.Phase.OFF
+        showingNotices = false
+        abilityStatus.text = listOfNotNull(
+            v.noticesText.takeIf { it.isNotEmpty() },
+            "Notification access is off in Android's settings, so nothing can be read."
+                .takeIf { v.notices == AbilitiesState.Phase.ON && !org.openplay.app.notices.Notices.hasAccess(this) },
+        ).joinToString("\n")
     }
 
     private fun showReceivers(list: List<ReceiverTarget.Discovered>) {

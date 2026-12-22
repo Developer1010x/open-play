@@ -1,0 +1,35 @@
+--------- beginning of main
+12-23 03:15:37.570 24414 24414 I OpenPlayNotices: allowed one app
+12-23 03:16:10.286 24414 24663 I OpenPlayShare: connected to the receiver
+12-23 03:16:18.407 24414 24663 I OpenPlayShare: session accepted
+12-23 03:16:19.516 24414 24663 I OpenPlayShare: capture: 576x1280 at 30 fps (screen 1080x2400)
+12-23 03:16:19.833 24414 24741 I OpenPlayShare: offer sent, 2051 bytes
+12-23 03:16:20.111 24414 24741 I OpenPlayShare: answer applied, 948 bytes
+12-23 03:16:20.169 24414 24741 I OpenPlayShare: connection CONNECTING
+12-23 03:16:20.201 24414 24741 I OpenPlayShare: connection CONNECTED
+12-23 03:16:20.249 24414 24666 I OpenPlayShare: dropped a message that does not parse or validate: candidate must start with "candidate:" and be printable ASCII
+12-23 03:16:20.270 24414 24744 I OpenPlayShare: encoder: platform MediaCodec c2.android.avc.encoder
+12-23 03:16:20.355 24414 24744 I OpenPlayShare: encoder: c2.android.avc.encoder 576x1280 at 60 fps, 300 kbit/s, colour 19
+12-23 03:16:28.575 24414 24741 I OpenPlayShare: bitrate hint 5100 kbit/s
+12-23 03:16:30.162 24414 24742 I OpenPlayShare: ability notices: ask sent
+12-23 03:16:30.238 24414 24742 I OpenPlayShare: ability notices: granted, channel opened
+12-23 03:16:38.082 24414 24414 I OpenPlayNotices: three test notifications posted
+12-23 03:16:38.561 24414 24741 I OpenPlayShare: bitrate hint 4335 kbit/s
+12-23 03:16:43.158 24414 24414 I OpenPlayNotices: test notifications cancelled
+12-23 03:16:46.565 24414 24741 I OpenPlayShare: bitrate hint 3685 kbit/s
+12-23 03:16:52.224 24414 24742 I OpenPlayShare: ability notices: ended
+12-23 03:16:54.564 24414 24741 I OpenPlayShare: bitrate hint 3132 kbit/s
+12-23 03:16:58.564 24414 24741 I OpenPlayShare: bitrate hint 2662 kbit/s
+12-23 03:17:10.616 24414 24742 I OpenPlayShare: ability input: ask sent
+12-23 03:17:10.909 24414 24742 I OpenPlayShare: ability input: granted, channel opened
+12-23 03:17:30.647 24414 24741 I OpenPlayShare: bitrate hint 2263 kbit/s
+12-23 03:17:35.804 24414 24742 I OpenPlayShare: ability input: ended
+12-23 03:17:40.562 24414 24741 I OpenPlayShare: bitrate hint 1924 kbit/s
+12-23 03:18:00.847 24414 24742 I OpenPlayShare: ability camera: ask sent
+12-23 03:18:00.939 24414 24742 I OpenPlayShare: ability camera: granted, channel opened
+12-23 03:18:01.459 24414 24742 I OpenPlayShare: camera: opening, 1280x720 at 30 fps
+12-23 03:18:01.506 24414 25519 I OpenPlayShare: camera: streaming
+12-23 03:18:16.032 24414 24742 I OpenPlayShare: camera: closed
+12-23 03:18:16.048 24414 24742 I OpenPlayShare: ability camera: ended by the computer
+12-23 03:18:18.562 24414 24741 I OpenPlayShare: bitrate hint 1635 kbit/s
+12-23 03:18:38.885 24414 24663 I OpenPlayShare: share over: Sharing stopped

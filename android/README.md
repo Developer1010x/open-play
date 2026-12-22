@@ -684,6 +684,52 @@ remembered. The emulator cast is in `docs/evidence/android-share/`.
 `openplay_receiver::start` with no window, pressing Allow and handing the code
 to the test through a 0600 file; it logs decoded frames and can save one.
 
+## Touch control, Camera Link and Notice Sync from the phone
+
+During a share, the phone can ask the computer for three abilities (#199,
+#191, #198). Phone build only; all three ride on the share's own session and
+peer connection, and nothing happens without a share.
+
+- **Asking.** `core-sender`'s `AbilityClient`: after `SessionAccept` the phone
+  sends the v3 `ability` request only when the person chooses it, and opens
+  that ability's data channel (`input`, `camera`, `notices`) only after the
+  computer's `grant`. A grant that was not asked for opens nothing; a deny, the
+  computer's stop, the phone's stop, the channel closing and the share ending
+  each close it; there is no timeout that turns waiting into a yes. A request
+  from the computer is answered `unsupported`. The offer carries the base
+  channel `openplay` only when the receiver said `data_channels`.
+  `ShareDataChannel` (share package) is core-links' `DataChannel` over
+  libwebrtc's, with the computer's 1 MiB send limit; `ShareAbilities` drives
+  everything on one thread with a 16 ms timer.
+- **Control the computer.** A touchpad (one finger moves, a tap clicks, hold to
+  drag, two fingers scroll, as `TouchTrackpad`) and a keyboard field (US layout,
+  `TypedKeys`; no suggestions, `IME_FLAG_NO_PERSONALIZED_LEARNING`), sent by
+  core-input's `TouchControl` and `InputChannel` with heartbeats. Every exit
+  sends the releases and a release-all; leaving the page stops control.
+  `TouchControl.onKey` is the one new hook in core-input.
+- **Use as webcam.** `CameraEncoder`: Camera2 straight into the platform's
+  MediaCodec H.264 encoder (Constrained Baseline where known, else Baseline;
+  Annex B with SPS/PPS before each key frame, key frame every second),
+  1280x720 or the nearest size the camera offers, 30 fps, sent by core-camera's
+  `CameraChannel` in 16383-byte pieces. The CAMERA permission is asked only when
+  Start is tapped; the camera opens only after the computer answers `started`;
+  a red bar shows while it is open, with Stop; leaving the page stops it. The
+  board build has no camera: `verifyBoard*NoCapture` refuses camera2, Camera,
+  `org/openplay/app/webcam/` and `org/openplay/core/camera/`, and
+  `board-r8.pro` removes libwebrtc's `Camera1*`/`Camera2*` capturers.
+- **Send notifications.** A switch on the share page. `NoticeRelay.attachChannel`
+  puts `NoticeChannel` under the listener; only apps on the phone's own allow
+  list (empty by default) are read. A private notification is sent only as
+  `Notification.publicVersion`, a secret one never; the person's lock-screen
+  setting for the channel can only make that stricter. Removed notifications
+  are withdrawn.
+
+Proof on the emulator against the real Rust receiver:
+`docs/evidence/android-phone-abilities/` (`receiver_probe` built with
+`--features probe`, which puts fakes in place of the input portal,
+v4l2loopback and D-Bus behind the receiver's real hubs). Never tried on a real
+phone or with a real desktop's portal, camera device or notification server.
+
 ## What is missing
 
 - **Reach in the app (#200).** TLS over a pipe on Android (Conscrypt; only the
