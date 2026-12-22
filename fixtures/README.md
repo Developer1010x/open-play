@@ -16,16 +16,19 @@ The Rust tests write the files. Never edit them by hand.
 | `crypto/code_exchange.json` | `crates/core/openplay-crypto/src/pairing/fixtures.rs` | SPAKE2 code exchanges with fixed randomness: the code, the fingerprint each side was given, both messages (`receiver_pub_ecdh`, `sender_pub_ecdh`), both keys, `pin_proof`, `confirm`, whether each side accepts the other's proof, the `remembered_secret`, how `verify` reads damaged proofs, and peer messages that `finish` must refuse. Cases: the right code, a code with leading zeros, a wrong code, and the right code over a relay's certificate. |
 | `crypto/certificate_fingerprint.json` | `crates/core/openplay-crypto/tests/fingerprint_fixtures.rs` | `certificate_fingerprint`: SHA-256 of DER bytes as upper-case hex pairs joined by `:` (the `fp` TXT value), with the normalised form. One case is a real `CertificateManager` certificate (public part only, PEM). A certificate cannot be made again from a seed, so the compare run recomputes the fingerprint of the saved certificate instead of a fresh one. Replayed by `android/core-net` (`ReceiverIdentityTest`). |
 | `crypto/remembered.json` | the same file | A remembered device: the secret, both nonces, both `auth_proof`s, and the checks that must pass or fail (replay, swapped nonces, another certificate, the wrong side). It also holds `sender_id_for` outputs and how a fingerprint is normalised. |
+| `abilities/abilities.json` | `crates/abilities/openplay-abilities/tests/fixtures.rs` | Every `Ability` in declaration order with its wire name, whether it `allows_always`, and its `prompt_text`; the `Scope` names and the default; names that are not an ability; and the full prompt sentence for several display names. Replayed by `android/core-abilities` (`AbilityFixturesTest`). |
+| `abilities/grants.json` | the same file | The grant and prompt decision table: scripted steps (`request`, `decide` naming the step whose prompt it answers, `withdraw`, `stop`, `end_session`, `forget_device`, `remember`/`unremember` a device, `is_granted`) run through the real `Abilities`. After each step: `expect` (the result, with Rust's error text for an invalid name), the open `prompt` and every grant in Rust's order. A port must give the same three after every step. |
 
 ## Regenerate
 
 ```sh
 OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-protocol fixtures
 OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-crypto fixtures
+OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-abilities fixtures
 ```
 
 Without the variable the same tests compare. They fail, and print the command
-above, whenever `message.rs`, `pairing.rs` or `PROTOCOL_VERSION` changes what
+above, whenever `message.rs`, `pairing.rs`, the abilities' `ability.rs`/`grants.rs` or `PROTOCOL_VERSION` changes what
 Rust does. Then:
 
 1. Read the diff of the JSON. It is the change in behaviour that the Kotlin port

@@ -1,0 +1,1777 @@
+{
+  "cases": [
+    {
+      "name": "request_prompts_and_grants_nothing_then_deny",
+      "steps": [
+        {
+          "ability": "input",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "request",
+          "expect": "prompt",
+          "grants": [],
+          "name": "Bhavana's laptop",
+          "prompt": {
+            "ability": "input",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Bhavana's laptop",
+            "scope": "session",
+            "text": "Bhavana's laptop (name chosen by the sender) wants to use its keyboard and mouse to control this computer. It will be able to do anything you can do here"
+          },
+          "scope": "session"
+        },
+        {
+          "ability": "input",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "is_granted",
+          "expect": false,
+          "grants": [],
+          "prompt": {
+            "ability": "input",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Bhavana's laptop",
+            "scope": "session",
+            "text": "Bhavana's laptop (name chosen by the sender) wants to use its keyboard and mouse to control this computer. It will be able to do anything you can do here"
+          }
+        },
+        {
+          "allow": false,
+          "do": "decide",
+          "expect": "denied: openplay-0123456789abcdef0123456789abcdef input",
+          "grants": [],
+          "prompt": null,
+          "prompt_of_step": 0
+        },
+        {
+          "ability": "input",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "is_granted",
+          "expect": false,
+          "grants": [],
+          "prompt": null
+        },
+        {
+          "allow": true,
+          "do": "decide",
+          "expect": "stale",
+          "grants": [],
+          "prompt": null,
+          "prompt_of_step": 0
+        }
+      ]
+    },
+    {
+      "name": "allow_grants_one_ability_for_the_session",
+      "steps": [
+        {
+          "ability": "clipboard",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "request",
+          "expect": "prompt",
+          "grants": [],
+          "name": "Laptop",
+          "prompt": {
+            "ability": "clipboard",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Laptop",
+            "scope": "session",
+            "text": "Laptop wants to share your clipboard"
+          },
+          "scope": "session"
+        },
+        {
+          "allow": true,
+          "do": "decide",
+          "expect": "granted: session",
+          "grants": [
+            [
+              "openplay-0123456789abcdef0123456789abcdef",
+              "clipboard",
+              "session"
+            ]
+          ],
+          "prompt": null,
+          "prompt_of_step": 0
+        },
+        {
+          "ability": "clipboard",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "is_granted",
+          "expect": true,
+          "grants": [
+            [
+              "openplay-0123456789abcdef0123456789abcdef",
+              "clipboard",
+              "session"
+            ]
+          ],
+          "prompt": null
+        },
+        {
+          "ability": "files",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "is_granted",
+          "expect": false,
+          "grants": [
+            [
+              "openplay-0123456789abcdef0123456789abcdef",
+              "clipboard",
+              "session"
+            ]
+          ],
+          "prompt": null
+        },
+        {
+          "ability": "clipboard",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "is_granted",
+          "expect": false,
+          "grants": [
+            [
+              "openplay-0123456789abcdef0123456789abcdef",
+              "clipboard",
+              "session"
+            ]
+          ],
+          "prompt": null
+        },
+        {
+          "allow": true,
+          "do": "decide",
+          "expect": "stale",
+          "grants": [
+            [
+              "openplay-0123456789abcdef0123456789abcdef",
+              "clipboard",
+              "session"
+            ]
+          ],
+          "prompt": null,
+          "prompt_of_step": 0
+        }
+      ]
+    },
+    {
+      "name": "second_request_while_open_is_busy",
+      "steps": [
+        {
+          "ability": "input",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "request",
+          "expect": "prompt",
+          "grants": [],
+          "name": "Laptop",
+          "prompt": {
+            "ability": "input",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Laptop",
+            "scope": "session",
+            "text": "Laptop (name chosen by the sender) wants to use its keyboard and mouse to control this computer. It will be able to do anything you can do here"
+          },
+          "scope": "session"
+        },
+        {
+          "ability": "clipboard",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "request",
+          "expect": "busy",
+          "grants": [],
+          "name": "Phone",
+          "prompt": {
+            "ability": "input",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Laptop",
+            "scope": "session",
+            "text": "Laptop (name chosen by the sender) wants to use its keyboard and mouse to control this computer. It will be able to do anything you can do here"
+          },
+          "scope": "session"
+        },
+        {
+          "ability": "clipboard",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "request",
+          "expect": "busy",
+          "grants": [],
+          "name": "Renamed",
+          "prompt": {
+            "ability": "input",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Laptop",
+            "scope": "session",
+            "text": "Laptop (name chosen by the sender) wants to use its keyboard and mouse to control this computer. It will be able to do anything you can do here"
+          },
+          "scope": "session"
+        },
+        {
+          "ability": "input",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "request",
+          "expect": "busy",
+          "grants": [],
+          "name": "Laptop",
+          "prompt": {
+            "ability": "input",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Laptop",
+            "scope": "session",
+            "text": "Laptop (name chosen by the sender) wants to use its keyboard and mouse to control this computer. It will be able to do anything you can do here"
+          },
+          "scope": "session"
+        },
+        {
+          "allow": false,
+          "do": "decide",
+          "expect": "denied: openplay-0123456789abcdef0123456789abcdef input",
+          "grants": [],
+          "prompt": null,
+          "prompt_of_step": 0
+        },
+        {
+          "ability": "clipboard",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "request",
+          "expect": "prompt",
+          "grants": [],
+          "name": "Phone",
+          "prompt": {
+            "ability": "clipboard",
+            "device": "openplay-fedcba9876543210fedcba9876543210",
+            "name": "Phone",
+            "scope": "session",
+            "text": "Phone wants to share your clipboard"
+          },
+          "scope": "session"
+        }
+      ]
+    },
+    {
+      "name": "an_answer_for_another_prompt_is_stale",
+      "steps": [
+        {
+          "ability": "input",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "request",
+          "expect": "prompt",
+          "grants": [],
+          "name": "Laptop",
+          "prompt": {
+            "ability": "input",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Laptop",
+            "scope": "session",
+            "text": "Laptop (name chosen by the sender) wants to use its keyboard and mouse to control this computer. It will be able to do anything you can do here"
+          },
+          "scope": "session"
+        },
+        {
+          "allow": false,
+          "do": "decide",
+          "expect": "denied: openplay-0123456789abcdef0123456789abcdef input",
+          "grants": [],
+          "prompt": null,
+          "prompt_of_step": 0
+        },
+        {
+          "ability": "input",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "request",
+          "expect": "prompt",
+          "grants": [],
+          "name": "Phone",
+          "prompt": {
+            "ability": "input",
+            "device": "openplay-fedcba9876543210fedcba9876543210",
+            "name": "Phone",
+            "scope": "session",
+            "text": "Phone (name chosen by the sender) wants to use its keyboard and mouse to control this computer. It will be able to do anything you can do here"
+          },
+          "scope": "session"
+        },
+        {
+          "allow": true,
+          "do": "decide",
+          "expect": "stale",
+          "grants": [],
+          "prompt": {
+            "ability": "input",
+            "device": "openplay-fedcba9876543210fedcba9876543210",
+            "name": "Phone",
+            "scope": "session",
+            "text": "Phone (name chosen by the sender) wants to use its keyboard and mouse to control this computer. It will be able to do anything you can do here"
+          },
+          "prompt_of_step": 0
+        },
+        {
+          "ability": "input",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "is_granted",
+          "expect": false,
+          "grants": [],
+          "prompt": {
+            "ability": "input",
+            "device": "openplay-fedcba9876543210fedcba9876543210",
+            "name": "Phone",
+            "scope": "session",
+            "text": "Phone (name chosen by the sender) wants to use its keyboard and mouse to control this computer. It will be able to do anything you can do here"
+          }
+        },
+        {
+          "allow": true,
+          "do": "decide",
+          "expect": "granted: session",
+          "grants": [
+            [
+              "openplay-fedcba9876543210fedcba9876543210",
+              "input",
+              "session"
+            ]
+          ],
+          "prompt": null,
+          "prompt_of_step": 2
+        }
+      ]
+    },
+    {
+      "name": "withdraw_and_end_session_free_only_the_askers_prompt",
+      "steps": [
+        {
+          "ability": "input",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "request",
+          "expect": "prompt",
+          "grants": [],
+          "name": "Laptop",
+          "prompt": {
+            "ability": "input",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Laptop",
+            "scope": "session",
+            "text": "Laptop (name chosen by the sender) wants to use its keyboard and mouse to control this computer. It will be able to do anything you can do here"
+          },
+          "scope": "session"
+        },
+        {
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "withdraw",
+          "expect": false,
+          "grants": [],
+          "prompt": {
+            "ability": "input",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Laptop",
+            "scope": "session",
+            "text": "Laptop (name chosen by the sender) wants to use its keyboard and mouse to control this computer. It will be able to do anything you can do here"
+          }
+        },
+        {
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "end_session",
+          "expect": null,
+          "grants": [],
+          "prompt": {
+            "ability": "input",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Laptop",
+            "scope": "session",
+            "text": "Laptop (name chosen by the sender) wants to use its keyboard and mouse to control this computer. It will be able to do anything you can do here"
+          }
+        },
+        {
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "withdraw",
+          "expect": true,
+          "grants": [],
+          "prompt": null
+        },
+        {
+          "allow": true,
+          "do": "decide",
+          "expect": "stale",
+          "grants": [],
+          "prompt": null,
+          "prompt_of_step": 0
+        },
+        {
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "withdraw",
+          "expect": false,
+          "grants": [],
+          "prompt": null
+        },
+        {
+          "ability": "input",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "request",
+          "expect": "prompt",
+          "grants": [],
+          "name": "Phone",
+          "prompt": {
+            "ability": "input",
+            "device": "openplay-fedcba9876543210fedcba9876543210",
+            "name": "Phone",
+            "scope": "session",
+            "text": "Phone (name chosen by the sender) wants to use its keyboard and mouse to control this computer. It will be able to do anything you can do here"
+          },
+          "scope": "session"
+        },
+        {
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "end_session",
+          "expect": null,
+          "grants": [],
+          "prompt": {
+            "ability": "input",
+            "device": "openplay-fedcba9876543210fedcba9876543210",
+            "name": "Phone",
+            "scope": "session",
+            "text": "Phone (name chosen by the sender) wants to use its keyboard and mouse to control this computer. It will be able to do anything you can do here"
+          }
+        },
+        {
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "end_session",
+          "expect": null,
+          "grants": [],
+          "prompt": null
+        },
+        {
+          "ability": "files",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "request",
+          "expect": "prompt",
+          "grants": [],
+          "name": "Laptop",
+          "prompt": {
+            "ability": "files",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Laptop",
+            "scope": "session",
+            "text": "Laptop wants to send you files"
+          },
+          "scope": "session"
+        },
+        {
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "forget_device",
+          "expect": null,
+          "grants": [],
+          "prompt": null
+        }
+      ]
+    },
+    {
+      "name": "end_session_clears_only_that_devices_session_grants",
+      "steps": [
+        {
+          "ability": "input",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "request",
+          "expect": "prompt",
+          "grants": [],
+          "name": "Laptop",
+          "prompt": {
+            "ability": "input",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Laptop",
+            "scope": "session",
+            "text": "Laptop (name chosen by the sender) wants to use its keyboard and mouse to control this computer. It will be able to do anything you can do here"
+          },
+          "scope": "session"
+        },
+        {
+          "allow": true,
+          "do": "decide",
+          "expect": "granted: session",
+          "grants": [
+            [
+              "openplay-0123456789abcdef0123456789abcdef",
+              "input",
+              "session"
+            ]
+          ],
+          "prompt": null,
+          "prompt_of_step": 0
+        },
+        {
+          "ability": "input",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "request",
+          "expect": "prompt",
+          "grants": [
+            [
+              "openplay-0123456789abcdef0123456789abcdef",
+              "input",
+              "session"
+            ]
+          ],
+          "name": "Phone",
+          "prompt": {
+            "ability": "input",
+            "device": "openplay-fedcba9876543210fedcba9876543210",
+            "name": "Phone",
+            "scope": "session",
+            "text": "Phone (name chosen by the sender) wants to use its keyboard and mouse to control this computer. It will be able to do anything you can do here"
+          },
+          "scope": "session"
+        },
+        {
+          "allow": true,
+          "do": "decide",
+          "expect": "granted: session",
+          "grants": [
+            [
+              "openplay-0123456789abcdef0123456789abcdef",
+              "input",
+              "session"
+            ],
+            [
+              "openplay-fedcba9876543210fedcba9876543210",
+              "input",
+              "session"
+            ]
+          ],
+          "prompt": null,
+          "prompt_of_step": 2
+        },
+        {
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "end_session",
+          "expect": null,
+          "grants": [
+            [
+              "openplay-fedcba9876543210fedcba9876543210",
+              "input",
+              "session"
+            ]
+          ],
+          "prompt": null
+        }
+      ]
+    },
+    {
+      "name": "stop_revokes_once",
+      "steps": [
+        {
+          "ability": "input",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "request",
+          "expect": "prompt",
+          "grants": [],
+          "name": "Laptop",
+          "prompt": {
+            "ability": "input",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Laptop",
+            "scope": "session",
+            "text": "Laptop (name chosen by the sender) wants to use its keyboard and mouse to control this computer. It will be able to do anything you can do here"
+          },
+          "scope": "session"
+        },
+        {
+          "allow": true,
+          "do": "decide",
+          "expect": "granted: session",
+          "grants": [
+            [
+              "openplay-0123456789abcdef0123456789abcdef",
+              "input",
+              "session"
+            ]
+          ],
+          "prompt": null,
+          "prompt_of_step": 0
+        },
+        {
+          "ability": "clipboard",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "request",
+          "expect": "prompt",
+          "grants": [
+            [
+              "openplay-0123456789abcdef0123456789abcdef",
+              "input",
+              "session"
+            ]
+          ],
+          "name": "Laptop",
+          "prompt": {
+            "ability": "clipboard",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Laptop",
+            "scope": "session",
+            "text": "Laptop wants to share your clipboard"
+          },
+          "scope": "session"
+        },
+        {
+          "allow": true,
+          "do": "decide",
+          "expect": "granted: session",
+          "grants": [
+            [
+              "openplay-0123456789abcdef0123456789abcdef",
+              "input",
+              "session"
+            ],
+            [
+              "openplay-0123456789abcdef0123456789abcdef",
+              "clipboard",
+              "session"
+            ]
+          ],
+          "prompt": null,
+          "prompt_of_step": 2
+        },
+        {
+          "ability": "input",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "stop",
+          "expect": false,
+          "grants": [
+            [
+              "openplay-0123456789abcdef0123456789abcdef",
+              "input",
+              "session"
+            ],
+            [
+              "openplay-0123456789abcdef0123456789abcdef",
+              "clipboard",
+              "session"
+            ]
+          ],
+          "prompt": null
+        },
+        {
+          "ability": "input",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "stop",
+          "expect": true,
+          "grants": [
+            [
+              "openplay-0123456789abcdef0123456789abcdef",
+              "clipboard",
+              "session"
+            ]
+          ],
+          "prompt": null
+        },
+        {
+          "ability": "input",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "stop",
+          "expect": false,
+          "grants": [
+            [
+              "openplay-0123456789abcdef0123456789abcdef",
+              "clipboard",
+              "session"
+            ]
+          ],
+          "prompt": null
+        },
+        {
+          "ability": "clipboard",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "stop",
+          "expect": true,
+          "grants": [],
+          "prompt": null
+        },
+        {
+          "ability": "notices",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "stop",
+          "expect": false,
+          "grants": [],
+          "prompt": null
+        }
+      ]
+    },
+    {
+      "name": "stop_while_prompt_is_open_leaves_the_prompt",
+      "steps": [
+        {
+          "ability": "files",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "request",
+          "expect": "prompt",
+          "grants": [],
+          "name": "Laptop",
+          "prompt": {
+            "ability": "files",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Laptop",
+            "scope": "session",
+            "text": "Laptop wants to send you files"
+          },
+          "scope": "session"
+        },
+        {
+          "ability": "files",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "stop",
+          "expect": false,
+          "grants": [],
+          "prompt": {
+            "ability": "files",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Laptop",
+            "scope": "session",
+            "text": "Laptop wants to send you files"
+          }
+        },
+        {
+          "allow": true,
+          "do": "decide",
+          "expect": "granted: session",
+          "grants": [
+            [
+              "openplay-0123456789abcdef0123456789abcdef",
+              "files",
+              "session"
+            ]
+          ],
+          "prompt": null,
+          "prompt_of_step": 0
+        }
+      ]
+    },
+    {
+      "name": "always_needs_a_remembered_device_and_survives_the_session",
+      "steps": [
+        {
+          "ability": "link",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "request",
+          "expect": "not_remembered",
+          "grants": [],
+          "name": "Laptop",
+          "prompt": null,
+          "scope": "always"
+        },
+        {
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "remember",
+          "expect": null,
+          "grants": [],
+          "prompt": null
+        },
+        {
+          "ability": "link",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "request",
+          "expect": "prompt",
+          "grants": [],
+          "name": "Laptop",
+          "prompt": {
+            "ability": "link",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Laptop",
+            "scope": "always",
+            "text": "Laptop wants to open links here"
+          },
+          "scope": "always"
+        },
+        {
+          "allow": true,
+          "do": "decide",
+          "expect": "granted: always",
+          "grants": [
+            [
+              "openplay-0123456789abcdef0123456789abcdef",
+              "link",
+              "always"
+            ]
+          ],
+          "prompt": null,
+          "prompt_of_step": 2
+        },
+        {
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "end_session",
+          "expect": null,
+          "grants": [
+            [
+              "openplay-0123456789abcdef0123456789abcdef",
+              "link",
+              "always"
+            ]
+          ],
+          "prompt": null
+        },
+        {
+          "ability": "link",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "is_granted",
+          "expect": true,
+          "grants": [
+            [
+              "openplay-0123456789abcdef0123456789abcdef",
+              "link",
+              "always"
+            ]
+          ],
+          "prompt": null
+        },
+        {
+          "ability": "link",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "stop",
+          "expect": true,
+          "grants": [],
+          "prompt": null
+        },
+        {
+          "ability": "files",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "request",
+          "expect": "prompt",
+          "grants": [],
+          "name": "Laptop",
+          "prompt": {
+            "ability": "files",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Laptop",
+            "scope": "always",
+            "text": "Laptop wants to send you files"
+          },
+          "scope": "always"
+        },
+        {
+          "allow": true,
+          "do": "decide",
+          "expect": "granted: always",
+          "grants": [
+            [
+              "openplay-0123456789abcdef0123456789abcdef",
+              "files",
+              "always"
+            ]
+          ],
+          "prompt": null,
+          "prompt_of_step": 7
+        },
+        {
+          "ability": "link",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "request",
+          "expect": "prompt",
+          "grants": [
+            [
+              "openplay-0123456789abcdef0123456789abcdef",
+              "files",
+              "always"
+            ]
+          ],
+          "name": "Laptop",
+          "prompt": {
+            "ability": "link",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Laptop",
+            "scope": "session",
+            "text": "Laptop wants to open links here"
+          },
+          "scope": "session"
+        },
+        {
+          "allow": true,
+          "do": "decide",
+          "expect": "granted: session",
+          "grants": [
+            [
+              "openplay-0123456789abcdef0123456789abcdef",
+              "files",
+              "always"
+            ],
+            [
+              "openplay-0123456789abcdef0123456789abcdef",
+              "link",
+              "session"
+            ]
+          ],
+          "prompt": null,
+          "prompt_of_step": 9
+        },
+        {
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "forget_device",
+          "expect": null,
+          "grants": [],
+          "prompt": null
+        }
+      ]
+    },
+    {
+      "name": "always_falls_back_to_session_if_forgotten_mid_prompt",
+      "steps": [
+        {
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "remember",
+          "expect": null,
+          "grants": [],
+          "prompt": null
+        },
+        {
+          "ability": "files",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "request",
+          "expect": "prompt",
+          "grants": [],
+          "name": "Laptop",
+          "prompt": {
+            "ability": "files",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Laptop",
+            "scope": "always",
+            "text": "Laptop wants to send you files"
+          },
+          "scope": "always"
+        },
+        {
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "unremember",
+          "expect": null,
+          "grants": [],
+          "prompt": {
+            "ability": "files",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Laptop",
+            "scope": "always",
+            "text": "Laptop wants to send you files"
+          }
+        },
+        {
+          "allow": true,
+          "do": "decide",
+          "expect": "granted: session",
+          "grants": [
+            [
+              "openplay-0123456789abcdef0123456789abcdef",
+              "files",
+              "session"
+            ]
+          ],
+          "prompt": null,
+          "prompt_of_step": 1
+        },
+        {
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "end_session",
+          "expect": null,
+          "grants": [],
+          "prompt": null
+        }
+      ]
+    },
+    {
+      "name": "remembered_device_asking_for_the_session_gets_the_session",
+      "steps": [
+        {
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "remember",
+          "expect": null,
+          "grants": [],
+          "prompt": null
+        },
+        {
+          "ability": "files",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "request",
+          "expect": "prompt",
+          "grants": [],
+          "name": "Laptop",
+          "prompt": {
+            "ability": "files",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Laptop",
+            "scope": "session",
+            "text": "Laptop wants to send you files"
+          },
+          "scope": "session"
+        },
+        {
+          "allow": true,
+          "do": "decide",
+          "expect": "granted: session",
+          "grants": [
+            [
+              "openplay-0123456789abcdef0123456789abcdef",
+              "files",
+              "session"
+            ]
+          ],
+          "prompt": null,
+          "prompt_of_step": 1
+        },
+        {
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "end_session",
+          "expect": null,
+          "grants": [],
+          "prompt": null
+        }
+      ]
+    },
+    {
+      "name": "already_granted_shows_no_prompt_even_when_busy",
+      "steps": [
+        {
+          "ability": "notices",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "request",
+          "expect": "prompt",
+          "grants": [],
+          "name": "Laptop",
+          "prompt": {
+            "ability": "notices",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Laptop",
+            "scope": "session",
+            "text": "Laptop wants to show its notifications here"
+          },
+          "scope": "session"
+        },
+        {
+          "allow": true,
+          "do": "decide",
+          "expect": "granted: session",
+          "grants": [
+            [
+              "openplay-0123456789abcdef0123456789abcdef",
+              "notices",
+              "session"
+            ]
+          ],
+          "prompt": null,
+          "prompt_of_step": 0
+        },
+        {
+          "ability": "notices",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "request",
+          "expect": "already_granted",
+          "grants": [
+            [
+              "openplay-0123456789abcdef0123456789abcdef",
+              "notices",
+              "session"
+            ]
+          ],
+          "name": "Laptop",
+          "prompt": null,
+          "scope": "session"
+        },
+        {
+          "ability": "cast",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "request",
+          "expect": "prompt",
+          "grants": [
+            [
+              "openplay-0123456789abcdef0123456789abcdef",
+              "notices",
+              "session"
+            ]
+          ],
+          "name": "Phone",
+          "prompt": {
+            "ability": "cast",
+            "device": "openplay-fedcba9876543210fedcba9876543210",
+            "name": "Phone",
+            "scope": "session",
+            "text": "Phone wants to show its screen here"
+          },
+          "scope": "session"
+        },
+        {
+          "ability": "notices",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "request",
+          "expect": "already_granted",
+          "grants": [
+            [
+              "openplay-0123456789abcdef0123456789abcdef",
+              "notices",
+              "session"
+            ]
+          ],
+          "name": "Laptop",
+          "prompt": {
+            "ability": "cast",
+            "device": "openplay-fedcba9876543210fedcba9876543210",
+            "name": "Phone",
+            "scope": "session",
+            "text": "Phone wants to show its screen here"
+          },
+          "scope": "session"
+        }
+      ]
+    },
+    {
+      "name": "refusals_are_checked_before_busy",
+      "steps": [
+        {
+          "ability": "input",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "request",
+          "expect": "prompt",
+          "grants": [],
+          "name": "Laptop",
+          "prompt": {
+            "ability": "input",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Laptop",
+            "scope": "session",
+            "text": "Laptop (name chosen by the sender) wants to use its keyboard and mouse to control this computer. It will be able to do anything you can do here"
+          },
+          "scope": "session"
+        },
+        {
+          "ability": "cast",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "request",
+          "expect": "invalid: display_name must not be empty",
+          "grants": [],
+          "name": "",
+          "prompt": {
+            "ability": "input",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Laptop",
+            "scope": "session",
+            "text": "Laptop (name chosen by the sender) wants to use its keyboard and mouse to control this computer. It will be able to do anything you can do here"
+          },
+          "scope": "session"
+        },
+        {
+          "ability": "input",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "request",
+          "expect": "always_not_offered",
+          "grants": [],
+          "name": "Phone",
+          "prompt": {
+            "ability": "input",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Laptop",
+            "scope": "session",
+            "text": "Laptop (name chosen by the sender) wants to use its keyboard and mouse to control this computer. It will be able to do anything you can do here"
+          },
+          "scope": "always"
+        },
+        {
+          "ability": "files",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "request",
+          "expect": "not_remembered",
+          "grants": [],
+          "name": "Phone",
+          "prompt": {
+            "ability": "input",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Laptop",
+            "scope": "session",
+            "text": "Laptop (name chosen by the sender) wants to use its keyboard and mouse to control this computer. It will be able to do anything you can do here"
+          },
+          "scope": "always"
+        },
+        {
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "remember",
+          "expect": null,
+          "grants": [],
+          "prompt": {
+            "ability": "input",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Laptop",
+            "scope": "session",
+            "text": "Laptop (name chosen by the sender) wants to use its keyboard and mouse to control this computer. It will be able to do anything you can do here"
+          }
+        },
+        {
+          "ability": "files",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "request",
+          "expect": "busy",
+          "grants": [],
+          "name": "Phone",
+          "prompt": {
+            "ability": "input",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Laptop",
+            "scope": "session",
+            "text": "Laptop (name chosen by the sender) wants to use its keyboard and mouse to control this computer. It will be able to do anything you can do here"
+          },
+          "scope": "always"
+        }
+      ]
+    },
+    {
+      "name": "invalid_device_id_is_checked_after_the_name",
+      "steps": [
+        {
+          "ability": "cast",
+          "device": "",
+          "do": "request",
+          "expect": "invalid: device_id must not be empty",
+          "grants": [],
+          "name": "Laptop",
+          "prompt": null,
+          "scope": "session"
+        },
+        {
+          "ability": "cast",
+          "device": "",
+          "do": "request",
+          "expect": "invalid: display_name must not be empty",
+          "grants": [],
+          "name": "",
+          "prompt": null,
+          "scope": "session"
+        },
+        {
+          "ability": "cast",
+          "device": "line\nbreak",
+          "do": "request",
+          "expect": "invalid: device_id must not contain control, bidi, zero-width or other hidden characters",
+          "grants": [],
+          "name": "Laptop",
+          "prompt": null,
+          "scope": "session"
+        },
+        {
+          "ability": "cast",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "request",
+          "expect": "prompt",
+          "grants": [],
+          "name": "Laptop",
+          "prompt": {
+            "ability": "cast",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "Laptop",
+            "scope": "session",
+            "text": "Laptop wants to show its screen here"
+          },
+          "scope": "session"
+        }
+      ]
+    },
+    {
+      "name": "names_the_receiver_would_refuse",
+      "steps": [
+        {
+          "ability": "cast",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "request",
+          "expect": "invalid: display_name must not be empty",
+          "grants": [],
+          "name": "",
+          "prompt": null,
+          "scope": "session"
+        },
+        {
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "withdraw",
+          "expect": false,
+          "grants": [],
+          "prompt": null
+        },
+        {
+          "ability": "cast",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "request",
+          "expect": "invalid: display_name must have a visible character",
+          "grants": [],
+          "name": "   ",
+          "prompt": null,
+          "scope": "session"
+        },
+        {
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "withdraw",
+          "expect": false,
+          "grants": [],
+          "prompt": null
+        },
+        {
+          "ability": "cast",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "request",
+          "expect": "invalid: display_name must not contain control, bidi, zero-width or other hidden characters",
+          "grants": [],
+          "name": "Evil‮pot",
+          "prompt": null,
+          "scope": "session"
+        },
+        {
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "withdraw",
+          "expect": false,
+          "grants": [],
+          "prompt": null
+        },
+        {
+          "ability": "cast",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "request",
+          "expect": "invalid: display_name must not contain control, bidi, zero-width or other hidden characters",
+          "grants": [],
+          "name": "line\nbreak",
+          "prompt": null,
+          "scope": "session"
+        },
+        {
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "withdraw",
+          "expect": false,
+          "grants": [],
+          "prompt": null
+        },
+        {
+          "ability": "cast",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "request",
+          "expect": "invalid: display_name must not contain control, bidi, zero-width or other hidden characters",
+          "grants": [],
+          "name": "zero​width",
+          "prompt": null,
+          "scope": "session"
+        },
+        {
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "withdraw",
+          "expect": false,
+          "grants": [],
+          "prompt": null
+        },
+        {
+          "ability": "cast",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "request",
+          "expect": "invalid: display_name must be at most 64 characters, got 65",
+          "grants": [],
+          "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+          "prompt": null,
+          "scope": "session"
+        },
+        {
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "withdraw",
+          "expect": false,
+          "grants": [],
+          "prompt": null
+        },
+        {
+          "ability": "cast",
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "request",
+          "expect": "prompt",
+          "grants": [],
+          "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+          "prompt": {
+            "ability": "cast",
+            "device": "openplay-0123456789abcdef0123456789abcdef",
+            "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+            "scope": "session",
+            "text": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn wants to show its screen here"
+          },
+          "scope": "session"
+        },
+        {
+          "device": "openplay-0123456789abcdef0123456789abcdef",
+          "do": "withdraw",
+          "expect": true,
+          "grants": [],
+          "prompt": null
+        }
+      ]
+    },
+    {
+      "name": "always_for_every_ability",
+      "steps": [
+        {
+          "ability": "cast",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "request",
+          "expect": "always_not_offered",
+          "grants": [],
+          "name": "Phone",
+          "prompt": null,
+          "scope": "always"
+        },
+        {
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "withdraw",
+          "expect": false,
+          "grants": [],
+          "prompt": null
+        },
+        {
+          "ability": "audio",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "request",
+          "expect": "always_not_offered",
+          "grants": [],
+          "name": "Phone",
+          "prompt": null,
+          "scope": "always"
+        },
+        {
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "withdraw",
+          "expect": false,
+          "grants": [],
+          "prompt": null
+        },
+        {
+          "ability": "second_screen",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "request",
+          "expect": "always_not_offered",
+          "grants": [],
+          "name": "Phone",
+          "prompt": null,
+          "scope": "always"
+        },
+        {
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "withdraw",
+          "expect": false,
+          "grants": [],
+          "prompt": null
+        },
+        {
+          "ability": "input",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "request",
+          "expect": "always_not_offered",
+          "grants": [],
+          "name": "Phone",
+          "prompt": null,
+          "scope": "always"
+        },
+        {
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "withdraw",
+          "expect": false,
+          "grants": [],
+          "prompt": null
+        },
+        {
+          "ability": "clipboard",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "request",
+          "expect": "always_not_offered",
+          "grants": [],
+          "name": "Phone",
+          "prompt": null,
+          "scope": "always"
+        },
+        {
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "withdraw",
+          "expect": false,
+          "grants": [],
+          "prompt": null
+        },
+        {
+          "ability": "files",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "request",
+          "expect": "not_remembered",
+          "grants": [],
+          "name": "Phone",
+          "prompt": null,
+          "scope": "always"
+        },
+        {
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "withdraw",
+          "expect": false,
+          "grants": [],
+          "prompt": null
+        },
+        {
+          "ability": "link",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "request",
+          "expect": "not_remembered",
+          "grants": [],
+          "name": "Phone",
+          "prompt": null,
+          "scope": "always"
+        },
+        {
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "withdraw",
+          "expect": false,
+          "grants": [],
+          "prompt": null
+        },
+        {
+          "ability": "notices",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "request",
+          "expect": "always_not_offered",
+          "grants": [],
+          "name": "Phone",
+          "prompt": null,
+          "scope": "always"
+        },
+        {
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "withdraw",
+          "expect": false,
+          "grants": [],
+          "prompt": null
+        },
+        {
+          "ability": "camera",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "request",
+          "expect": "always_not_offered",
+          "grants": [],
+          "name": "Phone",
+          "prompt": null,
+          "scope": "always"
+        },
+        {
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "withdraw",
+          "expect": false,
+          "grants": [],
+          "prompt": null
+        },
+        {
+          "ability": "remote_view",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "request",
+          "expect": "always_not_offered",
+          "grants": [],
+          "name": "Phone",
+          "prompt": null,
+          "scope": "always"
+        },
+        {
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "withdraw",
+          "expect": false,
+          "grants": [],
+          "prompt": null
+        },
+        {
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "remember",
+          "expect": null,
+          "grants": [],
+          "prompt": null
+        },
+        {
+          "ability": "cast",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "request",
+          "expect": "always_not_offered",
+          "grants": [],
+          "name": "Phone",
+          "prompt": null,
+          "scope": "always"
+        },
+        {
+          "ability": "audio",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "request",
+          "expect": "always_not_offered",
+          "grants": [],
+          "name": "Phone",
+          "prompt": null,
+          "scope": "always"
+        },
+        {
+          "ability": "second_screen",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "request",
+          "expect": "always_not_offered",
+          "grants": [],
+          "name": "Phone",
+          "prompt": null,
+          "scope": "always"
+        },
+        {
+          "ability": "input",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "request",
+          "expect": "always_not_offered",
+          "grants": [],
+          "name": "Phone",
+          "prompt": null,
+          "scope": "always"
+        },
+        {
+          "ability": "clipboard",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "request",
+          "expect": "always_not_offered",
+          "grants": [],
+          "name": "Phone",
+          "prompt": null,
+          "scope": "always"
+        },
+        {
+          "ability": "files",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "request",
+          "expect": "prompt",
+          "grants": [],
+          "name": "Phone",
+          "prompt": {
+            "ability": "files",
+            "device": "openplay-fedcba9876543210fedcba9876543210",
+            "name": "Phone",
+            "scope": "always",
+            "text": "Phone wants to send you files"
+          },
+          "scope": "always"
+        },
+        {
+          "allow": true,
+          "do": "decide",
+          "expect": "granted: always",
+          "grants": [
+            [
+              "openplay-fedcba9876543210fedcba9876543210",
+              "files",
+              "always"
+            ]
+          ],
+          "prompt": null,
+          "prompt_of_step": 26
+        },
+        {
+          "ability": "link",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "request",
+          "expect": "prompt",
+          "grants": [
+            [
+              "openplay-fedcba9876543210fedcba9876543210",
+              "files",
+              "always"
+            ]
+          ],
+          "name": "Phone",
+          "prompt": {
+            "ability": "link",
+            "device": "openplay-fedcba9876543210fedcba9876543210",
+            "name": "Phone",
+            "scope": "always",
+            "text": "Phone wants to open links here"
+          },
+          "scope": "always"
+        },
+        {
+          "allow": true,
+          "do": "decide",
+          "expect": "granted: always",
+          "grants": [
+            [
+              "openplay-fedcba9876543210fedcba9876543210",
+              "files",
+              "always"
+            ],
+            [
+              "openplay-fedcba9876543210fedcba9876543210",
+              "link",
+              "always"
+            ]
+          ],
+          "prompt": null,
+          "prompt_of_step": 28
+        },
+        {
+          "ability": "notices",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "request",
+          "expect": "always_not_offered",
+          "grants": [
+            [
+              "openplay-fedcba9876543210fedcba9876543210",
+              "files",
+              "always"
+            ],
+            [
+              "openplay-fedcba9876543210fedcba9876543210",
+              "link",
+              "always"
+            ]
+          ],
+          "name": "Phone",
+          "prompt": null,
+          "scope": "always"
+        },
+        {
+          "ability": "camera",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "request",
+          "expect": "always_not_offered",
+          "grants": [
+            [
+              "openplay-fedcba9876543210fedcba9876543210",
+              "files",
+              "always"
+            ],
+            [
+              "openplay-fedcba9876543210fedcba9876543210",
+              "link",
+              "always"
+            ]
+          ],
+          "name": "Phone",
+          "prompt": null,
+          "scope": "always"
+        },
+        {
+          "ability": "remote_view",
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "request",
+          "expect": "always_not_offered",
+          "grants": [
+            [
+              "openplay-fedcba9876543210fedcba9876543210",
+              "files",
+              "always"
+            ],
+            [
+              "openplay-fedcba9876543210fedcba9876543210",
+              "link",
+              "always"
+            ]
+          ],
+          "name": "Phone",
+          "prompt": null,
+          "scope": "always"
+        },
+        {
+          "device": "openplay-fedcba9876543210fedcba9876543210",
+          "do": "end_session",
+          "expect": null,
+          "grants": [
+            [
+              "openplay-fedcba9876543210fedcba9876543210",
+              "files",
+              "always"
+            ],
+            [
+              "openplay-fedcba9876543210fedcba9876543210",
+              "link",
+              "always"
+            ]
+          ],
+          "prompt": null
+        }
+      ]
+    }
+  ],
+  "devices": {
+    "laptop": "openplay-0123456789abcdef0123456789abcdef",
+    "phone": "openplay-fedcba9876543210fedcba9876543210"
+  }
+}
