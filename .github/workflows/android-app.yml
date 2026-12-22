@@ -16,11 +16,13 @@ on:
       - "android/**"
       - ".github/workflows/android-app.yml"
       - "scripts/android-api-check"
+      - "scripts/android-jni-build"
   pull_request:
     paths:
       - "android/**"
       - ".github/workflows/android-app.yml"
       - "scripts/android-api-check"
+      - "scripts/android-jni-build"
 
 permissions:
   contents: read
@@ -45,6 +47,17 @@ jobs:
           distribution: temurin
           java-version: "17"
           cache: gradle
+
+      # The pairing library (crates/core/openplay-crypto-jni) for both ABIs, into
+      # android/app/src/main/jniLibs, so the uploaded APKs can pair. Uses the
+      # NDK the runner has (ANDROID_NDK_HOME).
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build the JNI pairing library (arm64-v8a, x86_64)
+        run: scripts/android-jni-build
 
       - name: Build both APKs and check the board one cannot capture
         run: >-

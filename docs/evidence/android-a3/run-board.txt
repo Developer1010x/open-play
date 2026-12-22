@@ -1,0 +1,31 @@
+Success
+fingerprint (from the cert in app storage): 4A:14:69:EB:97:EE:60:3D:2F:90:A9:88:4A:08:A7:FF:A4:5E:DA:3F:C8:AC:80:01:83:8A:8D:2E:FD:4C:E6:0D
+text="Fingerprint: 4A:14:69:EB … FD:4C:E6:0D"
+text="Address: 10.0.2.16:7290, [fec0::d9be:40b1:8f70:f2c1]:7290, [fec0::bc65:988d:734f:1d4e]:7290"
+== 1. pinned_probe, right fingerprint
+CONNECTED
+SENT {"type":"session_request","sender_id":"pinned-probe","display_name":"Pinned probe","protocol_version":3,"capabilities":{"video_codecs":["h264"],"audio_codecs":["opus"],"max_resolution":null,"max_framerate":60,"supports_cursor":true},"paired":false}
+NO_REPLY within 5 s
+exit 3
+== 2. pinned_probe, wrong fingerprint
+REFUSED Connection failed: WebSocket connect failed: IO error: unexpected error: certificate fingerprint mismatch: receiver presented 4a1469eb97ee603d2f90a9884a08a7ffa45eda3fc8ac8001838a8d2efd4ce60d, mDNS advertised 001469eb97ee603d2f90a9884a08a7ffa45eda3fc8ac8001838a8d2efd4ce60d
+exit 2
+== 3. pairing_probe, Allow tapped, the code read off the screen
+-- pair-right (right code):
+CONNECTED
+CODE_WANTED
+CODE_SENT
+RECEIVER_PROVED_CODE
+ACCEPTED
+exit 0
+== 4. pairing_probe, a wrong code
+-- pair-wrong (wrong code):
+CONNECTED
+CODE_WANTED
+CODE_SENT
+REJECTED {"type":"session_reject","reason":"wrong_code"}
+shown code not in logcat: ok
+shown code not in logcat: ok
+== logcat lines: 3
+12-22 22:28:42.809 10238 10445 I OpenPlay: TLS or WebSocket handshake failed or timed out for /127.0.0.1: Read error: ssl=0x716b7663aed8: Failure in SSL library, usually a protocol error
+12-22 22:28:42.809 10238 10445 I OpenPlay: error:10000410:SSL routines:OPENSSL_internal:SSLV3_ALERT_HANDSHAKE_FAILURE (external/boringssl/src/ssl/tls_record.cc:484 0x716ba669a260:0x00000003)

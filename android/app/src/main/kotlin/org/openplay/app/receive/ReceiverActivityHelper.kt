@@ -1,0 +1,37 @@
+package org.openplay.app.receive
+
+import android.app.Activity
+import android.view.WindowManager
+
+/**
+ * What both builds' `MainActivity` do to receive: start the receiver, show its
+ * pages, keep the screen on while they are up, and stop the receiver when the
+ * activity finishes (not on a rotation).
+ */
+/**
+ * [extras] are buttons (a string resource and an action) that a flavour adds to
+ * the waiting page, such as the phone's Notice Sync. The theme has no action
+ * bar, so an options menu would never show.
+ */
+class ReceiverActivityHelper(
+    private val activity: Activity,
+    private val role: String,
+    private val extras: List<Pair<Int, () -> Unit>> = emptyList(),
+) {
+    // Made in onCreate: the activity has no resources before that.
+    private val screen by lazy { ReceiverScreen(activity, role, extras) }
+
+    fun onCreate() {
+        activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        activity.setContentView(screen.view)
+        ReceiverController.start(activity)
+    }
+
+    fun onStart() = ReceiverController.observe(screen.listener)
+
+    fun onStop() = ReceiverController.unobserve(screen.listener)
+
+    fun onDestroy() {
+        if (activity.isFinishing) ReceiverController.stop()
+    }
+}

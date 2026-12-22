@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Notice Sync (phone build only, issue #198). -->
+<resources>
+    <string name="notices_title">Notice Sync</string>
+    <string name="notices_listener_label">OpenPlay Notice Sync</string>
+    <string name="notices_explain">Show this phone\'s notifications on a computer you cast with. Only apps you turn on below are sent, and only while a computer is connected. Nothing is turned on until you do it.</string>
+    <string name="notices_access_on">Notification access: on</string>
+    <string name="notices_access_off">Notification access: off. OpenPlay cannot see any notification until you turn it on.</string>
+    <string name="notices_open_access">Notification access settings</string>
+    <string name="notices_apps_heading">Apps whose notifications may be sent</string>
+    <string name="notices_list_full">You have allowed the most apps there can be. Turn one off first.</string>
+    <string name="notices_app_row">%1$s\n%2$s</string>
+</resources>

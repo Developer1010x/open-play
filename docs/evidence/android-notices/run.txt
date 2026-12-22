@@ -1,0 +1,18 @@
+device: sdk_gphone64_x86_64, Android 16 (API 36)
+== 1. access not granted yet: open Notice Sync settings
+UI: 'Wait' not found
+UI: 'Wait' not found
+== 2. grant notification access: cmd notification allow_listener
+listener enabled: 5
+== 3. no computer attached, shell not allowed: post 2
+report: transport posts=0 (from expected app=0, from other apps=0) withdrawals=0 | relay attached=false allowedApps=0 notRead=2 postsSent=0 withdrawalsSent=0 unknownApp=0 secret=0 invalid=0 rateLimited=0 notGranted=0
+== 4. computer attached (in-memory transport), shell still not allowed: post 3
+report: transport posts=0 (from expected app=0, from other apps=0) withdrawals=0 | relay attached=true allowedApps=0 notRead=5 postsSent=0 withdrawalsSent=0 unknownApp=0 secret=0 invalid=0 rateLimited=0 notGranted=0
+== 5. allow com.android.shell in the settings screen (UI tap)
+UI: 'Wait' not found
+== 6. post 3 from the shell
+report: transport posts=3 (from expected app=3, from other apps=0) withdrawals=0 | relay attached=true allowedApps=1 notRead=5 postsSent=3 withdrawalsSent=0 unknownApp=0 secret=0 invalid=0 rateLimited=0 notGranted=0
+== 7. detach (session ends): post 2
+report: transport posts=3 (from expected app=3, from other apps=0) withdrawals=0 | relay attached=false allowedApps=1 notRead=7 postsSent=3 withdrawalsSent=0 unknownApp=0 secret=0 invalid=0 rateLimited=0 notGranted=0
+== 8. the app's own log lines that hold the notification text (want 0)
+app pid 9822: 0

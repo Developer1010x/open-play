@@ -2696,3 +2696,63 @@ fn a_device_that_keeps_taking_its_question_back_is_denied() {
         );
     }
 }
+
+/// `fixtures/discovery/txt_record.json`: the mDNS record this receiver
+/// advertises (`txt_record`, `TxtRecord::to_properties`, in order), which the
+/// Android receiver must advertise too (`android/core-net`'s
+/// `ReceiverTxtFixturesTest`). A Linux sender finds a phone only if the two
+/// agree. `OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-receiver fixtures`
+/// writes the file; without it the test compares.
+#[test]
+fn txt_record_fixtures() {
+    let fingerprint = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:\
+                       AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99";
+    let cases: Vec<serde_json::Value> = [
+        ("Living Room", 7290_u16, 30_u32),
+        ("Pixel 9 (OpenPlay)", 41234, 60),
+        ("Café board", 1, 15),
+    ]
+    .into_iter()
+    .map(|(name, port, framerate)| {
+        let config = AppConfig {
+            display_name: name.to_string(),
+            port,
+            framerate,
+            ..AppConfig::default()
+        };
+        let properties: Vec<[String; 2]> = txt_record(&config, fingerprint)
+            .to_properties()
+            .into_iter()
+            .map(|(k, v)| [k, v])
+            .collect();
+        serde_json::json!({
+            "display_name": name,
+            "fingerprint": fingerprint,
+            "port": port,
+            "framerate": framerate,
+            "properties": properties,
+        })
+    })
+    .collect();
+    let fresh = serde_json::json!({
+        "service_type": openplay_discovery::SERVICE_TYPE,
+        "default_port": openplay_discovery::DEFAULT_PORT,
+        "cases": cases,
+    });
+
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../fixtures/discovery/txt_record.json");
+    if std::env::var_os("OPENPLAY_WRITE_FIXTURES").is_some() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, serde_json::to_string_pretty(&fresh).unwrap() + "\n").unwrap();
+        return;
+    }
+    let saved: serde_json::Value = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .expect("fixtures/discovery/txt_record.json missing or unreadable; write it with OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-receiver fixtures");
+    assert_eq!(
+        saved, fresh,
+        "the TXT record changed: OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-receiver fixtures, then change android/core-net's ReceiverTxt to match"
+    );
+}

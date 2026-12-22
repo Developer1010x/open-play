@@ -1,0 +1,138 @@
+{
+  "cases": [
+    {
+      "display_name": "Living Room",
+      "fingerprint": "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99",
+      "framerate": 30,
+      "port": 7290,
+      "properties": [
+        [
+          "v",
+          "3"
+        ],
+        [
+          "dn",
+          "Living Room"
+        ],
+        [
+          "cap",
+          ""
+        ],
+        [
+          "vc",
+          "h264"
+        ],
+        [
+          "ac",
+          ""
+        ],
+        [
+          "res",
+          "1920x1080"
+        ],
+        [
+          "fps",
+          "30"
+        ],
+        [
+          "fp",
+          "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99"
+        ],
+        [
+          "port",
+          "7290"
+        ]
+      ]
+    },
+    {
+      "display_name": "Pixel 9 (OpenPlay)",
+      "fingerprint": "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99",
+      "framerate": 60,
+      "port": 41234,
+      "properties": [
+        [
+          "v",
+          "3"
+        ],
+        [
+          "dn",
+          "Pixel 9 (OpenPlay)"
+        ],
+        [
+          "cap",
+          ""
+        ],
+        [
+          "vc",
+          "h264"
+        ],
+        [
+          "ac",
+          ""
+        ],
+        [
+          "res",
+          "1920x1080"
+        ],
+        [
+          "fps",
+          "60"
+        ],
+        [
+          "fp",
+          "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99"
+        ],
+        [
+          "port",
+          "41234"
+        ]
+      ]
+    },
+    {
+      "display_name": "Café board",
+      "fingerprint": "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99",
+      "framerate": 15,
+      "port": 1,
+      "properties": [
+        [
+          "v",
+          "3"
+        ],
+        [
+          "dn",
+          "Café board"
+        ],
+        [
+          "cap",
+          ""
+        ],
+        [
+          "vc",
+          "h264"
+        ],
+        [
+          "ac",
+          ""
+        ],
+        [
+          "res",
+          "1920x1080"
+        ],
+        [
+          "fps",
+          "15"
+        ],
+        [
+          "fp",
+          "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99"
+        ],
+        [
+          "port",
+          "1"
+        ]
+      ]
+    }
+  ],
+  "default_port": 7290,
+  "service_type": "_openplay._tcp.local."
+}

@@ -3,3 +3,5 @@
 build/
 .kotlin/
 local.properties
+# The JNI library, built by scripts/android-jni-build: build output, never committed.
+app/src/main/jniLibs/

@@ -45,16 +45,36 @@ android {
         buildConfig = true
     }
 
+    // libopenplay_crypto_jni.so is built into src/main/jniLibs by
+    // scripts/android-jni-build (build output, gitignored). Extracted on install
+    // so that Pairing.load finds it as a file in applicationInfo.nativeLibraryDir.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    testOptions {
+        unitTests.all { it.useJUnitPlatform() }
+    }
 }
 
 dependencies {
-    // Nothing uses them yet; they are here so that every APK build proves the
-    // pure modules compile and dex for Android. core-net brings core-protocol.
+    // The receiver: core-net (server, identity, session; brings core-protocol and
+    // the Gate) and core-crypto (the JNI pairing and paired-senders.json).
     implementation(project(":core-net"))
+    implementation(project(":core-crypto"))
+    // Notice Sync (#198) is phone only: the board never reads notifications.
+    "phoneImplementation"(project(":core-notices"))
+
+    testImplementation(platform(libs.junit.bom))
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.platform.launcher)
 }
 
 /**
@@ -122,7 +142,7 @@ abstract class VerifyBoardNoCapture : DefaultTask() {
                     problems.joinToString("\n  "),
             )
         }
-        out.writeText("board build: no capture permission, foreground service, MediaProjection or Share code\n")
+        out.writeText("board build: no capture permission, foreground service, MediaProjection, Share or Notice Sync code\n")
     }
 
     private fun indexOf(haystack: ByteArray, needle: ByteArray): Int {
@@ -149,6 +169,10 @@ abstract class VerifyBoardNoCapture : DefaultTask() {
         val FORBIDDEN_DEX_TYPES = listOf(
             "Landroid/media/projection/",
             "Lorg/openplay/app/share/",
+            // Notice Sync (#198): reading notifications is phone only.
+            "Landroid/service/notification/NotificationListenerService;",
+            "Lorg/openplay/app/notices/",
+            "Lorg/openplay/core/notices/",
         )
     }
 }

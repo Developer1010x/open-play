@@ -1,0 +1,4 @@
+--------- beginning of main
+12-22 22:28:32.524  9822  9822 I OpenPlayNotices: report: transport posts=3 (from expected app=3, from other apps=0) withdrawals=0 | relay attached=true allowedApps=1 notRead=5 postsSent=3 withdrawalsSent=0 unknownApp=0 secret=0 invalid=0 rateLimited=0 notGranted=0
+12-22 22:28:34.359  9822  9822 I OpenPlayNotices: detached
+12-22 22:28:37.935  9822  9822 I OpenPlayNotices: report: transport posts=3 (from expected app=3, from other apps=0) withdrawals=0 | relay attached=false allowedApps=1 notRead=7 postsSent=3 withdrawalsSent=0 unknownApp=0 secret=0 invalid=0 rateLimited=0 notGranted=0

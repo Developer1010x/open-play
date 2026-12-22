@@ -19,8 +19,11 @@
 //! ```sh
 //! cargo run -p openplay-signaling --example pairing_probe -- \
 //!     127.0.0.1:7290 AB:CD:... /tmp/paired-receivers.json \
-//!     [--twice] [--record <file>] [--replay <file>]
+//!     [--twice] [--record <file>] [--replay <file>] [--hold <seconds>]
 //! ```
+//!
+//! `--hold <seconds>` keeps the connection open that long after `ACCEPTED`,
+//! so a test can see the receiver's connected page before the probe leaves.
 //!
 //! Prints one line per step: `CONNECTED`, `CODE_WANTED` (then reads the code
 //! from stdin; with `--twice` it reads a second code and sends both answers back
@@ -83,6 +86,7 @@ struct Options {
     twice: bool,
     record: Option<PathBuf>,
     replay: Option<PathBuf>,
+    hold: Option<Duration>,
 }
 
 fn parse_options(rest: &[String]) -> Option<Options> {
@@ -93,6 +97,7 @@ fn parse_options(rest: &[String]) -> Option<Options> {
             "--twice" => options.twice = true,
             "--record" => options.record = Some(PathBuf::from(rest.next()?)),
             "--replay" => options.replay = Some(PathBuf::from(rest.next()?)),
+            "--hold" => options.hold = Some(Duration::from_secs(rest.next()?.parse().ok()?)),
             _ => return None,
         }
     }
@@ -137,7 +142,7 @@ fn load_replay(path: &PathBuf) -> Option<(Option<SignalingMessage>, Option<Signa
 async fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let usage = "usage: pairing_probe <host:port> <fingerprint> <paired-receivers.json> \
-                 [--twice] [--record <file>] [--replay <file>]";
+                 [--twice] [--record <file>] [--replay <file>] [--hold <seconds>]";
     let (address, fingerprint, store_path, options) = match args.as_slice() {
         [a, f, s, rest @ ..] => match parse_options(rest) {
             Some(options) => (a, f, s, options),
@@ -367,6 +372,10 @@ async fn main() -> ExitCode {
                     return ExitCode::from(4);
                 }
                 println!("ACCEPTED");
+                if let Some(hold) = options.hold {
+                    let _ = std::io::stdout().flush();
+                    tokio::time::sleep(hold).await;
+                }
                 return ExitCode::SUCCESS;
             }
             SignalingMessage::SessionReject { reason } => {

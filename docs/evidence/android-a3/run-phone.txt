@@ -1,0 +1,22 @@
+Success
+fingerprint (from the cert in app storage): 51:5D:9A:05:F4:C0:B3:52:BA:B4:A4:CA:0D:09:CF:80:D1:C2:18:93:01:78:19:07:BC:CA:28:0A:1B:E0:84:A7
+text="Fingerprint: 51:5D:9A:05 … 1B:E0:84:A7"
+text="Address: 10.0.2.16:7290, [fec0::d9be:40b1:8f70:f2c1]:7290, [fec0::bc65:988d:734f:1d4e]:7290"
+== 1. pinned_probe, right fingerprint
+CONNECTED
+SENT {"type":"session_request","sender_id":"pinned-probe","display_name":"Pinned probe","protocol_version":3,"capabilities":{"video_codecs":["h264"],"audio_codecs":["opus"],"max_resolution":null,"max_framerate":60,"supports_cursor":true},"paired":false}
+NO_REPLY within 5 s
+exit 3
+== 2. pinned_probe, wrong fingerprint
+REFUSED Connection failed: WebSocket connect failed: IO error: unexpected error: certificate fingerprint mismatch: receiver presented 515d9a05f4c0b352bab4a4ca0d09cf80d1c2189301781907bcca280a1be084a7, mDNS advertised 005d9a05f4c0b352bab4a4ca0d09cf80d1c2189301781907bcca280a1be084a7
+exit 2
+== 3. pairing_probe, Allow tapped, the code read off the screen
+-- pair-right (right code):
+CONNECTED
+CODE_WANTED
+CODE_SENT
+RECEIVER_PROVED_CODE
+ACCEPTED
+exit 0
+== 4. pairing_probe, a wrong code
+TIMEOUT waiting for 'Cancel'

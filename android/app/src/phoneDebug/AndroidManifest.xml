@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Phone debug build only: a test hook for Notice Sync (issue #198). Protected by
+     DUMP, which adb's shell holds and an ordinary app cannot get. Never in a
+     release build. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <receiver
+            android:name="org.openplay.app.notices.NoticeDebugReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="org.openplay.debug.NOTICES_ATTACH" />
+                <action android:name="org.openplay.debug.NOTICES_DETACH" />
+                <action android:name="org.openplay.debug.NOTICES_REPORT" />
+            </intent-filter>
+        </receiver>
+    </application>
+
+</manifest>

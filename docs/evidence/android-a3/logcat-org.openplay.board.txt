@@ -1,0 +1,3 @@
+--------- beginning of main
+12-22 22:28:42.809 10238 10445 I OpenPlay: TLS or WebSocket handshake failed or timed out for /127.0.0.1: Read error: ssl=0x716b7663aed8: Failure in SSL library, usually a protocol error
+12-22 22:28:42.809 10238 10445 I OpenPlay: error:10000410:SSL routines:OPENSSL_internal:SSLV3_ALERT_HANDSHAKE_FAILURE (external/boringssl/src/ssl/tls_record.cc:484 0x716ba669a260:0x00000003)

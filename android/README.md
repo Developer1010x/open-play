@@ -3,9 +3,12 @@
 The Android app (design: [`docs/android-receiver-design.md`](../docs/android-receiver-design.md);
 issues #184 A1, #185 A2, #186 A3, #187 A4).
 
-> **Status: the plain-Kotlin core and an app skeleton.** The core is unit-tested
-> on a desktop JVM. The app builds two debug APKs that only show the name and
-> version; nothing has been installed or run on an Android device or emulator. The
+> **Status: the plain-Kotlin core and a receiver app without media.** The core is
+> unit-tested on a desktop JVM. Both APKs run the OpenPlay receiver (#186, #187):
+> mDNS, the TLS signaling server, Allow and the code, no video yet. It has run on
+> an emulator only (`docs/evidence/android-a3/`), never on a phone, and mDNS has
+> not been seen by a Linux `openplay list` (an emulator's NAT carries no
+> multicast). The
 > signaling server has been run against the real Rust client on one machine over
 > loopback (`scripts/android-net-interop`), and the gate with the real pairing code
 > against a Rust sender's handshake the same way (`scripts/android-pairing-interop`),
@@ -16,7 +19,7 @@ issues #184 A1, #185 A2, #186 A3, #187 A4).
 | Module | What it holds |
 |---|---|
 | `core-protocol` | Pure Kotlin/JVM, no Android classes. Every `SignalingMessage` with a JSON codec that writes the same bytes as Rust, `validate()` with the same limits, `checkName`, and the receiver `Gate`: Allow, then the code or a remembered proof, one guess per Allow, `busy` for a second sender, cool-down, and the replies sent before Allow. |
-| `app` | The Android app (needs the SDK), in two flavours from one source tree (design note, section 9b). `phone` (`org.openplay`) will receive and share; `board` (`org.openplay.board`) only receives. Each has a `MainActivity` that shows the name and version, nothing more yet. Code shared by both is in `src/main`; Share code goes in `src/phone`, package `org.openplay.app.share`, and never in `src/main`. Depends on `core-net` (and so `core-protocol`), unused so far, so that every APK build proves they compile and dex for Android. No AndroidX or other library. |
+| `app` | The Android app (needs the SDK), in two flavours from one source tree (design note, section 9b). `phone` (`org.openplay`) will receive and share; `board` (`org.openplay.board`) only receives. Both receive through `src/main/.../receive/` (see "The receiver in the app" below). Code shared by both is in `src/main`; Share code goes in `src/phone`, package `org.openplay.app.share`, and never in `src/main`. Depends on `core-net` (and so `core-protocol`) and `core-crypto`. No AndroidX or other library. |
 | `core-crypto` | Pure Kotlin/JVM. `Pairing`: the native methods of `crates/core/openplay-crypto-jni`, loaded only by `Pairing.load(<absolute path>)`. `JniPairingEngine`: the gate's `PairingEngine` over them, one call per method, so the real `pairing.rs` keeps every handle rule. `PairedSendersFile`: the remembered senders in Rust's `PairedStore` format (`paired-senders.json`, keys without colons in lower case, sorted; file 0600, directory 0700; a damaged file is moved aside and is an error, never read as empty). |
 | `core-net` | Pure Kotlin/JVM, no library beyond the JDK. `ReceiverIdentity`: a self-signed ECDSA P-256 certificate and key, saved as `openplay.crt.pem` / `openplay.key.pem` (key 0600, directory 0700) and loaded again; `Fingerprint.of` in the exact Rust format. `SignalingServer`: the TLS WebSocket server with the limits of `server.rs` (table below), handing each validated message to the thread that runs the `Gate` and offering a `GateTransport` for its replies. `ReceiverAdvertiser`: an interface only (see "What is missing"). `ReceiverSession`: the session loop joining the server's events to the `Gate` on one thread, with the person's taps (`decide`, `endSession`) posted to the same thread; messages other than the gate's go to the media layer only for a sender let in. It never logs a status or a message. |
 | `core-abilities` | Pure Kotlin/JVM, depends on `core-protocol` only. The ability rules of `crates/abilities/openplay-abilities` (`ability.rs`, `grants.rs`, the traits of `platform/mod.rs`), shared by Quick Send, Shared Clipboard, Pick Up, Notice Sync and touch control (#195-#199): `Ability` and its wire names, per-device grants (session by default, "always" only for `LINK` and `FILES` and only for a remembered device), and the one ability consent prompt (see "Ability rules" below). |
@@ -347,9 +350,34 @@ replays them. Rules the phone adds, not in Rust:
 - The text sent is already cleaned and cut; Rust's `sanitize` leaves it
   unchanged (checked for every fixture on both sides).
 
-Not built: the `NotificationListenerService`, the allow-list screen and its
-storage, the transport (a data channel and a message format, which need a
-`PROTOCOL_VERSION` decision), and anything on a device.
+The app side (phone build only, `app/src/phone/.../org/openplay/app/notices`):
+
+- `NoticeListenerService`, a `NotificationListenerService`, hands every
+  notification to `NoticeRelay`. `readNotification` checks the app against the
+  allow list from the package name alone, before any extra or label is read;
+  while no computer is attached nothing is read at all. Title is
+  `EXTRA_TITLE`, text is `EXTRA_BIG_TEXT` or else `EXTRA_TEXT`.
+- `NoticeRelay` keeps the allow list and, per session, a fresh `NoticeSource`
+  (granted on `attach`, revoked on `detach`), and passes what it sends to a
+  `NoticeTransport`. The only implementation is `InMemoryNoticeTransport`;
+  who attaches a real one (the session's ability grant and a data channel) is
+  not decided.
+- `NoticeSettingsActivity` ("Notice Sync", a button on the phone's waiting page): notification access
+  on or off, a button to the system page (`ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS`
+  on API 30+), and one switch per app, all off: the launcher's apps, apps with
+  a notification showing, and apps already allowed. The list is saved in
+  app-private `SharedPreferences` and restored under `AppAllowList`'s rules (an
+  invalid entry is skipped, at most 200).
+- The board build has none of it: `core-notices` is a `phoneImplementation`
+  dependency, and `verifyBoard*NoCapture` fails on `org.openplay.app.notices`,
+  `org.openplay.core.notices` or `NotificationListenerService` in the board dex.
+- Debug build only, `NoticeDebugReceiver` (needs `DUMP`, which `adb shell`
+  has) attaches an in-memory transport and logs counts, never text. Run on the
+  emulator in `docs/evidence/android-notices/`.
+
+Not built: the transport (a data channel and a message format, which need a
+`PROTOCOL_VERSION` decision), and nothing has run between a phone and a
+computer.
 
 ## Touch control (core-input)
 
@@ -491,6 +519,43 @@ receiver (the real `SignalingServer`, fed the pipe) parks and a Kotlin sender's
 request reaches it. Inside the tests the inner TLS is carried to an ordinary
 socket by a byte bridge, because `core-net`'s server takes TCP connections only.
 
+## The receiver in the app
+
+`app/src/main/kotlin/org/openplay/app/receive/`, used by both flavours:
+
+- `ReceiverController`: one per process, started by the activity and stopped
+  when it finishes (no foreground service: the board may not have one). In
+  order: `Pairing.load` from `applicationInfo.nativeLibraryDir` (the APK is
+  packed with `useLegacyPackaging` so the `.so` is a file there),
+  `ReceiverIdentity` in `filesDir/openplay`, `SignalingServer` on 7290 (another
+  port if taken), the `Gate` with `JniPairingEngine` and `PairedSendersFile`
+  (`paired-senders.json` in the same folder), `ReceiverSession`, then mDNS with
+  that fingerprint and port. A phone shows one sender (`maxScreens` 1).
+- `NsdReceiverAdvertiser`: `_openplay._tcp` with the TXT record of
+  `core-net`'s `ReceiverTxt`, pinned to the Rust receiver's by
+  `fixtures/discovery/txt_record.json`; holds a Wi-Fi multicast lock while
+  registered. A failed registration is logged and the receiver carries on.
+- `ReceiverScreen`: waiting page (name, addresses, short fingerprint, "Forget
+  remembered devices"), the prompt (the sender's name, "The name is chosen by
+  the sender", "Remember this device" unticked each time, Allow and Deny off for
+  800 ms by `core-net`'s `QuestionSlot`, a port of `window/question.rs`), the code
+  page (Cancel always works, as on the desktop) and "Connected — video comes in
+  a later release". The display name is the device name, else the model, if it
+  passes `checkName`.
+- Backups and device-to-device transfer exclude every file
+  (`res/xml/data_extraction_rules.xml`), so the key and remembered secrets stay
+  on the device.
+
+The JNI library is build output, not in git (`android/.gitignore`). Build it
+before an APK that should pair, else the app says the library is missing:
+
+```sh
+rustup target add aarch64-linux-android x86_64-linux-android
+ANDROID_HOME=... scripts/android-jni-build      # or: scripts/android-jni-build x86_64
+```
+
+CI's `android-app.yml` runs it before assembling, so its APKs can pair.
+
 ## What is missing
 
 - **Reach in the app (#200).** Feeding a `RelayPipe` to `SignalingServer`
@@ -499,26 +564,19 @@ socket by a byte bridge, because `core-net`'s server takes TCP connections only.
   device, no "remember", the Reach prompt text, the wait after a refusal), TLS
   over a pipe on Android (Conscrypt; only the JDK was used), STUN, the Reach
   screens, and phone media. Never tried between two networks, nor on a device.
-- **Everything in the app beyond the skeleton**: the network permissions, the
-  Ready screen, the Allow and code screens, libwebrtc, Share, and the
-  `NsdManager` implementation of `ReceiverAdvertiser`.
-- **The JNI library for Android.** `openplay-crypto-jni` is not cross-compiled
-  yet: that needs `cargo-ndk` (or the NDK's clang as the linker per target), the
-  `aarch64-linux-android` (and other ABI) Rust targets through rustup, and the
-  `.so` files packaged under `app/src/main/jniLibs/<abi>/`.
-- **Lint cannot see an Android API that the pure modules use and Android lacks.**
-  They are plain JVM jars to the app, and neither lint nor `checkDependencies`
-  checks them. `Files.readString`, which Android has at no API level, slipped
-  through that way (now `Files.readAllBytes`). Until a check exists, look up any
-  new JDK call in the SDK's `platforms/android-36/data/api-versions.xml`.
-- **mDNS.** Nothing advertises `_openplay._tcp` yet, so a Linux `openplay list`
-  cannot find a phone: issue #186's "done when" is **not** met. The order the app
-  must keep is in `ReceiverAdvertiser`: identity, then bind, then register with
-  `fp` and the real port.
-- Nothing in `core-net` has run on Android. It uses only `java.net`,
-  `java.nio.file`, `java.security` and `javax.net.ssl`, which Android has, but
-  whether Android's TLS provider and `KeyManagerFactory` accept the in-memory
-  PKCS12 key store as the JDK does is untested. The server ends connections by
+- **libwebrtc and Share.** After `SessionAccept` the app shows the sender as
+  connected and drops its SDP, ICE and pings (#188).
+- **mDNS seen from a computer.** `NsdReceiverAdvertiser` registers (the log says
+  so on the emulator), but a Linux `openplay list` finding a phone needs a real
+  phone on the same Wi-Fi: issue #186's "done when" is **not** met yet.
+- **Lint cannot see an Android API that the pure modules use and Android lacks**
+  (they are plain JVM jars to the app). `scripts/android-api-check`, run by
+  `android-app.yml`, checks every `core-*` module's classes against the SDK's
+  `api-versions.xml` at minSdk instead; it caught `Files.readString` and
+  `Arrays.compareUnsigned`.
+- `core-net` has run on Android only on an x86_64 emulator (API 36): there the
+  in-memory PKCS12 key store works with Android's TLS provider, a pinned Rust
+  client connects and a wrong pin is refused. The server ends connections by
   closing the raw TCP socket and never closes the `SSLSocket` on top (closing it
   can block); whether Conscrypt then frees its native TLS state promptly, or only
   at garbage collection, has to be checked on a device.
@@ -526,7 +584,7 @@ socket by a byte bridge, because `core-net`'s server takes TCP connections only.
 - Replaying `fixtures/crypto` on the JVM. The vectors use fixed randomness, and
   the JNI handles make their own code and nonces, so they cannot be fed through
   `Pairing`; they stay checked by `cargo test -p openplay-crypto-jni`.
-- The JNI library has never been built for Android or loaded by ART; the Allow
-  and code screens do not exist (the app module).
+- The JNI library has been loaded by ART on the emulator (x86_64) only, never
+  on an arm64 phone.
 - Ping/pong, SDP and ICE handling. The gate leaves them to the media layer, which
   takes them only for a connection where `Gate.isAdmitted` is true.
