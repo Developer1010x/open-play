@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shared by both flavours. Permissions arrive with the code that needs them;
+     anything that captures goes in src/phone/AndroidManifest.xml only, never here
+     (docs/android-receiver-design.md, 9b; verifyBoard*NoCapture checks it). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- No backup: remembered devices and their secrets must never leave the device. -->
+    <application
+        android:allowBackup="false"
+        android:label="@string/app_name"
+        android:theme="@android:style/Theme.DeviceDefault" />
+
+</manifest>

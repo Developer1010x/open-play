@@ -1,0 +1,168 @@
+// The Android app: two flavours of one app (docs/android-receiver-design.md,
+// section 9b). `phone` receives and, later, shares its screen; `board` only
+// receives, and its build must never be able to capture: no capture permission,
+// no foreground service, no MediaProjection and no Share code
+// (`org.openplay.app.share`, phone source set only). `verifyBoard*NoCapture`
+// below checks the merged manifest and the dex of every board build, and `check`
+// runs it.
+import com.android.build.api.artifact.SingleArtifact
+import java.util.zip.ZipFile
+import javax.xml.parsers.DocumentBuilderFactory
+import org.w3c.dom.Element
+
+plugins {
+    alias(libs.plugins.android.application)
+}
+
+android {
+    namespace = "org.openplay"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "org.openplay"
+        // 26: java.nio.file and java.util.Base64, which core-net uses, arrive in
+        // API 26 (api-versions.xml of android-36).
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 1
+        versionName = "0.1.0"
+    }
+
+    flavorDimensions += "role"
+    productFlavors {
+        create("phone") {
+            dimension = "role"
+        }
+        create("board") {
+            dimension = "role"
+            // A separate application id: both can be installed side by side,
+            // and they are separate listings and signing paths (section 9b).
+            applicationIdSuffix = ".board"
+        }
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    // Nothing uses them yet; they are here so that every APK build proves the
+    // pure modules compile and dex for Android. core-net brings core-protocol.
+    implementation(project(":core-net"))
+}
+
+/**
+ * Fails if a board build could capture the screen, the microphone or the camera:
+ * a forbidden permission or any foreground service in the merged manifest, or a
+ * MediaProjection or Share class in its dex.
+ */
+abstract class VerifyBoardNoCapture : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val mergedManifest: RegularFileProperty
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val apkDir: DirectoryProperty
+
+    @get:OutputFile
+    abstract val report: RegularFileProperty
+
+    @TaskAction
+    fun verify() {
+        val problems = mutableListOf<String>()
+
+        val doc = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+            .newDocumentBuilder().parse(mergedManifest.get().asFile)
+        val androidNs = "http://schemas.android.com/apk/res/android"
+        for (tag in listOf("uses-permission", "uses-permission-sdk-23")) {
+            val nodes = doc.getElementsByTagName(tag)
+            for (i in 0 until nodes.length) {
+                val name = (nodes.item(i) as Element).getAttributeNS(androidNs, "name")
+                if (name in FORBIDDEN_PERMISSIONS || name.startsWith("android.permission.FOREGROUND_SERVICE_")) {
+                    problems += "manifest: <$tag android:name=\"$name\">"
+                }
+            }
+        }
+        val services = doc.getElementsByTagName("service")
+        for (i in 0 until services.length) {
+            val service = services.item(i) as Element
+            val type = service.getAttributeNS(androidNs, "foregroundServiceType")
+            if (type.isNotEmpty()) {
+                problems += "manifest: foreground service ${service.getAttributeNS(androidNs, "name")} ($type)"
+            }
+        }
+
+        val apks = apkDir.get().asFile.walk().filter { it.isFile && it.name.endsWith(".apk") }.toList()
+        if (apks.isEmpty()) problems += "no APK found in ${apkDir.get().asFile}"
+        for (apk in apks) {
+            ZipFile(apk).use { zip ->
+                for (entry in zip.entries().asSequence().filter { it.name.endsWith(".dex") }) {
+                    val dex = zip.getInputStream(entry).use { it.readBytes() }
+                    for (type in FORBIDDEN_DEX_TYPES) {
+                        if (indexOf(dex, type.toByteArray(Charsets.UTF_8)) >= 0) {
+                            problems += "dex: ${apk.name}!${entry.name} refers to $type"
+                        }
+                    }
+                }
+            }
+        }
+
+        val out = report.get().asFile
+        if (problems.isNotEmpty()) {
+            out.delete()
+            throw GradleException(
+                "The board build must not be able to capture (docs/android-receiver-design.md, 9b):\n  " +
+                    problems.joinToString("\n  "),
+            )
+        }
+        out.writeText("board build: no capture permission, foreground service, MediaProjection or Share code\n")
+    }
+
+    private fun indexOf(haystack: ByteArray, needle: ByteArray): Int {
+        outer@ for (i in 0..haystack.size - needle.size) {
+            for (j in needle.indices) if (haystack[i + j] != needle[j]) continue@outer
+            return i
+        }
+        return -1
+    }
+
+    companion object {
+        // Names from android/Manifest$permission in the android-36 api-versions.xml.
+        // Every FOREGROUND_SERVICE_* type is refused too (prefix check above).
+        val FORBIDDEN_PERMISSIONS = setOf(
+            "android.permission.RECORD_AUDIO",
+            "android.permission.CAMERA",
+            "android.permission.CAPTURE_AUDIO_OUTPUT",
+            "android.permission.CAPTURE_VIDEO_OUTPUT",
+            "android.permission.CAPTURE_SECURE_VIDEO_OUTPUT",
+            "android.permission.FOREGROUND_SERVICE",
+        )
+
+        // Type descriptors as they appear in a dex string pool.
+        val FORBIDDEN_DEX_TYPES = listOf(
+            "Landroid/media/projection/",
+            "Lorg/openplay/app/share/",
+        )
+    }
+}
+
+androidComponents {
+    onVariants(selector().withFlavor("role" to "board")) { variant ->
+        val name = "verify${variant.name.replaceFirstChar { it.uppercase() }}NoCapture"
+        val task = tasks.register<VerifyBoardNoCapture>(name) {
+            group = "verification"
+            description = "Fails if the ${variant.name} build could capture (section 9b)."
+            mergedManifest.set(variant.artifacts.get(SingleArtifact.MERGED_MANIFEST))
+            apkDir.set(variant.artifacts.get(SingleArtifact.APK))
+            report.set(layout.buildDirectory.file("reports/board-no-capture/${variant.name}.txt"))
+        }
+        tasks.named("check") { dependsOn(task) }
+    }
+}

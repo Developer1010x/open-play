@@ -60,6 +60,12 @@ jobs:
     name: Android core module tests (ubuntu-24.04, Java 17)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    # The runner has an Android SDK, which would add :app to the build
+    # (android/settings.gradle.kts). This job tests the pure modules only, as on
+    # a machine without the SDK; the app has android-app.yml.
+    env:
+      ANDROID_HOME: ""
+      ANDROID_SDK_ROOT: ""
     steps:
       - uses: actions/checkout@v7
 

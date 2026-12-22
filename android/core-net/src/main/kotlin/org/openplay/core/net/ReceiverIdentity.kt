@@ -120,11 +120,15 @@ class ReceiverIdentity private constructor(
             return ReceiverIdentity(parseCertificate(der), keys.private)
         }
 
+        // Not Files.readString: Android has no such method at any API level
+        // (android-36 api-versions.xml), while Files.readAllBytes is there from 26.
+        private fun readPem(path: Path): String = String(Files.readAllBytes(path), Charsets.US_ASCII)
+
         private fun load(certPath: Path, keyPath: Path, log: (String) -> Unit): ReceiverIdentity {
             enforceKeyPermissions(keyPath, log)
-            val cert = parseCertificate(unpem("CERTIFICATE", Files.readString(certPath)))
+            val cert = parseCertificate(unpem("CERTIFICATE", readPem(certPath)))
             val key = KeyFactory.getInstance("EC").generatePrivate(
-                PKCS8EncodedKeySpec(unpem("PRIVATE KEY", Files.readString(keyPath))),
+                PKCS8EncodedKeySpec(unpem("PRIVATE KEY", readPem(keyPath))),
             )
             // A key that does not belong to the certificate would fail every TLS
             // handshake with an error far from its cause. Refuse it here.

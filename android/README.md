@@ -3,8 +3,9 @@
 The Android app (design: [`docs/android-receiver-design.md`](../docs/android-receiver-design.md);
 issues #184 A1, #185 A2, #186 A3, #187 A4).
 
-> **Status: only the plain-Kotlin core exists.** It is unit-tested on a desktop
-> JVM. There is no app, no APK, and nothing has run on an Android device. The
+> **Status: the plain-Kotlin core and an app skeleton.** The core is unit-tested
+> on a desktop JVM. The app builds two debug APKs that only show the name and
+> version; nothing has been installed or run on an Android device or emulator. The
 > signaling server has been run against the real Rust client on one machine over
 > loopback (`scripts/android-net-interop`), and the gate with the real pairing code
 > against a Rust sender's handshake the same way (`scripts/android-pairing-interop`),
@@ -15,6 +16,7 @@ issues #184 A1, #185 A2, #186 A3, #187 A4).
 | Module | What it holds |
 |---|---|
 | `core-protocol` | Pure Kotlin/JVM, no Android classes. Every `SignalingMessage` with a JSON codec that writes the same bytes as Rust, `validate()` with the same limits, `checkName`, and the receiver `Gate`: Allow, then the code or a remembered proof, one guess per Allow, `busy` for a second sender, cool-down, and the replies sent before Allow. |
+| `app` | The Android app (needs the SDK), in two flavours from one source tree (design note, section 9b). `phone` (`org.openplay`) will receive and share; `board` (`org.openplay.board`) only receives. Each has a `MainActivity` that shows the name and version, nothing more yet. Code shared by both is in `src/main`; Share code goes in `src/phone`, package `org.openplay.app.share`, and never in `src/main`. Depends on `core-net` (and so `core-protocol`), unused so far, so that every APK build proves they compile and dex for Android. No AndroidX or other library. |
 | `core-crypto` | Pure Kotlin/JVM. `Pairing`: the native methods of `crates/core/openplay-crypto-jni`, loaded only by `Pairing.load(<absolute path>)`. `JniPairingEngine`: the gate's `PairingEngine` over them, one call per method, so the real `pairing.rs` keeps every handle rule. `PairedSendersFile`: the remembered senders in Rust's `PairedStore` format (`paired-senders.json`, keys without colons in lower case, sorted; file 0600, directory 0700; a damaged file is moved aside and is an error, never read as empty). |
 | `core-net` | Pure Kotlin/JVM, no library beyond the JDK. `ReceiverIdentity`: a self-signed ECDSA P-256 certificate and key, saved as `openplay.crt.pem` / `openplay.key.pem` (key 0600, directory 0700) and loaded again; `Fingerprint.of` in the exact Rust format. `SignalingServer`: the TLS WebSocket server with the limits of `server.rs` (table below), handing each validated message to the thread that runs the `Gate` and offering a `GateTransport` for its replies. `ReceiverAdvertiser`: an interface only (see "What is missing"). `ReceiverSession`: the session loop joining the server's events to the `Gate` on one thread, with the person's taps (`decide`, `endSession`) posted to the same thread; messages other than the gate's go to the media layer only for a sender let in. It never logs a status or a message. |
 | `core-abilities` | Pure Kotlin/JVM, depends on `core-protocol` only. The ability rules of `crates/abilities/openplay-abilities` (`ability.rs`, `grants.rs`, the traits of `platform/mod.rs`), shared by Quick Send, Shared Clipboard, Pick Up, Notice Sync and touch control (#195-#199): `Ability` and its wire names, per-device grants (session by default, "always" only for `LINK` and `FILES` and only for a remembered device), and the one ability consent prompt (see "Ability rules" below). |
@@ -31,7 +33,7 @@ Pairing cryptography is not written in Kotlin. The gate calls it through
 
 ## Build and test
 
-Needs Java 17. Nothing else: Gradle comes from the wrapper.
+The pure modules need Java 17 and nothing else: Gradle comes from the wrapper.
 
 ```sh
 cd android
@@ -45,6 +47,45 @@ From the repository root, as CI runs it (`.github/workflows/android-core.yml`):
 scripts/android-net-interop    # also needs cargo
 scripts/android-pairing-interop  # also needs cargo; builds the JNI library
 ```
+
+### The app (needs the Android SDK)
+
+`:app` is in the build only when an Android SDK is found: `ANDROID_HOME`,
+`ANDROID_SDK_ROOT`, or `sdk.dir` in `android/local.properties`
+(`settings.gradle.kts`). Without one the pure modules build and test as before,
+and `./gradlew :app:...` fails with "project 'app' not found".
+
+Versions: Android Gradle plugin 9.5.3 (Google's Maven; needs Gradle 9.6 or later
+and JDK 17, supports up to API 37), with its built-in Kotlin, so there is no
+`kotlin-android` plugin; Kotlin 2.5.0 comes from the `kotlin.jvm` plugin declared
+next to it in `build.gradle.kts`. `compileSdk` and `targetSdk` 36, `minSdk` 26
+(the `java.nio.file` and `java.util.Base64` that `core-net` uses arrive in 26).
+AGP fetches SDK Build-Tools 36.0.0 if it is missing and the licences are accepted.
+
+```sh
+cd android
+export ANDROID_HOME=$HOME/Android/Sdk      # or put sdk.dir in local.properties
+./gradlew :app:assemblePhoneDebug :app:assembleBoardDebug
+# app/build/outputs/apk/{phone,board}/debug/app-{phone,board}-debug.apk
+./gradlew :app:check                       # lint and the board check below
+```
+
+On a small machine add `--max-workers=2`. CI runs the same in
+`.github/workflows/android-app.yml` and uploads both APKs (debug key, not for
+distribution).
+
+**The board cannot capture, and a check fails the build if it could.**
+`verifyBoardDebugNoCapture` and `verifyBoardReleaseNoCapture` (run by `check`)
+read the board's *merged* manifest and fail on `RECORD_AUDIO`, `CAMERA`,
+`CAPTURE_AUDIO_OUTPUT`, `CAPTURE_VIDEO_OUTPUT`, `CAPTURE_SECURE_VIDEO_OUTPUT`,
+`FOREGROUND_SERVICE` or any `FOREGROUND_SERVICE_*` permission, and on any
+`<service>` with a `foregroundServiceType`. They also read the board APK's dex
+and fail on any reference to `android.media.projection` (MediaProjection needs
+no permission, only the dialog, so the manifest alone cannot show it) or to
+`org.openplay.app.share`. A library that brings one of these in fails it too,
+because the merged manifest and the final dex are what is read.
+
+### Fixtures
 
 The tests read the shared vectors from `../fixtures` directly; they are never
 copied here. Point a run at another copy with
@@ -277,9 +318,18 @@ storage, the transport (a data channel and a message format, which need a
 
 ## What is missing
 
-- **The `app` module** (phone and board flavours, the manifest, the Allow and code
-  screens, libwebrtc, and the `NsdManager` implementation of `ReceiverAdvertiser`).
-  It waits for the Android SDK, which is not installed on the build machines yet.
+- **Everything in the app beyond the skeleton**: the network permissions, the
+  Ready screen, the Allow and code screens, libwebrtc, Share, and the
+  `NsdManager` implementation of `ReceiverAdvertiser`.
+- **The JNI library for Android.** `openplay-crypto-jni` is not cross-compiled
+  yet: that needs `cargo-ndk` (or the NDK's clang as the linker per target), the
+  `aarch64-linux-android` (and other ABI) Rust targets through rustup, and the
+  `.so` files packaged under `app/src/main/jniLibs/<abi>/`.
+- **Lint cannot see an Android API that the pure modules use and Android lacks.**
+  They are plain JVM jars to the app, and neither lint nor `checkDependencies`
+  checks them. `Files.readString`, which Android has at no API level, slipped
+  through that way (now `Files.readAllBytes`). Until a check exists, look up any
+  new JDK call in the SDK's `platforms/android-36/data/api-versions.xml`.
 - **mDNS.** Nothing advertises `_openplay._tcp` yet, so a Linux `openplay list`
   cannot find a phone: issue #186's "done when" is **not** met. The order the app
   must keep is in `ReceiverAdvertiser`: identity, then bind, then register with
