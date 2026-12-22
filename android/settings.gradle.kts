@@ -41,6 +41,7 @@ include(":core-input")
 include(":core-camera")
 include(":core-drawing")
 include(":core-reach")
+include(":core-captions")
 
 // The app needs the Android SDK; the pure modules above do not, and must keep
 // building and testing without it (the Mac, and the core-protocol/core-net CI job).

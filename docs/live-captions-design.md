@@ -1,6 +1,6 @@
 # Live captions: design note
 
-Status: **the provider (see "The provider as built" below, 17 December 2026) is built behind the receiver and app feature `captions-whisper`, off by default; the rest of this paragraph describes slices 0 to 4 and still holds, except that with that feature the app now gives the window a real engine provider.** Slice 1 (engine trait, fake, model check, text core), slice 2 (the audio tap in `openplay-pipeline`), slice 3 (receiver wiring and overlay) and slice 4 (the "Download model" step, see "Slice 4 as built" in section 5) are built. Nothing else is.** Slice 3 is behind the receiver's `captions` Cargo feature, off by default, and **dormant even with it on: the app has no engine provider, so no Captions button or band is ever shown.** It is a runner thread per active stream (bounded drop-oldest queue, energy gate, watchdog, sanitised text, panic caught), a hub that keeps one active stream keyed by tile and clears it with the tile, and a toggle and band in the window (not offered in room mode, which is an open owner decision). Verified only with `FakeEngine`: unit tests, window tests that draw a frame, and an in-process GStreamer loopback through the real tap. Not verified: any real engine or model, any cast with captions between two machines, how the band and buttons look on a real screen or touch board, the untuned window, queue, gate and watchdog numbers. Slice 2 is tested only in-process (loopback on one machine): the callback gets about the expected 16 kHz mono samples, the valve is closed with no tap, and playback goes on with a slow tap. It is not wired to the receiver, has no UI, no engine behind it, and has not been tried between two machines or with real speech. Written 15 December 2026, for
+Status (23 December 2026): **not in any release build yet, see "Release decision" under section 12; the band now clears after 8 s without new words; the Android core is in `android/core-captions`, see "Android (#194)".** Earlier status: **the provider (see "The provider as built" below, 17 December 2026) is built behind the receiver and app feature `captions-whisper`, off by default; the rest of this paragraph describes slices 0 to 4 and still holds, except that with that feature the app now gives the window a real engine provider.** Slice 1 (engine trait, fake, model check, text core), slice 2 (the audio tap in `openplay-pipeline`), slice 3 (receiver wiring and overlay) and slice 4 (the "Download model" step, see "Slice 4 as built" in section 5) are built. Nothing else is.** Slice 3 is behind the receiver's `captions` Cargo feature, off by default, and **dormant even with it on: the app has no engine provider, so no Captions button or band is ever shown.** It is a runner thread per active stream (bounded drop-oldest queue, energy gate, watchdog, sanitised text, panic caught), a hub that keeps one active stream keyed by tile and clears it with the tile, and a toggle and band in the window (not offered in room mode, which is an open owner decision). Verified only with `FakeEngine`: unit tests, window tests that draw a frame, and an in-process GStreamer loopback through the real tap. Not verified: any real engine or model, any cast with captions between two machines, how the band and buttons look on a real screen or touch board, the untuned window, queue, gate and watchdog numbers. Slice 2 is tested only in-process (loopback on one machine): the callback gets about the expected 16 kHz mono samples, the valve is closed with no tap, and playback goes on with a slow tap. It is not wired to the receiver, has no UI, no engine behind it, and has not been tried between two machines or with real speech. Written 15 December 2026, for
 issue #117 ("Live captions for the cast's sound (on-device). Whisper (tiny/base)
 via whisper.cpp, on the device only, opt-in, model downloaded by the user.
 Track A packages the model download. Backlog, not in the 14-27 Dec sprint.").
@@ -627,8 +627,131 @@ first build of `whisper-rs-sys` takes about two minutes.
   `tracing_backend` stay off.
 - **Not verified:** the real window and band on a screen, a real cast between
   two machines, macOS and Windows, speed while video decodes, a touch board, real
-  meeting audio or accents. The band keeps its last lines on screen after the
-  speaker stops (no timeout): not addressed.
+  meeting audio or accents. (The band used to keep its last lines after the
+  speaker stopped; since 23 December 2026 it is cleared once nothing new was
+  shown for 8 s, `RunnerConfig::clear_after`, also when no sound arrives at all.)
+
+### Release decision (23 December 2026)
+
+**Captions are not turned on in release builds yet.** Everything for the opt-in
+path is in the code (Captions button on a tile with sound, the two-click "Download
+model" step, pinned size and SHA-256, storage in `<data dir>/models/`, the
+on-device engine, no text in logs), so the only change a release needs is to build
+with the feature: in `.github/workflows/release.yml`, the Linux job's
+`cargo build --locked --release` becomes
+`cargo build --locked --release --features openplay-app/captions-whisper,openplay-receiver/captions-whisper`.
+That change is deliberately not made, for these reasons:
+
+1. **Never seen working.** No one has watched the band with real speech on a real
+   screen (tier 3), let alone a cast between two machines (tier 4). The project
+   rule is that nothing is called working before that, and a release line would
+   say it is there to use.
+2. **Only two of the release platforms are proven to build it.** Linux: CI's
+   `clippy --all-targets --all-features` compiles whisper.cpp on every PR on
+   `ubuntu-24.04` (cmake, a C++ compiler and libclang are on the image). macOS
+   (arm64, Xcode's libclang via `LIBCLANG_PATH`): built here on 23 December, see
+   the numbers below. **Windows** (needs LLVM's libclang on the runner) and the
+   **Flatpak** (the manifest would need cmake and libclang in the SDK and the
+   crates vendored for an offline build) have never built it.
+3. **Sound to caption exists on Linux senders only** (audio is captured with
+   `pulsesrc` on Linux only), so captions in a macOS or Windows receiver would
+   only ever see sound from a Linux sender.
+
+What is **not** in the way:
+- **Licences.** whisper-rs and whisper-rs-sys are Unlicense, whisper.cpp is MIT
+  (checked in the vendored source in slice 0), ureq and rustls are already
+  allowed; all three are in `deny.toml`'s allow list. `deny.toml` has
+  `all-features = true`, so `cargo deny check` in CI already audits the captions
+  tree on every PR. (Not run locally on 23 December: cargo-deny is not installed
+  on that machine.)
+- **Build cost.** Linux, slice 0: debug check 1 min 49 s, about 700 MB peak at
+  `-j2`. macOS arm64, 23 December, 3 jobs: `openplay-captions` with `whisper` and
+  `download`, test build from cold, 29 s; the whole `openplay-app` release build
+  with `captions-whisper` from cold, 5 min 06 s; the release `openplay` binary
+  is 19,573,840 bytes with the feature and 17,867,136 without (about 1.7 MB more).
+- **The model is not shipped.** Nothing is downloaded until the person clicks
+  twice, so a release with the feature carries only the engine code.
+
+Order to turn it on: a tier-3 run on one Linux desktop (receiver with the feature,
+a Linux sender sharing sound, the band read on screen, RTF noted), then the
+Linux release job only; macOS next; Windows and Flatpak only after each has built
+it in its own workflow.
+
+### Android (#194): `android/core-captions` (23 December 2026)
+
+Status: **the pure-Kotlin core is built and unit-tested on the JVM; nothing on a
+phone.** The `SpeechRecognizer` adapter and the wiring into the video screen are
+not built (the screen is another job); this module exposes the interface they
+plug into. Never run on an emulator or a device.
+
+**Engine.** Android's own recogniser, the on-device one only. (OpenPlay sends
+nothing; whether the phone maker's recognition service makes network calls of
+its own is not under OpenPlay's control and is not claimed either way.) Whisper on the phone
+was not chosen: it would mean an NDK build of whisper.cpp and a 78 MB download
+on a phone, where the platform already has an on-device recogniser. The rules,
+with the API level of each name read from the SDK's `api-versions.xml`
+(android-36):
+
+| What | API | Used for |
+|---|---|---|
+| `SpeechRecognizer.createOnDeviceSpeechRecognizer(Context)` | 31 | the only recogniser made; never `createSpeechRecognizer`, which may send audio to a server |
+| `SpeechRecognizer.isOnDeviceRecognitionAvailable(Context)` | 31 | the availability check |
+| `RecognizerIntent.EXTRA_AUDIO_SOURCE` (+ `_ENCODING`, `_SAMPLING_RATE`, `_CHANNEL_COUNT`) | 33 | feeding the **cast's** sound through a pipe instead of the microphone |
+| `RecognizerIntent.EXTRA_PREFER_OFFLINE` | 23 | set too, but only a preference, never the guard |
+| `RecognizerIntent.EXTRA_PARTIAL_RESULTS` | 8 | words while a sentence is said |
+| `RecognizerIntent.EXTRA_SEGMENTED_SESSION` | 33 | maybe, to avoid restarting per sentence (UNKNOWN until tried) |
+
+So captions need **API 33**: on 31 and 32 the on-device recogniser exists but can
+only listen to the microphone, which would caption the room, not the cast. Below
+33 they are refused with "Captions need Android 13 or newer", with no fallback
+(`captionsUnavailable`, tested, mutation-checked).
+
+**Audio.** libwebrtc (m150, the AAR in use) has `AudioTrack.addSink(AudioTrackSink)`
+and `AudioTrackSink.onData(ByteBuffer, int, int, int, int, long)` (read from the
+AAR's class files with `javap`). `LiveCaptions.onAudio` takes exactly those
+values, turns them into 16 kHz mono (`Downmix`: channels averaged, a box filter
+down to 16 kHz, independent of how the input is cut), and copies them into a
+10 s drop-oldest `AudioQueue`; it never waits for the recogniser. The adapter's
+writer thread takes 16-bit little-endian PCM from `nextPcm` into the
+`EXTRA_AUDIO_SOURCE` pipe; `nextPcm` returns `null` once captions are off.
+
+**Text.** Partial results replace each other; final results go through
+`Committer` (the desktop's overlap rule, which here drops a repeated final
+sentence); then `sanitiseCaption`; two lines of 42 at most; cleared after 8 s
+with nothing new (`tick`), on turn off, and on a recogniser problem. Notices are
+fixed text without the words of a finished cast. No silence gate: that is for
+Whisper's phantom text; Android's recogniser does its own endpointing (the port
+of `is_silent` exists for parity only).
+
+**Shared with Rust.** `sanitiseCaption`, `Committer`, `AudioQueue` and `isSilent`
+replay `fixtures/captions/{text,commit,queue}.json`, written by
+`crates/media/openplay-captions/tests/fixtures.rs`. The vectors pin the places a
+JVM port goes wrong: Rust's White_Space set (not `Character.isWhitespace`),
+code points not UTF-16 units, Rust's `is_alphanumeric` (Alphabetic or Nd/Nl/No),
+per-character lower-casing (no final-sigma rule), and the work bound on huge
+input.
+
+**Privacy.** Off at every start; nothing remembered, written, logged or sent;
+`toString` of every type holds counts only; a test scans the module for logging,
+printing, files, sockets, the clipboard and `SharedPreferences`. The module has
+no Android classes and no dependency beyond `core-protocol`.
+
+**The interface for the video screen** (`LiveCaptions.kt`): `CaptionsDisplay.show(phase,
+notice, lines)` to draw; `SpeechBackend.start/stop` for the adapter;
+`LiveCaptions.turnOn(captionsUnavailable(...))`, `turnOff()`, `onAudio(...)`,
+`nextPcm(...)`, `onText(text, final)`, `onRecognizerReady()`,
+`onRecognizerGone(problem)`, `tick()`.
+
+**Not built, not known:**
+- The adapter (`createOnDeviceSpeechRecognizer`, the `ParcelFileDescriptor` pipe,
+  restart after each sentence) and the toggle and band on the video screen.
+- **Whether the recogniser service demands `RECORD_AUDIO` even when it is fed a
+  pipe.** UNKNOWN; if it does, the app would have to ask for the microphone
+  permission without using the microphone, which needs an owner decision and
+  honest wording.
+- Whether a given phone's on-device recogniser accepts `EXTRA_AUDIO_SOURCE` at
+  all, which languages it has, and its speed and battery cost (issue #194's
+  "done when").
 
 ## 13. Sprint swap-out wording (for the plan change log)
 

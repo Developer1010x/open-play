@@ -1,0 +1,225 @@
+{
+  "cases": [
+    {
+      "steps": [
+        {
+          "commit": "ask not what",
+          "new": "ask not what"
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "commit": "ask not what your country",
+          "new": "ask not what your country"
+        },
+        {
+          "commit": "What your country can do for you",
+          "new": "can do for you"
+        },
+        {
+          "commit": "do for you ask what",
+          "new": "ask what"
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "commit": "so, my fellow Americans",
+          "new": "so, my fellow Americans"
+        },
+        {
+          "commit": "My fellow americans: ask not",
+          "new": "ask not"
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "commit": "Thank you.",
+          "new": "Thank you."
+        },
+        {
+          "commit": "Thank you.",
+          "new": ""
+        },
+        {
+          "commit": "thank you",
+          "new": ""
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "commit": "we will go to the",
+          "new": "we will go to the"
+        },
+        {
+          "commit": "the park today",
+          "new": "the park today"
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "commit": "we will go to the park",
+          "new": "we will go to the park"
+        },
+        {
+          "commit": "park",
+          "new": ""
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "commit": "one two three",
+          "new": "one two three"
+        },
+        {
+          "commit": "four five six",
+          "new": "four five six"
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "commit": "thank you",
+          "new": "thank you"
+        },
+        {
+          "reset": true
+        },
+        {
+          "commit": "thank you",
+          "new": "thank you"
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "commit": "",
+          "new": ""
+        },
+        {
+          "commit": "   ",
+          "new": ""
+        },
+        {
+          "commit": "a b",
+          "new": "a b"
+        },
+        {
+          "commit": "",
+          "new": ""
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "commit": "a  b\tc",
+          "new": "a b c"
+        },
+        {
+          "commit": "B C d",
+          "new": "d"
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "commit": "ΣOFIA x2 ½",
+          "new": "ΣOFIA x2 ½"
+        },
+        {
+          "commit": "σofia X2 ½ more",
+          "new": "more"
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "commit": "İstanbul Ⅷ next",
+          "new": "İstanbul Ⅷ next"
+        },
+        {
+          "commit": "i̇stanbul Ⅷ next go",
+          "new": "i̇stanbul Ⅷ next go"
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "commit": "कि word",
+          "new": "कि word"
+        },
+        {
+          "commit": "कि word new",
+          "new": "new"
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "commit": "!!! ... ---",
+          "new": "!!! ... ---"
+        },
+        {
+          "commit": "??? new",
+          "new": "??? new"
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "commit": "😀 smile now",
+          "new": "😀 smile now"
+        },
+        {
+          "commit": "smile now 😀 later",
+          "new": "😀 later"
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "commit": "alpha beta",
+          "new": "alpha beta"
+        },
+        {
+          "commit": "w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20",
+          "new": "w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20"
+        },
+        {
+          "commit": "v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 v16 v17 v18 v19 v20",
+          "new": "v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 v16 v17 v18 v19 v20"
+        },
+        {
+          "commit": "alpha beta",
+          "new": "alpha beta"
+        },
+        {
+          "commit": "v19 v20",
+          "new": "v19 v20"
+        }
+      ]
+    }
+  ],
+  "min_overlap": 2,
+  "tail_words": 40
+}

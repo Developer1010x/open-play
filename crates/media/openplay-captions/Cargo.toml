@@ -30,3 +30,5 @@ download = ["dep:ureq", "dep:rustls", "dep:rustls-native-certs"]
 
 [dev-dependencies]
 tempfile = { workspace = true }
+# tests/fixtures.rs writes and compares fixtures/captions/*.json.
+serde_json = { workspace = true }

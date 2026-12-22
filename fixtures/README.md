@@ -34,6 +34,9 @@ The Rust tests write the files. Never edit them by hand.
 | `drawing/board.json` | `crates/apps/openplay-receiver/src/window/annotate/fixtures.rs` | Presenter drawing's `Board`: the limits, the pens' names and colours, and scripted runs (`stroke`, `pointer`, `set_drawing`, `set_pen`, `set_tidy`, `set_spotlight`, `undo`, `clear`, `retain`, `end_stroke_unless_shown`) with the whole state after each step (`final` only for the long scripts about the caps): drawing, pen, tidy, spotlight, the stroke in progress, history, and every stroke's colour, points (0..1 across the picture) and arrowhead. Replayed by `android/core-drawing` (`DrawingFixturesTest`). Drawing is local only, so these pin rules, not bytes. |
 | `drawing/tidy.json` | the same file | Strokes in pixels and what `tidy::recognise` makes of them: a line, an arrow, a rectangle, an ellipse with its outline, or `null` (kept as drawn). Compared within 0.01 px, since `hypot`, `sin` and `cos` may differ in the last bit between Rust and the JVM. |
 | `drawing/mapping.json` | the same file | `layout::picture_rect` (area, image size, pixels per point: the letterboxed picture on whole pixels) and `normalise`/`denormalise` between screen and picture. Compared exactly. |
+| `captions/text.json` | `crates/media/openplay-captions/tests/fixtures.rs` | Live captions' `sanitise_caption`: raw model text and limits in, the lines shown (or `null`) out; covers every White_Space code point, hidden and bidi characters, astral characters counted once, hard splits and the work bound. Replayed by `android/core-captions` (`CaptionFixturesTest`). Captions never leave the device, so these pin rules, not bytes. |
+| `captions/commit.json` | the same file | Scripted runs of `Committer::commit` and `reset`, with what each call treats as new (overlap rule, case folding, what counts as a letter or digit, the 40-word tail). |
+| `captions/queue.json` | the same file | `AudioQueue` scripts (push, pop, drop_oldest, with every counter after each step) and `is_silent` cases. |
 | `reach/ids.json` | `crates/net/openplay-reach/src/id/fixtures.rs` | Reach IDs: 48 fixed sets of values with `to_text()`, and `ReachId::from_str` of typed text (case, dashes, every kind of Unicode white space Rust skips, O/I/L, wrong check characters, swaps, non-ASCII look-alikes), `ok` or Rust's `error`. Replayed by `android/core-reach` (`ReachFixturesTest`). |
 | `reach/messages.json` | the same file | The relay's control messages: each `RelayMessage` as Rust writes it, how serde reads 57 inputs (unknown and repeated fields, the array form, `{"no":null}`, numbers out of range, trailing text), the paths and limits, and the sender's `ConnectRequest`. |
 | `reach/addresses.json` | the same file | `RelayAddress::from_str` of what a user types: the address shown, or Rust's error. A port may refuse more only for inputs it names. |
@@ -50,6 +53,7 @@ OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-abilities --test input_fixtures
 OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-abilities --test camera_fixtures
 OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-receiver fixtures
 OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-reach fixtures
+OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-captions --test fixtures
 ```
 
 Without the variable the same tests compare. They fail, and print the command

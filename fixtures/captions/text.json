@@ -1,0 +1,177 @@
+{
+  "cases": [
+    {
+      "lines": [
+        "hello world"
+      ],
+      "max_line_chars": 42,
+      "max_lines": 2,
+      "raw": "hello world"
+    },
+    {
+      "lines": null,
+      "max_line_chars": 42,
+      "max_lines": 2,
+      "raw": ""
+    },
+    {
+      "lines": null,
+      "max_line_chars": 42,
+      "max_lines": 2,
+      "raw": "   \n\t "
+    },
+    {
+      "lines": [
+        "hello world!"
+      ],
+      "max_line_chars": 40,
+      "max_lines": 2,
+      "raw": "he‮llo​ wor\u0007ld﻿⁦!"
+    },
+    {
+      "lines": [
+        "a b c d e"
+      ],
+      "max_line_chars": 40,
+      "max_lines": 2,
+      "raw": "a\n\nb\tc d e"
+    },
+    {
+      "lines": [
+        "a b"
+      ],
+      "max_line_chars": 40,
+      "max_lines": 2,
+      "raw": "a\t\n\u000b\f\r                  　b"
+    },
+    {
+      "lines": [
+        "one two three four five"
+      ],
+      "max_line_chars": 40,
+      "max_lines": 2,
+      "raw": "one two three fourfive"
+    },
+    {
+      "lines": null,
+      "max_line_chars": 10,
+      "max_lines": 2,
+      "raw": "‮​  \n"
+    },
+    {
+      "lines": [
+        "xxxxxxxxxx",
+        "xxxxxxxxxx",
+        "xxxxx"
+      ],
+      "max_line_chars": 10,
+      "max_lines": 5,
+      "raw": "xxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+      "lines": [
+        "aaa bbb",
+        "ccc ddd"
+      ],
+      "max_line_chars": 7,
+      "max_lines": 5,
+      "raw": "aaa bbb ccc ddd"
+    },
+    {
+      "lines": [
+        "four",
+        "five six"
+      ],
+      "max_line_chars": 8,
+      "max_lines": 2,
+      "raw": "one two three four five six"
+    },
+    {
+      "lines": [
+        "five six"
+      ],
+      "max_line_chars": 8,
+      "max_lines": 1,
+      "raw": "one two three four five six"
+    },
+    {
+      "lines": [
+        "c"
+      ],
+      "max_line_chars": 0,
+      "max_lines": 0,
+      "raw": "abc"
+    },
+    {
+      "lines": [
+        "😀😀😀😀",
+        "𝄞x"
+      ],
+      "max_line_chars": 4,
+      "max_lines": 3,
+      "raw": "😀😀😀😀 𝄞x"
+    },
+    {
+      "lines": [
+        "café naıve İstanbul ΣΣ"
+      ],
+      "max_line_chars": 42,
+      "max_lines": 2,
+      "raw": "café naıve İstanbul ΣΣ"
+    },
+    {
+      "lines": [
+        "été x️"
+      ],
+      "max_line_chars": 42,
+      "max_lines": 2,
+      "raw": "été 󠁁x️"
+    },
+    {
+      "lines": [
+        "rtl ltr"
+      ],
+      "max_line_chars": 42,
+      "max_lines": 2,
+      "raw": "؜rtl‏ ‎ltr ⁧⁩"
+    },
+    {
+      "lines": [
+        "soft͏hy mongol"
+      ],
+      "max_line_chars": 42,
+      "max_lines": 2,
+      "raw": "­soft͏hy ᠎mongol"
+    },
+    {
+      "lines": [
+        "nul [31mred"
+      ],
+      "max_line_chars": 42,
+      "max_lines": 2,
+      "raw": "\u0000nul \u001b[31mred"
+    },
+    {
+      "lines": [
+        "word word word word word word word word",
+        "word word word word word word"
+      ],
+      "max_line_chars": 42,
+      "max_lines": 2,
+      "raw": "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word "
+    },
+    {
+      "lines": [
+        "yyyyyyyyyyyyyyyyyyyy",
+        "yyyyyyyyyyyyyyyy end"
+      ],
+      "max_line_chars": 20,
+      "max_lines": 2,
+      "raw": "start yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy end"
+    }
+  ],
+  "defaults": {
+    "max_line_chars": 42,
+    "max_lines": 2
+  }
+}

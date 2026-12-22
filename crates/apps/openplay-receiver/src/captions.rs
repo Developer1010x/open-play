@@ -123,6 +123,10 @@ pub struct RunnerConfig {
     pub rtf_limit: f64,
     pub watchdog_sustain: usize,
     pub limits: CaptionLimits,
+    /// Lines are cleared once nothing new was shown for this long, so the band
+    /// does not keep the last words on screen after the speaker stops (or the
+    /// sender stops sending sound at all).
+    pub clear_after: Duration,
 }
 
 impl Default for RunnerConfig {
@@ -143,6 +147,8 @@ impl Default for RunnerConfig {
             rtf_limit: 0.7,
             watchdog_sustain: 3,
             limits: CaptionLimits::default(),
+            // Two hops without a new word: long enough to read two lines.
+            clear_after: Duration::from_secs(8),
         }
     }
 }
@@ -152,6 +158,11 @@ struct Shared {
     wake: Condvar,
     stop: AtomicBool,
     state: Mutex<CaptionState>,
+    /// When a line was last added; `None` while the band is empty.
+    shown_at: Mutex<Option<Instant>>,
+    /// Set when `expire` cleared the band; the engine thread then forgets its
+    /// words too, so nothing said lingers in memory after the band is empty.
+    expired: AtomicBool,
     repaint: Repaint,
 }
 
@@ -177,14 +188,26 @@ impl Shared {
         (self.repaint)();
     }
 
+    /// Clears the lines if nothing new was shown for `clear_after`.
+    fn expire(&self, cfg: &RunnerConfig) {
+        let mut shown_at = lock(&self.shown_at);
+        if shown_at.is_some_and(|t| t.elapsed() >= cfg.clear_after) {
+            *shown_at = None;
+            drop(shown_at);
+            self.expired.store(true, Ordering::SeqCst);
+            self.update(|state| state.lines.clear());
+        }
+    }
+
     /// Blocks until `need` samples are queued and takes them (the oldest
-    /// first), or returns `None` on stop.
+    /// first), or returns `None` on stop. Clears stale lines while it waits.
     fn next_samples(&self, need: usize, cfg: &RunnerConfig) -> Option<Vec<f32>> {
         let mut queue = lock(&self.queue);
         loop {
             if self.stopped() {
                 return None;
             }
+            self.expire(cfg);
             if queue.len() >= need {
                 return Some(queue.pop(need));
             }
@@ -218,6 +241,8 @@ impl Runner {
                 notice: None,
                 lines: Vec::new(),
             }),
+            shown_at: Mutex::new(None),
+            expired: AtomicBool::new(false),
             repaint,
         });
         let worker = Arc::clone(&shared);
@@ -315,6 +340,9 @@ fn work(shared: &Shared, provider: &dyn CaptionProvider, cfg: &RunnerConfig) -> 
     let mut carry: Vec<f32> = Vec::new();
     loop {
         let fresh = shared.next_samples(cfg.window_samples - carry.len(), cfg)?;
+        if shared.expired.swap(false, Ordering::SeqCst) {
+            committer.reset();
+        }
         let mut window = std::mem::take(&mut carry);
         window.extend_from_slice(&fresh);
         if hop < window.len() {
@@ -358,6 +386,7 @@ fn show(shared: &Shared, committer: &mut Committer, segments: &[Segment], limits
         return;
     };
     let fresh = text.lines().to_vec();
+    *lock(&shared.shown_at) = Some(Instant::now());
     shared.update(|state| {
         let mut all: VecDeque<String> = std::mem::take(&mut state.lines).into();
         all.extend(fresh);
@@ -520,6 +549,7 @@ mod tests {
             rtf_limit: 1.0,
             watchdog_sustain: 3,
             limits: CaptionLimits::default(),
+            clear_after: Duration::from_secs(60),
         }
     }
 
@@ -747,6 +777,27 @@ mod tests {
         runner.tap()(&loud(0, WINDOW));
         std::thread::sleep(Duration::from_millis(50));
         assert!(runner.state().lines.is_empty());
+    }
+
+    #[test]
+    fn the_band_empties_when_nothing_new_is_said() {
+        let r = rig(
+            || FakeEngine::new().on_samples(WINDOW, &["hello there"]),
+            Duration::ZERO,
+        );
+        let config = RunnerConfig {
+            clear_after: Duration::from_millis(200),
+            ..cfg()
+        };
+        let runner = Runner::start(r.provider.clone(), config, quiet_repaint());
+        runner.tap()(&loud(0, WINDOW));
+        wait_for("lines", || !runner.state().lines.is_empty());
+        // No more sound at all: the sender went quiet or stopped sending it.
+        wait_for("the band to empty", || runner.state().lines.is_empty());
+        assert_eq!(runner.state().phase, Phase::On, "captions stay on");
+        // The words were forgotten with the band, so the same ones show again.
+        runner.tap()(&loud(WINDOW, WINDOW));
+        wait_for("the words again", || !runner.state().lines.is_empty());
     }
 
     #[test]
