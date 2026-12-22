@@ -217,7 +217,12 @@ class Abilities(private val remembered: RememberedDevices) {
         override fun compare(a: String, b: String): Int {
             val x = a.toByteArray(Charsets.UTF_8)
             val y = b.toByteArray(Charsets.UTF_8)
-            return java.util.Arrays.compareUnsigned(x, y)
+            // Not Arrays.compareUnsigned: Android has it only from API 33.
+            for (i in 0 until minOf(x.size, y.size)) {
+                val c = (x[i].toInt() and 0xFF) - (y[i].toInt() and 0xFF)
+                if (c != 0) return c
+            }
+            return x.size - y.size
         }
     }
 }

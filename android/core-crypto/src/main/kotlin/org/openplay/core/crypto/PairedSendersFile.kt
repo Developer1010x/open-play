@@ -64,7 +64,8 @@ class PairedSendersFile(private val path: Path) : RememberedSenders {
 
     private fun load(): java.util.TreeMap<String, String> {
         val text = try {
-            Files.readString(path, Charsets.UTF_8)
+            // Not Files.readString: Android has no such method (scripts/android-api-check).
+            String(Files.readAllBytes(path), Charsets.UTF_8)
         } catch (_: NoSuchFileException) {
             return java.util.TreeMap()
         }

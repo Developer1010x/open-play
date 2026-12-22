@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Fail if compiled JVM classes use a Java API that Android lacks at minSdk.
+
+The core modules are plain Kotlin/JVM, so neither the compiler nor Android lint
+checks them against Android: `Files.readString` compiled and passed every test on
+a desktop JVM, and would have thrown NoSuchMethodError on every phone. This reads
+the SDK's own record of when each class, method and field arrived
+(platforms/android-N/data/api-versions.xml) and checks every java.* / javax.*
+reference `javap` finds in the classes given.
+
+Usage: android-api-check <api-versions.xml> <min-sdk> <classes-dir-or-jar>...
+"""
+import re
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+
+REF = re.compile(
+    r"// (Method|InterfaceMethod|Field) ((?:java|javax)/[\w/$]+)\.(\"<init>\"|[\w$<>]+):(\S+)"
+)
+CLASS_REF = re.compile(r"// class ((?:java|javax)/[\w/$]+)")
+
+
+def load(path):
+    classes = {}
+    for c in ET.parse(path).getroot().iter("class"):
+        since = int(c.get("since", "1"))
+        members = {}
+        for m in list(c.iter("method")) + list(c.iter("field")):
+            members[m.get("name")] = int(m.get("since", since))
+        supers = [e.get("name") for e in c if e.tag in ("extends", "implements")]
+        classes[c.get("name")] = (since, members, supers)
+    return classes
+
+
+def member_since(classes, cls, key, seen=None):
+    """The API level where `key` is reachable on `cls`, searching supertypes."""
+    seen = seen or set()
+    if cls in seen or cls not in classes:
+        return None
+    seen.add(cls)
+    since, members, supers = classes[cls]
+    if key in members:
+        return max(since, members[key])
+    found = [s for s in (member_since(classes, p, key, seen) for p in supers) if s is not None]
+    return max(since, min(found)) if found else None
+
+
+def main():
+    if len(sys.argv) < 4:
+        sys.exit(__doc__)
+    classes = load(sys.argv[1])
+    min_sdk = int(sys.argv[2])
+    out = subprocess.run(
+        ["javap", "-c", "-p", "-constants", "-cp", ":".join(sys.argv[3:]), *class_names(sys.argv[3:])],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    problems = set()
+    for kind, cls, name, desc in REF.findall(out):
+        name = name.strip('"')
+        key = name if kind == "Field" else f"{name}{desc}"
+        since = member_since(classes, cls, key)
+        if since is None:
+            problems.add(f"{cls.replace('/', '.')}.{key}: not in Android at any level")
+        elif since > min_sdk:
+            problems.add(f"{cls.replace('/', '.')}.{key}: Android API {since}, minSdk is {min_sdk}")
+    for cls in CLASS_REF.findall(out):
+        if cls not in classes:
+            problems.add(f"{cls.replace('/', '.')}: class not in Android")
+        elif classes[cls][0] > min_sdk:
+            problems.add(f"{cls.replace('/', '.')}: class from Android API {classes[cls][0]}, minSdk is {min_sdk}")
+    for p in sorted(problems):
+        print(f"android-api-check: {p}", file=sys.stderr)
+    print(f"android-api-check: {len(problems)} problem(s) in {len(sys.argv) - 3} location(s), minSdk {min_sdk}")
+    sys.exit(1 if problems else 0)
+
+
+def class_names(paths):
+    import os
+    import zipfile
+    names = []
+    for p in paths:
+        if p.endswith(".jar"):
+            names += [n[:-6].replace("/", ".") for n in zipfile.ZipFile(p).namelist()
+                      if n.endswith(".class") and "META-INF" not in n]
+        else:
+            for root, _, files in os.walk(p):
+                for f in files:
+                    if f.endswith(".class"):
+                        rel = os.path.relpath(os.path.join(root, f), p)
+                        names.append(rel[:-6].replace(os.sep, "."))
+    return names
+
+
+if __name__ == "__main__":
+    main()
