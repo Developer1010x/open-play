@@ -148,7 +148,7 @@ mirror stream key:
    drops the connection.
 
 Source lines for the three points above, read from the vendored tree
-(`third_party/uxplay/`, unmodified) on 15 Dec 2026. Reading only: nothing was
+(`third_party/uxplay/`, as upstream wrote it) on 15 Dec 2026. Reading only: nothing was
 run, and no receiver was re-tested for this note.
 
 - `ekey` and `eiv` are read from the `SETUP` plist at `lib/raop_handlers.h:624-630`
@@ -284,7 +284,9 @@ Anyone who disagrees is free to fork — that is what the GPL is for.
 ### Revised 13 December 2026: receiving from Apple devices via UxPlay
 
 The maintainer decided to **vendor UxPlay** (`third_party/uxplay/`, v1.73.7,
-unmodified, with credit in `third_party/README.md`) so that iPhones, iPads and
+kept as upstream wrote it, with credit in `third_party/README.md`; the binary
+is built with the patches in `patches/uxplay/`, none of which touch
+`lib/playfair`) so that iPhones, iPads and
 Macs can mirror to an OpenPlay machine. UxPlay includes `lib/playfair`, an
 implementation of the FairPlay handshake those devices require. This was chosen
 over the alternatives that were put to him first: running a UxPlay the user

@@ -83,11 +83,12 @@ install -m 0644 data/icons/hicolor/scalable/apps/org.openplay.OpenPlay.svg \
 # rule could never fire. It has been deleted rather than left to mislead.
 install -m 0644 data/dbus/org.openplay.wpa.conf     "$root/usr/share/dbus-1/system.d/"
 
-# Optional: the vendored UxPlay (GPL-3.0, built by scripts/build-uxplay into
-# target/uxplay/uxplay). Shipped only when it was built; the .deb builds
-# without it. NOTHING in OpenPlay launches it yet (card #98), so installing it
-# does nothing at run time today. It is a separate program under its own
-# licence: its LICENSE and a written source offer go next to it.
+# Optional: the vendored UxPlay (GPL-3.0 with LGPL-2.1+ parts, built by
+# scripts/build-uxplay into target/uxplay/uxplay with patches/uxplay/ applied).
+# Shipped only when it was built; the .deb builds without it. The receiver
+# starts it when the user turns on receiving from iPhone and Mac. It is a
+# separate program under its own licences: its LICENSE, the patches OpenPlay
+# applied and a written source offer go next to it.
 uxplay_bin=target/uxplay/uxplay
 have_uxplay=
 if [ -x "$uxplay_bin" ]; then
@@ -95,13 +96,19 @@ if [ -x "$uxplay_bin" ]; then
   install -d "$root/usr/lib/openplay"
   install -m 0755 "$uxplay_bin" "$root/usr/lib/openplay/uxplay"
   install -m 0644 third_party/uxplay/LICENSE "$root/usr/share/doc/openplay/uxplay-LICENSE"
+  install -d "$root/usr/share/doc/openplay/uxplay-patches"
+  install -m 0644 patches/uxplay/*.patch "$root/usr/share/doc/openplay/uxplay-patches/"
   cat > "$root/usr/share/doc/openplay/uxplay-SOURCE" <<'NOTE'
-/usr/lib/openplay/uxplay is UxPlay v1.73.7, an unmodified program by its own
-authors (see third_party/README.md in the OpenPlay source), licensed under the
-GNU GPL version 3: see uxplay-LICENSE in this directory. Its complete source is
-at https://github.com/FDH2/UxPlay (tag v1.73.7, commit
-df67c212a433cf6dda3676dd40c097900d24e645) and is also in the OpenPlay source
-tree under third_party/uxplay/ at https://github.com/Developer1010x/open-play.
+/usr/lib/openplay/uxplay is UxPlay v1.73.7, a program by its own authors (see
+third_party/README.md in the OpenPlay source), MODIFIED by the OpenPlay
+project with the patches in uxplay-patches/ in this directory. uxplay.cpp is
+licensed under the GNU GPL version 3, and the files in lib/ under the GNU LGPL
+version 2.1 or later: see uxplay-LICENSE in this directory. The upstream source
+is at https://github.com/FDH2/UxPlay (tag v1.73.7, commit
+df67c212a433cf6dda3676dd40c097900d24e645). The complete source of this build
+is that tree, also kept as third_party/uxplay/ in the OpenPlay source at
+https://github.com/Developer1010x/open-play, with the patches above applied in
+order by scripts/build-uxplay.
 NOTE
   chmod 0644 "$root/usr/share/doc/openplay/uxplay-SOURCE"
 else
@@ -188,7 +195,7 @@ Architecture: $arch
 Depends: $shlib_deps, $runtime_deps
 Recommends: wpasupplicant, xdg-desktop-portal-gnome | xdg-desktop-portal-kde | xdg-desktop-portal-wlr
 Maintainer: OpenPlay contributors <noreply@github.com>
-Homepage: https://github.com/Developer1010x/openplay
+Homepage: https://github.com/Developer1010x/open-play
 Description: Cast your screen to AirPlay, Miracast, or OpenPlay receivers
  OpenPlay mirrors your desktop to nearby receivers. Casting between two
  OpenPlay machines, Miracast and AirPlay are wired but not yet confirmed on

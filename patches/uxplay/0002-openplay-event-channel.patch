@@ -1,0 +1,232 @@
+Report pairing and mirroring events on a separate file descriptor, as fixed
+tokens, for OpenPlay's supervisor.
+
+OpenPlay used to read these events from UxPlay's stdout. That is not safe:
+UxPlay logs text chosen by the connecting device, unescaped, at INFO, before
+any PIN check (every request header in raop_handler_pairsetup_pin, the
+`user` string as "pair-setup-pin:  device_id = %s", the name and model in
+"connection request from ..."). A device can put a newline in them and print
+any line it likes, such as a fake "lost connection" or a fake PIN.
+
+With $OPENPLAY_EVENT_FD set to a descriptor number, this patch writes one of
+these lines to that descriptor, and nothing else:
+
+  ready pin NNNN        the RAOP server started, with fixed PIN NNNN
+  refused no-fixed-pin  no fixed PIN was given; UxPlay exits before serving
+  refused no-dev-null   /dev/null could not be opened; UxPlay exits
+  pin-requested         a device asked for the PIN screen (pair-pin-start)
+  pair-failed           pair-setup-pin answered 470 (wrong code or bad request)
+  pair-ok               pair-setup-pin step 3 succeeded
+  mirror-start          a mirror stream is starting
+  mirror-end            the mirror stream thread ended
+
+No text from a client is ever written there. Each line is one write(2) of
+fewer than 64 bytes, so lines from different threads do not mix. First thing
+in main, the descriptor is moved to a close-on-exec one and /dev/null is put
+in its old place, so no program UxPlay starts (GStreamer helpers) keeps the
+pipe open. If /dev/null cannot be put there, UxPlay writes
+`refused no-dev-null` and exits, rather than leave that number free.
+Without the variable nothing changes. Windows is untouched (the functions do
+nothing). Each patched file gets a modification notice.
+
+Applied by scripts/build-uxplay after 0001, to a copy of third_party/uxplay;
+third_party/ itself stays unmodified.
+
+Licence: changes to uxplay.cpp are GPL-3.0-or-later, as UxPlay; changes to files in
+lib/ are LGPL-2.1-or-later, as those files.
+---
+--- a/lib/logger.c	2026-12-22 10:35:02
++++ b/lib/logger.c	2026-12-22 11:14:00
+@@ -1,3 +1,5 @@
++/* Modified by the OpenPlay project, 22 Dec 2026 (patches/uxplay/0001 to 0003 in
++ * https://github.com/Developer1010x/open-play): added openplay_event_init and openplay_event. */
+ /**
+  *  Copyright (C) 2011-2012  Juho Vähä-Herttua
+  *
+@@ -21,6 +23,11 @@
+ #include <assert.h>
+ 
+ #include "logger.h"
++#include <string.h>
++#ifndef _WIN32
++#include <fcntl.h>
++#include <unistd.h>
++#endif
+ #include "compat.h"
+ 
+ struct logger_s {
+@@ -114,4 +121,53 @@
+         logger->callback(logger->cls, level, err_buf);
+     }
+     MUTEX_UNLOCK(logger->cb_mutex);
++}
++
++static int openplay_fd = -1;
++
++void
++openplay_event_init(void)
++{
++#ifndef _WIN32
++    const char *env = getenv("OPENPLAY_EVENT_FD");
++    int fd, moved, devnull;
++    if (!env || !*env || strlen(env) > 4 || strspn(env, "0123456789") != strlen(env)) {
++        return;
++    }
++    fd = atoi(env);
++    moved = fcntl(fd, F_DUPFD_CLOEXEC, 3);
++    if (moved < 0) {
++        return;
++    }
++    openplay_fd = moved;
++    devnull = open("/dev/null", O_RDONLY);
++    if (devnull < 0 || dup2(devnull, fd) < 0) {
++        /* Never leave the old descriptor number free for something else. */
++        openplay_event("refused no-dev-null");
++        exit(1);
++    }
++    if (devnull != fd) {
++        close(devnull);
++    }
++#endif
++}
++
++void
++openplay_event(const char *token)
++{
++#ifndef _WIN32
++    char line[64];
++    int len;
++    if (openplay_fd < 0) {
++        return;
++    }
++    len = snprintf(line, sizeof(line), "%s\n", token);
++    if (len > 0 && len < (int) sizeof(line)) {
++        /* One write, shorter than PIPE_BUF: lines from two threads never mix. */
++        ssize_t written = write(openplay_fd, line, (size_t) len);
++        (void) written;
++    }
++#else
++    (void) token;
++#endif
+ }
+--- a/lib/logger.h	2026-12-22 10:35:02
++++ b/lib/logger.h	2026-12-22 10:36:32
+@@ -1,3 +1,5 @@
++/* Modified by the OpenPlay project, 22 Dec 2026 (patches/uxplay/0001 to 0003 in
++ * https://github.com/Developer1010x/open-play): declared openplay_event_init and openplay_event. */
+ /**
+  *  Copyright (C) 2011-2012  Juho Vähä-Herttua
+  *
+@@ -45,6 +47,15 @@
+ void logger_set_callback(logger_t *logger, logger_callback_t callback, void *cls);
+ 
+ void logger_log(logger_t *logger, int level, const char *fmt, ...);
++
++/* OpenPlay: moves the file descriptor named by $OPENPLAY_EVENT_FD to a
++ * close-on-exec one (so no program UxPlay starts holds it), and puts
++ * /dev/null in its old place. Call once, first thing in main. */
++void openplay_event_init(void);
++
++/* OpenPlay: writes one fixed token and a newline to that descriptor, if
++ * openplay_event_init found one. Never pass text from a client. */
++void openplay_event(const char *token);
+ 
+ #ifdef __cplusplus
+ }
+--- a/lib/raop_handlers.h	2026-12-22 10:35:02
++++ b/lib/raop_handlers.h	2026-12-22 10:36:32
+@@ -1,3 +1,5 @@
++/* Modified by the OpenPlay project, 22 Dec 2026 (patches/uxplay/0001 to 0003 in
++ * https://github.com/Developer1010x/open-play): PIN proof size, event tokens, and pairing state for the request gate. */
+ /**
+  *  Copyright (C) 2018  Juho Vähä-Herttua
+  *
+@@ -274,6 +276,7 @@
+          raop->callbacks.display_pin(raop->callbacks.cls, pin);
+     }
+     logger_log(raop->logger, LOGGER_INFO, "*** CLIENT MUST NOW ENTER PIN = \"%s\" AS AIRPLAY PASSWORD", pin);
++    openplay_event("pin-requested");
+ }
+ 
+ static void
+@@ -423,6 +426,7 @@
+             goto authentication_failed;
+         } else {
+             logger_log(raop->logger, LOGGER_DEBUG, "pair-pin-setup success\n");
++            openplay_event("pair-ok");
+         }
+         pairing_session_set_setup_status(conn->session);
+         plist_t res_root_node = plist_new_dict();
+@@ -436,6 +440,7 @@
+         return;
+     }
+  authentication_failed:;
++    openplay_event("pair-failed");
+     http_response_init(response, "RTSP/1.0", 470, "Client Authentication Failure");
+ }
+ 
+--- a/lib/raop_rtp_mirror.c	2026-12-22 10:35:02
++++ b/lib/raop_rtp_mirror.c	2026-12-22 10:36:32
+@@ -1,3 +1,5 @@
++/* Modified by the OpenPlay project, 22 Dec 2026 (patches/uxplay/0001 to 0003 in
++ * https://github.com/Developer1010x/open-play): event tokens when mirroring starts and ends. */
+ /*
+  * Copyright (c) 2019 dsafa22, All Rights Reserved.
+  *
+@@ -212,6 +214,7 @@
+         if (!raop_rtp_mirror->running) {
+             MUTEX_UNLOCK(raop_rtp_mirror->run_mutex);
+             logger_log(raop_rtp_mirror->logger, LOGGER_INFO, "raop_rtp_mirror->running is no longer true");
++            openplay_event("mirror-end");
+             break;
+         }
+         MUTEX_UNLOCK(raop_rtp_mirror->run_mutex);
+@@ -897,6 +900,7 @@
+                       uint8_t show_client_FPS_data)
+ {
+     logger_log(raop_rtp_mirror->logger, LOGGER_INFO, "raop_rtp_mirror starting mirroring");
++    openplay_event("mirror-start");
+     int use_ipv6 = 0;
+ 
+     assert(raop_rtp_mirror);
+--- a/uxplay.cpp	2026-12-22 10:35:02
++++ b/uxplay.cpp	2026-12-22 11:14:31
+@@ -1,3 +1,5 @@
++/* Modified by the OpenPlay project, 22 Dec 2026 (patches/uxplay/0001 to 0003 in
++ * https://github.com/Developer1010x/open-play): event descriptor set up first in main, refuse to run without a fixed PIN or (0003) a register, ready token. */
+ /**
+  * RPiPlay - An open-source AirPlay mirroring server for Raspberry Pi
+  * Copyright (C) 2019 Florian Draschbacher
+@@ -2876,6 +2878,7 @@
+ #else
+ int main (int argc, char *argv[]) {
+ #endif
++    openplay_event_init();
+     std::vector<char> server_hw_addr;
+     std::string config_file = "";
+ 
+@@ -2938,6 +2941,12 @@
+     }
+     parse_arguments (argc, argv);
+ 
++    /* OpenPlay: when it reads our events, it gave a fixed PIN; never serve without one. */
++    if (getenv("OPENPLAY_EVENT_FD") && !(pin_pw == 1 && pin > 9999)) {
++        openplay_event("refused no-fixed-pin");
++        exit(1);
++    }
++
+     log_level = (debug_log ? LOGGER_DEBUG_DATA : LOGGER_INFO);
+     if (debug_log && suppress_packet_debug_data) {
+         log_level = LOGGER_DEBUG;
+@@ -3203,6 +3212,11 @@
+     if (start_raop_server(display, tcp, udp, debug_log)) {
+         stop_dnssd();
+         cleanup();
++    } else if (pin_pw == 1 && pin > 9999) {
++        /* Only after the server started. The digits come from our startup file. */
++        char ready[32];
++        snprintf(ready, sizeof(ready), "ready pin %04u", (unsigned int) (pin % 10000));
++        openplay_event(ready);
+     }
+ 
+     if (lang.length() > 1) {

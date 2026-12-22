@@ -17,59 +17,73 @@ impl ReceiverWindow {
         let width = if room { 1000.0 } else { 520.0 };
         // Room sizes, or the text unchanged outside room mode.
         let big = |text: RichText, size: f32| if room { text.size(size) } else { text };
-        centred_column_width(ui, width, |ui| {
-            ui.label(big(RichText::new(&self.config.display_name).size(34.0), 72.0).strong());
-            ui.label(big(RichText::new("Ready to cast").size(16.0), 28.0).color(theme::SUCCESS));
-            ui.add_space(8.0);
-            theme::card(ui, |ui| {
-                ui.vertical_centered(|ui| {
-                    ui.label(big(
-                        RichText::new("Pick this name in OpenPlay on the other computer."),
-                        30.0,
-                    ));
-                    let address = self
-                        .local_address
-                        .map_or_else(|| "this computer".to_string(), |ip| ip.to_string());
-                    let hint = RichText::new(format!(
-                        "Not listed there? Add {address}, port {}",
-                        self.config.port
-                    ));
-                    ui.label(if room { hint.size(24.0) } else { hint.small() }.color(theme::MUTED));
+        // Taller than a laptop screen once the iPhone switch is on.
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                centred_column_width(ui, width, |ui| {
+                    ui.label(
+                        big(RichText::new(&self.config.display_name).size(34.0), 72.0).strong(),
+                    );
+                    ui.label(
+                        big(RichText::new("Ready to cast").size(16.0), 28.0).color(theme::SUCCESS),
+                    );
+                    ui.add_space(8.0);
+                    theme::card(ui, |ui| {
+                        ui.vertical_centered(|ui| {
+                            ui.label(big(
+                                RichText::new("Pick this name in OpenPlay on the other computer."),
+                                30.0,
+                            ));
+                            let address = self
+                                .local_address
+                                .map_or_else(|| "this computer".to_string(), |ip| ip.to_string());
+                            let hint = RichText::new(format!(
+                                "Not listed there? Add {address}, port {}",
+                                self.config.port
+                            ));
+                            ui.label(
+                                if room { hint.size(24.0) } else { hint.small() }
+                                    .color(theme::MUTED),
+                            );
 
-                    // Reach R1: on a VPN (Tailscale/WireGuard), the address above
-                    // is the LAN one, useless from another network. Show the VPN
-                    // address too, so someone elsewhere on the same VPN can add it.
-                    if let Some(vpn) = self.vpn_address {
-                        ui.add_space(4.0);
-                        let line = RichText::new(format!(
-                            "From another network: add {vpn}, port {}",
-                            self.config.port
-                        ));
-                        ui.label(
-                            if room { line.size(24.0) } else { line.small() }.color(theme::ACCENT),
-                        );
-                        let note = RichText::new(
-                            "Both computers must be on the same VPN (e.g. Tailscale).",
-                        );
-                        ui.label(
-                            if room { note.size(20.0) } else { note.small() }.color(theme::MUTED),
-                        );
+                            // Reach R1: on a VPN (Tailscale/WireGuard), the address above
+                            // is the LAN one, useless from another network. Show the VPN
+                            // address too, so someone elsewhere on the same VPN can add it.
+                            if let Some(vpn) = self.vpn_address {
+                                ui.add_space(4.0);
+                                let line = RichText::new(format!(
+                                    "From another network: add {vpn}, port {}",
+                                    self.config.port
+                                ));
+                                ui.label(
+                                    if room { line.size(24.0) } else { line.small() }
+                                        .color(theme::ACCENT),
+                                );
+                                let note = RichText::new(
+                                    "Both computers must be on the same VPN (e.g. Tailscale).",
+                                );
+                                ui.label(
+                                    if room { note.size(20.0) } else { note.small() }
+                                        .color(theme::MUTED),
+                                );
+                            }
+                        });
+                    });
+                    if let Some(why) = self.room_refused {
+                        ui.label(RichText::new(why).color(theme::WARNING));
                     }
+                    ui.add_space(8.0);
+                    if room {
+                        self.room_buttons(ui);
+                    } else {
+                        self.view_buttons(ui);
+                    }
+                    self.forget_button(ui);
+                    #[cfg(target_os = "linux")]
+                    self.apple.ui(ui, &self.config.display_name);
                 });
             });
-            if let Some(why) = self.room_refused {
-                ui.label(RichText::new(why).color(theme::WARNING));
-            }
-            ui.add_space(8.0);
-            if room {
-                self.room_buttons(ui);
-            } else {
-                self.view_buttons(ui);
-            }
-            self.forget_button(ui);
-            #[cfg(target_os = "linux")]
-            self.apple.ui(ui, &self.config.display_name);
-        });
     }
 
     pub(super) fn view_buttons(&mut self, ui: &mut egui::Ui) {
