@@ -133,7 +133,10 @@ impl Lock {
                 .open(path)
             {
                 Ok(_) => return Ok(Lock(path.to_path_buf())),
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                // On Windows a lock file that the last save just removed can
+                // still be "delete pending", and making it again then fails
+                // with PermissionDenied, not AlreadyExists: it is still taken.
+                Err(e) if e.kind() == ErrorKind::AlreadyExists || still_held_on_windows(&e) => {
                     let stale = std::fs::metadata(path)
                         .and_then(|m| m.modified())
                         .ok()
@@ -208,12 +211,33 @@ fn replace(path: &Path, folder: &Path, name: &str, contents: &[u8]) -> std::io::
     })()
     .and_then(|()| {
         drop(file);
-        std::fs::rename(&temp, path)
+        rename_retrying(&temp, path)
     });
     if result.is_err() {
         let _ = std::fs::remove_file(&temp);
     }
     result
+}
+
+/// Whether `e` is Windows saying a file is briefly held by someone else: a file
+/// still being deleted, or one a virus scanner or indexer has open. Never true
+/// elsewhere, where PermissionDenied means what it says.
+fn still_held_on_windows(e: &std::io::Error) -> bool {
+    cfg!(windows) && e.kind() == ErrorKind::PermissionDenied
+}
+
+/// `rename`, tried again for up to [`LOCK_WAIT`] while Windows says the target
+/// is briefly held (see [`still_held_on_windows`]).
+fn rename_retrying(from: &Path, to: &Path) -> std::io::Result<()> {
+    let start = Instant::now();
+    loop {
+        match std::fs::rename(from, to) {
+            Err(e) if still_held_on_windows(&e) && start.elapsed() < LOCK_WAIT => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            result => return result,
+        }
+    }
 }
 
 /// Sets one key. In place where it exists, so that comments around it stay.
