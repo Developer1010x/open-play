@@ -57,8 +57,20 @@ impl ReceiverWindow {
         else {
             return;
         };
+        if arrived.at.elapsed() >= theme::CLIPBOARD_MAX_WAIT {
+            // Not written: it would replace what was copied since.
+            self.clipboard.toast = Some((
+                format!(
+                    "Text from {} waited too long and was not put on the clipboard.",
+                    arrived.sender_name
+                ),
+                Instant::now(),
+            ));
+            return;
+        }
         theme::copy_text(ctx, arrived.text);
-        // The system does not say whether the write worked.
+        // Only a focused window writes (see `theme::clipboard_free`); the
+        // system does not say whether the write worked.
         self.clipboard.arrived = Some(theme::Notice::new(format!(
             "Text from {} was put on the clipboard.",
             arrived.sender_name
@@ -272,6 +284,7 @@ mod tests {
         {
             let mut view = view.lock().unwrap();
             view.arrived = Some(ArrivedText {
+                at: std::time::Instant::now(),
                 connection: id(1),
                 sender_name: "Guest".into(),
                 text: "http://example.invalid".into(),
@@ -368,6 +381,7 @@ mod tests {
         let ctx = egui::Context::default();
         let view = SharedClipboardView::default();
         let arrived = |text: &str| ArrivedText {
+            at: std::time::Instant::now(),
             connection: id(1),
             sender_name: "Guest".into(),
             text: text.into(),
@@ -385,6 +399,63 @@ mod tests {
             window.take_arrived_clipboard(ctx);
         });
         assert_eq!(output.platform_output.copied_text, "from the guest");
+    }
+
+    /// A window without focus is not written to: some systems drop the write
+    /// and say nothing. The text waits and no notice claims it was copied.
+    #[test]
+    fn text_waits_while_the_window_has_no_focus() {
+        let ctx = egui::Context::default();
+        let view = SharedClipboardView::default();
+        view.lock().unwrap().arrived = Some(ArrivedText {
+            connection: id(1),
+            sender_name: "Guest".into(),
+            text: "from the guest".into(),
+            at: Instant::now(),
+        });
+        let (net, _sent) = NetHandle::for_test(view.clone());
+        let mut window = ReceiverWindow::new(&ctx, AppConfig::default(), Some(net), false);
+        let run = |window: &mut ReceiverWindow, focused: bool| {
+            let input = egui::RawInput {
+                focused,
+                ..Default::default()
+            };
+            ctx.run(input, |ctx| window.take_arrived_clipboard(ctx))
+                .platform_output
+                .copied_text
+        };
+        assert_eq!(run(&mut window, false), "");
+        assert!(view.lock().unwrap().arrived.is_some(), "still waiting");
+        assert!(window.clipboard.arrived.is_none(), "no claim it was copied");
+        assert_eq!(run(&mut window, true), "from the guest");
+        assert!(window.clipboard.arrived.is_some());
+    }
+
+    /// Text that waited longer than the limit would replace what the person
+    /// copied since. It is dropped, and they are told.
+    #[test]
+    fn text_that_waited_too_long_is_not_written() {
+        let ctx = egui::Context::default();
+        let view = SharedClipboardView::default();
+        view.lock().unwrap().arrived = Some(ArrivedText {
+            connection: id(1),
+            sender_name: "Guest".into(),
+            text: "old text".into(),
+            at: Instant::now() - theme::CLIPBOARD_MAX_WAIT,
+        });
+        let (net, _sent) = NetHandle::for_test(view.clone());
+        let mut window = ReceiverWindow::new(&ctx, AppConfig::default(), Some(net), false);
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            window.take_arrived_clipboard(ctx)
+        });
+        assert_eq!(output.platform_output.copied_text, "");
+        assert!(view.lock().unwrap().arrived.is_none(), "and not kept");
+        assert!(window.clipboard.arrived.is_none());
+        assert!(window
+            .clipboard
+            .toast
+            .as_ref()
+            .is_some_and(|(text, _)| text.contains("waited too long")));
     }
 
     /// The clipboard and files questions are drawn only over video, so with

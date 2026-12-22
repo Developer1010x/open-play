@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use openplay_ui as theme;
+
 /// Live figures of a running cast.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CastStats {
@@ -91,7 +93,7 @@ struct Clip {
     /// Text the window read after "Send clipboard", until the cast takes it.
     to_send: Option<String>,
     /// Text from the receiver, until the window puts it on the clipboard.
-    arrived: Option<String>,
+    arrived: Option<(String, Instant)>,
     /// A sentence to show for a short while, and when it was set.
     note: Option<(String, Instant)>,
     /// "Send clipboard" was pressed and the window asked the system for the
@@ -352,15 +354,24 @@ impl CastControl {
         let mut live = self.live();
         // The cast sees a Stop only on its next round.
         if live.clip.is_shared() {
-            live.clip.arrived = Some(text);
+            live.clip.arrived = Some((text, Instant::now()));
         }
     }
 
     /// Text from the receiver to put on the clipboard, only once.
     pub fn take_clipboard_arrived(&self) -> Option<String> {
         let mut live = self.live();
-        let text = live.clip.arrived.take();
-        text.filter(|_| live.clip.is_shared())
+        let (text, at) = live.clip.arrived.take().filter(|_| live.clip.is_shared())?;
+        if at.elapsed() >= theme::CLIPBOARD_MAX_WAIT {
+            // Not written: it would replace what was copied since.
+            live.clip.note = Some((
+                "Text from the receiver waited too long and was not put on the clipboard."
+                    .to_string(),
+                Instant::now(),
+            ));
+            return None;
+        }
+        Some(text)
     }
 
     pub fn set_clipboard_note(&self, note: String) {
@@ -532,6 +543,25 @@ mod tests {
         assert_eq!(control.take_clipboard_to_send(), None);
         assert_eq!(control.take_clipboard_arrived(), None);
         assert_eq!(control.clipboard_read_since(), None);
+    }
+
+    /// Text that waited longer than the limit is dropped with a sentence, not
+    /// written over what was copied since.
+    #[test]
+    fn clipboard_text_that_waited_too_long_is_dropped_and_the_person_told() {
+        let control = CastControl::new(None);
+        control.set_clipboard(ClipboardShare::On);
+        control.set_clipboard_arrived("old".to_string());
+        let old = Instant::now() - theme::CLIPBOARD_MAX_WAIT;
+        control.live().clip.arrived = Some(("old".to_string(), old));
+        assert_eq!(control.take_clipboard_arrived(), None);
+        assert!(control
+            .clipboard_note()
+            .is_some_and(|note| note.contains("waited too long")));
+        assert_eq!(control.take_clipboard_arrived(), None, "and not kept");
+
+        control.set_clipboard_arrived("fresh".to_string());
+        assert_eq!(control.take_clipboard_arrived().as_deref(), Some("fresh"));
     }
 
     /// The cast carries out a Stop a moment after it was pressed. Text that

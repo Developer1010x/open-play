@@ -80,6 +80,9 @@ pub struct ArrivedText {
     pub connection: ConnectionId,
     pub sender_name: String,
     pub text: String,
+    /// When it arrived, so that text which waited too long is not put on a
+    /// clipboard the person has used since.
+    pub at: std::time::Instant,
 }
 
 pub type SharedClipboardView = Arc<Mutex<ClipboardView>>;
@@ -585,7 +588,7 @@ impl ClipboardTask {
                                 if !self.allowed.load(Ordering::SeqCst) {
                                     return;
                                 }
-                                view.arrived = Some(ArrivedText {
+                                view.arrived = Some(ArrivedText { at: std::time::Instant::now(),
                                     connection: self.connection,
                                     sender_name: self.sender_name.clone(),
                                     text,

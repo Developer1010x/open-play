@@ -387,12 +387,23 @@ fn clipboard_write_id() -> egui::Id {
     egui::Id::new("openplay-clipboard-written")
 }
 
-/// Whether nothing was put on the system clipboard yet in this frame. A
-/// second write in one frame would replace the first unseen, so text that
-/// arrives while one was written waits for the next frame.
+/// How long text from another device may wait for the window to be shown and
+/// focused. Later than this the person has probably copied something newer,
+/// which the late text would replace, so it is dropped and they are told.
+pub const CLIPBOARD_MAX_WAIT: Duration = Duration::from_secs(60);
+
+/// Whether text may be put on the system clipboard in this frame. Two
+/// conditions:
+///
+/// - Nothing was put there yet in this frame. A second write would replace
+///   the first unseen, so text that arrives meanwhile waits for the next frame.
+/// - The window has focus. Some systems (Wayland) ignore a clipboard write
+///   from a window that is not focused, and say nothing; the text would be
+///   lost while the screen said it was copied. It waits until the window is
+///   focused, up to [`CLIPBOARD_MAX_WAIT`].
 pub fn clipboard_free(ctx: &egui::Context) -> bool {
     let pass = ctx.cumulative_pass_nr();
-    ctx.data(|d| d.get_temp::<u64>(clipboard_write_id())) != Some(pass)
+    ctx.input(|i| i.focused) && ctx.data(|d| d.get_temp::<u64>(clipboard_write_id())) != Some(pass)
 }
 
 /// Puts `text` on the system clipboard. Check [`clipboard_free`] first.
