@@ -1,0 +1,33 @@
+#!/bin/sh
+# Runs the real Rust sender client against the Kotlin signaling server
+# (android/core-net), on this machine, over loopback TLS:
+#
+#   - `pinned_probe` (crates/net/openplay-signaling/examples/) connects with
+#     `client_config_pinned(<the server's fingerprint>)`, sends a SessionRequest
+#     and must get the server's reply; Kotlin must decode the request and write
+#     it back byte for byte as Rust sent it;
+#   - the same probe given a WRONG fingerprint must refuse the server.
+#
+# Needs cargo and Java 17 (JAVA_HOME). Prints the probe's output and the totals.
+#
+#   scripts/android-net-interop
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+
+cargo build --locked -p openplay-signaling --example pinned_probe
+target=${CARGO_TARGET_DIR:-$root/target}
+# Cargo reads a relative CARGO_TARGET_DIR from here; Gradle would read it from android/.
+case $target in /*) ;; *) target="$root/$target" ;; esac
+probe="$target/debug/examples/pinned_probe"
+[ -x "$probe" ] || { echo "no probe at $probe" >&2; exit 1; }
+
+./android/gradlew -p android :core-net:test --console=plain \
+    --tests org.openplay.core.net.RustClientInteropTest \
+    -Popenplay.rustProbe="$probe" --rerun-tasks
+
+xml="android/core-net/build/test-results/test/TEST-org.openplay.core.net.RustClientInteropTest.xml"
+sed -n '/<system-out>/,/<\/system-out>/p' "$xml" | sed -e 's/<system-out><!\[CDATA\[//' -e 's/\]\]><\/system-out>//' -e '/^$/d'
+grep -o '<testsuite [^>]*>' "$xml" | sed -E 's/.*tests="([0-9]+)" skipped="([0-9]+)" failures="([0-9]+)" errors="([0-9]+)".*/RustClientInteropTest tests=\1 skipped=\2 failures=\3 errors=\4/'
+# Skipped means the probe path did not reach the test: that is a failure here.
+grep -q 'skipped="0" failures="0" errors="0"' "$xml"

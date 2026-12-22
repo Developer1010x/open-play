@@ -1,0 +1,29 @@
+{
+  "about": "certificate_fingerprint (crates/core/openplay-crypto/src/lib.rs): SHA-256 of the DER bytes, upper-case hex pairs joined by ':'. This is the fp TXT value and the fingerprint the code is bound to. `normalised` is lower-case hex with every non-hex character dropped (pairing.rs, tls.rs). generated_certificate is a CertificateManager certificate (public part only); read its PEM and hash the DER.",
+  "cases": [
+    {
+      "der_hex": "",
+      "fingerprint": "E3:B0:C4:42:98:FC:1C:14:9A:FB:F4:C8:99:6F:B9:24:27:AE:41:E4:64:9B:93:4C:A4:95:99:1B:78:52:B8:55",
+      "name": "empty",
+      "normalised": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "der_hex": "6f70656e706c61792066697874757265206365727469666963617465",
+      "fingerprint": "D2:12:7A:0D:3C:42:F6:A7:E6:74:33:4F:B9:3E:2D:A1:69:7E:60:ED:65:E9:07:B0:DA:73:AA:3A:53:CE:58:5C",
+      "name": "fixture_text",
+      "normalised": "d2127a0d3c42f6a7e674334fb93e2da1697e60ed65e907b0da73aa3a53ce585c"
+    },
+    {
+      "der_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+      "fingerprint": "40:AF:F2:E9:D2:D8:92:2E:47:AF:D4:64:8E:69:67:49:71:58:78:5F:BD:1D:A8:70:E7:11:02:66:BF:94:48:80",
+      "name": "all_byte_values",
+      "normalised": "40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880"
+    },
+    {
+      "cert_pem": "-----BEGIN CERTIFICATE-----\nMIIBUjCB+aADAgECAhR3nb59UrAo1Dmr8yzvcy/wRP7xKjAKBggqhkjOPQQDAjAa\nMRgwFgYDVQQDDA9PcGVuUGxheSBEZXZpY2UwHhcNMjQwMTAxMDAwMDAwWhcNMzQw\nMTAxMDAwMDAwWjAaMRgwFgYDVQQDDA9PcGVuUGxheSBEZXZpY2UwWTATBgcqhkjO\nPQIBBggqhkjOPQMBBwNCAASqeZzAUqEo2kMirvnvssDpsnm7r5NbNyx91aj5Yiac\nBnDrVdEOgNWfgrBGmVGrMXcfHkUePYPzTv/I/f0EzyZNox0wGzAZBgNVHREEEjAQ\ngg5vcGVucGxheS5sb2NhbDAKBggqhkjOPQQDAgNIADBFAiAkjNODrgXTgCMzY77O\nb+ZgpH0TqRiHM5hwpn6wHm9dxAIhAIMrg4rONcg5e4lpwNFP2tco3j4+1fU/QFzg\n5CQRwl5Y\n-----END CERTIFICATE-----\n",
+      "fingerprint": "5C:90:36:33:14:22:09:EF:F9:F1:11:9A:CB:34:30:02:C6:74:A1:87:A6:A1:DA:99:90:C0:E3:10:03:F0:11:69",
+      "name": "generated_certificate",
+      "normalised": "5c903633142209eff9f1119acb343002c674a187a6a1da9990c0e31003f01169"
+    }
+  ]
+}
