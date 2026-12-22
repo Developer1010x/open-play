@@ -29,7 +29,10 @@ class ReceiverActivityHelper(
 
     fun onStart() = ReceiverController.observe(screen.listener)
 
-    fun onStop() = ReceiverController.unobserve(screen.listener)
+    fun onStop() {
+        ReceiverController.unobserve(screen.listener)
+        screen.detach()
+    }
 
     fun onDestroy() {
         if (activity.isFinishing) ReceiverController.stop()

@@ -1,0 +1,43 @@
+--------- beginning of main
+12-23 01:52:51.881 12149 12186 I OpenPlay: receiver listening on port 7290
+12-23 01:52:56.716 12149 12203 I OpenPlay: mDNS service registered on port 7290
+12-23 01:53:16.682 12149 12231 I OpenPlay: cast engine made
+12-23 01:53:17.177 12149 12231 I OpenPlay: cast media made for 1 sender(s)
+12-23 01:53:17.268 12149 12149 I OpenPlay: cast view shown
+12-23 01:53:18.227 12149 12227 I OpenPlay: Rejecting message from /127.0.0.1: candidate must start with "candidate:" and be printable ASCII
+12-23 01:53:18.272 12149 12305 I OpenPlay: offer received, 1667 bytes
+12-23 01:53:18.501 12149 12305 I OpenPlay: remote ICE gathering complete
+12-23 01:53:18.712 12149 12305 I OpenPlay: cast stats fps=0.0 decode_ms=0.0 kbps=0 frames=0 dropped=0 lost=0 size=0x0 decoder=-
+12-23 01:53:19.204 12149 12305 I OpenPlay: answer sent, 1149 bytes
+12-23 01:53:19.483 12149 12305 I OpenPlay: cast stats fps=0.0 decode_ms=0.0 kbps=0 frames=0 dropped=0 lost=0 size=0x0 decoder=-
+12-23 01:53:19.484 12149 12305 I OpenPlay: connection CONNECTING
+12-23 01:53:20.455 12149 12305 I OpenPlay: cast stats fps=0.0 decode_ms=0.0 kbps=0 frames=0 dropped=0 lost=0 size=0x0 decoder=-
+12-23 01:53:21.456 12149 12305 I OpenPlay: cast stats fps=0.0 decode_ms=0.0 kbps=0 frames=0 dropped=0 lost=0 size=0x0 decoder=-
+12-23 01:53:21.617 12149 12305 I OpenPlay: connection CONNECTED
+12-23 01:53:22.493 12149 12305 I OpenPlay: cast stats fps=0.0 decode_ms=0.0 kbps=2833 frames=0 dropped=0 lost=43 size=0x0 decoder=-
+12-23 01:53:23.625 12149 12305 I OpenPlay: cast stats fps=0.0 decode_ms=0.0 kbps=1687 frames=0 dropped=0 lost=43 size=0x0 decoder=c2.goldfish.h264.decoder
+12-23 01:53:23.677 12149 12305 I OpenPlay: cast first frame 1280x720, 5402 ms after the offer
+12-23 01:53:26.196 12149 12305 I OpenPlay: cast stats fps=0.0 decode_ms=879.5 kbps=1158 frames=2 dropped=0 lost=439 size=1280x720 decoder=c2.goldfish.h264.decoder
+12-23 01:53:27.904 12149 12305 I OpenPlay: cast stats fps=0.0 decode_ms=879.5 kbps=1931 frames=2 dropped=0 lost=560 size=1280x720 decoder=c2.goldfish.h264.decoder
+12-23 01:53:28.284 12149 12305 I OpenPlay: cast stats fps=0.0 decode_ms=879.5 kbps=6430 frames=2 dropped=0 lost=563 size=1280x720 decoder=c2.goldfish.h264.decoder
+12-23 01:53:29.156 12149 12305 I OpenPlay: cast stats fps=0.0 decode_ms=879.5 kbps=5405 frames=2 dropped=88 lost=703 size=1280x720 decoder=c2.goldfish.h264.decoder
+12-23 01:53:30.735 12149 12305 I OpenPlay: cast stats fps=2.0 decode_ms=825.0 kbps=2480 frames=4 dropped=172 lost=703 size=1280x720 decoder=c2.goldfish.h264.decoder
+12-23 01:53:31.630 12149 12305 I OpenPlay: cast stats fps=3.0 decode_ms=772.3 kbps=2426 frames=7 dropped=176 lost=703 size=1280x720 decoder=c2.goldfish.h264.decoder
+12-23 01:53:32.501 12149 12305 I OpenPlay: cast stats fps=3.0 decode_ms=600.5 kbps=2862 frames=10 dropped=180 lost=703 size=1280x720 decoder=c2.goldfish.h264.decoder
+12-23 01:53:34.061 12149 12305 I OpenPlay: cast stats fps=2.0 decode_ms=526.7 kbps=1070 frames=12 dropped=259 lost=703 size=1280x720 decoder=c2.goldfish.h264.decoder
+12-23 01:53:34.664 12149 12305 I OpenPlay: cast stats fps=3.0 decode_ms=481.1 kbps=3607 frames=15 dropped=270 lost=703 size=1280x720 decoder=c2.goldfish.h264.decoder
+12-23 01:53:36.061 12149 12305 I OpenPlay: cast stats fps=2.0 decode_ms=508.8 kbps=2848 frames=18 dropped=273 lost=740 size=1280x720 decoder=c2.goldfish.h264.decoder
+12-23 01:53:36.589 12149 12305 I OpenPlay: cast stats fps=3.0 decode_ms=502.8 kbps=2234 frames=20 dropped=340 lost=740 size=1280x720 decoder=c2.goldfish.h264.decoder
+12-23 01:53:37.960 12149 12305 I OpenPlay: cast stats fps=2.0 decode_ms=482.0 kbps=484 frames=22 dropped=341 lost=740 size=1280x720 decoder=c2.goldfish.h264.decoder
+12-23 01:53:38.696 12149 12305 I OpenPlay: cast stats fps=2.0 decode_ms=471.1 kbps=5121 frames=24 dropped=342 lost=841 size=1280x720 decoder=c2.goldfish.h264.decoder
+12-23 01:53:39.624 12149 12305 I OpenPlay: cast stats fps=2.0 decode_ms=445.4 kbps=3396 frames=26 dropped=427 lost=869 size=1280x720 decoder=c2.goldfish.h264.decoder
+12-23 01:53:40.743 12149 12305 I OpenPlay: cast stats fps=2.0 decode_ms=426.1 kbps=2517 frames=29 dropped=433 lost=869 size=1280x720 decoder=c2.goldfish.h264.decoder
+12-23 01:53:41.875 12149 12305 I OpenPlay: cast stats fps=3.0 decode_ms=409.3 kbps=2174 frames=32 dropped=506 lost=869 size=1280x720 decoder=c2.goldfish.h264.decoder
+12-23 01:53:43.761 12149 12305 I OpenPlay: cast stats fps=2.0 decode_ms=388.4 kbps=1572 frames=35 dropped=509 lost=869 size=1280x720 decoder=c2.goldfish.h264.decoder
+12-23 01:53:44.488 12149 12305 I OpenPlay: cast stats fps=2.0 decode_ms=378.0 kbps=2232 frames=37 dropped=513 lost=869 size=1280x720 decoder=c2.goldfish.h264.decoder
+12-23 01:53:45.036 12149 12305 I OpenPlay: cast stats fps=1.0 decode_ms=373.7 kbps=5550 frames=39 dropped=589 lost=869 size=1280x720 decoder=c2.goldfish.h264.decoder
+12-23 01:53:48.033 12149 12305 I OpenPlay: cast stats fps=0.0 decode_ms=374.7 kbps=962 frames=40 dropped=593 lost=869 size=1280x720 decoder=c2.goldfish.h264.decoder
+12-23 01:53:48.788 12149 12305 I OpenPlay: cast stats fps=0.0 decode_ms=374.7 kbps=5013 frames=40 dropped=593 lost=1272 size=1280x720 decoder=c2.goldfish.h264.decoder
+12-23 01:53:57.841 12149 12231 I OpenPlay: cast media freed, engine freed
+12-23 01:53:57.937 12149 12149 I OpenPlay: cast view released
+12-23 01:53:58.597 12149 12149 I OpenPlay: cast engine closed

@@ -1,0 +1,17 @@
+full: CONNECTED
+full: CODE_WANTED
+full: CODE_SENT
+full: RECEIVER_PROVED_CODE
+full: ACCEPTED
+full: PONG rtt_ms=117
+full: OFFER_SENT bytes=1667 ms=444
+full: ANSWER bytes=1149 ms=2197 h264=true opus=true nack=true
+full: MEDIA_CONNECTED ms=4534
+full: PONG rtt_ms=66
+full: PONG rtt_ms=365
+full: PONG rtt_ms=492
+full: PONG rtt_ms=507
+full: PONG rtt_ms=68
+full: PONG rtt_ms=814
+full: RESULT ok media_seconds=30 frames_sent=888 video_bytes_sent=8809227 audio_bytes_sent=5250 remote_candidates=2 pongs=7
+full: exit 0

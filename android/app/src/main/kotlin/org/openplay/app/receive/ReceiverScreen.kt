@@ -11,8 +11,10 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.widget.Button
 import android.widget.CheckBox
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -20,12 +22,15 @@ import org.openplay.BuildConfig
 import org.openplay.R
 import org.openplay.core.net.QuestionSlot
 import org.openplay.core.protocol.GateStatus
+import org.webrtc.EglBase
+import org.webrtc.RendererCommon
+import org.webrtc.SurfaceViewRenderer
 import java.net.Inet4Address
 
 /**
  * The receiver's pages, shared by both builds: waiting (name, address, short
  * fingerprint, "Forget remembered devices"), the Allow prompt, the code, and
- * connected. Like the desktop receiver (`window/prompt.rs`): the prompt says the
+ * the cast itself. Like the desktop receiver (`window/prompt.rs`): the prompt says the
  * name is the sender's choice, "Remember this device" starts unticked for each
  * prompt, and Allow and Deny work only 800 ms after the prompt appears
  * ([QuestionSlot]). Nothing here answers for the person.
@@ -42,7 +47,7 @@ class ReceiverScreen(
         gravity = Gravity.CENTER_HORIZONTAL
         setPadding(dp(24), dp(32), dp(24), dp(32))
     }
-    val view: View = ScrollView(activity).apply {
+    private val pages: View = ScrollView(activity).apply {
         isFillViewport = true
         addView(content, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         // targetSdk 35+ draws edge to edge: keep the pages clear of the status and navigation bars.
@@ -58,6 +63,47 @@ class ReceiverScreen(
         }
     }
 
+
+    /**
+     * The cast (#188, #189): black, the video in the middle at its own aspect
+     * ratio (letterboxed or pillarboxed, never cropped or stretched), and a bar
+     * with the status and End over it. A tap on the video shows or hides the bar.
+     */
+    private val videoBox = FrameLayout(activity)
+    private val castStatus = TextView(activity).apply {
+        setTextColor(Color.WHITE)
+        textSize = 16f
+        setPadding(dp(12), 0, dp(12), 0)
+    }
+    private var castEnd: () -> Unit = {}
+    private val castBar = LinearLayout(activity).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        setBackgroundColor(Color.argb(0x99, 0, 0, 0))
+        setPadding(dp(8), dp(8), dp(8), dp(8))
+        addView(castStatus, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(makeButton("End", true) { castEnd() })
+        setOnApplyWindowInsetsListener { v, insets ->
+            @Suppress("DEPRECATION")
+            v.setPadding(dp(8) + insets.systemWindowInsetLeft, dp(8) + insets.systemWindowInsetTop, dp(8) + insets.systemWindowInsetRight, dp(8))
+            insets
+        }
+    }
+    private val castLayer = FrameLayout(activity).apply {
+        setBackgroundColor(Color.BLACK)
+        visibility = View.GONE
+        addView(videoBox, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        addView(castBar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
+        setOnClickListener { castBar.visibility = if (castBar.visibility == View.VISIBLE) View.GONE else View.VISIBLE }
+    }
+    private var renderer: SurfaceViewRenderer? = null
+    /** The engine's EglBase the view was made with; a new engine means a new view. */
+    private var rendererEgl: EglBase? = null
+
+    val view: View = FrameLayout(activity).apply {
+        addView(pages, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        addView(castLayer, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+    }
+
     private var remember = false
     private var rememberFor: QuestionSlot.Question? = null
     private var note: String? = null
@@ -66,9 +112,20 @@ class ReceiverScreen(
 
     val listener: (ReceiverController.State) -> Unit = { render(it) }
 
+    /** The activity stopped: let go of the video view (it is made again on the next state). */
+    fun detach() = hideCast()
+
     private fun render(state: ReceiverController.State) {
         last = state
         main.removeCallbacks(rearm)
+        val running = state as? ReceiverController.State.Running
+        val cast = running?.casts?.firstOrNull()
+        // A prompt or code for another sender always comes first: it needs the person.
+        if (cast != null && running.egl != null && running.status == GateStatus.Waiting) {
+            showCast(cast, running.egl)
+        } else {
+            hideCast()
+        }
         content.removeAllViews()
         when (state) {
             ReceiverController.State.Starting -> {
@@ -107,6 +164,9 @@ class ReceiverScreen(
         text("Address: ${addresses().joinToString(", ") { "$it:${state.port}" }.ifEmpty { "no network" }}")
         text("Fingerprint: ${shortFingerprint(state.fingerprint)}")
         text("A computer on this network can find this device in its OpenPlay list.")
+        val (w, h) = realSize()
+        val (sw, sh) = CastStatus.secondScreenSize(w, h)
+        text("Screen: ${maxOf(w, h)} x ${minOf(w, h)}. For Second Screen, pick $sw x $sh on the computer and hold this device sideways.")
         note?.let { text(it) }
         button("Forget remembered devices", enabled = true) {
             ReceiverController.forgetRemembered { ok ->
@@ -166,9 +226,77 @@ class ReceiverScreen(
         title("Connected")
         for (sender in state.admitted) {
             big(sender.displayName, accent = true)
-            text("Connected — video comes in a later release.")
+            text(CastStatus.text(CastPhase.CONNECTING, sender.displayName))
             button("End", enabled = true) { ReceiverController.endSession(sender.connection) }
         }
+    }
+
+    private fun showCast(cast: CastSessions.Cast, egl: EglBase) {
+        // By identity: eglBaseContext is a new wrapper on every call, the EglBase is not.
+        if (renderer != null && rendererEgl !== egl) hideCast()
+        val r = renderer ?: SurfaceViewRenderer(activity).also { r ->
+            r.init(egl.eglBaseContext, null)
+            r.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
+            r.setEnableHardwareScaler(true)
+            // Wrapped and centred: the view measures itself to the frame's aspect inside the screen.
+            videoBox.addView(r, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+            renderer = r
+            rendererEgl = egl
+            android.util.Log.i("OpenPlay", "cast view shown")
+            ReceiverController.VideoOut.target = r
+            castBar.visibility = View.VISIBLE
+        }
+        r.contentDescription = "Cast from ${cast.sender}"
+        castStatus.text = CastStatus.text(cast.phase, cast.sender)
+        castEnd = { ReceiverController.endSession(cast.connection) }
+        castLayer.visibility = View.VISIBLE
+        immersive(true)
+    }
+
+    private fun hideCast() {
+        val r = renderer ?: return
+        ReceiverController.VideoOut.target = null
+        videoBox.removeView(r)
+        r.release()
+        android.util.Log.i("OpenPlay", "cast view released")
+        renderer = null
+        rendererEgl = null
+        castLayer.visibility = View.GONE
+        immersive(false)
+    }
+
+    /** The cast fills the screen: system bars hidden, back with a swipe from the edge. */
+    private fun immersive(on: Boolean) {
+        val window = activity.window
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val c = window.insetsController ?: return
+            if (on) {
+                c.hide(WindowInsets.Type.systemBars())
+                c.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            } else {
+                c.show(WindowInsets.Type.systemBars())
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = if (on) {
+                View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            } else {
+                0
+            }
+        }
+    }
+
+    /** The display's full size in pixels, bars included. */
+    private fun realSize(): Pair<Int, Int> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val b = activity.windowManager.maximumWindowMetrics.bounds
+            return b.width() to b.height()
+        }
+        val p = android.graphics.Point()
+        @Suppress("DEPRECATION")
+        activity.windowManager.defaultDisplay.getRealSize(p)
+        return p.x to p.y
     }
 
     private fun footer() {

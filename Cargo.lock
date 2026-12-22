@@ -3462,11 +3462,13 @@ dependencies = [
  "openplay-abilities",
  "openplay-crypto",
  "openplay-protocol",
+ "openplay-signaling",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]

@@ -38,6 +38,11 @@ android {
             // A separate application id: both can be installed side by side,
             // and they are separate listings and signing paths (section 9b).
             applicationIdSuffix = ".board"
+            // R8 (minify, turned on for every board variant below) removes
+            // libwebrtc's ScreenCapturerAndroid, its only MediaProjection user,
+            // and keeps everything else; verifyBoard*NoCapture then reads the
+            // shrunk dex. Decision of 23 Dec 2026, design note section 17.1.
+            proguardFiles("board-r8.pro")
         }
     }
 
@@ -86,6 +91,9 @@ dependencies {
     // the Gate) and core-crypto (the JNI pairing and paired-senders.json).
     implementation(project(":core-net"))
     implementation(project(":core-crypto"))
+    // Receiving a cast's media (#188): libwebrtc, the answerer and the video sink.
+    // In the board build too: R8 strips libwebrtc's screen capturer there.
+    implementation(project(":core-media"))
     // Notice Sync (#198) is phone only: the board never reads notifications.
     "phoneImplementation"(project(":core-notices"))
 
@@ -97,7 +105,8 @@ dependencies {
 /**
  * Fails if a board build could capture the screen, the microphone or the camera:
  * a forbidden permission or any foreground service in the merged manifest, or a
- * MediaProjection or Share class in its dex.
+ * MediaProjection or Share class in its dex. Also fails if R8 removed a class
+ * that native code loads by name, which would crash the board at runtime.
  */
 abstract class VerifyBoardNoCapture : DefaultTask() {
     @get:InputFile
@@ -139,6 +148,7 @@ abstract class VerifyBoardNoCapture : DefaultTask() {
         val apks = apkDir.get().asFile.walk().filter { it.isFile && it.name.endsWith(".apk") }.toList()
         if (apks.isEmpty()) problems += "no APK found in ${apkDir.get().asFile}"
         for (apk in apks) {
+            val missing = REQUIRED_DEX_TYPES.toMutableSet()
             ZipFile(apk).use { zip ->
                 for (entry in zip.entries().asSequence().filter { it.name.endsWith(".dex") }) {
                     val dex = zip.getInputStream(entry).use { it.readBytes() }
@@ -147,8 +157,10 @@ abstract class VerifyBoardNoCapture : DefaultTask() {
                             problems += "dex: ${apk.name}!${entry.name} refers to $type"
                         }
                     }
+                    missing.removeAll { indexOf(dex, it.toByteArray(Charsets.UTF_8)) >= 0 }
                 }
             }
+            for (type in missing) problems += "dex: ${apk.name} lacks $type, which native code loads by name (board-r8.pro)"
         }
 
         val out = report.get().asFile
@@ -191,10 +203,23 @@ abstract class VerifyBoardNoCapture : DefaultTask() {
             "Lorg/openplay/app/notices/",
             "Lorg/openplay/core/notices/",
         )
+
+        // Classes found only by name from native code, so R8 cannot see they are
+        // used. libwebrtc aborts the app on load without JniZero (#188, emulator).
+        val REQUIRED_DEX_TYPES = listOf(
+            "Lorg/jni_zero/JniZero;",
+            "Lorg/webrtc/PeerConnectionFactory;",
+            "Lorg/openplay/core/crypto/Pairing;",
+        )
     }
 }
 
 androidComponents {
+    // Minify every board variant, debug included, so the dex the check reads is
+    // the shrunk one and holds no MediaProjection. The phone is not shrunk.
+    beforeVariants(selector().withFlavor("role" to "board")) { variant ->
+        variant.isMinifyEnabled = true
+    }
     onVariants(selector().withFlavor("role" to "board")) { variant ->
         val name = "verify${variant.name.replaceFirstChar { it.uppercase() }}NoCapture"
         val task = tasks.register<VerifyBoardNoCapture>(name) {

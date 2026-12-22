@@ -40,9 +40,17 @@ import java.util.concurrent.atomic.AtomicBoolean
  * leaves the screen and its handle is freed, every session is forgotten). Build
  * a new server, gate and session to start again.
  *
- * Messages that are not the gate's own (SDP, ICE, ping, bitrate hints) from a
+ * Messages that are not the gate's own (SDP, ICE, bitrate hints) from a
  * connection already let in go to [onSessionMessage], for the media layer, on
- * the gate thread. From anyone else they are dropped, as in Rust.
+ * the gate thread. From anyone else they are dropped, as in Rust. A `ping` from
+ * a sender let in is answered here with a `pong` carrying this device's own
+ * clock (never an echo of the sender's, as `session.rs` notes), so the media
+ * layer never sees one.
+ *
+ * [onSessionEnded] is called on the gate thread once for each sender that
+ * leaves the screen, by any route: its `session_end`, the person's End, its
+ * connection closing, or [close]. The media layer frees that sender's media
+ * there.
  */
 class ReceiverSession(
     private val server: SignalingServer,
@@ -50,6 +58,8 @@ class ReceiverSession(
     private val gate: Gate,
     private val onChange: (GateStatus, List<Admitted>) -> Unit = { _, _ -> },
     private val onSessionMessage: (ConnectionId, SignalingMessage) -> Unit = { _, _ -> },
+    private val onSessionEnded: (ConnectionId) -> Unit = {},
+    private val clock: () -> Long = System::currentTimeMillis,
     private val log: (String) -> Unit = {},
 ) : Closeable {
     private val stopped = AtomicBoolean(false)
@@ -103,12 +113,26 @@ class ReceiverSession(
     }
 
     private fun closeGate() {
+        val before = admitted
         gate.close()
         admitted = emptyList()
+        tellEnded(before)
         try {
             onChange(gate.status, admitted)
         } catch (e: Exception) {
             log("status listener failed: ${e.javaClass.simpleName}")
+        }
+    }
+
+    /** [onSessionEnded] for every sender in [before] that is no longer on screen. */
+    private fun tellEnded(before: List<Admitted>) {
+        val now = admitted.map { it.connection }.toSet()
+        for (gone in before.map { it.connection }.filter { it !in now }) {
+            try {
+                onSessionEnded(gone)
+            } catch (e: Exception) {
+                log("session end listener failed: ${e.javaClass.simpleName}")
+            }
         }
     }
 
@@ -144,6 +168,12 @@ class ReceiverSession(
                 is SignalingMessage.SessionEnd,
                 is SignalingMessage.Ability,
                 -> gate.onMessage(event.connection, event.peer, event.message, viaRelay = event.viaFeed)
+                is SignalingMessage.Ping -> if (gate.isAdmitted(event.connection)) {
+                    server.transport.send(
+                        event.connection,
+                        SignalingMessage.Pong(event.message.timestampMs, clock().coerceAtLeast(0).toULong()),
+                    )
+                }
                 else -> if (gate.isAdmitted(event.connection)) onSessionMessage(event.connection, event.message)
             }
         }
@@ -172,6 +202,8 @@ class ReceiverSession(
             throw e
         } finally {
             admitted = gate.admitted
+            // After close() (an Error above) closeGate has told them already.
+            if (!stopped.get()) tellEnded(beforeAdmitted)
             if (gate.status != before || admitted != beforeAdmitted) {
                 try {
                     onChange(gate.status, admitted)

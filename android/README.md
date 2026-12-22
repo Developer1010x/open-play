@@ -3,9 +3,11 @@
 The Android app (design: [`docs/android-receiver-design.md`](../docs/android-receiver-design.md);
 issues #184 A1, #185 A2, #186 A3, #187 A4).
 
-> **Status: the plain-Kotlin core and a receiver app without media.** The core is
+> **Status: the plain-Kotlin core and a receiver app that shows a cast.** The core is
 > unit-tested on a desktop JVM. Both APKs run the OpenPlay receiver (#186, #187):
-> mDNS, the TLS signaling server, Allow and the code, no video yet. It has run on
+> mDNS, the TLS signaling server, Allow and the code, and since #188 the cast's
+> video full screen (`docs/evidence/android-video/`: a Rust sender's real offer
+> through the app's TLS server and gate, on the emulator). It has run on
 > an emulator only (`docs/evidence/android-a3/`), never on a phone, and mDNS has
 > not been seen by a Linux `openplay list` (an emulator's NAT carries no
 > multicast). The
@@ -29,7 +31,7 @@ issues #184 A1, #185 A2, #186 A3, #187 A4).
 | `core-camera` | Pure Kotlin/JVM, no Android classes (issue #191). Camera Link, the phone as the computer's webcam, ported from `crates/abilities/openplay-abilities/src/camera_link`: `StreamParams` with the same limits, `FrameQueue` and `Watchdog`, the computer's `CameraLink` session, and `CameraShare`, the phone's end, which opens the camera only after the computer's Allow and never sends a frame the computer would refuse. The camera is the `CameraCapture` interface. Section "Camera Link (core-camera)" below. |
 | `core-drawing` | Pure Kotlin/JVM, no library beyond the JDK (issue #193). Presenter drawing over the video, ported from the receiver window (`crates/apps/openplay-receiver/src/window/annotate.rs`, `annotate/tidy.rs`, `layout.rs`): `Board` (strokes per sender, the five pens, undo on any tile, clear, the stroke and point limits, the 1-pixel step), `Tidy` (a finished stroke snapped to a line, arrow, box or ellipse), `Mapping` (where the picture goes in a view, letterboxed on whole pixels, and a touch to 0..1 across the picture and back) and `Presenter` (two fingers make no ink, Draw needs a sender, the spotlight order). Local only: nothing is sent or saved. Section "Drawing (core-drawing)" below. |
 | `core-reach` | Pure Kotlin/JVM, no library beyond the JDK (issue #200, EXPERIMENTAL). The client side of Reach, ported from `crates/net/openplay-reach`: `ReachId` (generate, parse with the same forgiving typing, the same check character), `RelayAddress` (`wss://`, `ws://` only for a loopback IP), the relay's control messages (`RelayMessage`, `ConnectRequest`, read by its own copy of `StrictJson`), and `ReachClient`: `park()` as a receiver (then `Parked.paired()`), `connect(id)` as a sender, each giving a `RelayPipe` (binary WebSocket frames as a byte stream) over JDK TLS and its own WebSocket client. `ReachTarget.typed` is the only way to make a sender's target, and connects once. See "Reach (core-reach)" below. |
-| `core-media` | Android library (needs the SDK, built only where one is found, like `app`), issue #183/#188. The one WebRTC dependency, `io.github.webrtc-sdk:android` (libwebrtc m150, BSD-3; checks in the design note, section 17). `ReceiverMedia` answers the sender's offer for one admitted sender, held to H.264 and Opus (and the answer checked by core-protocol's `SdpCodecs`), trickle ICE both ways as `SignalingMessage`s, video to a `VideoSink`, and `stats()`. Instrumented tests only (`am instrument`, JUnit 3, no AndroidX); `InteropTest` answers the real Rust sender pipeline (`openplay-pipeline` example `offer_to_android`) and decoded 1280x720 H.264 at 30 fps on the emulator. Not used by `app` yet; on the board it would trip `verifyBoard*NoCapture` (libwebrtc ships `ScreenCapturerAndroid`). Never run on a phone. |
+| `core-media` | Android library (needs the SDK, built only where one is found, like `app`), issue #183/#188. The one WebRTC dependency, `io.github.webrtc-sdk:android` (libwebrtc m150, BSD-3; checks in the design note, section 17). `ReceiverMedia` answers the sender's offer for one admitted sender, held to H.264 and Opus (and the answer checked by core-protocol's `SdpCodecs`), trickle ICE both ways as `SignalingMessage`s, video to a `VideoSink`, and `stats()`. Instrumented tests only (`am instrument`, JUnit 3, no AndroidX); `InteropTest` answers the real Rust sender pipeline (`openplay-pipeline` example `offer_to_android`) and decoded 1280x720 H.264 at 30 fps on the emulator. Used by `app` in both flavours (#188); the board build is shrunk by R8 so libwebrtc's `ScreenCapturerAndroid` is not in it (see "The board cannot capture"). Never run on a phone. |
 
 The Rust originals: `crates/core/openplay-protocol/src/message.rs` (wire format and
 limits) and `crates/apps/openplay-receiver/src/net/gate.rs` (the gate).
@@ -94,6 +96,20 @@ no permission, only the dialog, so the manifest alone cannot show it) or to
 `org.openplay.app.share`. A library that brings one of these in fails it too,
 because the merged manifest and the final dex are what is read.
 
+The board receives video through libwebrtc (`core-media`), whose AAR contains
+`org.webrtc.ScreenCapturerAndroid`, a MediaProjection user. So every board
+variant, debug included, is minified by R8 with `app/board-r8.pro`: it keeps
+every class of ours and of libwebrtc (their native code finds them by name over
+JNI) except `ScreenCapturerAndroid` and its inner classes, with no obfuscation
+or optimisation. The check reads the shrunk dex, so it is as strict as before:
+take the exclusion out of `board-r8.pro`, or turn minify off, and
+`verifyBoardDebugNoCapture` fails on `Landroid/media/projection/`. The phone
+build is not shrunk. libwebrtc also needs `org.jni_zero.**`, which its native
+code looks up while loading: without it the board app aborted on the first
+cast (emulator, #188). The same check therefore also fails if the shrunk dex
+lacks `org.jni_zero.JniZero`, `org.webrtc.PeerConnectionFactory` or
+`org.openplay.core.crypto.Pairing`.
+
 ### Fixtures
 
 The tests read the shared vectors from `../fixtures` directly; they are never
@@ -144,7 +160,15 @@ What runs:
 - `ReceiverSessionTest` (core-net): the session loop over the real server with a
   stand-in engine: Allow then the right proof, media messages only after that, a
   wrong proof and a second guess, `busy` for a second sender, a sender that leaves
-  takes its code with it, nothing logged holds the code.
+  takes its code with it, nothing logged holds the code; a `ping` from a sender
+  let in is answered with a `pong` holding this device's clock and never reaches
+  media; the media layer is told once when a sender leaves by `session_end`, by
+  End, by its connection closing, or by the session closing.
+- `CastSessionsTest`, `CastStatusTest` (app, JVM unit tests, both flavours): media
+  only for a sender let in, one engine shared and freed after the last cast,
+  every way out frees the media, a failed media path ends the session, an
+  interrupted one after 10 s unless it comes back; no live status says "ended",
+  "failed", "stopped" or "error"; the Second Screen size to pick for a screen.
 - `PairedSendersFileTest` (core-crypto): the file as serde_json writes it, read
   back from a Rust-written one, modes, a damaged file kept aside, forget all.
 - `JniPairingEngineTest` (core-crypto): **skipped** unless
@@ -568,9 +592,27 @@ that wraps it; whether Conscrypt does the same on Android is not known yet.
   remembered devices"), the prompt (the sender's name, "The name is chosen by
   the sender", "Remember this device" unticked each time, Allow and Deny off for
   800 ms by `core-net`'s `QuestionSlot`, a port of `window/question.rs`), the code
-  page (Cancel always works, as on the desktop) and "Connected — video comes in
-  a later release". The display name is the device name, else the model, if it
-  passes `checkName`.
+  page (Cancel always works, as on the desktop) and the cast. The display name
+  is the device name, else the model, if it passes `checkName`. The waiting page
+  also gives the screen's size and the Second Screen size to pick on the computer
+  for it (#189; the wire has no field for the receiver's size, so the person
+  picks it).
+- The cast (#188): `ReceiverSession` answers pings itself and hands SDP and ICE
+  of a sender let in to `CastSessions`, which makes one `core-media`
+  `ReceiverMedia` per sender when the gate lets it in, and one libwebrtc
+  `MediaEngine` while any cast exists. The answer and the receiver's candidates
+  go back through the server. Frames go to a `SurfaceViewRenderer`, full screen,
+  system bars hidden, centred at the video's own aspect ratio (letterboxed, never
+  cropped or stretched), with a bar holding the status ("Connecting to …",
+  "Casting from …", "Connection interrupted, waiting for …") and End; a tap on
+  the video shows or hides the bar. Turning the device does not restart the cast
+  (the activity handles the configuration change). Sound plays through
+  libwebrtc's audio module, with audio focus held while a cast is up; nothing
+  records. Every way out frees the media, then the view, then the engine: the
+  sender's `session_end`, End, the connection closing, libwebrtc reporting the
+  connection failed, or the path staying interrupted for 10 s. While a cast is
+  up the app logs once a second `cast stats fps=… decode_ms=… kbps=… frames=…
+  dropped=… lost=… size=… decoder=…` (numbers only).
 - Backups and device-to-device transfer exclude every file
   (`res/xml/data_extraction_rules.xml`), so the key and remembered secrets stay
   on the device.
@@ -590,8 +632,17 @@ CI's `android-app.yml` runs it before assembling, so its APKs can pair.
 - **Reach in the app (#200).** TLS over a pipe on Android (Conscrypt; only the
   JDK was used), STUN, the Reach screens (the app shows neither `ReachText` nor
   an ID yet), and phone media. Never tried between two networks, nor on a device.
-- **libwebrtc and Share.** After `SessionAccept` the app shows the sender as
-  connected and drops its SDP, ICE and pings (#188).
+- **The cast on a real phone or tablet (#188, #189).** Video has been shown on
+  the emulator only, from a Rust sender on the same laptop through `adb forward`
+  (`docs/evidence/android-video/`). Not done: a 10-minute cast from a Linux
+  computer to a phone over Wi-Fi with a photo, hardware `MediaCodec` numbers,
+  sound heard (the emulator run sends silence), reconnecting after a lost
+  connection (a reconnect asks Allow again, as on the computer), and #189's
+  window dragged to a tablet on GNOME with its delay measured. The receiver's
+  size is not sent to the computer (no wire field; `PROTOCOL_VERSION` stays 3),
+  so the waiting page names the Second Screen size to pick. Data channels
+  (Quick Send, Clipboard) are not offered by the app's gate yet.
+- **Share.** The phone does not send its screen yet.
 - **mDNS seen from a computer.** `NsdReceiverAdvertiser` registers (the log says
   so on the emulator), but a Linux `openplay list` finding a phone needs a real
   phone on the same Wi-Fi: issue #186's "done when" is **not** met yet.
@@ -606,11 +657,9 @@ CI's `android-app.yml` runs it before assembling, so its APKs can pair.
   closing the raw TCP socket and never closes the `SSLSocket` on top (closing it
   can block); whether Conscrypt then frees its native TLS state promptly, or only
   at garbage collection, has to be checked on a device.
-- `core-media`, from the design note's layout.
 - Replaying `fixtures/crypto` on the JVM. The vectors use fixed randomness, and
   the JNI handles make their own code and nonces, so they cannot be fed through
   `Pairing`; they stay checked by `cargo test -p openplay-crypto-jni`.
 - The JNI library has been loaded by ART on the emulator (x86_64) only, never
   on an arm64 phone.
-- Ping/pong, SDP and ICE handling. The gate leaves them to the media layer, which
-  takes them only for a connection where `Gate.isAdmitted` is true.
+- Bitrate hints from the receiver to the sender: the app sends none.
