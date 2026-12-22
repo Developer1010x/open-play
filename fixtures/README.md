@@ -40,6 +40,8 @@ The Rust tests write the files. Never edit them by hand.
 | `reach/ids.json` | `crates/net/openplay-reach/src/id/fixtures.rs` | Reach IDs: 48 fixed sets of values with `to_text()`, and `ReachId::from_str` of typed text (case, dashes, every kind of Unicode white space Rust skips, O/I/L, wrong check characters, swaps, non-ASCII look-alikes), `ok` or Rust's `error`. Replayed by `android/core-reach` (`ReachFixturesTest`). |
 | `reach/messages.json` | the same file | The relay's control messages: each `RelayMessage` as Rust writes it, how serde reads 57 inputs (unknown and repeated fields, the array form, `{"no":null}`, numbers out of range, trailing text), the paths and limits, and the sender's `ConnectRequest`. |
 | `reach/addresses.json` | the same file | `RelayAddress::from_str` of what a user types: the address shown, or Rust's error. A port may refuse more only for inputs it names. |
+| `reach/gate.json` | `crates/apps/openplay-receiver/src/net/tests.rs` (`reach_gate_fixtures`) | The receiver gate's rules for a sender that came through a relay (`via_relay`): scripts (`request`, `decide`, `code`, `auth`, `reach` on or off) run on the real `SessionLoop`, with after each step the replies sent (type and reason), the connections closed, the screen, the senders on screen and how many devices are remembered. Replayed by `android/core-protocol` (`ReachGateFixturesTest`). |
+| `reach/backoff.json` | `crates/apps/openplay-receiver/src/net/reach/tests.rs` (`reach_backoff_fixtures`) | The receiver's waits between two Reach IDs (`TIMING`, `Backoff`). Replayed by `android/core-reach` (`ReachBackoffFixturesTest`). |
 
 ## Regenerate
 

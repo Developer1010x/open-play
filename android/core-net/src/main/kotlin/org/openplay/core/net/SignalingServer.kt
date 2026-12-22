@@ -10,7 +10,9 @@ import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.Closeable
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
+import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -58,18 +60,49 @@ data class SignalingLimits(
     val listenBacklog: Int = 1024,
     /** The reply queue of one connection (`mpsc::channel(32)` in `serve_connection`). */
     val replyQueue: Int = 32,
+    /**
+     * `MAX_FED_CONNECTIONS`: how many connections may come through [SignalingServer.feed].
+     * The per-address limit cannot hold those back (each has an address of its
+     * own), so this keeps slots free for senders on the network.
+     */
+    val maxFedConnections: Int = 8,
 )
+
+/**
+ * A connected byte stream the server did not accept itself: a pipe through a
+ * Reach relay (`RelayPipe` in core-reach). The peer speaks first (TLS client).
+ * A port of what Rust's `StreamFeed::offer` takes.
+ */
+interface FedStream {
+    val inputStream: InputStream
+    val outputStream: OutputStream
+
+    /**
+     * Ends the stream at once, waking any thread blocked on it. Must never wait
+     * on anything (no lock a writer may hold, no goodbye that may block): the
+     * server calls it from its timer thread, as it closes a TCP socket with an RST.
+     */
+    fun abort()
+}
 
 /** What the server hands to the one thread that runs the [org.openplay.core.protocol.Gate]. */
 sealed interface ServerEvent {
     val connection: ConnectionId
 
-    /** A message that parsed and passed `validate()`. Nothing else is ever passed on. */
+    /**
+     * A message that parsed and passed `validate()`. Nothing else is ever passed on.
+     *
+     * For a connection from [SignalingServer.feed], [peer] is an address of its
+     * own in 100::/64 that no real peer has (two relayed senders never share
+     * one); use it to tell connections apart, never to decide where one came
+     * from: that is [viaFeed], which the gate gets as `viaRelay`.
+     */
     data class Message(
         override val connection: ConnectionId,
         val peer: InetAddress,
         val message: SignalingMessage,
         val reply: ConnectionHandle,
+        val viaFeed: Boolean,
     ) : ServerEvent
 
     /** A connection that had completed its upgrade has ended; give it to `Gate.connectionClosed`. */
@@ -117,8 +150,13 @@ class ConnectionHandle internal constructor(
  * socket reads, and the timeout restarts for each, so a peer trickling one
  * record could stretch it without limit.
  *
- * Not ported: the relay feed (`StreamFeed`, `MAX_FED_CONNECTIONS`,
- * the 100::/64 block), which is Reach, not the LAN receiver.
+ * Connections it did not accept itself, such as a pipe through a Reach relay,
+ * come in through [feed] (Rust's `StreamFeed`) and get the same TLS, limits and
+ * timers. Each has an address of its own in 100::/64 (RFC 6666, discard only),
+ * so one refused sender never puts the cool-down or the per-address limit on
+ * another behind the same relay, and its events say [ServerEvent.Message.viaFeed].
+ * A TCP peer in that block is refused, so no host on the network can pass for
+ * a relayed one or share their counting.
  */
 class SignalingServer private constructor(
     private val listener: ServerSocket,
@@ -133,6 +171,7 @@ class SignalingServer private constructor(
 ) : Closeable {
     private val stopped = AtomicBoolean(false)
     private val connectionSlots = Semaphore(limits.maxConnections)
+    private val fedSlots = Semaphore(limits.maxFedConnections)
     private val perIp = HashMap<InetAddress, Int>()
     private val nextId = AtomicLong(1)
     private val handles = ConcurrentHashMap<ConnectionId, ConnectionHandle>()
@@ -220,6 +259,35 @@ class SignalingServer private constructor(
 
     fun handle(connection: ConnectionId): ConnectionHandle? = handles[connection]
 
+    /**
+     * Serves [stream] as one more connection (Rust's `StreamFeed::offer`).
+     * False if the server has stopped (the stream is then aborted). True means
+     * handed over, not served: like a TCP connection, it is closed without a
+     * word when the server is at its limits. Never blocks.
+     */
+    fun feed(stream: FedStream): Boolean {
+        if (stopped.get()) {
+            abortQuietly(stream)
+            return false
+        }
+        val id = nextId.getAndIncrement()
+        val ip = fedAddress(id)
+        val raw = FedSocket(stream, ip)
+        if (!connectionSlots.tryAcquire()) {
+            log("Connection limit reached, refusing a relayed connection")
+            kill(raw)
+            return true
+        }
+        if (!fedSlots.tryAcquire()) {
+            connectionSlots.release()
+            log("Too many relayed connections, refusing")
+            kill(raw)
+            return true
+        }
+        serve(raw, ip, id, viaFeed = true) { fedSlots.release() }
+        return true
+    }
+
     /** Stops accepting and drops every connection, including readers waiting on a full [events] queue. */
     override fun close() {
         if (!stopped.compareAndSet(false, true)) return
@@ -243,6 +311,11 @@ class SignalingServer private constructor(
                 continue
             }
             val ip = raw.inetAddress
+            if (inFedBlock(ip)) {
+                log("A connection from the address block of relayed ones, refusing")
+                kill(raw)
+                continue
+            }
             // Refuse, never queue: a backlog of half-open connections is the
             // cheapest denial of service against a receiver.
             if (!connectionSlots.tryAcquire()) {
@@ -250,44 +323,53 @@ class SignalingServer private constructor(
                 kill(raw)
                 continue
             }
-            if (!takeIpSlot(ip)) {
-                connectionSlots.release()
-                log("Too many connections from $ip, refusing")
-                kill(raw)
-                continue
-            }
-            val id = nextId.getAndIncrement()
-            sockets[id] = raw
-            val release = {
-                sockets.remove(id)
-                giveIpSlot(ip)
-                connectionSlots.release()
-            }
-            try {
-                val thread = newThread(
-                    "openplay-signaling-$id",
-                    Runnable {
-                        threads += Thread.currentThread()
-                        try {
-                            if (!stopped.get()) Connection(raw, id, ip).run()
-                        } catch (e: Exception) {
-                            // Never let an exception out of a thread: on Android that ends the app.
-                            log("Connection with $ip ended by an error: $e")
-                        } finally {
-                            threads -= Thread.currentThread()
-                            end(raw)
-                            release()
-                        }
-                    },
-                )
-                thread.isDaemon = true
-                thread.start()
-            } catch (t: Throwable) {
-                // No thread (out of memory or threads): give everything back, keep accepting.
-                log("Could not start a thread for $ip: $t")
-                kill(raw)
-                release()
-            }
+            serve(raw, ip, nextId.getAndIncrement(), viaFeed = false) {}
+        }
+    }
+
+    /**
+     * Takes [ip]'s slot and starts the connection's thread. The caller holds a
+     * connection slot; this gives it back (and runs [releaseMore]) on every path.
+     */
+    private fun serve(raw: Socket, ip: InetAddress, id: ConnectionId, viaFeed: Boolean, releaseMore: () -> Unit) {
+        if (!takeIpSlot(ip)) {
+            connectionSlots.release()
+            releaseMore()
+            log("Too many connections from $ip, refusing")
+            kill(raw)
+            return
+        }
+        sockets[id] = raw
+        val release = {
+            sockets.remove(id)
+            giveIpSlot(ip)
+            connectionSlots.release()
+            releaseMore()
+        }
+        try {
+            val thread = newThread(
+                "openplay-signaling-$id",
+                Runnable {
+                    threads += Thread.currentThread()
+                    try {
+                        if (!stopped.get()) Connection(raw, id, ip, viaFeed).run()
+                    } catch (e: Exception) {
+                        // Never let an exception out of a thread: on Android that ends the app.
+                        log("Connection with $ip ended by an error: $e")
+                    } finally {
+                        threads -= Thread.currentThread()
+                        end(raw)
+                        release()
+                    }
+                },
+            )
+            thread.isDaemon = true
+            thread.start()
+        } catch (t: Throwable) {
+            // No thread (out of memory or threads): give everything back, keep accepting.
+            log("Could not start a thread for $ip: $t")
+            kill(raw)
+            release()
         }
     }
 
@@ -340,7 +422,12 @@ class SignalingServer private constructor(
         return false
     }
 
-    private inner class Connection(private val raw: Socket, private val id: ConnectionId, private val peer: InetAddress) {
+    private inner class Connection(
+        private val raw: Socket,
+        private val id: ConnectionId,
+        private val peer: InetAddress,
+        private val viaFeed: Boolean,
+    ) {
         private val replies = LinkedBlockingQueue<SignalingMessage>(limits.replyQueue)
         private val closeRequested = AtomicBoolean(false)
         private val alive = AtomicBoolean(false)
@@ -481,7 +568,7 @@ class SignalingServer private constructor(
                             continue
                         }
                         if (parsed is SignalingMessage.SessionRequest) saidHello = true
-                        if (!deliver(ServerEvent.Message(id, peer, parsed, handle))) return
+                        if (!deliver(ServerEvent.Message(id, peer, parsed, handle, viaFeed))) return
                     }
                     else -> {} // binary and pong are ignored
                 }
@@ -565,5 +652,77 @@ private fun kill(raw: Socket) {
     try {
         raw.close()
     } catch (_: IOException) {
+    }
+}
+
+/**
+ * The address shown for connection [id] from [SignalingServer.feed] (Rust's
+ * `fed_peer`): 100::/64 with the id in the low bits. All pipes of a relay come
+ * from the relay's address; giving each its own keeps one refused sender's
+ * cool-down and per-address limit off every other sender behind the relay.
+ */
+internal fun fedAddress(id: ConnectionId): InetAddress {
+    val bytes = ByteArray(16)
+    bytes[0] = 0x01
+    for (i in 0 until 8) bytes[15 - i] = (id ushr (8 * i)).toByte()
+    return InetAddress.getByAddress(bytes)
+}
+
+/** Whether [ip] is in the block of [fedAddress] (Rust's `in_fed_block`). */
+internal fun inFedBlock(ip: InetAddress): Boolean {
+    if (ip !is Inet6Address) return false
+    val b = ip.address
+    return b[0] == 0x01.toByte() && (1 until 8).all { b[it] == 0.toByte() }
+}
+
+private fun abortQuietly(stream: FedStream) {
+    try {
+        stream.abort()
+    } catch (_: Exception) {
+    }
+}
+
+/**
+ * A [FedStream] dressed as a connected [Socket], so the server's TLS layering
+ * (`createSocket(raw, ...)`), deadlines and clean-up treat it as a TCP
+ * connection. Closing it, gently ([end]) or not ([kill]), aborts the stream:
+ * that never blocks, and what was written before still goes out first.
+ */
+private class FedSocket(private val stream: FedStream, private val address: InetAddress) : Socket() {
+    @Volatile
+    private var closed = false
+
+    override fun getInputStream(): InputStream = stream.inputStream
+
+    override fun getOutputStream(): OutputStream = stream.outputStream
+
+    override fun isConnected() = true
+
+    override fun isBound() = true
+
+    override fun isClosed() = closed
+
+    override fun isInputShutdown() = closed
+
+    override fun isOutputShutdown() = closed
+
+    override fun getInetAddress(): InetAddress = address
+
+    override fun getPort() = 0
+
+    override fun setSoLinger(on: Boolean, linger: Int) = Unit
+
+    override fun setSoTimeout(timeout: Int) = Unit
+
+    override fun getSoTimeout() = 0
+
+    override fun shutdownInput() = close()
+
+    override fun shutdownOutput() = close()
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        abortQuietly(stream)
     }
 }

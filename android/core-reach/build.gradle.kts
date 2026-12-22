@@ -12,9 +12,12 @@ kotlin {
 }
 
 dependencies {
-    // The interop test runs the real core-net SignalingServer behind the relay and
-    // speaks signaling with core-protocol's codec. Tests only.
-    testImplementation(project(":core-net"))
+    // A RelayPipe is a core-net FedStream, so a receiver feeds it to its
+    // SignalingServer; ReachPlace does that. Plain JDK, like this module.
+    api(project(":core-net"))
+
+    // The interop test runs the real Gate with the real pairing library (JNI).
+    testImplementation(project(":core-crypto"))
     testImplementation(libs.kotlinx.serialization.json)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
@@ -26,11 +29,13 @@ val fixturesDir: File =
     providers.gradleProperty("openplay.fixtures").map { file(it) }
         .getOrElse(rootProject.projectDir.resolve("../fixtures"))
 
-// `-Popenplay.rustRelay=<openplay-relay binary>` and
-// `-Popenplay.rustReachProbe=<reach_probe example>` turn on RustRelayInteropTest
-// (scripts/android-reach-interop builds both and passes them).
+// `-Popenplay.rustRelay=<openplay-relay binary>`,
+// `-Popenplay.rustReachProbe=<reach_probe example>` and
+// `-Popenplay.jniLib=<libopenplay_crypto_jni>` turn on RustRelayInteropTest
+// (scripts/android-reach-interop builds all three and passes them).
 val rustRelay: String = providers.gradleProperty("openplay.rustRelay").getOrElse("")
 val rustReachProbe: String = providers.gradleProperty("openplay.rustReachProbe").getOrElse("")
+val jniLib: String = providers.gradleProperty("openplay.jniLib").getOrElse("")
 
 tasks.test {
     useJUnitPlatform()
@@ -39,6 +44,9 @@ tasks.test {
     inputs.property("rustReachProbe", rustReachProbe)
     if (rustRelay.isNotEmpty()) inputs.file(rustRelay).withPropertyName("rustRelayBinary")
     if (rustReachProbe.isNotEmpty()) inputs.file(rustReachProbe).withPropertyName("rustReachProbeBinary")
+    inputs.property("jniLib", jniLib)
+    if (jniLib.isNotEmpty()) inputs.file(jniLib).withPropertyName("jniLibBinary")
+    systemProperty("openplay.jniLib", jniLib)
     systemProperty("openplay.fixtures", fixturesDir.canonicalPath)
     systemProperty("openplay.rustRelay", rustRelay)
     systemProperty("openplay.rustReachProbe", rustReachProbe)

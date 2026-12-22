@@ -624,3 +624,49 @@ fn reach_off_through_the_net_handle_refuses_a_sender_at_the_code() {
     assert!(!net.has_relayed_cast());
     let _ = relay;
 }
+
+/// `fixtures/reach/backoff.json`: the waits between two Reach IDs (`TIMING` and
+/// `Backoff`), for the Android port (`ReachBackoffFixturesTest` in core-reach).
+#[test]
+fn reach_backoff_fixtures() {
+    let ms = |d: Duration| d.as_millis() as u64;
+    let mut backoff = Backoff::default();
+    let mut steps = Vec::new();
+    for _ in 0..8 {
+        steps.push(serde_json::json!({ "do": "refused", "wait_ms": ms(backoff.next(&TIMING)) }));
+    }
+    backoff.reset();
+    steps.push(serde_json::json!({ "do": "let_in", "wait_ms": ms(TIMING.after_cast) }));
+    for _ in 0..2 {
+        steps.push(serde_json::json!({ "do": "refused", "wait_ms": ms(backoff.next(&TIMING)) }));
+    }
+    // A shift past the top must not wrap round to a short wait.
+    backoff.0 = u32::MAX;
+    let saturated = ms(backoff.next(&TIMING));
+    let fresh = serde_json::json!({
+        "about": "The receiver's waits between two Reach IDs (net/reach.rs). `refused` is a sender that was refused or left, or a fault: the wait before the next ID, doubling from `first_ms` up to `max_ms`. `let_in` is a sender let in: the wait is `after_cast_ms` and the doubling starts again. An ID that expires after at least `first_ms` with nobody using it also starts the doubling again, with no wait. `settle_ms` is how long a handed-over sender's question may stay open before the next ID; `poll_ms` how often to look. `after_u32_max_refusals_ms` is the wait after more refusals than a u32 counts.",
+        "after_cast_ms": ms(TIMING.after_cast),
+        "first_ms": ms(TIMING.first),
+        "max_ms": ms(TIMING.max),
+        "settle_ms": ms(TIMING.settle),
+        "poll_ms": ms(TIMING.poll),
+        "steps": steps,
+        "after_u32_max_refusals_ms": saturated,
+    });
+
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../fixtures/reach/backoff.json");
+    if std::env::var_os("OPENPLAY_WRITE_FIXTURES").is_some() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, serde_json::to_string_pretty(&fresh).unwrap() + "\n").unwrap();
+        return;
+    }
+    let saved: serde_json::Value = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .expect("fixtures/reach/backoff.json missing or unreadable; write it with OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-receiver fixtures");
+    assert_eq!(
+        saved, fresh,
+        "the waits between Reach IDs changed: OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-receiver fixtures, then change android/core-reach's ReachBackoff to match"
+    );
+}

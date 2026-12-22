@@ -27,6 +27,9 @@ val fixturesDir: File =
 tasks.test {
     useJUnitPlatform()
     inputs.dir(fixturesDir).withPropertyName("fixtures")
+    // ReachGateFixturesTest reads the Reach prompt texts out of the Rust receiver.
+    inputs.file(rootProject.projectDir.resolve("../crates/apps/openplay-receiver/src/window/prompt.rs"))
+        .withPropertyName("promptRs")
     systemProperty("openplay.fixtures", fixturesDir.canonicalPath)
     testLogging {
         events("failed")

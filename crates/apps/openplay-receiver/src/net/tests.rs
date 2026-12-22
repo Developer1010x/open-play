@@ -2777,3 +2777,339 @@ fn txt_record_fixtures() {
         "the TXT record changed: OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-receiver fixtures, then change android/core-net's ReceiverTxt to match"
     );
 }
+
+// ── Reach: the gate's rules for a relayed sender, for the Android port ───────
+
+/// One scripted connection: its handle, what was sent to it, and the last
+/// challenge (pairing message or nonce) it got.
+type ScriptedConnection = (
+    ConnectionHandle,
+    mpsc::Receiver<SignalingMessage>,
+    Option<String>,
+);
+
+/// Runs one scripted step of `fixtures/reach/gate.json` on the real session loop.
+struct GateScript {
+    session: SessionLoop,
+    connections: std::collections::BTreeMap<u64, ScriptedConnection>,
+}
+
+impl GateScript {
+    fn new(remembered: &[&str], reach: bool) -> Self {
+        let session = loop_under_test();
+        for id in remembered {
+            session.security.paired.remember(id, "secret").unwrap();
+        }
+        session.reach.set_on(reach, None);
+        Self {
+            session,
+            connections: Default::default(),
+        }
+    }
+
+    fn handle(&mut self, number: u64) -> ConnectionHandle {
+        let id = ConnectionId::for_test(number);
+        let entry = self.connections.entry(number).or_insert_with(|| {
+            let (reply, rx) = ConnectionHandle::for_test(id, 16);
+            (reply, rx, None)
+        });
+        entry.0.clone()
+    }
+
+    fn send(&mut self, number: u64, message: SignalingMessage, peer: &str, via_relay: bool) {
+        let reply = self.handle(number);
+        let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+        self.session.handle_message(
+            IncomingMessage {
+                message,
+                reply,
+                connection: ConnectionId::for_test(number),
+                peer: format!("{peer}:5000").parse().unwrap(),
+                via_feed: via_relay,
+            },
+            &webrtc_tx,
+        );
+    }
+
+    /// Runs `step` and returns what it led to.
+    fn run(&mut self, step: &serde_json::Value) -> serde_json::Value {
+        let number = step["connection"].as_u64().unwrap_or(0);
+        let via_relay = step["via_relay"].as_bool().unwrap_or(false);
+        let peer = step["peer"].as_str().unwrap_or("192.0.2.1");
+        match step["do"].as_str().unwrap() {
+            "request" => {
+                let message = SignalingMessage::SessionRequest {
+                    display_name: step["name"].as_str().unwrap().to_string(),
+                    protocol_version: PROTOCOL_VERSION,
+                    capabilities: Capabilities::default(),
+                    sender_id: step["sender_id"].as_str().unwrap().to_string(),
+                    paired: step["paired"].as_bool().unwrap(),
+                };
+                self.send(number, message, peer, via_relay);
+            }
+            "decide" => self.session.handle_decision(Decision {
+                connection: ConnectionId::for_test(number),
+                accept: step["accept"].as_bool().unwrap(),
+                remember: step["remember"].as_bool().unwrap(),
+            }),
+            "code" => {
+                let challenge = self.connections[&number].2.clone().unwrap();
+                let code = match (step["right"].as_bool().unwrap(), status_of(&self.session)) {
+                    (true, Status::ShowingCode { code, .. }) => code,
+                    (true, other) => panic!("no code on screen: {other:?}"),
+                    (false, _) => "999999".to_string(),
+                };
+                let (exchange, message) = CodeExchange::start(Side::Sender, &code, FINGERPRINT);
+                let key = exchange.finish(&challenge).unwrap();
+                let answer = SignalingMessage::PairingResponse {
+                    sender_pub_ecdh: message,
+                    pin_proof: key.proof(Side::Sender),
+                };
+                self.send(number, answer, peer, via_relay);
+            }
+            "auth" => {
+                let nonce = self.connections[&number].2.clone().unwrap();
+                // The secret the sender kept: the one this receiver saved for it.
+                let sender_id = step["sender_id"].as_str().unwrap();
+                let secret = self.session.security.paired.secret(sender_id).unwrap();
+                let answer = SignalingMessage::AuthResponse {
+                    nonce: "mine".to_string(),
+                    proof: pairing::auth_proof(&secret, Side::Sender, &nonce, "mine", FINGERPRINT),
+                };
+                self.send(number, answer, peer, via_relay);
+            }
+            "reach" => {
+                let on = step["on"].as_bool().unwrap();
+                self.session.reach.set_on(on, None);
+                if !on {
+                    self.session.reach_turned_off();
+                }
+            }
+            other => panic!("unknown step {other}"),
+        }
+        self.observe()
+    }
+
+    /// Replies sent since the last look (type and reason, never a key or a code),
+    /// connections asked to close, what the screen shows, who is on screen, and
+    /// how many devices are remembered.
+    fn observe(&mut self) -> serde_json::Value {
+        let mut sent = Vec::new();
+        let mut closed = Vec::new();
+        for (number, (reply, rx, challenge)) in &mut self.connections {
+            while let Ok(message) = rx.try_recv() {
+                match &message {
+                    SignalingMessage::PairingChallenge { receiver_pub_ecdh } => {
+                        *challenge = Some(receiver_pub_ecdh.clone());
+                    }
+                    SignalingMessage::AuthChallenge { nonce } => *challenge = Some(nonce.clone()),
+                    _ => {}
+                }
+                let wire = serde_json::to_value(&message).unwrap();
+                let mut one = serde_json::json!({ "connection": number, "type": wire["type"] });
+                if let Some(reason) = wire.get("reason") {
+                    one["reason"] = reason.clone();
+                }
+                sent.push(one);
+            }
+            if reply.close_requested() {
+                closed.push(*number);
+            }
+        }
+        let number_of = |id: &ConnectionId| {
+            *self
+                .connections
+                .keys()
+                .find(|n| ConnectionId::for_test(**n) == *id)
+                .unwrap()
+        };
+        let status = match status_of(&self.session) {
+            Status::Waiting => serde_json::json!({ "kind": "waiting" }),
+            Status::PendingConsent {
+                sender_name,
+                connection,
+                via_relay,
+            } => serde_json::json!({
+                "kind": "pending_consent",
+                "sender": sender_name,
+                "connection": number_of(&connection),
+                "via_relay": via_relay,
+            }),
+            Status::ShowingCode {
+                sender_name,
+                connection,
+                via_relay,
+                ..
+            } => serde_json::json!({
+                "kind": "showing_code",
+                "sender": sender_name,
+                "connection": number_of(&connection),
+                "via_relay": via_relay,
+            }),
+            other => panic!("unexpected status {other:?}"),
+        };
+        let admitted: Vec<u64> = self
+            .session
+            .active
+            .iter()
+            .map(|a| number_of(&a.connection))
+            .collect();
+        serde_json::json!({
+            "sent": sent,
+            "closed": closed,
+            "status": status,
+            "admitted": admitted,
+            "remembered": self.session.security.paired.count(),
+        })
+    }
+}
+
+/// `fixtures/reach/gate.json`: the gate's rules for a sender that came through a
+/// relay, as scripts run on the real session loop. Replayed by android/core-protocol
+/// (`ReachGateFixturesTest`).
+#[test]
+fn reach_gate_fixtures() {
+    use serde_json::json;
+    let far = |connection: u64, sender_id: &str, paired: bool| {
+        json!({ "do": "request", "connection": connection, "via_relay": true,
+                "peer": "192.0.2.1", "name": "Far", "sender_id": sender_id, "paired": paired })
+    };
+    let near = |connection: u64, sender_id: &str, paired: bool| {
+        json!({ "do": "request", "connection": connection, "via_relay": false,
+                "peer": "192.0.2.9", "name": "Near", "sender_id": sender_id, "paired": paired })
+    };
+    let decide = |connection: u64, accept: bool, remember: bool| json!({ "do": "decide", "connection": connection, "accept": accept, "remember": remember });
+    let code = |connection: u64, right: bool, via_relay: bool| json!({ "do": "code", "connection": connection, "right": right, "via_relay": via_relay });
+    let reach = |on: bool| json!({ "do": "reach", "on": on });
+    // Name, why, remembered sender ids, Reach on at the start, steps.
+    type Script = (
+        &'static str,
+        &'static str,
+        Vec<&'static str>,
+        bool,
+        Vec<serde_json::Value>,
+    );
+    let scripts: Vec<Script> = vec![
+        (
+            "a_remembered_sender_over_the_relay_gets_a_code_and_nothing_new_is_remembered",
+            "A saved secret plus a Reach ID must not skip the code; Remember is ignored.",
+            vec!["sender-1"],
+            true,
+            vec![far(7, "sender-1", true), decide(7, true, true), code(7, true, true)],
+        ),
+        (
+            "a_new_sender_over_the_relay_is_not_remembered_with_the_box_ticked",
+            "The screen's Remember is ignored for a relayed sender.",
+            vec![],
+            true,
+            vec![far(7, "sender-2", false), decide(7, true, true), code(7, true, true)],
+        ),
+        (
+            "the_same_steps_on_this_network_remember_the_sender_and_skip_its_code_next_time",
+            "The control: on this network Remember works, and a remembered sender still waits for Allow.",
+            vec![],
+            true,
+            vec![
+                near(1, "sender-2", false),
+                decide(1, true, true),
+                code(1, true, false),
+                near(2, "sender-2", true),
+                decide(2, true, false),
+                json!({ "do": "auth", "connection": 2, "via_relay": false, "sender_id": "sender-2" }),
+            ],
+        ),
+        (
+            "a_refused_relayed_sender_starts_no_cooldown",
+            "Deny, then another relayed sender from the same address gets a prompt: the wait before the next Reach ID does that job.",
+            vec![],
+            true,
+            vec![far(1, "a", false), decide(1, false, false), far(2, "b", false)],
+        ),
+        (
+            "a_refused_sender_on_this_network_starts_the_cooldown",
+            "The control: the same address asking again at once gets busy.",
+            vec![],
+            true,
+            vec![near(1, "a", false), decide(1, false, false), near(2, "b", false)],
+        ),
+        (
+            "a_wrong_code_over_the_relay_ends_the_request_and_starts_no_cooldown",
+            "One guess per Allow, and the next relayed sender still gets a prompt.",
+            vec![],
+            true,
+            vec![
+                far(1, "a", false),
+                decide(1, true, false),
+                code(1, false, true),
+                far(2, "b", false),
+            ],
+        ),
+        (
+            "a_relayed_request_while_reach_is_off_is_refused",
+            "A pipe handed over just before Reach was turned off raises no prompt.",
+            vec![],
+            false,
+            vec![far(1, "a", false)],
+        ),
+        (
+            "turning_reach_off_takes_away_a_relayed_prompt_and_leaves_one_from_this_network",
+            "Denied and closed; a prompt from this network stays.",
+            vec![],
+            true,
+            vec![far(1, "a", false), reach(false), near(2, "b", false), reach(false)],
+        ),
+        (
+            "turning_reach_off_while_a_relayed_code_is_shown_takes_it_away",
+            "The code leaves the screen, and the answer that comes later is ignored.",
+            vec![],
+            true,
+            vec![
+                far(1, "a", false),
+                decide(1, true, false),
+                reach(false),
+                code(1, false, true),
+            ],
+        ),
+        (
+            "turning_reach_off_leaves_a_relayed_cast_on_screen",
+            "Only requests still waiting are refused.",
+            vec![],
+            true,
+            vec![far(1, "a", false), decide(1, true, false), code(1, true, true), reach(false)],
+        ),
+    ];
+
+    let cases: Vec<serde_json::Value> = scripts
+        .into_iter()
+        .map(|(name, why, remembered, reach_on, steps)| {
+            let mut script = GateScript::new(&remembered, reach_on);
+            let steps: Vec<serde_json::Value> = steps
+                .into_iter()
+                .map(|step| json!({ "step": step.clone(), "after": script.run(&step) }))
+                .collect();
+            json!({ "name": name, "why": why, "remembered": remembered,
+                    "reach_on": reach_on, "steps": steps })
+        })
+        .collect();
+    let fresh = json!({
+        "about": "The receiver gate's rules for a sender that came through a Reach relay (`via_relay`), as scripts run on the real `SessionLoop` (net/gate.rs). Each step is `request` (with `via_relay` and the `peer` address), `decide` (Allow or Deny, with the Remember box), `code` (the sender answers with the code on screen when `right`, else with another), `auth` (a remembered sender's answer, with the secret saved for `sender_id`) or `reach` (on or off). `after` holds the replies sent by that step (type and reason only), every connection asked to close so far, the screen, the connections on screen and how many devices are remembered. `remembered` lists the sender ids saved before the script, and `reach_on` whether Reach starts on. The gate's limit is 4 screens (`AppConfig::default`).",
+        "max_screens": AppConfig::default().max_screens,
+        "cases": cases,
+    });
+
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../fixtures/reach/gate.json");
+    if std::env::var_os("OPENPLAY_WRITE_FIXTURES").is_some() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, serde_json::to_string_pretty(&fresh).unwrap() + "\n").unwrap();
+        return;
+    }
+    let saved: serde_json::Value = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .expect("fixtures/reach/gate.json missing or unreadable; write it with OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-receiver fixtures");
+    assert_eq!(
+        saved, fresh,
+        "the gate's rules for a relayed sender changed: OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-receiver fixtures, then change android/core-protocol's Gate to match"
+    );
+}

@@ -32,19 +32,48 @@ interface GateTransport {
 sealed interface GateStatus {
     data object Waiting : GateStatus
 
-    /** A sender asks to cast. Answer with [Gate.decide] and this [prompt]. */
-    data class PendingConsent(val senderName: String, val connection: ConnectionId, val prompt: PromptId) : GateStatus
+    /**
+     * A sender asks to cast. Answer with [Gate.decide] and this [prompt].
+     * [viaRelay]: it came through a Reach relay, so show [ReachText.PROMPT] and
+     * no "remember" box (window/prompt.rs).
+     */
+    data class PendingConsent(
+        val senderName: String,
+        val connection: ConnectionId,
+        val prompt: PromptId,
+        val viaRelay: Boolean = false,
+    ) : GateStatus
 
-    /** Allow was pressed and the code is typed at the sender. Deny with this [prompt] cancels it. */
+    /**
+     * Allow was pressed and the code is typed at the sender. Deny with this [prompt] cancels it.
+     * [viaRelay]: show [ReachText.CODE] with it.
+     */
     data class ShowingCode(
         val senderName: String,
         val code: String,
         val connection: ConnectionId,
         val prompt: PromptId,
+        val viaRelay: Boolean = false,
     ) : GateStatus {
         /** Never the code: a status written to a log or an exception must not give it away. */
-        override fun toString() = "ShowingCode(senderName=$senderName, code=******, connection=$connection, prompt=$prompt)"
+        override fun toString() =
+            "ShowingCode(senderName=$senderName, code=******, connection=$connection, prompt=$prompt, viaRelay=$viaRelay)"
     }
+}
+
+/**
+ * What the screen says about a sender that came through a Reach relay: the
+ * Rust receiver's `VIA_RELAY` and `CODE_VIA_RELAY` (window/prompt.rs), word for
+ * word. `ReachGateFixturesTest` reads them out of the Rust source.
+ */
+object ReachText {
+    /** On the Allow prompt, in place of the "remember this device" box. */
+    const val PROMPT =
+        "This request came over the internet, through a relay. It is NOT from this network. " +
+            "Allow it only if you gave someone the Reach ID."
+
+    /** With the code. */
+    const val CODE = "This device is on the internet and came through a relay."
 }
 
 /**
@@ -72,6 +101,8 @@ data class Admitted(
     val displayName: String,
     val framerate: UInt,
     val audio: Boolean,
+    /** It came through a Reach relay (Rust's `Active::via_relay`): show it as such, and count it for Reach. */
+    val viaRelay: Boolean,
 )
 
 /**
@@ -84,6 +115,12 @@ data class Admitted(
  * - One guess per Allow: the first `pairing_response` or `auth_response` spends it.
  * - A prompt or code on screen is exclusive: another sender gets `busy`.
  * - A refused source waits (10 s, doubling to 120 s) before it can ask again.
+ * - A sender that came through a Reach relay (`viaRelay`) needs Allow and the
+ *   code every time: nothing remembered is used and nothing is remembered,
+ *   whatever it or the screen says. Its refusal starts no cool-down (its address
+ *   is its own and never comes back; the wait before the next Reach ID does
+ *   that job, `ReachBackoff` in core-reach). While Reach is off ([setReach])
+ *   a relayed request is refused, and one already on screen is taken away.
  * - Any failure after Allow (an engine or transport throw, an `Error`) ends in a
  *   refusal: the connection is closed, the cool-down starts, the handle is
  *   freed, and the prompt or code leaves the screen. It never ends in a yes.
@@ -119,6 +156,7 @@ class Gate(
 
     private class Pending(
         val peer: InetAddress,
+        val viaRelay: Boolean,
         val displayName: String,
         val framerate: UInt,
         val audio: Boolean,
@@ -141,6 +179,9 @@ class Gate(
     private val fingerprintBytes = fingerprint.toByteArray(Charsets.US_ASCII)
     private var lastPrompt = 0L
 
+    /** Reach is on (gate.rs `self.reach.is_on()`). Off at every start, as in Rust. */
+    private var reachOn = false
+
     @Volatile
     var status: GateStatus = GateStatus.Waiting
         private set
@@ -154,8 +195,12 @@ class Gate(
      * Handles one message from the network. It is validated here again, so a
      * caller that forgot cannot get a broken message past the gate; one that
      * fails is dropped with no reply, as in Rust.
+     *
+     * [viaRelay] is the server's `viaFeed`: the connection came through a Reach
+     * relay. Required, with no default, as in Rust: leaving it out would fail
+     * open (a relayed sender treated as one from this network).
      */
-    fun onMessage(connection: ConnectionId, peer: InetAddress, message: SignalingMessage) {
+    fun onMessage(connection: ConnectionId, peer: InetAddress, message: SignalingMessage, viaRelay: Boolean) {
         if (closed) return
         try {
             message.validate()
@@ -163,7 +208,7 @@ class Gate(
             return
         }
         when (message) {
-            is SignalingMessage.SessionRequest -> handleSessionRequest(connection, peer, message)
+            is SignalingMessage.SessionRequest -> handleSessionRequest(connection, peer, viaRelay, message)
             is SignalingMessage.PairingResponse ->
                 handleCodeAnswer(connection, message.senderPubEcdh, message.pinProof)
             is SignalingMessage.AuthResponse -> handleRememberedAnswer(connection, message.nonce, message.proof)
@@ -204,7 +249,14 @@ class Gate(
             return
         }
         if (p.stage != Stage.Consent) return // already approved
-        p.remember = remember
+        // Reach was turned off while the prompt was up.
+        if (p.viaRelay && !reachOn) {
+            pending.remove(connection)
+            refuse(connection, p, RejectReason.DENIED)
+            return
+        }
+        // Over a relay nothing is remembered, whatever the sender or the screen says.
+        p.remember = remember && !p.viaRelay
         try {
             approve(connection, p)
         } catch (t: Throwable) {
@@ -214,6 +266,23 @@ class Gate(
             freeStage(p)
             refuse(connection, p, RejectReason.BUSY)
             rethrowIfError(t)
+        }
+    }
+
+    /**
+     * Reach on or off (gate.rs `reach.is_on()`, `reach_turned_off`). Turning it
+     * off refuses (`denied`) every relayed request still waiting for Allow or
+     * the code; a sender from this network keeps its prompt, and senders already
+     * on screen stay.
+     */
+    fun setReach(on: Boolean) {
+        if (closed) return
+        reachOn = on
+        if (on) return
+        pending.filterValues { it.viaRelay }.keys.toList().forEach { connection ->
+            val p = pending.remove(connection) ?: return@forEach
+            freeStage(p)
+            refuse(connection, p, RejectReason.DENIED)
         }
     }
 
@@ -252,7 +321,12 @@ class Gate(
 
     // ── gate.rs ──
 
-    private fun handleSessionRequest(connection: ConnectionId, peer: InetAddress, r: SignalingMessage.SessionRequest) {
+    private fun handleSessionRequest(
+        connection: ConnectionId,
+        peer: InetAddress,
+        viaRelay: Boolean,
+        r: SignalingMessage.SessionRequest,
+    ) {
         if (r.protocolVersion != PROTOCOL_VERSION) {
             deliver(connection, SignalingMessage.SessionReject(RejectReason.VERSION_MISMATCH))
             return
@@ -268,6 +342,13 @@ class Gate(
         // One prompt for each connection. Else a sender could withdraw its request
         // and ask again, with another name, till somebody presses Allow.
         if (connection in prompted) {
+            deliver(connection, SignalingMessage.SessionReject(RejectReason.BUSY))
+            closeQuietly(connection)
+            return
+        }
+
+        // A pipe which the relay handed over just before Reach was turned off.
+        if (viaRelay && !reachOn) {
             deliver(connection, SignalingMessage.SessionReject(RejectReason.BUSY))
             closeQuietly(connection)
             return
@@ -291,6 +372,7 @@ class Gate(
         val framerate = minOf(r.capabilities.maxFramerate ?: config.framerate, config.framerate)
         val p = Pending(
             peer = peer,
+            viaRelay = viaRelay,
             displayName = r.displayName,
             framerate = framerate,
             audio = "opus" in r.capabilities.audioCodecs,
@@ -300,14 +382,15 @@ class Gate(
         )
         pending[connection] = p
         prompted += connection
-        status = GateStatus.PendingConsent(r.displayName, connection, p.prompt)
+        status = GateStatus.PendingConsent(r.displayName, connection, p.prompt, viaRelay)
     }
 
     /** After Allow: a remembered sender is challenged, anyone else gets a code. */
     private fun approve(connection: ConnectionId, p: Pending) {
         // As Rust's PairedStore, a store that cannot be read counts as "not
         // remembered": the sender is asked for the code instead.
-        val saved = if (p.paired) {
+        // A copy of a remembered secret plus a Reach ID must not skip the code.
+        val saved = if (p.paired && !p.viaRelay) {
             try {
                 remembered.secret(p.senderId)?.copyOf()
             } catch (e: Exception) {
@@ -343,7 +426,7 @@ class Gate(
         send(connection, SignalingMessage.PairingChallenge(message))
         // The code is a new question: a tap meant for the prompt cannot answer it.
         p.prompt = nextPrompt()
-        status = GateStatus.ShowingCode(p.displayName, code, connection, p.prompt)
+        status = GateStatus.ShowingCode(p.displayName, code, connection, p.prompt, p.viaRelay)
     }
 
     /** One try: a wrong or broken answer ends the request, so each guess needs a new Allow. */
@@ -382,6 +465,12 @@ class Gate(
             secret?.fill(0)
             refuse(connection, p, RejectReason.WRONG_CODE)
             fatal?.let { throw it }
+            return
+        }
+        // The right code is no reason to let in a sender from the relay once Reach is off.
+        if (p.viaRelay && !reachOn) {
+            secret?.fill(0)
+            refuse(connection, p, RejectReason.DENIED)
             return
         }
 
@@ -452,7 +541,10 @@ class Gate(
             deliver(connection, SignalingMessage.SessionReject(reason))
             closeQuietly(connection)
         } finally {
-            startCooldown(p.peer)
+            // A relayed sender's address is its own and never comes back: the
+            // wait before the next Reach ID does this job (reach.rs). Counting it
+            // would also push real addresses out of the capped table.
+            if (!p.viaRelay) startCooldown(p.peer)
             resetStatus()
         }
     }
@@ -485,7 +577,7 @@ class Gate(
                 dataChannels = config.dataChannels,
             ),
         )
-        active += Admitted(connection, p.displayName, p.framerate, p.audio)
+        active += Admitted(connection, p.displayName, p.framerate, p.audio, p.viaRelay)
         resetStatus()
     }
 

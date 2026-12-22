@@ -280,8 +280,8 @@ is closed with a FIN, so its last frame still arrives. No exception leaves a
 server thread (on Android that would end the app), and a thread that cannot be
 started gives its slots back and the server keeps accepting.
 
-Not ported: the relay feed (`StreamFeed`, `MAX_FED_CONNECTIONS`, the 100::/64
-address block), which belongs to Reach. The Rust server also has no
+The relay feed is ported too (#200): `feed(FedStream)` is Rust's
+`StreamFeed::offer` (see "Reach (core-reach)"). The Rust server has no
 connection-closed event; Kotlin adds `ServerEvent.Closed` for
 `Gate.connectionClosed`, which Rust gets from its liveness tick.
 
@@ -500,8 +500,7 @@ and the rules an app built on it must keep:
 - **Allow and the code every time; nothing remembered.** The sender's
   `SessionRequest` says `paired: false` and no secret is saved; the receiver must
   never let a relayed sender skip the code, and must never offer to remember it
-  (`gate.rs`: `via_relay`). The Kotlin `Gate` does not know about relayed
-  connections yet (see "What is missing").
+  (`gate.rs`: `via_relay`). The Kotlin `Gate` keeps these rules: see below.
 - **No reconnect.** An ID works once at the relay; `ReachTarget.connect` throws
   `ReachError.USED` on a second call without touching the network.
 - **Signaling only.** The relay carries the inner signaling connection, never
@@ -513,12 +512,41 @@ Shared vectors: `ReachFixturesTest` replays `fixtures/reach/ids.json`,
 subset of what Rust's `url` crate accepts; the one fixture it refuses and Rust
 accepts is named in the test (`wss:///path`).
 
+**The receiver's side.** `ReachPlace` is reach.rs's `Place`: it parks, shows the
+ID (`ReachView`, whose `toString` hides it), and hands the sender's `RelayPipe`
+(a `core-net` `FedStream`) to `SignalingServer.feed`, Rust's `StreamFeed`. A fed
+connection gets the same TLS, limits and timers as a TCP one, at most
+`maxFedConnections` (8) at once, and an address of its own in 100::/64 (a TCP
+peer in that block is refused), so two relayed senders never share one; its
+events say `viaFeed`, which `ReceiverSession` passes to `Gate.onMessage` as
+`viaRelay` (a required argument, as in Rust). For such a sender the `Gate`:
+
+- asks for Allow and then the code every time: a remembered secret is never
+  used and nothing is remembered, whatever the sender or the screen says;
+- marks the prompt and the code page (`GateStatus.*.viaRelay`), with the texts
+  in `ReachText` (Rust's `VIA_RELAY` and `CODE_VIA_RELAY`, word for word);
+- starts no cool-down when it refuses one: its address never comes back.
+  Instead `ReachPlace` waits before the next ID, 10 s doubling to 2 min after
+  each refusal or fault, 2 s after a sender let in (`ReachBackoff`,
+  `ReachTiming`); only relayed senders on screen count as let in;
+- refuses a relayed request while Reach is off (`setReach`, off at every start),
+  and turning Reach off takes away a relayed prompt or code (`denied`), leaving
+  a sender from this network and every sender on screen alone.
+
+These are pinned by `fixtures/reach/gate.json` (scripts run on the real Rust
+session loop, replayed by `ReachGateFixturesTest`) and `fixtures/reach/backoff.json`
+(`ReachBackoffFixturesTest`), both written by the Rust receiver's tests.
+
 Interop (`scripts/android-reach-interop`, loopback, one Mac): the real Rust relay
-binary runs; a Kotlin receiver parks and the Rust `reach_probe` sender connects
-through it, and its `SessionRequest` reaches `core-net`'s `SignalingServer`; a Rust
-receiver (the real `SignalingServer`, fed the pipe) parks and a Kotlin sender's
-request reaches it. Inside the tests the inner TLS is carried to an ordinary
-socket by a byte bridge, because `core-net`'s server takes TCP connections only.
+binary runs. A Kotlin receiver holds a place with `ReachPlace`; three Rust
+`reach_probe` senders in turn use its IDs, and their pipes are fed to `core-net`'s
+`SignalingServer` (no bridge) in front of the real `Gate` with the real pairing
+library (JNI): the prompt says "relay", Allow with Remember ticked gives a code
+and remembers nothing, Deny refuses, the three have three addresses, and the
+wait for the next ID doubles after each refusal. A Rust receiver (the real
+`SignalingServer`, fed the pipe) parks and a Kotlin sender, running TLS straight
+over its pipe, reaches it. The JDK lays TLS over the pipe through a `Socket`
+that wraps it; whether Conscrypt does the same on Android is not known yet.
 
 ## The receiver in the app
 
@@ -559,12 +587,9 @@ CI's `android-app.yml` runs it before assembling, so its APKs can pair.
 
 ## What is missing
 
-- **Reach in the app (#200).** Feeding a `RelayPipe` to `SignalingServer`
-  (Rust's `StreamFeed`, with an address of its own per relayed connection, not a
-  loopback bridge), the `via_relay` rules in the Kotlin `Gate` (no remembered
-  device, no "remember", the Reach prompt text, the wait after a refusal), TLS
-  over a pipe on Android (Conscrypt; only the JDK was used), STUN, the Reach
-  screens, and phone media. Never tried between two networks, nor on a device.
+- **Reach in the app (#200).** TLS over a pipe on Android (Conscrypt; only the
+  JDK was used), STUN, the Reach screens (the app shows neither `ReachText` nor
+  an ID yet), and phone media. Never tried between two networks, nor on a device.
 - **libwebrtc and Share.** After `SessionAccept` the app shows the sender as
   connected and drops its SDP, ICE and pings (#188).
 - **mDNS seen from a computer.** `NsdReceiverAdvertiser` registers (the log says

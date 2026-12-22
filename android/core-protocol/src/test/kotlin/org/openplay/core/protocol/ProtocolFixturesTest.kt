@@ -81,7 +81,7 @@ class ProtocolFixturesTest {
         val peer = InetAddress.getByName("192.0.2.1")
 
         // A stranger: only a `before_allow` reply may come.
-        gate.onMessage(1, peer, message)
+        gate.onMessage(1, peer, message, viaRelay = false)
         if (whenSent == "before_allow") {
             assertEquals(listOf(expected), transport.to(1).map(SignalingCodec::encode))
             assertEquals(GateStatus.Waiting, gate.status)
@@ -99,7 +99,7 @@ class ProtocolFixturesTest {
         if (message is SignalingMessage.Ability) {
             admit(gate, engine, transport, 2, peer)
             transport.clear()
-            gate.onMessage(2, peer, message)
+            gate.onMessage(2, peer, message, viaRelay = false)
             val replies = transport.to(2).map(SignalingCodec::encode)
             when (whenSent) {
                 "after_admit" -> assertEquals(listOf(expected), replies)
@@ -137,10 +137,10 @@ class ProtocolFixturesTest {
                 """{"type":"session_request","sender_id":"s$connection","display_name":"Sender $connection",""" +
                     """"protocol_version":3,"capabilities":{"video_codecs":["h264"],"audio_codecs":[],"supports_cursor":true}}""",
             )
-            gate.onMessage(connection, peer, request)
+            gate.onMessage(connection, peer, request, viaRelay = false)
             gate.decide(connection, (gate.status as GateStatus.PendingConsent).prompt, accept = true, remember = false)
             val code = (gate.status as GateStatus.ShowingCode).code
-            gate.onMessage(connection, peer, SignalingMessage.PairingResponse("41cd", FakePairingEngine.senderProof(code)))
+            gate.onMessage(connection, peer, SignalingMessage.PairingResponse("41cd", FakePairingEngine.senderProof(code)), viaRelay = false)
             check(gate.isAdmitted(connection)) { "setup: not admitted; sent ${transport.to(connection)}" }
             check(engine.live.isEmpty())
         }

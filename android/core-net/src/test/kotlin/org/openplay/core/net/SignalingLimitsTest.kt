@@ -37,6 +37,7 @@ class SignalingLimitsTest {
         assertEquals(durationMs("ACCEPT_BACKOFF"), d.acceptBackoffMs)
         assertEquals(number("MAX_CONNECTIONS"), d.maxConnections.toLong())
         assertEquals(number("MAX_CONNECTIONS_PER_IP"), d.maxConnectionsPerIp.toLong())
+        assertEquals(number("MAX_FED_CONNECTIONS"), d.maxFedConnections.toLong())
         assertEquals(number("MAX_MESSAGES_PER_SECOND"), d.maxMessagesPerSecond.toLong())
         assertEquals(number("LISTEN_BACKLOG"), d.listenBacklog.toLong())
         assertEquals(number("MAX_MESSAGE_BYTES", libRs), d.maxMessageBytes.toLong())

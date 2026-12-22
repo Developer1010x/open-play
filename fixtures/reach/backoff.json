@@ -1,0 +1,55 @@
+{
+  "about": "The receiver's waits between two Reach IDs (net/reach.rs). `refused` is a sender that was refused or left, or a fault: the wait before the next ID, doubling from `first_ms` up to `max_ms`. `let_in` is a sender let in: the wait is `after_cast_ms` and the doubling starts again. An ID that expires after at least `first_ms` with nobody using it also starts the doubling again, with no wait. `settle_ms` is how long a handed-over sender's question may stay open before the next ID; `poll_ms` how often to look. `after_u32_max_refusals_ms` is the wait after more refusals than a u32 counts.",
+  "after_cast_ms": 2000,
+  "after_u32_max_refusals_ms": 120000,
+  "first_ms": 10000,
+  "max_ms": 120000,
+  "poll_ms": 250,
+  "settle_ms": 120000,
+  "steps": [
+    {
+      "do": "refused",
+      "wait_ms": 10000
+    },
+    {
+      "do": "refused",
+      "wait_ms": 20000
+    },
+    {
+      "do": "refused",
+      "wait_ms": 40000
+    },
+    {
+      "do": "refused",
+      "wait_ms": 80000
+    },
+    {
+      "do": "refused",
+      "wait_ms": 120000
+    },
+    {
+      "do": "refused",
+      "wait_ms": 120000
+    },
+    {
+      "do": "refused",
+      "wait_ms": 120000
+    },
+    {
+      "do": "refused",
+      "wait_ms": 120000
+    },
+    {
+      "do": "let_in",
+      "wait_ms": 2000
+    },
+    {
+      "do": "refused",
+      "wait_ms": 10000
+    },
+    {
+      "do": "refused",
+      "wait_ms": 20000
+    }
+  ]
+}

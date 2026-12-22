@@ -77,6 +77,9 @@ class ReceiverSession(
     fun decide(connection: ConnectionId, prompt: PromptId, accept: Boolean, remember: Boolean) =
         post { gate.decide(connection, prompt, accept, remember) }
 
+    /** Reach on or off (`Gate.setReach`): while it is off, nothing from the relay gets a prompt. */
+    fun setReach(on: Boolean) = post { gate.setReach(on) }
+
     /** The person takes one sender off the screen. */
     fun endSession(connection: ConnectionId) = post { gate.endSession(connection) }
 
@@ -140,7 +143,7 @@ class ReceiverSession(
                 is SignalingMessage.AuthResponse,
                 is SignalingMessage.SessionEnd,
                 is SignalingMessage.Ability,
-                -> gate.onMessage(event.connection, event.peer, event.message)
+                -> gate.onMessage(event.connection, event.peer, event.message, viaRelay = event.viaFeed)
                 else -> if (gate.isAdmitted(event.connection)) onSessionMessage(event.connection, event.message)
             }
         }

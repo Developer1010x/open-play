@@ -107,13 +107,13 @@ class JniPairingEngineTest {
         val store = PairedSendersFile(dir.resolve(PairedSendersFile.FILE_NAME))
         val gate = Gate(GateConfig("Phone"), JniPairingEngine(), store, fingerprint, transport)
 
-        gate.onMessage(1, peer, request(paired = false))
+        gate.onMessage(1, peer, request(paired = false), viaRelay = false)
         val prompt = gate.status as GateStatus.PendingConsent
         assertEquals(emptyList<SignalingMessage>(), transport.to(1))
         gate.decide(1, prompt.prompt, accept = true, remember = true)
         val shown = gate.status as GateStatus.ShowingCode
         val (s, response) = answer(shown.code, transport.to(1).single() as SignalingMessage.PairingChallenge)
-        gate.onMessage(1, peer, response)
+        gate.onMessage(1, peer, response, viaRelay = false)
         val (confirm, accept) = transport.to(1).drop(1)
         assertTrue(Pairing.checkProof(s, (confirm as SignalingMessage.PairingConfirm).confirm.toByteArray()))
         assertTrue(accept is SignalingMessage.SessionAccept)
@@ -123,7 +123,7 @@ class JniPairingEngineTest {
         gate.connectionClosed(1)
 
         // Remembered: the prompt again, nothing sent before Allow, then no code.
-        gate.onMessage(2, peer, request(paired = true))
+        gate.onMessage(2, peer, request(paired = true), viaRelay = false)
         val again = gate.status as GateStatus.PendingConsent
         assertEquals(emptyList<SignalingMessage>(), transport.to(2))
         gate.decide(2, again.prompt, accept = true, remember = false)
@@ -131,7 +131,7 @@ class JniPairingEngineTest {
         val challenge = transport.to(2).single() as SignalingMessage.AuthChallenge
         val a = Pairing.authStart(PairingEngine.SENDER, senderSecret, fp)
         Pairing.authSetPeerNonce(a, challenge.nonce.toByteArray())
-        gate.onMessage(2, peer, SignalingMessage.AuthResponse(Jni.ascii(Pairing.authNonce(a)), Jni.ascii(Pairing.authProof(a))))
+        gate.onMessage(2, peer, SignalingMessage.AuthResponse(Jni.ascii(Pairing.authNonce(a)), Jni.ascii(Pairing.authProof(a))), viaRelay = false)
         val (authConfirm, accept2) = transport.to(2).drop(1)
         assertTrue(Pairing.authCheck(a, (authConfirm as SignalingMessage.AuthConfirm).proof.toByteArray()))
         assertTrue(accept2 is SignalingMessage.SessionAccept)
@@ -143,15 +143,15 @@ class JniPairingEngineTest {
     fun `a wrong code is refused and a second answer on the same Allow is not looked at`() {
         val transport = Recording()
         val gate = Gate(GateConfig("Phone"), JniPairingEngine(), PairedSendersFile(dir.resolve("p.json")), fingerprint, transport)
-        gate.onMessage(1, peer, request(paired = false))
+        gate.onMessage(1, peer, request(paired = false), viaRelay = false)
         gate.decide(1, (gate.status as GateStatus.PendingConsent).prompt, accept = true, remember = false)
         val code = (gate.status as GateStatus.ShowingCode).code
         val challenge = transport.to(1).single() as SignalingMessage.PairingChallenge
         val wrong = ((code[0] - '0' + 1) % 10).toString() + code.substring(1)
         val (s1, bad) = answer(wrong, challenge)
         val (s2, good) = answer(code, challenge)
-        gate.onMessage(1, peer, bad)
-        gate.onMessage(1, peer, good)
+        gate.onMessage(1, peer, bad, viaRelay = false)
+        gate.onMessage(1, peer, good, viaRelay = false)
         assertEquals(listOf(SignalingMessage.SessionReject(RejectReason.WRONG_CODE)), transport.to(1).drop(1))
         assertEquals(listOf(1L), transport.closed)
         assertFalse(gate.isAdmitted(1))

@@ -1,0 +1,944 @@
+{
+  "about": "The receiver gate's rules for a sender that came through a Reach relay (`via_relay`), as scripts run on the real `SessionLoop` (net/gate.rs). Each step is `request` (with `via_relay` and the `peer` address), `decide` (Allow or Deny, with the Remember box), `code` (the sender answers with the code on screen when `right`, else with another), `auth` (a remembered sender's answer, with the secret saved for `sender_id`) or `reach` (on or off). `after` holds the replies sent by that step (type and reason only), every connection asked to close so far, the screen, the connections on screen and how many devices are remembered. `remembered` lists the sender ids saved before the script, and `reach_on` whether Reach starts on. The gate's limit is 4 screens (`AppConfig::default`).",
+  "cases": [
+    {
+      "name": "a_remembered_sender_over_the_relay_gets_a_code_and_nothing_new_is_remembered",
+      "reach_on": true,
+      "remembered": [
+        "sender-1"
+      ],
+      "steps": [
+        {
+          "after": {
+            "admitted": [],
+            "closed": [],
+            "remembered": 1,
+            "sent": [],
+            "status": {
+              "connection": 7,
+              "kind": "pending_consent",
+              "sender": "Far",
+              "via_relay": true
+            }
+          },
+          "step": {
+            "connection": 7,
+            "do": "request",
+            "name": "Far",
+            "paired": true,
+            "peer": "192.0.2.1",
+            "sender_id": "sender-1",
+            "via_relay": true
+          }
+        },
+        {
+          "after": {
+            "admitted": [],
+            "closed": [],
+            "remembered": 1,
+            "sent": [
+              {
+                "connection": 7,
+                "type": "pairing_challenge"
+              }
+            ],
+            "status": {
+              "connection": 7,
+              "kind": "showing_code",
+              "sender": "Far",
+              "via_relay": true
+            }
+          },
+          "step": {
+            "accept": true,
+            "connection": 7,
+            "do": "decide",
+            "remember": true
+          }
+        },
+        {
+          "after": {
+            "admitted": [
+              7
+            ],
+            "closed": [],
+            "remembered": 1,
+            "sent": [
+              {
+                "connection": 7,
+                "type": "pairing_confirm"
+              },
+              {
+                "connection": 7,
+                "type": "session_accept"
+              }
+            ],
+            "status": {
+              "kind": "waiting"
+            }
+          },
+          "step": {
+            "connection": 7,
+            "do": "code",
+            "right": true,
+            "via_relay": true
+          }
+        }
+      ],
+      "why": "A saved secret plus a Reach ID must not skip the code; Remember is ignored."
+    },
+    {
+      "name": "a_new_sender_over_the_relay_is_not_remembered_with_the_box_ticked",
+      "reach_on": true,
+      "remembered": [],
+      "steps": [
+        {
+          "after": {
+            "admitted": [],
+            "closed": [],
+            "remembered": 0,
+            "sent": [],
+            "status": {
+              "connection": 7,
+              "kind": "pending_consent",
+              "sender": "Far",
+              "via_relay": true
+            }
+          },
+          "step": {
+            "connection": 7,
+            "do": "request",
+            "name": "Far",
+            "paired": false,
+            "peer": "192.0.2.1",
+            "sender_id": "sender-2",
+            "via_relay": true
+          }
+        },
+        {
+          "after": {
+            "admitted": [],
+            "closed": [],
+            "remembered": 0,
+            "sent": [
+              {
+                "connection": 7,
+                "type": "pairing_challenge"
+              }
+            ],
+            "status": {
+              "connection": 7,
+              "kind": "showing_code",
+              "sender": "Far",
+              "via_relay": true
+            }
+          },
+          "step": {
+            "accept": true,
+            "connection": 7,
+            "do": "decide",
+            "remember": true
+          }
+        },
+        {
+          "after": {
+            "admitted": [
+              7
+            ],
+            "closed": [],
+            "remembered": 0,
+            "sent": [
+              {
+                "connection": 7,
+                "type": "pairing_confirm"
+              },
+              {
+                "connection": 7,
+                "type": "session_accept"
+              }
+            ],
+            "status": {
+              "kind": "waiting"
+            }
+          },
+          "step": {
+            "connection": 7,
+            "do": "code",
+            "right": true,
+            "via_relay": true
+          }
+        }
+      ],
+      "why": "The screen's Remember is ignored for a relayed sender."
+    },
+    {
+      "name": "the_same_steps_on_this_network_remember_the_sender_and_skip_its_code_next_time",
+      "reach_on": true,
+      "remembered": [],
+      "steps": [
+        {
+          "after": {
+            "admitted": [],
+            "closed": [],
+            "remembered": 0,
+            "sent": [],
+            "status": {
+              "connection": 1,
+              "kind": "pending_consent",
+              "sender": "Near",
+              "via_relay": false
+            }
+          },
+          "step": {
+            "connection": 1,
+            "do": "request",
+            "name": "Near",
+            "paired": false,
+            "peer": "192.0.2.9",
+            "sender_id": "sender-2",
+            "via_relay": false
+          }
+        },
+        {
+          "after": {
+            "admitted": [],
+            "closed": [],
+            "remembered": 0,
+            "sent": [
+              {
+                "connection": 1,
+                "type": "pairing_challenge"
+              }
+            ],
+            "status": {
+              "connection": 1,
+              "kind": "showing_code",
+              "sender": "Near",
+              "via_relay": false
+            }
+          },
+          "step": {
+            "accept": true,
+            "connection": 1,
+            "do": "decide",
+            "remember": true
+          }
+        },
+        {
+          "after": {
+            "admitted": [
+              1
+            ],
+            "closed": [],
+            "remembered": 1,
+            "sent": [
+              {
+                "connection": 1,
+                "type": "pairing_confirm"
+              },
+              {
+                "connection": 1,
+                "type": "session_accept"
+              }
+            ],
+            "status": {
+              "kind": "waiting"
+            }
+          },
+          "step": {
+            "connection": 1,
+            "do": "code",
+            "right": true,
+            "via_relay": false
+          }
+        },
+        {
+          "after": {
+            "admitted": [
+              1
+            ],
+            "closed": [],
+            "remembered": 1,
+            "sent": [],
+            "status": {
+              "connection": 2,
+              "kind": "pending_consent",
+              "sender": "Near",
+              "via_relay": false
+            }
+          },
+          "step": {
+            "connection": 2,
+            "do": "request",
+            "name": "Near",
+            "paired": true,
+            "peer": "192.0.2.9",
+            "sender_id": "sender-2",
+            "via_relay": false
+          }
+        },
+        {
+          "after": {
+            "admitted": [
+              1
+            ],
+            "closed": [],
+            "remembered": 1,
+            "sent": [
+              {
+                "connection": 2,
+                "type": "auth_challenge"
+              }
+            ],
+            "status": {
+              "kind": "waiting"
+            }
+          },
+          "step": {
+            "accept": true,
+            "connection": 2,
+            "do": "decide",
+            "remember": false
+          }
+        },
+        {
+          "after": {
+            "admitted": [
+              1,
+              2
+            ],
+            "closed": [],
+            "remembered": 1,
+            "sent": [
+              {
+                "connection": 2,
+                "type": "auth_confirm"
+              },
+              {
+                "connection": 2,
+                "type": "session_accept"
+              }
+            ],
+            "status": {
+              "kind": "waiting"
+            }
+          },
+          "step": {
+            "connection": 2,
+            "do": "auth",
+            "sender_id": "sender-2",
+            "via_relay": false
+          }
+        }
+      ],
+      "why": "The control: on this network Remember works, and a remembered sender still waits for Allow."
+    },
+    {
+      "name": "a_refused_relayed_sender_starts_no_cooldown",
+      "reach_on": true,
+      "remembered": [],
+      "steps": [
+        {
+          "after": {
+            "admitted": [],
+            "closed": [],
+            "remembered": 0,
+            "sent": [],
+            "status": {
+              "connection": 1,
+              "kind": "pending_consent",
+              "sender": "Far",
+              "via_relay": true
+            }
+          },
+          "step": {
+            "connection": 1,
+            "do": "request",
+            "name": "Far",
+            "paired": false,
+            "peer": "192.0.2.1",
+            "sender_id": "a",
+            "via_relay": true
+          }
+        },
+        {
+          "after": {
+            "admitted": [],
+            "closed": [
+              1
+            ],
+            "remembered": 0,
+            "sent": [
+              {
+                "connection": 1,
+                "reason": "denied",
+                "type": "session_reject"
+              }
+            ],
+            "status": {
+              "kind": "waiting"
+            }
+          },
+          "step": {
+            "accept": false,
+            "connection": 1,
+            "do": "decide",
+            "remember": false
+          }
+        },
+        {
+          "after": {
+            "admitted": [],
+            "closed": [
+              1
+            ],
+            "remembered": 0,
+            "sent": [],
+            "status": {
+              "connection": 2,
+              "kind": "pending_consent",
+              "sender": "Far",
+              "via_relay": true
+            }
+          },
+          "step": {
+            "connection": 2,
+            "do": "request",
+            "name": "Far",
+            "paired": false,
+            "peer": "192.0.2.1",
+            "sender_id": "b",
+            "via_relay": true
+          }
+        }
+      ],
+      "why": "Deny, then another relayed sender from the same address gets a prompt: the wait before the next Reach ID does that job."
+    },
+    {
+      "name": "a_refused_sender_on_this_network_starts_the_cooldown",
+      "reach_on": true,
+      "remembered": [],
+      "steps": [
+        {
+          "after": {
+            "admitted": [],
+            "closed": [],
+            "remembered": 0,
+            "sent": [],
+            "status": {
+              "connection": 1,
+              "kind": "pending_consent",
+              "sender": "Near",
+              "via_relay": false
+            }
+          },
+          "step": {
+            "connection": 1,
+            "do": "request",
+            "name": "Near",
+            "paired": false,
+            "peer": "192.0.2.9",
+            "sender_id": "a",
+            "via_relay": false
+          }
+        },
+        {
+          "after": {
+            "admitted": [],
+            "closed": [
+              1
+            ],
+            "remembered": 0,
+            "sent": [
+              {
+                "connection": 1,
+                "reason": "denied",
+                "type": "session_reject"
+              }
+            ],
+            "status": {
+              "kind": "waiting"
+            }
+          },
+          "step": {
+            "accept": false,
+            "connection": 1,
+            "do": "decide",
+            "remember": false
+          }
+        },
+        {
+          "after": {
+            "admitted": [],
+            "closed": [
+              1,
+              2
+            ],
+            "remembered": 0,
+            "sent": [
+              {
+                "connection": 2,
+                "reason": "busy",
+                "type": "session_reject"
+              }
+            ],
+            "status": {
+              "kind": "waiting"
+            }
+          },
+          "step": {
+            "connection": 2,
+            "do": "request",
+            "name": "Near",
+            "paired": false,
+            "peer": "192.0.2.9",
+            "sender_id": "b",
+            "via_relay": false
+          }
+        }
+      ],
+      "why": "The control: the same address asking again at once gets busy."
+    },
+    {
+      "name": "a_wrong_code_over_the_relay_ends_the_request_and_starts_no_cooldown",
+      "reach_on": true,
+      "remembered": [],
+      "steps": [
+        {
+          "after": {
+            "admitted": [],
+            "closed": [],
+            "remembered": 0,
+            "sent": [],
+            "status": {
+              "connection": 1,
+              "kind": "pending_consent",
+              "sender": "Far",
+              "via_relay": true
+            }
+          },
+          "step": {
+            "connection": 1,
+            "do": "request",
+            "name": "Far",
+            "paired": false,
+            "peer": "192.0.2.1",
+            "sender_id": "a",
+            "via_relay": true
+          }
+        },
+        {
+          "after": {
+            "admitted": [],
+            "closed": [],
+            "remembered": 0,
+            "sent": [
+              {
+                "connection": 1,
+                "type": "pairing_challenge"
+              }
+            ],
+            "status": {
+              "connection": 1,
+              "kind": "showing_code",
+              "sender": "Far",
+              "via_relay": true
+            }
+          },
+          "step": {
+            "accept": true,
+            "connection": 1,
+            "do": "decide",
+            "remember": false
+          }
+        },
+        {
+          "after": {
+            "admitted": [],
+            "closed": [
+              1
+            ],
+            "remembered": 0,
+            "sent": [
+              {
+                "connection": 1,
+                "reason": "wrong_code",
+                "type": "session_reject"
+              }
+            ],
+            "status": {
+              "kind": "waiting"
+            }
+          },
+          "step": {
+            "connection": 1,
+            "do": "code",
+            "right": false,
+            "via_relay": true
+          }
+        },
+        {
+          "after": {
+            "admitted": [],
+            "closed": [
+              1
+            ],
+            "remembered": 0,
+            "sent": [],
+            "status": {
+              "connection": 2,
+              "kind": "pending_consent",
+              "sender": "Far",
+              "via_relay": true
+            }
+          },
+          "step": {
+            "connection": 2,
+            "do": "request",
+            "name": "Far",
+            "paired": false,
+            "peer": "192.0.2.1",
+            "sender_id": "b",
+            "via_relay": true
+          }
+        }
+      ],
+      "why": "One guess per Allow, and the next relayed sender still gets a prompt."
+    },
+    {
+      "name": "a_relayed_request_while_reach_is_off_is_refused",
+      "reach_on": false,
+      "remembered": [],
+      "steps": [
+        {
+          "after": {
+            "admitted": [],
+            "closed": [
+              1
+            ],
+            "remembered": 0,
+            "sent": [
+              {
+                "connection": 1,
+                "reason": "busy",
+                "type": "session_reject"
+              }
+            ],
+            "status": {
+              "kind": "waiting"
+            }
+          },
+          "step": {
+            "connection": 1,
+            "do": "request",
+            "name": "Far",
+            "paired": false,
+            "peer": "192.0.2.1",
+            "sender_id": "a",
+            "via_relay": true
+          }
+        }
+      ],
+      "why": "A pipe handed over just before Reach was turned off raises no prompt."
+    },
+    {
+      "name": "turning_reach_off_takes_away_a_relayed_prompt_and_leaves_one_from_this_network",
+      "reach_on": true,
+      "remembered": [],
+      "steps": [
+        {
+          "after": {
+            "admitted": [],
+            "closed": [],
+            "remembered": 0,
+            "sent": [],
+            "status": {
+              "connection": 1,
+              "kind": "pending_consent",
+              "sender": "Far",
+              "via_relay": true
+            }
+          },
+          "step": {
+            "connection": 1,
+            "do": "request",
+            "name": "Far",
+            "paired": false,
+            "peer": "192.0.2.1",
+            "sender_id": "a",
+            "via_relay": true
+          }
+        },
+        {
+          "after": {
+            "admitted": [],
+            "closed": [
+              1
+            ],
+            "remembered": 0,
+            "sent": [
+              {
+                "connection": 1,
+                "reason": "denied",
+                "type": "session_reject"
+              }
+            ],
+            "status": {
+              "kind": "waiting"
+            }
+          },
+          "step": {
+            "do": "reach",
+            "on": false
+          }
+        },
+        {
+          "after": {
+            "admitted": [],
+            "closed": [
+              1
+            ],
+            "remembered": 0,
+            "sent": [],
+            "status": {
+              "connection": 2,
+              "kind": "pending_consent",
+              "sender": "Near",
+              "via_relay": false
+            }
+          },
+          "step": {
+            "connection": 2,
+            "do": "request",
+            "name": "Near",
+            "paired": false,
+            "peer": "192.0.2.9",
+            "sender_id": "b",
+            "via_relay": false
+          }
+        },
+        {
+          "after": {
+            "admitted": [],
+            "closed": [
+              1
+            ],
+            "remembered": 0,
+            "sent": [],
+            "status": {
+              "connection": 2,
+              "kind": "pending_consent",
+              "sender": "Near",
+              "via_relay": false
+            }
+          },
+          "step": {
+            "do": "reach",
+            "on": false
+          }
+        }
+      ],
+      "why": "Denied and closed; a prompt from this network stays."
+    },
+    {
+      "name": "turning_reach_off_while_a_relayed_code_is_shown_takes_it_away",
+      "reach_on": true,
+      "remembered": [],
+      "steps": [
+        {
+          "after": {
+            "admitted": [],
+            "closed": [],
+            "remembered": 0,
+            "sent": [],
+            "status": {
+              "connection": 1,
+              "kind": "pending_consent",
+              "sender": "Far",
+              "via_relay": true
+            }
+          },
+          "step": {
+            "connection": 1,
+            "do": "request",
+            "name": "Far",
+            "paired": false,
+            "peer": "192.0.2.1",
+            "sender_id": "a",
+            "via_relay": true
+          }
+        },
+        {
+          "after": {
+            "admitted": [],
+            "closed": [],
+            "remembered": 0,
+            "sent": [
+              {
+                "connection": 1,
+                "type": "pairing_challenge"
+              }
+            ],
+            "status": {
+              "connection": 1,
+              "kind": "showing_code",
+              "sender": "Far",
+              "via_relay": true
+            }
+          },
+          "step": {
+            "accept": true,
+            "connection": 1,
+            "do": "decide",
+            "remember": false
+          }
+        },
+        {
+          "after": {
+            "admitted": [],
+            "closed": [
+              1
+            ],
+            "remembered": 0,
+            "sent": [
+              {
+                "connection": 1,
+                "reason": "denied",
+                "type": "session_reject"
+              }
+            ],
+            "status": {
+              "kind": "waiting"
+            }
+          },
+          "step": {
+            "do": "reach",
+            "on": false
+          }
+        },
+        {
+          "after": {
+            "admitted": [],
+            "closed": [
+              1
+            ],
+            "remembered": 0,
+            "sent": [],
+            "status": {
+              "kind": "waiting"
+            }
+          },
+          "step": {
+            "connection": 1,
+            "do": "code",
+            "right": false,
+            "via_relay": true
+          }
+        }
+      ],
+      "why": "The code leaves the screen, and the answer that comes later is ignored."
+    },
+    {
+      "name": "turning_reach_off_leaves_a_relayed_cast_on_screen",
+      "reach_on": true,
+      "remembered": [],
+      "steps": [
+        {
+          "after": {
+            "admitted": [],
+            "closed": [],
+            "remembered": 0,
+            "sent": [],
+            "status": {
+              "connection": 1,
+              "kind": "pending_consent",
+              "sender": "Far",
+              "via_relay": true
+            }
+          },
+          "step": {
+            "connection": 1,
+            "do": "request",
+            "name": "Far",
+            "paired": false,
+            "peer": "192.0.2.1",
+            "sender_id": "a",
+            "via_relay": true
+          }
+        },
+        {
+          "after": {
+            "admitted": [],
+            "closed": [],
+            "remembered": 0,
+            "sent": [
+              {
+                "connection": 1,
+                "type": "pairing_challenge"
+              }
+            ],
+            "status": {
+              "connection": 1,
+              "kind": "showing_code",
+              "sender": "Far",
+              "via_relay": true
+            }
+          },
+          "step": {
+            "accept": true,
+            "connection": 1,
+            "do": "decide",
+            "remember": false
+          }
+        },
+        {
+          "after": {
+            "admitted": [
+              1
+            ],
+            "closed": [],
+            "remembered": 0,
+            "sent": [
+              {
+                "connection": 1,
+                "type": "pairing_confirm"
+              },
+              {
+                "connection": 1,
+                "type": "session_accept"
+              }
+            ],
+            "status": {
+              "kind": "waiting"
+            }
+          },
+          "step": {
+            "connection": 1,
+            "do": "code",
+            "right": true,
+            "via_relay": true
+          }
+        },
+        {
+          "after": {
+            "admitted": [
+              1
+            ],
+            "closed": [],
+            "remembered": 0,
+            "sent": [],
+            "status": {
+              "kind": "waiting"
+            }
+          },
+          "step": {
+            "do": "reach",
+            "on": false
+          }
+        }
+      ],
+      "why": "Only requests still waiting are refused."
+    }
+  ],
+  "max_screens": 4
+}

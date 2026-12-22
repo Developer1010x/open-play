@@ -1,5 +1,6 @@
 package org.openplay.core.reach
 
+import org.openplay.core.net.FedStream
 import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
@@ -188,14 +189,18 @@ class Parked internal constructor(private val ws: ClientWebSocket, val id: Reach
  * binary frames, what the other side wrote comes out. The relay can read and
  * change what it carries, so run TLS on top of it, never plain data. A port of
  * `RelayStream` in `stream.rs`. One thread may read while another writes.
+ *
+ * A receiver hands it to its signaling server with `SignalingServer.feed`
+ * (it is a [FedStream]), which serves it like a TCP connection, marked as
+ * relayed so that the gate asks for Allow and the code every time.
  */
-class RelayPipe internal constructor(private val ws: ClientWebSocket) : Closeable {
+class RelayPipe internal constructor(private val ws: ClientWebSocket) : Closeable, FedStream {
     init {
         // From here the inner connection's own keepalives and limits apply, as in Rust.
         ws.setSilenceLimit(0)
     }
 
-    val inputStream: InputStream = object : InputStream() {
+    override val inputStream: InputStream = object : InputStream() {
         private var unread = ByteArray(0)
         private var at = 0
         private var ended = false
@@ -235,7 +240,7 @@ class RelayPipe internal constructor(private val ws: ClientWebSocket) : Closeabl
         override fun close() = this@RelayPipe.close()
     }
 
-    val outputStream: OutputStream = object : OutputStream() {
+    override val outputStream: OutputStream = object : OutputStream() {
         override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
 
         override fun write(b: ByteArray, off: Int, len: Int) {
@@ -252,6 +257,9 @@ class RelayPipe internal constructor(private val ws: ClientWebSocket) : Closeabl
     }
 
     override fun close() = ws.close()
+
+    /** Closes the socket to the relay at once, with no goodbye: never waits on a writer. */
+    override fun abort() = ws.abort()
 
     private companion object {
         /** Biggest piece written as one frame. A TLS record is a little over 16 KiB at most. */

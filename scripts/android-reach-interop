@@ -3,8 +3,12 @@
 # (tools/openplay-relay) and the real Rust Reach client (openplay-reach's
 # `reach_probe` example), on this machine, over loopback (ws://127.0.0.1):
 #
-#   - a Kotlin receiver parks; the Rust sender uses the ID, runs unpinned TLS and
-#     signaling through the pipe, and its SessionRequest reaches core-net's server;
+#   - a Kotlin receiver holds a place (ReachPlace); the Rust sender uses the ID,
+#     runs unpinned TLS and signaling through the pipe, which is fed to core-net's
+#     server (no bridge), and meets the real Gate with the real pairing library
+#     (JNI): the prompt says "relay", Allow with Remember gives a code and
+#     remembers nothing, Deny refuses, every sender has an address of its own,
+#     and the wait for the next ID grows after each refusal;
 #   - a Rust receiver parks; a Kotlin sender uses the ID, and its SessionRequest
 #     reaches the Rust SignalingServer fed the pipe;
 #   - an ID is used up by its first sender; bytes cross unchanged.
@@ -17,6 +21,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
 cargo build --locked -p openplay-relay -p openplay-reach --bin openplay-relay --example reach_probe
+cargo build --locked -p openplay-crypto-jni --lib
 target=${CARGO_TARGET_DIR:-$root/target}
 # Cargo reads a relative CARGO_TARGET_DIR from here; Gradle would read it from android/.
 case $target in /*) ;; *) target="$root/$target" ;; esac
@@ -24,10 +29,12 @@ relay="$target/debug/openplay-relay"
 probe="$target/debug/examples/reach_probe"
 [ -x "$relay" ] || { echo "no relay at $relay" >&2; exit 1; }
 [ -x "$probe" ] || { echo "no probe at $probe" >&2; exit 1; }
+case $(uname -s) in Darwin) lib="$target/debug/libopenplay_crypto_jni.dylib" ;; *) lib="$target/debug/libopenplay_crypto_jni.so" ;; esac
+[ -f "$lib" ] || { echo "no JNI library at $lib" >&2; exit 1; }
 
 ./android/gradlew -p android :core-reach:test --console=plain \
     --tests org.openplay.core.reach.RustRelayInteropTest \
-    -Popenplay.rustRelay="$relay" -Popenplay.rustReachProbe="$probe" --rerun-tasks
+    -Popenplay.rustRelay="$relay" -Popenplay.rustReachProbe="$probe" -Popenplay.jniLib="$lib" --rerun-tasks
 
 xml="android/core-reach/build/test-results/test/TEST-org.openplay.core.reach.RustRelayInteropTest.xml"
 sed -n '/<system-out>/,/<\/system-out>/p' "$xml" | sed -e 's/<system-out><!\[CDATA\[//' -e 's/\]\]><\/system-out>//' -e '/^$/d'
