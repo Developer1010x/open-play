@@ -5,8 +5,9 @@
 //! checks, the held-key tracker with release-all on every exit, rate limits,
 //! a watchdog, take-back, cool-downs, the indicator text and the sending
 //! half's switch. All of it is driven with an injected clock and the fake
-//! injector. Not built: a real injector or capture (RemoteDesktop and
-//! InputCapture portals), any transport, any UI. It has never run on a real
+//! injector. The messages on the `input` data channel are in `wire.rs`.
+//! Not built: a real injector or capture (RemoteDesktop and InputCapture
+//! portals), the apps' wiring of the channel, any UI. It has never run on a real
 //! desktop. See `docs/shared-input-threat-model.md`.
 //!
 //! **Privacy:** nothing in this module writes anything anywhere, and no type
@@ -25,6 +26,7 @@ mod keys;
 mod limits;
 mod sender;
 mod session;
+mod wire;
 
 pub use held::{HeldKeys, Press, MAX_HELD};
 pub use host::{InputDecision, InputError, InputHost, PromptTicket};
@@ -41,6 +43,11 @@ pub use limits::{
 pub use sender::{AuthenticatedGranted, SenderError, SenderInput, SenderState};
 pub use session::{
     DropReason, EndReason, InputSession, Outcome, SessionState, Step, SuspendReason,
+};
+pub use wire::{
+    encode_event, encode_heartbeat, encode_release_all, EncodeError, InputMessage, InputReader,
+    InputWireError, HEARTBEAT_INTERVAL_MS, INPUT_CHANNEL_LABEL, MAX_CONTROL_PER_WINDOW,
+    MAX_INPUT_MESSAGE_BYTES, UNITS_PER_PIXEL,
 };
 
 use crate::platform::InputEvent;

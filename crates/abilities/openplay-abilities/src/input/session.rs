@@ -323,6 +323,24 @@ impl InputSession {
         }
     }
 
+    /// The sender stopped sending and asked for everything held to be let go
+    /// (the `input` channel's release-all). The session goes on; this counts
+    /// as hearing from the sender, not as an input event. Only restricts.
+    pub fn release_all(&mut self, now: Millis) -> Step {
+        if !matches!(
+            self.state,
+            SessionState::Active | SessionState::Suspended(_)
+        ) {
+            return Step::of(Outcome::Dropped(DropReason::NotActive));
+        }
+        self.last_seen = now;
+        self.pending = (0.0, 0.0);
+        Step {
+            inject: self.held.release_all(),
+            outcome: Outcome::Released,
+        }
+    }
+
     /// Call often (a timer). Plays merged motion, releases held keys of a
     /// silent sender, and ends a session that is silent or idle. Only
     /// restricts.

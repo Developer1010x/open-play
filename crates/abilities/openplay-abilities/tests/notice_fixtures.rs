@@ -1,10 +1,11 @@
 //! Shared Notice Sync vectors in `fixtures/notices/`, which the Kotlin port
 //! (`android/core-notices`) must also pass (see `fixtures/README.md`).
 //!
-//! Notice Sync has no wire format yet (`notice_sync/sync.rs`), so these pin the
-//! rules, not bytes: what `sanitize` makes of a notice or why it refuses it, and
-//! what `NoticeSync::handle` does with a scripted run of posts, withdrawals,
-//! allow-list changes and grants. Each test builds its file from what the Rust
+//! `sanitize.json` and `sync.json` pin rules: what `sanitize` makes of a notice
+//! or why it refuses it, and what `NoticeSync::handle` does with a scripted run
+//! of posts, withdrawals, allow-list changes and grants. `wire.json` pins
+//! bytes: the messages on the `notices` data channel
+//! (`src/notice_sync/wire.rs`). Each test builds its file from what the Rust
 //! code does now and fails if the saved one differs.
 //! `OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-abilities fixtures` writes
 //! the files instead.
@@ -539,6 +540,207 @@ fn notice_sync_fixtures() {
             "device_id": DEV,
             "limits": limits(),
             "cases": cases,
+        }),
+    );
+}
+
+// ── The `notices` channel's bytes (fixtures/notices/wire.json) ─────────────────
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex(text: &str) -> Vec<u8> {
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+fn notice_wire_error(e: openplay_abilities::notice_sync::NoticeWireError) -> &'static str {
+    use openplay_abilities::notice_sync::NoticeWireError as E;
+    match e {
+        E::Empty => "empty",
+        E::TooLarge => "too_large",
+        E::UnknownKind => "unknown_kind",
+        E::Truncated => "truncated",
+        E::TrailingBytes => "trailing_bytes",
+        E::NotUtf8 => "not_utf8",
+        E::TooMany => "too_many",
+    }
+}
+
+/// A post message built by hand, for inputs `encode_post` never writes.
+fn post_bytes(posted_at_ms: u64, fields: [&str; 5]) -> Vec<u8> {
+    let mut m = vec![0x01];
+    m.extend_from_slice(&posted_at_ms.to_be_bytes());
+    for f in fields {
+        m.extend_from_slice(&(f.len() as u16).to_be_bytes());
+        m.extend_from_slice(f.as_bytes());
+    }
+    m
+}
+
+#[test]
+fn notice_wire_fixtures() {
+    use openplay_abilities::notice_sync::{
+        encode_post, encode_withdraw, NoticeReader, MAX_NOTICE_MESSAGES_PER_WINDOW,
+        MAX_NOTICE_MESSAGE_BYTES, NOTICES_CHANNEL_LABEL, NOTICE_WINDOW_MS,
+    };
+
+    // Raw notices, cleaned, then written: the bytes a phone sends.
+    let long = |s: &str, n: usize| s.repeat(n);
+    let posts: Vec<(&str, RawNotice)> = vec![
+        ("plain", raw("n1", "com.example.chat")),
+        (
+            "empty_body",
+            RawNotice {
+                body: String::new(),
+                ..raw("n2", "com.example.chat")
+            },
+        ),
+        (
+            "empty_title",
+            RawNotice {
+                title: String::new(),
+                ..raw("n3", "com.example.chat")
+            },
+        ),
+        (
+            "newlines_and_emoji",
+            RawNotice {
+                body: "line one\n\n\nline two 🙂".into(),
+                ..raw("n4", "a.b")
+            },
+        ),
+        (
+            "hidden_characters_cleaned_first",
+            RawNotice {
+                app_label: "Ch\u{202e}at".into(),
+                title: "Ba\u{200b}nk\u{0007}".into(),
+                body: "pay\u{2066}now\r\n\tplease".into(),
+                ..raw("n5", "a.b")
+            },
+        ),
+        (
+            "largest_cleaned_notice",
+            RawNotice {
+                id: long("i", MAX_ID_CHARS),
+                app_id: long("a", MAX_APP_ID_CHARS),
+                app_label: long("😀", MAX_APP_LABEL_CHARS),
+                title: long("😀", MAX_TITLE_CHARS * 2),
+                body: long("😀", MAX_BODY_CHARS * 2),
+                posted_at_ms: u64::MAX,
+            },
+        ),
+        (
+            "zero_time",
+            RawNotice {
+                posted_at_ms: 0,
+                ..raw("n6", "a.b")
+            },
+        ),
+    ];
+    let mut encode = Vec::new();
+    for (name, r) in posts {
+        let n = sanitize(&r).unwrap();
+        let wire = encode_post(&n).unwrap();
+        assert!(wire.len() <= MAX_NOTICE_MESSAGE_BYTES);
+        encode.push(json!({"name": name, "raw": raw_json(&r), "wire": hex(&wire)}));
+    }
+    let mut withdraw = Vec::new();
+    for id in ["n1", "0123456789abcdef0123456789abcdef", "", "é"] {
+        withdraw.push(json!({"id": id, "wire": encode_withdraw(id).map(|w| hex(&w))}));
+    }
+    withdraw.push(json!({"id": {"repeat": "a", "length": 5000}, "wire": encode_withdraw(&"a".repeat(5000)).map(|w| hex(&w))}));
+
+    // Reading one message on a fresh reader.
+    let good = post_bytes(1, ["n1", "a.b", "Chat", "Alice", "hello"]);
+    let mut decode_inputs: Vec<(&str, Vec<u8>)> = vec![
+        ("post", good.clone()),
+        (
+            "post_hidden_characters_pass_the_wire",
+            post_bytes(2, ["n1", "a b", "C\u{202e}", "\u{200b}", "\u{0}"]),
+        ),
+        ("post_all_empty", post_bytes(0, ["", "", "", "", ""])),
+        ("withdraw", unhex("0200026e31")),
+        ("withdraw_empty_id", unhex("020000")),
+        ("empty", vec![]),
+        ("kind_zero", unhex("00")),
+        ("kind_three", unhex("030000")),
+        ("post_cut_short", good[..good.len() - 1].to_vec()),
+        ("post_extra_byte", [good.clone(), vec![0]].concat()),
+        ("post_no_time", unhex("01000000")),
+        (
+            "post_four_strings",
+            post_bytes(1, ["n1", "a.b", "Chat", "Alice", "x"])[..good.len() - 8].to_vec(),
+        ),
+        ("withdraw_no_length", unhex("02")),
+        ("withdraw_length_past_end", unhex("02ffff61")),
+        ("withdraw_extra_byte", unhex("0200016162")),
+        ("withdraw_bad_utf8", unhex("020002c328")),
+        ("withdraw_surrogate_utf8", unhex("020003eda080")),
+        ("withdraw_overlong_utf8", unhex("020002c0af")),
+        ("post_bad_utf8_in_body", {
+            let mut m = post_bytes(1, ["n1", "a.b", "Chat", "Alice", "x"]);
+            *m.last_mut().unwrap() = 0xff;
+            m
+        }),
+    ];
+    let largest = [
+        vec![0x02, 0x0f, 0xfd],
+        vec![b'a'; MAX_NOTICE_MESSAGE_BYTES - 3],
+    ]
+    .concat();
+    let over = [
+        vec![0x02, 0x0f, 0xfe],
+        vec![b'a'; MAX_NOTICE_MESSAGE_BYTES - 2],
+    ]
+    .concat();
+    decode_inputs.push(("largest_message", largest));
+    decode_inputs.push(("message_over_limit", over));
+    let mut decode = Vec::new();
+    for (name, bytes) in decode_inputs {
+        let result = match NoticeReader::new(Millis(0)).read(&bytes, Millis(0)) {
+            Ok(NoticeMessage::Post(r)) => json!({"post": raw_json(&r)}),
+            Ok(NoticeMessage::Withdraw { id }) => json!({"withdraw": id}),
+            Err(e) => json!({"error": notice_wire_error(e)}),
+        };
+        decode.push(json!({"name": name, "wire": hex(&bytes), "result": result}));
+    }
+
+    // The message count, in fixed windows: (now, how many, result of each).
+    let w = encode_withdraw("x").unwrap();
+    let mut reader = NoticeReader::new(Millis(0));
+    let mut flood = Vec::new();
+    for (now, count) in [
+        (0u64, MAX_NOTICE_MESSAGES_PER_WINDOW),
+        (999, 1),
+        (1_000, 1),
+        (1_500, MAX_NOTICE_MESSAGES_PER_WINDOW),
+    ] {
+        let results: Vec<&str> = (0..count)
+            .map(|_| match reader.read(&w, Millis(now)) {
+                Ok(_) => "ok",
+                Err(e) => notice_wire_error(e),
+            })
+            .collect();
+        let ok = results.iter().filter(|r| **r == "ok").count();
+        flood.push(json!({"now": now, "count": count, "ok": ok, "last": results.last()}));
+    }
+
+    check_fixture(
+        "notices/wire.json",
+        json!({
+            "label": NOTICES_CHANNEL_LABEL,
+            "max_message_bytes": MAX_NOTICE_MESSAGE_BYTES,
+            "max_messages_per_window": MAX_NOTICE_MESSAGES_PER_WINDOW,
+            "window_ms": NOTICE_WINDOW_MS,
+            "flood_message": hex(&w),
+            "post": encode,
+            "withdraw": withdraw,
+            "decode": decode,
+            "flood": flood,
         }),
     );
 }

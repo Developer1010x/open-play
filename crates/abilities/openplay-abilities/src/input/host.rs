@@ -300,6 +300,28 @@ impl<J: InputInjector> InputHost<J> {
         }
     }
 
+    /// The sender asked for everything held to be released (the `input`
+    /// channel's release-all). Ignored for another token or epoch.
+    pub async fn release_all(
+        &mut self,
+        abilities: &mut Abilities,
+        token: SessionToken,
+        epoch: Epoch,
+        now: Millis,
+    ) -> Outcome {
+        if !self.matches(token, epoch) {
+            return Outcome::Dropped(DropReason::WrongSession);
+        }
+        if let ended @ Outcome::Ended(_) = self.enter(abilities, now).await {
+            return ended;
+        }
+        let Some(s) = self.session.as_mut() else {
+            return Outcome::Dropped(DropReason::NotActive);
+        };
+        let step = s.release_all(now);
+        self.run(abilities, step, now).await
+    }
+
     /// Call on a timer.
     pub async fn tick(&mut self, abilities: &mut Abilities, now: Millis) -> Outcome {
         if let ended @ Outcome::Ended(_) = self.enter(abilities, now).await {

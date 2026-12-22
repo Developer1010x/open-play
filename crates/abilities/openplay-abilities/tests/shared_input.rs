@@ -2290,3 +2290,28 @@ async fn the_chord_is_seen_in_any_order_and_the_cap_cannot_hide_it() {
     );
     assert!(r.log.held().is_empty());
 }
+
+/// The `input` channel's release-all: everything held is let go at once, the
+/// session goes on, and another connection's release-all does nothing.
+#[tokio::test]
+async fn release_all_from_the_wire_lets_go_of_everything_and_keeps_the_session() {
+    use openplay_abilities::input::{encode_release_all, InputMessage, InputReader};
+    let mut r = Rig::active().await;
+    r.hold_some().await;
+    assert!(!r.log.held().is_empty());
+    let mut reader = InputReader::new(t(0));
+    assert_eq!(
+        reader.read(&encode_release_all(), t(10)),
+        Ok(InputMessage::ReleaseAll)
+    );
+    let other = r
+        .host
+        .release_all(&mut r.a, SessionToken::new(9), r.epoch, t(10))
+        .await;
+    assert_eq!(other, Outcome::Dropped(DropReason::WrongSession));
+    assert!(!r.log.held().is_empty());
+    let o = r.host.release_all(&mut r.a, r.tok, r.epoch, t(10)).await;
+    assert_eq!(o, Outcome::Released);
+    assert!(r.log.held().is_empty());
+    assert_eq!(r.host.state(), SessionState::Active);
+}

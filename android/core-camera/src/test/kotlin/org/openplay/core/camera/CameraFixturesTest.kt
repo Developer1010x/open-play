@@ -217,7 +217,7 @@ class CameraFixturesTest {
                 val where = "$name step $n (${s.str("op")})"
                 var prompt: PromptId? = null
                 val result: JsonElement = when (s.str("op")) {
-                    "ask" -> when (val r = link.ask(ab, s.str("device"), s.str("name"), params)) {
+                    "ask" -> when (val r = link.ask(ab, s.str("device"), s.str("name"))) {
                         is AskResult.Asked -> {
                             prompt = r.prompt
                             JsonPrimitive("ok")
@@ -237,7 +237,7 @@ class CameraFixturesTest {
                         JsonPrimitive(link.decide(ab, id, s.getValue("allow").jsonPrimitive.boolean).name.lowercase())
                     }
                     "start" -> JsonPrimitive(
-                        when (val r = link.start(ab, s.num("now"))) {
+                        when (val r = link.start(ab, s.str("device"), params, s.num("now"))) {
                             StartResult.Started -> "ok"
                             StartResult.NotAllowed -> "not_allowed"
                             is StartResult.Device -> "device:${r.error.rustName}"

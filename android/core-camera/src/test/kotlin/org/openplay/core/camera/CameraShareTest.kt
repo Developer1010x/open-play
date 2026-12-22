@@ -197,9 +197,9 @@ class CameraShareTest {
 
         val ab = Abilities(RememberedDevices { false })
         val link = CameraLink(LoopbackSink())
-        val id = (link.ask(ab, "phone-a", "Phone A", params) as AskResult.Asked).prompt
+        val id = (link.ask(ab, "phone-a", "Phone A") as AskResult.Asked).prompt
         link.decide(ab, id, true)
-        link.start(ab, 0)
+        link.start(ab, "phone-a", params, 0)
         link.onFrame(ab, "phone-a", Frame("PIXELDATA".toByteArray()), 1)
         val text = link.toString()
         assertFalse(text.contains("PIXEL") || text.contains("Phone A") || text.contains("phone-a"), text)
@@ -245,10 +245,10 @@ class CameraShareTest {
         val dev = "phone-a"
 
         assertTrue(phone.request(params))
-        val id = (pc.ask(ab, dev, "Phone A", params) as AskResult.Asked).prompt
+        val id = (pc.ask(ab, dev, "Phone A") as AskResult.Asked).prompt
         assertEquals(DecideResult.ALLOWED, pc.decide(ab, id, true))
         assertTrue(phone.onAnswer(true))
-        assertEquals(StartResult.Started, pc.start(ab, 0))
+        assertEquals(StartResult.Started, pc.start(ab, "phone-a", params, 0))
         assertTrue(phone.start(0))
 
         // An encoder gone wild: bursts far over the rate, empty and huge frames,

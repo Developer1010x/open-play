@@ -109,3 +109,19 @@ fn types_with_a_derived_debug_hold_no_key_or_delta() {
         }
     }
 }
+
+/// The `input` channel's reader and what it reads print no code or delta.
+#[test]
+fn wire_messages_hold_no_key_or_delta_in_debug_output() {
+    use openplay_abilities::input::{InputReader, Millis};
+    let mut reader = InputReader::new(Millis(0));
+    // Key 0xBEEF does not fit a u16: use the largest that does, and a delta.
+    let key = reader.read(&[0x01, 0xBE, 0xEF, 1], Millis(0)).unwrap();
+    let motion = reader
+        .read(&[0x03, 0x73, 0x57, 0x73, 0x57], Millis(0))
+        .unwrap();
+    let shown = format!("{key:?} {motion:?} {reader:?}");
+    for marker in ["48879", "BEEF", "beef", "461", "29527"] {
+        assert!(!shown.contains(marker), "{shown}");
+    }
+}

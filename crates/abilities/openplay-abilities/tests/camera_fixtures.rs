@@ -1,11 +1,12 @@
 //! Shared Camera Link vectors in `fixtures/camera/`, which the Kotlin port
 //! (`android/core-camera`) must also pass (see `fixtures/README.md`).
 //!
-//! Camera Link has no wire format yet (`camera_link/mod.rs`: no data channel),
-//! so these pin rules, not bytes: which stream parameters are accepted, how the
-//! frame queue drops and counts, what the watchdog refuses and when it calls a
-//! stream stalled or misbehaving, and the session's state after each step of a
-//! scripted run of the real `CameraLink`. Each test builds its file from what
+//! `params.json`, `frames.json` and `session.json` pin rules: which stream
+//! parameters are accepted, how the frame queue drops and counts, what the
+//! watchdog refuses and when it calls a stream stalled or misbehaving, and the
+//! session's state after each step of a scripted run of the real `CameraLink`.
+//! `wire.json` pins bytes: the messages on the `camera` data channel
+//! (`src/camera_link/wire.rs`). Each test builds its file from what
 //! the Rust code does now and fails if the saved one differs.
 //! `OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-abilities fixtures` writes
 //! the files instead.
@@ -666,7 +667,8 @@ enum Step {
     Ask(&'static str, &'static str),
     /// Answer the prompt that step `n` opened (an `Ask` or an `OtherPrompt`).
     Decide(usize, bool),
-    Start(u64),
+    /// `start(device, params, now)`, `params` as for `Ask`.
+    Start(&'static str, u64),
     /// A frame of `len` bytes from `device` at `now`, `count` times.
     Frame(&'static str, usize, u64, u32),
     Pump,
@@ -744,7 +746,7 @@ fn session_case(name: &str, device: Device, steps: Vec<Step>) -> Value {
         let mut prompt = None;
         let (op, result) = match s {
             Step::Ask(dev, display) => {
-                let res = r.link.ask(&mut r.ab, dev, display, params);
+                let res = r.link.ask(&mut r.ab, dev, display);
                 prompt = res.as_ref().ok().copied();
                 (
                     json!({"op": "ask", "device": dev, "name": display}),
@@ -763,13 +765,16 @@ fn session_case(name: &str, device: Device, steps: Vec<Step>) -> Value {
                     json!(res),
                 )
             }
-            Step::Start(now) => {
-                let res = match r.link.start(&mut r.ab, Millis(now)) {
+            Step::Start(dev, now) => {
+                let res = match r.link.start(&mut r.ab, dev, params, Millis(now)) {
                     Ok(()) => "ok".to_string(),
                     Err(StartError::NotAllowed) => "not_allowed".to_string(),
                     Err(StartError::Device(e)) => format!("device:{}", device_error_name(&e)),
                 };
-                (json!({"op": "start", "now": now}), json!(res))
+                (
+                    json!({"op": "start", "device": dev, "now": now}),
+                    json!(res),
+                )
             }
             Step::Frame(dev, len, now, count) => {
                 let results: Vec<Value> = (0..count)
@@ -840,7 +845,7 @@ fn session_case(name: &str, device: Device, steps: Vec<Step>) -> Value {
 #[test]
 fn camera_session_fixtures() {
     use Step::*;
-    let streaming = || vec![Ask(A, "Phone A"), Decide(0, true), Start(0)];
+    let streaming = || vec![Ask(A, "Phone A"), Decide(0, true), Start(A, 0)];
     let with = |mut v: Vec<Step>, more: Vec<Step>| {
         v.extend(more);
         v
@@ -853,7 +858,7 @@ fn camera_session_fixtures() {
                 Frame(A, 5, 0, 1),
                 Ask(A, "Phone A"),
                 Frame(A, 5, 1, 1),
-                Start(1),
+                Start(A, 1),
                 Pump,
                 Tick(u64::MAX >> 1),
             ],
@@ -880,12 +885,16 @@ fn camera_session_fixtures() {
         session_case(
             "deny",
             Device::Ok,
-            vec![Ask(A, "Phone A"), Decide(0, false), Start(0)],
+            vec![Ask(A, "Phone A"), Decide(0, false), Start(A, 0)],
         ),
         session_case(
             "no_timeout_accepts",
             Device::Ok,
-            vec![Ask(A, "Phone A"), Tick(1_000_000_000), Start(1_000_000_000)],
+            vec![
+                Ask(A, "Phone A"),
+                Tick(1_000_000_000),
+                Start(A, 1_000_000_000),
+            ],
         ),
         session_case(
             "second_phone_busy",
@@ -937,7 +946,7 @@ fn camera_session_fixtures() {
                     Stop(A),
                     Ask(B, "Phone B"),
                     Decide(5, true),
-                    Start(100),
+                    Start(A, 100),
                 ],
             ),
         ),
@@ -949,12 +958,30 @@ fn camera_session_fixtures() {
         session_case(
             "owner_leaves_while_allowed",
             Device::Ok,
-            vec![Ask(A, "Phone A"), Decide(0, true), EndSession(A), Start(0)],
+            vec![
+                Ask(A, "Phone A"),
+                Decide(0, true),
+                EndSession(A),
+                Start(A, 0),
+            ],
         ),
         session_case(
             "revoked_while_allowed",
             Device::Ok,
-            vec![Ask(A, "Phone A"), Decide(0, true), Revoke(A), Start(0)],
+            vec![Ask(A, "Phone A"), Decide(0, true), Revoke(A), Start(A, 0)],
+        ),
+        session_case(
+            "another_phone_cannot_start",
+            Device::Ok,
+            vec![Ask(A, "Phone A"), Decide(0, true), Start(B, 0), Start(A, 1)],
+        ),
+        session_case(
+            "revoked_elsewhere_then_pump_and_tick",
+            Device::Ok,
+            with(
+                streaming(),
+                vec![Frame(A, 5, 10, 2), Revoke(A), Pump, Tick(20)],
+            ),
         ),
         session_case(
             "revoked_while_streaming",
@@ -1023,9 +1050,9 @@ fn camera_session_fixtures() {
             vec![
                 LeftoverGrant(A),
                 Ask(A, "Phone A"),
-                Start(0),
+                Start(A, 0),
                 Decide(1, true),
-                Start(0),
+                Start(A, 0),
             ],
         ),
         session_case("device_none_chosen", Device::NoneChosen, streaming()),
@@ -1043,5 +1070,356 @@ fn camera_session_fixtures() {
     check_fixture(
         "camera/session.json",
         json!({"params": {"codec": "h264", "width": 1280, "height": 720, "fps": 30, "bitrate_kbps": 4000}, "cases": cases}),
+    );
+}
+
+// ── The `camera` channel's bytes (fixtures/camera/wire.json) ───────────────────
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex(text: &str) -> Vec<u8> {
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+/// `length` bytes of the test pattern: byte `i` is `i % 251`.
+fn pattern(length: usize) -> Vec<u8> {
+    (0..length).map(|i| (i % 251) as u8).collect()
+}
+
+/// SHA-256 of messages, each preceded by its length as a `u32`, in hex.
+fn digest(messages: &[Vec<u8>]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    for m in messages {
+        h.update((m.len() as u32).to_be_bytes());
+        h.update(m);
+    }
+    hex(&h.finalize())
+}
+
+fn stop_code_name(c: openplay_abilities::camera_link::StopCode) -> &'static str {
+    use openplay_abilities::camera_link::StopCode as C;
+    match c {
+        C::Other => "other",
+        C::Stopped => "stopped",
+        C::Revoked => "revoked",
+        C::Stalled => "stalled",
+        C::Misbehaving => "misbehaving",
+        C::DeviceFailed => "device_failed",
+        C::BadParams => "bad_params",
+        C::NotAllowed => "not_allowed",
+    }
+}
+
+const STOP_CODES: [openplay_abilities::camera_link::StopCode; 8] = {
+    use openplay_abilities::camera_link::StopCode as C;
+    [
+        C::Other,
+        C::Stopped,
+        C::Revoked,
+        C::Stalled,
+        C::Misbehaving,
+        C::DeviceFailed,
+        C::BadParams,
+        C::NotAllowed,
+    ]
+};
+
+fn camera_wire_error(e: openplay_abilities::camera_link::CameraWireError) -> &'static str {
+    use openplay_abilities::camera_link::CameraWireError as E;
+    match e {
+        E::Empty => "empty",
+        E::TooLarge => "too_large",
+        E::UnknownKind => "unknown_kind",
+        E::WrongSide => "wrong_side",
+        E::BadLength => "bad_length",
+        E::BadVersion => "bad_version",
+        E::BadFrameLength => "bad_frame_length",
+        E::DataWithoutFrame => "data_without_frame",
+        E::InsideFrame => "inside_frame",
+        E::Overrun => "overrun",
+        E::FrameBeforeStart => "frame_before_start",
+    }
+}
+
+/// What the computer's reader made of one message.
+fn from_phone_json(
+    r: Result<
+        openplay_abilities::camera_link::FromPhone,
+        openplay_abilities::camera_link::CameraWireError,
+    >,
+) -> Value {
+    use openplay_abilities::camera_link::FromPhone as P;
+    match r {
+        Ok(P::Nothing) => json!("nothing"),
+        Ok(P::Start(s)) => json!({
+            "start": {"codec": s.codec, "width": s.width, "height": s.height, "fps": s.fps, "bitrate_kbps": s.bitrate_kbps},
+            "params": match s.params() { Ok(_) => "ok".to_string(), Err(e) => param_error_name(e).to_string() },
+        }),
+        Ok(P::Frame(f)) => {
+            json!({"frame": {"length": f.len(), "sha256": digest(&[f.bytes().to_vec()])}})
+        }
+        Ok(P::Stop(c)) => json!({"stop": stop_code_name(c)}),
+        Err(e) => json!({"error": camera_wire_error(e)}),
+    }
+}
+
+#[test]
+fn camera_wire_fixtures() {
+    use openplay_abilities::camera_link::{
+        encode_frame, encode_start, encode_started, encode_stop, read_from_computer, CameraReader,
+        FromComputer, CAMERA_CHANNEL_LABEL, MAX_CAMERA_MESSAGE_BYTES,
+    };
+    let max = WatchdogConfig::default().max_frame_bytes;
+    let data = MAX_CAMERA_MESSAGE_BYTES - 1;
+
+    let mut start = Vec::new();
+    for (w, h, f, b) in [
+        (1280, 720, 30, 4000),
+        (MIN_WIDTH, MIN_HEIGHT, MIN_FPS, MIN_BITRATE_KBPS),
+        (MAX_WIDTH, MAX_HEIGHT, MAX_FPS, MAX_BITRATE_KBPS),
+        (1920, 1080, 60, 12_345),
+    ] {
+        let p = StreamParams::new("h264", w, h, f, b).unwrap();
+        start.push(json!({
+            "params": {"codec": "h264", "width": w, "height": h, "fps": f, "bitrate_kbps": b},
+            "wire": hex(&encode_start(&p)),
+        }));
+    }
+    let stop: Vec<Value> = STOP_CODES
+        .iter()
+        .map(|&c| json!({"code": stop_code_name(c), "wire": hex(&encode_stop(c))}))
+        .collect();
+    let mut frames = Vec::new();
+    for length in [
+        0,
+        1,
+        5,
+        data,
+        data + 1,
+        2 * data,
+        3 * data + 7,
+        max,
+        max + 1,
+    ] {
+        let messages = encode_frame(&Frame::new(pattern(length)), max);
+        let mut case = json!({"length": length, "count": messages.len()});
+        if length <= 64 {
+            case["wire"] = json!(messages.iter().map(|m| hex(m)).collect::<Vec<_>>());
+        } else {
+            case["lengths_head"] = json!(messages.iter().take(3).map(Vec::len).collect::<Vec<_>>());
+            case["last_length"] = json!(messages.last().map_or(0, Vec::len));
+            case["sha256"] = json!(digest(&messages));
+        }
+        frames.push(case);
+    }
+
+    // Scripts on one computer-side reader. A step is hex, or
+    // {"frame_data_of": n}: the data messages of an n-byte pattern frame.
+    let s = hex(&encode_start(
+        &StreamParams::new("h264", 1280, 720, 30, 4000).unwrap(),
+    ));
+    let scripts: Vec<(&str, Vec<Value>)> = vec![
+        (
+            "start_then_frames_then_stop",
+            vec![
+                json!(s),
+                json!("0400000005"),
+                json!("050102030405"),
+                json!("0400004001"),
+                json!({"frame_data_of": 16385}),
+                json!("0301"),
+            ],
+        ),
+        (
+            "every_start_field",
+            vec![
+                json!("010101 0f00 0870 3c 0000c350"),
+                json!("010102 0500 02d0 1e 00000fa0"),
+                json!("010101 0501 02d0 1e 00000fa0"),
+                json!("010101 0500 02d0 00 00000fa0"),
+                json!("010101 0500 02d0 3d 00000fa0"),
+                json!("010101 0500 02d0 1e 00000063"),
+                json!("010101 0500 02d0 1e ffffffff"),
+                json!("010101 ffff ffff ff ffffffff"),
+                json!("010101 0000 0000 00 00000000"),
+            ],
+        ),
+        (
+            "stop_codes",
+            (0..=8)
+                .chain([255])
+                .map(|b: u8| json!(format!("03{b:02x}")))
+                .collect(),
+        ),
+        ("bad_messages_alone_1", vec![json!("")]),
+        ("bad_messages_alone_2", vec![json!("09")]),
+        ("bad_messages_alone_3", vec![json!("02")]),
+        (
+            "bad_messages_alone_4",
+            vec![json!("010101 0500 02d0 1e 00000f")],
+        ),
+        (
+            "bad_messages_alone_5",
+            vec![json!("010201 0500 02d0 1e 00000fa0")],
+        ),
+        ("bad_messages_alone_6", vec![json!("03")]),
+        ("bad_messages_alone_7", vec![json!("030101")]),
+        (
+            "bad_messages_alone_8",
+            vec![json!(s.clone()), json!("0400000000")],
+        ),
+        (
+            "bad_messages_alone_9",
+            vec![json!(s.clone()), json!("0400400001")],
+        ),
+        (
+            "bad_messages_alone_10",
+            vec![json!(s.clone()), json!("04ffffffff")],
+        ),
+        (
+            "bad_messages_alone_11",
+            vec![json!(s.clone()), json!("04000001")],
+        ),
+        ("bad_messages_alone_12", vec![json!("0501")]),
+        (
+            "too_large_message",
+            vec![json!({"repeat": "05", "length": MAX_CAMERA_MESSAGE_BYTES + 1})],
+        ),
+        (
+            "largest_frame_accepted",
+            vec![
+                json!(s.clone()),
+                json!("0400400000"),
+                json!({"frame_data_of": max}),
+            ],
+        ),
+        (
+            "overrun",
+            vec![
+                json!(s.clone()),
+                json!("0400000002"),
+                json!("05010203"),
+                json!("0501"),
+            ],
+        ),
+        (
+            "empty_data_inside_frame",
+            vec![
+                json!(s.clone()),
+                json!("0400000002"),
+                json!("05"),
+                json!("0501"),
+            ],
+        ),
+        (
+            "frame_inside_frame",
+            vec![
+                json!(s.clone()),
+                json!("0400000002"),
+                json!("0400000002"),
+                json!("0501"),
+            ],
+        ),
+        (
+            "stop_inside_frame",
+            vec![json!(s.clone()), json!("0400000002"), json!("0301")],
+        ),
+        (
+            "start_inside_frame",
+            vec![json!(s.clone()), json!("0400000002"), json!(s)],
+        ),
+        (
+            "error_then_more",
+            vec![
+                json!(s.clone()),
+                json!("0501"),
+                json!("0400000001"),
+                json!("05aa"),
+            ],
+        ),
+        (
+            "frame_before_start",
+            vec![
+                json!("0400000001"),
+                json!("0501"),
+                json!(s.clone()),
+                json!("0400000001"),
+                json!("0501"),
+            ],
+        ),
+    ];
+    let mut phone = Vec::new();
+    for (name, steps) in scripts {
+        let mut reader = CameraReader::new(max);
+        let mut out = Vec::new();
+        for step in steps {
+            let messages: Vec<Vec<u8>> = if let Some(n) = step.get("frame_data_of") {
+                let n = n.as_u64().unwrap() as usize;
+                encode_frame(&Frame::new(pattern(n)), max).split_off(1)
+            } else if let Some(r) = step.get("repeat") {
+                let byte = unhex(r.as_str().unwrap())[0];
+                vec![vec![byte; step["length"].as_u64().unwrap() as usize]]
+            } else {
+                vec![unhex(&step.as_str().unwrap().replace(' ', ""))]
+            };
+            let step = if step.is_string() {
+                json!(step.as_str().unwrap().replace(' ', ""))
+            } else {
+                step
+            };
+            let results: Vec<Value> = messages
+                .iter()
+                .map(|m| from_phone_json(reader.read(m)))
+                .collect();
+            // A frame's data messages: every result but the last is "nothing".
+            let result = results.last().cloned().unwrap_or(Value::Null);
+            assert!(results[..results.len() - 1].iter().all(|r| r == "nothing"));
+            out.push(json!({"step": step, "result": result}));
+        }
+        phone.push(json!({"name": name, "max_frame_bytes": max, "steps": out}));
+    }
+
+    let mut computer = Vec::new();
+    for text in [
+        "02",
+        "0301",
+        "0300",
+        "03ff",
+        "",
+        "0200",
+        "03",
+        "030101",
+        "01",
+        "0400000001",
+        "0501",
+        "09",
+    ] {
+        let result = match read_from_computer(&unhex(text)) {
+            Ok(FromComputer::Started) => json!("started"),
+            Ok(FromComputer::Stop(c)) => json!({"stop": stop_code_name(c)}),
+            Err(e) => json!({"error": camera_wire_error(e)}),
+        };
+        computer.push(json!({"wire": text, "result": result}));
+    }
+
+    check_fixture(
+        "camera/wire.json",
+        json!({
+            "label": CAMERA_CHANNEL_LABEL,
+            "max_message_bytes": MAX_CAMERA_MESSAGE_BYTES,
+            "max_frame_bytes": max,
+            "started": hex(&encode_started()),
+            "start": start,
+            "stop": stop,
+            "frames": frames,
+            "from_phone": phone,
+            "from_computer": computer,
+        }),
     );
 }

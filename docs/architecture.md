@@ -294,6 +294,59 @@ is on purpose. Only a Reach cast through a relay calls
 Without it, `webrtcbin` gets created and then refuses every `sink_%u` pad
 request. See [install.md](install.md#the-nice-plugin-specifically).
 
+### Ability data channels: input, camera, notices
+
+Touch control (#199), Camera Link (#191) and Notice Sync (#198) each run on
+their own data channel, labelled with the ability's wire name (`input`,
+`camera`, `notices`), opened by the device that asked, only after the grant,
+exactly like `clipboard` and `files`. The messages are binary, one per data
+channel message, big-endian with exact lengths, so Rust and Kotlin agree byte
+for byte with no JSON parser in between:
+
+- `input` (`openplay-abilities/src/input/wire.rs`): key and button (`u16`
+  code, pressed flag), motion and scroll (`i16` in 1/64 pixel, so no NaN can
+  be sent; scroll is in pixels with the sign of the fingers' motion),
+  heartbeat every 2 s (the host ends a session after 10 s of silence; a
+  heartbeat never keeps a key down), and release-all. At most 5 bytes.
+- `camera` (`camera_link/wire.rs`): start with the stream parameters, started,
+  stop with a reason, and each H.264 access unit as a length then data
+  messages. The Allow is the ordinary `ability` request; the parameters come
+  in start, after the grant, so `CameraLink::ask` takes none and `start`
+  takes them with the sending device, which must be the one allowed. A data channel and not a video track, because the cast's offer
+  is negotiated once before any Allow and the pipeline has no renegotiation,
+  and because the computer's rules judge encoded access units.
+- `notices` (`notice_sync/wire.rs`): post (time and five length-prefixed
+  strings) and withdraw, at most 4096 bytes. The computer cleans every post
+  again. Each device keeps its own app allow list, both empty by default, and
+  no message reads or changes the other's. The phone sends a private notice
+  only as its public version, or not at all.
+
+Anything malformed closes the channel, including a camera frame before
+start. Rates are bounded per channel, not by one common rule: the `input`
+reader allows 8 heartbeats or release-alls a second (events are paced by
+`InputHost`), the `notices` reader 128 messages a second, and on `camera` the
+session's watchdog judges frame rate and size (`CameraLink::on_frame`), not
+the reader. The phone bounds what waits for a busy channel: at most 16 input
+messages, none older than 500 ms, else all of it becomes one release-all;
+at most 64 notice messages, a newer post replacing a waiting one and a
+withdraw taking back a waiting post. `fixtures/{input,camera,notices}/wire.json`
+pin the bytes on both sides.
+
+**`PROTOCOL_VERSION` stays 3.** No `SignalingMessage` changed: an ability is
+asked for with the v3 `ability` message, whose `kind` was already free text.
+A v3 build that lacks one of these abilities answers the request `deny` /
+`unsupported` (`AbilityMessage::unsupported_reply`), and its accept rule
+closes any channel whose label it does not know, so an old and a new build
+never exchange these messages; the new build just sees the ability refused.
+
+**These formats are frozen; a change is a new ability.** An older reader
+closes the channel on a kind it does not know, so a kind is never added to
+`input`, `camera` or `notices`. An incompatible change gets a new ability
+name and channel label (for example `input2`); an old build answers that
+request `deny` / `unsupported`, and the new build falls back to the old name
+or tells the person. Tests on both sides check that each reader knows exactly
+the listed kinds (`the_kinds_are_exactly_the_frozen_set` and its Kotlin twins).
+
 ### What covers it, and what does not
 
 - `crates/net/openplay-signaling/tests/loopback.rs` — over real loopback TLS: a full

@@ -7,7 +7,7 @@ package org.openplay.core.camera
  * untrusted: checked, never fixed up. The phone checks its own choice with the
  * same rules before asking, so it never announces a stream the computer refuses.
  *
- * There is no wire format for them yet: how they travel is not decided.
+ * They travel in the `camera` channel's start message ([CameraWire.start]).
  */
 object CameraLimits {
     const val MIN_WIDTH: Int = 160

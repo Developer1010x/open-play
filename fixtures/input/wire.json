@@ -1,0 +1,542 @@
+{
+  "control_script": [
+    {
+      "now": 0,
+      "result": {
+        "kind": "heartbeat"
+      },
+      "wire": "05"
+    },
+    {
+      "now": 10,
+      "result": {
+        "kind": "heartbeat"
+      },
+      "wire": "05"
+    },
+    {
+      "now": 20,
+      "result": {
+        "kind": "heartbeat"
+      },
+      "wire": "05"
+    },
+    {
+      "now": 30,
+      "result": {
+        "kind": "heartbeat"
+      },
+      "wire": "05"
+    },
+    {
+      "now": 40,
+      "result": {
+        "kind": "heartbeat"
+      },
+      "wire": "05"
+    },
+    {
+      "now": 50,
+      "result": {
+        "kind": "heartbeat"
+      },
+      "wire": "05"
+    },
+    {
+      "now": 60,
+      "result": {
+        "kind": "heartbeat"
+      },
+      "wire": "05"
+    },
+    {
+      "now": 70,
+      "result": {
+        "kind": "heartbeat"
+      },
+      "wire": "05"
+    },
+    {
+      "now": 500,
+      "result": {
+        "dx": 0.015625,
+        "dy": 0.015625,
+        "kind": "motion"
+      },
+      "wire": "0300010001"
+    },
+    {
+      "now": 999,
+      "result": {
+        "error": "too_many_control"
+      },
+      "wire": "06"
+    },
+    {
+      "now": 1000,
+      "result": {
+        "kind": "heartbeat"
+      },
+      "wire": "05"
+    }
+  ],
+  "decode": [
+    {
+      "name": "key_pressed",
+      "read": {
+        "code": 30,
+        "kind": "key",
+        "pressed": true
+      },
+      "wire": "01001e01"
+    },
+    {
+      "name": "key_released",
+      "read": {
+        "code": 30,
+        "kind": "key",
+        "pressed": false
+      },
+      "wire": "01001e00"
+    },
+    {
+      "name": "button_pressed",
+      "read": {
+        "code": 272,
+        "kind": "button",
+        "pressed": true
+      },
+      "wire": "02011001"
+    },
+    {
+      "name": "button_released",
+      "read": {
+        "code": 279,
+        "kind": "button",
+        "pressed": false
+      },
+      "wire": "02011700"
+    },
+    {
+      "name": "motion",
+      "read": {
+        "dx": 1.0,
+        "dy": -0.5,
+        "kind": "motion"
+      },
+      "wire": "030040ffe0"
+    },
+    {
+      "name": "motion_smallest",
+      "read": {
+        "dx": 0.015625,
+        "dy": -0.015625,
+        "kind": "motion"
+      },
+      "wire": "030001ffff"
+    },
+    {
+      "name": "motion_at_clamp",
+      "read": {
+        "dx": 500.0,
+        "dy": -500.0,
+        "kind": "motion"
+      },
+      "wire": "037d008300"
+    },
+    {
+      "name": "scroll",
+      "read": {
+        "dx": 0.0,
+        "dy": 20.0,
+        "kind": "scroll"
+      },
+      "wire": "0400000500"
+    },
+    {
+      "name": "scroll_negative",
+      "read": {
+        "dx": -1.0,
+        "dy": -6.25,
+        "kind": "scroll"
+      },
+      "wire": "04ffc0fe70"
+    },
+    {
+      "name": "heartbeat",
+      "read": {
+        "kind": "heartbeat"
+      },
+      "wire": "05"
+    },
+    {
+      "name": "release_all",
+      "read": {
+        "kind": "release_all"
+      },
+      "wire": "06"
+    },
+    {
+      "error": "empty",
+      "name": "empty",
+      "wire": ""
+    },
+    {
+      "error": "unknown_kind",
+      "name": "kind_zero",
+      "wire": "00"
+    },
+    {
+      "error": "unknown_kind",
+      "name": "kind_seven",
+      "wire": "07"
+    },
+    {
+      "error": "unknown_kind",
+      "name": "kind_ff",
+      "wire": "ff00000000"
+    },
+    {
+      "error": "bad_length",
+      "name": "key_short",
+      "wire": "01001e"
+    },
+    {
+      "error": "bad_length",
+      "name": "key_long",
+      "wire": "01001e0100"
+    },
+    {
+      "error": "bad_flag",
+      "name": "key_flag_two",
+      "wire": "01001e02"
+    },
+    {
+      "error": "bad_flag",
+      "name": "button_flag_ff",
+      "wire": "021110ff"
+    },
+    {
+      "error": "bad_length",
+      "name": "button_short",
+      "wire": "0201"
+    },
+    {
+      "error": "bad_length",
+      "name": "motion_short",
+      "wire": "03000000"
+    },
+    {
+      "error": "bad_length",
+      "name": "motion_long",
+      "wire": "030000000000"
+    },
+    {
+      "error": "bad_length",
+      "name": "scroll_short",
+      "wire": "04"
+    },
+    {
+      "error": "bad_length",
+      "name": "heartbeat_long",
+      "wire": "0500"
+    },
+    {
+      "error": "bad_length",
+      "name": "release_all_long",
+      "wire": "06ff"
+    },
+    {
+      "name": "units_min",
+      "read": {
+        "dx": -512.0,
+        "dy": -512.0,
+        "kind": "motion"
+      },
+      "wire": "0380008000"
+    },
+    {
+      "name": "units_minus_one",
+      "read": {
+        "dx": -0.015625,
+        "dy": -0.015625,
+        "kind": "motion"
+      },
+      "wire": "03ffffffff"
+    },
+    {
+      "name": "units_max",
+      "read": {
+        "dx": 511.984375,
+        "dy": 511.984375,
+        "kind": "motion"
+      },
+      "wire": "037fff7fff"
+    }
+  ],
+  "encode": [
+    {
+      "event": {
+        "code": 30,
+        "kind": "key",
+        "pressed": true
+      },
+      "name": "key_a_pressed",
+      "wire": "01001e01"
+    },
+    {
+      "event": {
+        "code": 30,
+        "kind": "key",
+        "pressed": false
+      },
+      "name": "key_a_released",
+      "wire": "01001e00"
+    },
+    {
+      "event": {
+        "code": 65535,
+        "kind": "key",
+        "pressed": true
+      },
+      "name": "key_largest_code",
+      "wire": "01ffff01"
+    },
+    {
+      "error": "code_too_large",
+      "event": {
+        "code": 65536,
+        "kind": "key",
+        "pressed": true
+      },
+      "name": "key_code_too_large"
+    },
+    {
+      "error": "code_too_large",
+      "event": {
+        "code": 4294967295,
+        "kind": "key",
+        "pressed": false
+      },
+      "name": "key_code_u32_max"
+    },
+    {
+      "event": {
+        "code": 272,
+        "kind": "button",
+        "pressed": true
+      },
+      "name": "button_left_pressed",
+      "wire": "02011001"
+    },
+    {
+      "event": {
+        "code": 279,
+        "kind": "button",
+        "pressed": false
+      },
+      "name": "button_task_released",
+      "wire": "02011700"
+    },
+    {
+      "event": {
+        "code": 512,
+        "kind": "button",
+        "pressed": true
+      },
+      "name": "button_outside_range_still_encodes",
+      "wire": "02020001"
+    },
+    {
+      "event": {
+        "dx": 0.0,
+        "dy": 0.0,
+        "kind": "motion"
+      },
+      "name": "motion_zero",
+      "wire": "0300000000"
+    },
+    {
+      "event": {
+        "dx": -0.0,
+        "dy": -0.0,
+        "kind": "motion"
+      },
+      "name": "motion_negative_zero",
+      "wire": "0300000000"
+    },
+    {
+      "event": {
+        "dx": 1.0,
+        "dy": -1.0,
+        "kind": "motion"
+      },
+      "name": "motion_one_pixel",
+      "wire": "030040ffc0"
+    },
+    {
+      "event": {
+        "dx": 0.015625,
+        "dy": -0.015625,
+        "kind": "motion"
+      },
+      "name": "motion_smallest_unit",
+      "wire": "030001ffff"
+    },
+    {
+      "event": {
+        "dx": 0.0078125,
+        "dy": -0.0078125,
+        "kind": "motion"
+      },
+      "name": "motion_half_unit_rounds_away",
+      "wire": "030001ffff"
+    },
+    {
+      "event": {
+        "dx": 0.00765625,
+        "dy": -0.00765625,
+        "kind": "motion"
+      },
+      "name": "motion_just_under_half_unit",
+      "wire": "0300000000"
+    },
+    {
+      "event": {
+        "dx": 0.0234375,
+        "dy": -0.0234375,
+        "kind": "motion"
+      },
+      "name": "motion_one_and_a_half_units",
+      "wire": "030002fffe"
+    },
+    {
+      "event": {
+        "dx": 3.3,
+        "dy": -7.77,
+        "kind": "motion"
+      },
+      "name": "motion_fraction",
+      "wire": "0300d3fe0f"
+    },
+    {
+      "event": {
+        "dx": 500.0,
+        "dy": -500.0,
+        "kind": "motion"
+      },
+      "name": "motion_at_clamp",
+      "wire": "037d008300"
+    },
+    {
+      "event": {
+        "dx": 500.01,
+        "dy": -1e+300,
+        "kind": "motion"
+      },
+      "name": "motion_over_clamp",
+      "wire": "037d008300"
+    },
+    {
+      "event": {
+        "dx": 1.7976931348623157e+308,
+        "dy": -1.7976931348623157e+308,
+        "kind": "motion"
+      },
+      "name": "motion_huge",
+      "wire": "037d008300"
+    },
+    {
+      "error": "not_finite",
+      "event": {
+        "dx": "NaN",
+        "dy": 0.0,
+        "kind": "motion"
+      },
+      "name": "motion_nan"
+    },
+    {
+      "error": "not_finite",
+      "event": {
+        "dx": 0.0,
+        "dy": "Infinity",
+        "kind": "motion"
+      },
+      "name": "motion_infinite"
+    },
+    {
+      "error": "not_finite",
+      "event": {
+        "dx": "-Infinity",
+        "dy": 1.0,
+        "kind": "motion"
+      },
+      "name": "motion_negative_infinite"
+    },
+    {
+      "event": {
+        "dx": 0.0,
+        "dy": 20.0,
+        "kind": "scroll"
+      },
+      "name": "scroll_down",
+      "wire": "0400000500"
+    },
+    {
+      "event": {
+        "dx": -0.3,
+        "dy": 12.345,
+        "kind": "scroll"
+      },
+      "name": "scroll_fraction",
+      "wire": "04ffed0316"
+    },
+    {
+      "event": {
+        "dx": 100.0,
+        "dy": -100.0,
+        "kind": "scroll"
+      },
+      "name": "scroll_at_clamp",
+      "wire": "041900e700"
+    },
+    {
+      "event": {
+        "dx": 100.5,
+        "dy": -250.0,
+        "kind": "scroll"
+      },
+      "name": "scroll_over_clamp",
+      "wire": "041900e700"
+    },
+    {
+      "error": "not_finite",
+      "event": {
+        "dx": 0.0,
+        "dy": "NaN",
+        "kind": "scroll"
+      },
+      "name": "scroll_nan"
+    },
+    {
+      "event": {
+        "kind": "heartbeat"
+      },
+      "name": "heartbeat",
+      "wire": "05"
+    },
+    {
+      "event": {
+        "kind": "release_all"
+      },
+      "name": "release_all",
+      "wire": "06"
+    }
+  ],
+  "heartbeat_interval_ms": 2000,
+  "label": "input",
+  "max_control_per_window": 8,
+  "max_message_bytes": 5,
+  "units_per_pixel": 64.0,
+  "window_ms": 1000
+}

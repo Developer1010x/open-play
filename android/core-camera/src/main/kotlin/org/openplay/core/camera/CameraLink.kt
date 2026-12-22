@@ -132,7 +132,7 @@ class CameraLink(
     private val sink: CameraSink,
     private val cfg: WatchdogConfig = WatchdogConfig(),
 ) {
-    private class Owner(val deviceId: String, val displayName: String, var prompt: PromptId?, val params: StreamParams)
+    private class Owner(val deviceId: String, val displayName: String, var prompt: PromptId?)
 
     var state: CameraState = CameraState.Idle
         private set
@@ -158,8 +158,12 @@ class CameraLink(
 
     val isCameraOn: Boolean get() = indicator != null
 
-    /** A phone asks to be the camera. On success the prompt is open; nothing is allowed. */
-    fun ask(abilities: Abilities, deviceId: String, displayName: String, params: StreamParams): AskResult {
+    /**
+     * A phone asks to be the camera (the `ability` request on signaling). On
+     * success the prompt is open; nothing is allowed. The stream parameters come
+     * later, in the `camera` channel's start message ([CameraWire]).
+     */
+    fun ask(abilities: Abilities, deviceId: String, displayName: String): AskResult {
         if (isActive) return AskResult.Refused(AskError.Busy)
         // Every camera session needs its own Allow: drop a leftover grant.
         abilities.stop(deviceId, Ability.CAMERA)
@@ -168,7 +172,7 @@ class CameraLink(
             is RequestResult.Refused ->
                 return AskResult.Refused(if (r.error == RequestError.Busy) AskError.Busy else AskError.Request(r.error))
         }
-        owner = Owner(deviceId, displayName, id, params)
+        owner = Owner(deviceId, displayName, id)
         queue = FrameQueue(QUEUE_FRAMES)
         watchdog = null
         state = CameraState.Asked
@@ -198,20 +202,24 @@ class CameraLink(
         }
     }
 
-    /** Open the device and start accepting frames. A refused device ends the session. */
-    fun start(abilities: Abilities, now: Long): StartResult {
+    /**
+     * [deviceId] sent the start message with [params]: open the device and
+     * start accepting frames. Only the phone that was allowed can start; another
+     * phone's start changes nothing. A refused device ends the session.
+     */
+    fun start(abilities: Abilities, deviceId: String, params: StreamParams, now: Long): StartResult {
         val o = owner
-        if (o == null || state != CameraState.Allowed) return StartResult.NotAllowed
+        if (o == null || o.deviceId != deviceId || state != CameraState.Allowed) return StartResult.NotAllowed
         if (!abilities.isGranted(o.deviceId, Ability.CAMERA)) {
             finish(abilities, StopReason.REVOKED)
             return StartResult.NotAllowed
         }
-        val err = sink.refusal() ?: sink.open(o.params)
+        val err = sink.refusal() ?: sink.open(params)
         if (err != null) {
             finish(abilities, StopReason.DEVICE_FAILED)
             return StartResult.Device(err)
         }
-        watchdog = Watchdog(cfg, o.params, now)
+        watchdog = Watchdog(cfg, params, now)
         state = CameraState.Streaming
         return StartResult.Started
     }
@@ -240,7 +248,7 @@ class CameraLink(
 
     /** Write queued frames to the device. Returns how many. A failed write ends the session. */
     fun pump(abilities: Abilities): Int {
-        if (state != CameraState.Streaming) return 0
+        if (state != CameraState.Streaming || revokedElsewhere(abilities)) return 0
         var written = 0
         while (true) {
             val frame = queue.pop() ?: break
@@ -253,8 +261,19 @@ class CameraLink(
         return written
     }
 
-    /** Call on a timer. Ends a stream that has gone quiet. Returns whether it did. */
+    /** Ends a streaming session whose grant is gone, so the device never stays open on a dead grant. */
+    private fun revokedElsewhere(abilities: Abilities): Boolean {
+        val granted = owner?.let { abilities.isGranted(it.deviceId, Ability.CAMERA) } == true
+        if (state == CameraState.Streaming && !granted) {
+            finish(abilities, StopReason.REVOKED)
+            return true
+        }
+        return false
+    }
+
+    /** Call on a timer. Ends a stream whose grant is gone or that has gone quiet. Returns whether it did. */
     fun tick(abilities: Abilities, now: Long): Boolean {
+        if (revokedElsewhere(abilities)) return true
         if (state == CameraState.Streaming && watchdog?.isStalled(now) == true) {
             finish(abilities, StopReason.STALLED)
             return true

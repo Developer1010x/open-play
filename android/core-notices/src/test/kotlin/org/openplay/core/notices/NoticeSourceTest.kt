@@ -257,7 +257,7 @@ class NoticeSourceTest {
     fun `a listener notification becomes a cleaned notice with a derived id`() {
         val s = source("com.chat")
         val key = "0|com.chat|7|a tag with spaces and a long tail ${"x".repeat(200)}|10123"
-        val out = s.onPosted(PostedNotification(key, "com.chat", "Chat", "Al\u202Eice", null, 42, PostedNotification.Visibility.PRIVATE))
+        val out = s.onPosted(PostedNotification(key, "com.chat", "Chat", "Al\u202Eice", null, 42, PostedNotification.Visibility.PUBLIC))
         val notice = ((out as Outcome.Send).messages.single() as NoticeMessage.Post).notice
         assertTrue(notice.id.matches(Regex("[0-9a-f]{32}")), "id is 32 hex characters")
         assertEquals("Alice", notice.title)

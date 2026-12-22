@@ -1,7 +1,8 @@
 // Touch control from the phone (issue #199), the sending half, in plain Kotlin
 // with no Android classes: a port of SenderInput and the host's limits from
 // crates/abilities/openplay-abilities/src/input, plus the phone's trackpad
-// gestures and its release-everything rules. Checked against the shared
+// gestures, its release-everything rules and the `input` channel's messages
+// (InputWire, InputChannel). Checked against the shared
 // vectors in ../fixtures/input (fixtures/README.md).
 plugins {
     alias(libs.plugins.kotlin.jvm)
@@ -14,6 +15,8 @@ kotlin {
 dependencies {
     // Ability (the grant must be for Input) and InputEvent are core-abilities'.
     api(project(":core-abilities"))
+    // `DataChannel` and `Outbox`: the `input` channel is driven like Shared Clipboard's.
+    api(project(":core-links"))
 
     testImplementation(libs.kotlinx.serialization.json)
     testImplementation(platform(libs.junit.bom))

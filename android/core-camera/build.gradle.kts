@@ -14,6 +14,8 @@ kotlin {
 dependencies {
     // `Abilities`, `Ability.CAMERA`: the computer's end needs the Camera grant.
     api(project(":core-abilities"))
+    // `DataChannel` and `Outbox`: the `camera` channel is driven like Shared Clipboard's.
+    api(project(":core-links"))
 
     testImplementation(libs.kotlinx.serialization.json)
     testImplementation(platform(libs.junit.bom))

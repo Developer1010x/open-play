@@ -1,11 +1,11 @@
 //! Notice Sync, first slice (issue #116): the rules for showing a phone's
-//! notifications on this computer, with no transport, no window, no OS call
-//! and no wire change. Built and unit-tested only.
+//! notifications on this computer, with no window and no OS call. Built and
+//! unit-tested only.
 //!
-//! **There is no Android app and no data channel yet.** Nothing sends a
-//! [`RawNotice`] to this code today; the message shapes here are this crate's
-//! own and are not part of `SignalingMessage` or `PROTOCOL_VERSION`. Call
-//! audio is out of scope.
+//! The messages on the `notices` data channel are in `wire.rs`; they are not
+//! part of `SignalingMessage` and did not change `PROTOCOL_VERSION`. No app
+//! opens that channel yet, so nothing sends a [`RawNotice`] to this code
+//! today. Call audio is out of scope.
 //!
 //! Rules, each with a test:
 //!
@@ -39,6 +39,7 @@ mod sink;
 mod sync;
 #[cfg(test)]
 mod tests;
+mod wire;
 
 pub use apps::{AllowError, AppAllowList, MAX_ALLOWED_APPS};
 pub use notice::{
@@ -49,4 +50,8 @@ pub use sink::{FakeNoticeSink, NoticeSink, SinkError};
 pub use sync::{
     Accepted, Dropped, FlushReport, NoticeMessage, NoticeSync, Stats, GLOBAL_RATE_MAX, MAX_QUEUE,
     MAX_SHOWN_TRACKED, PER_APP_RATE_MAX, RATE_WINDOW_MS,
+};
+pub use wire::{
+    encode_post, encode_withdraw, NoticeReader, NoticeWireError, MAX_NOTICE_MESSAGES_PER_WINDOW,
+    MAX_NOTICE_MESSAGE_BYTES, NOTICES_CHANNEL_LABEL, NOTICE_WINDOW_MS,
 };

@@ -8,7 +8,8 @@ import javax.crypto.spec.SecretKeySpec
  * A notification as an Android listener reports it, reduced to what Notice Sync
  * may use. Plain fields so this module needs no Android class: the app fills it
  * from `StatusBarNotification` (`key`, `packageName`, `postTime`) and the
- * notification's extras and `visibility`. `toString` shows lengths only.
+ * notification's extras, `visibility` and `publicVersion`. `toString` shows
+ * lengths only.
  */
 data class PostedNotification(
     /** `StatusBarNotification.key`. Never sent: [NoticeIds] turns it into the id. */
@@ -20,15 +21,26 @@ data class PostedNotification(
     val text: String?,
     val postTimeMs: Long,
     val visibility: Visibility,
+    /**
+     * The title and text of `Notification.publicVersion`, the redacted form the
+     * app made for a locked screen; null when it has none. For a
+     * [Visibility.PRIVATE] notification only this is ever sent.
+     */
+    val publicVersion: PublicVersion? = null,
 ) {
     /** `Notification.visibility`. */
     enum class Visibility { PUBLIC, PRIVATE, SECRET }
+
+    /** The public version's text. `toString` shows lengths only. */
+    data class PublicVersion(val title: String?, val text: String?) {
+        override fun toString(): String = "PublicVersion(title_len=${title?.length ?: 0}, text_len=${text?.length ?: 0})"
+    }
 
     override fun toString(): String =
         "PostedNotification(title_len=${title?.length ?: 0}, text_len=${text?.length ?: 0}, ..)"
 }
 
-/** What the phone sends (`NoticeMessage`, sync.rs). There is no wire format for it yet. */
+/** What the phone sends (`NoticeMessage`, sync.rs), as [NoticeWire] messages on the `notices` channel. */
 sealed class NoticeMessage {
     /** Show this, or replace the notice with the same id. */
     class Post(val notice: Notice) : NoticeMessage() {
@@ -57,6 +69,9 @@ enum class DropReason {
 
     /** Phone only: the app marked the notice secret (`VISIBILITY_SECRET`). */
     SECRET,
+
+    /** Phone only: a `VISIBILITY_PRIVATE` notice with no public version. */
+    PRIVATE_NO_PUBLIC_VERSION,
 }
 
 /** What one call decided. */
@@ -112,6 +127,7 @@ class NoticeSource(
         var unknownApp: Long = 0,
         var rateLimited: Long = 0,
         var secret: Long = 0,
+        var privateNoPublicVersion: Long = 0,
     )
 
     val apps = AppAllowList()
@@ -164,18 +180,27 @@ class NoticeSource(
 
     /**
      * The listener saw a notification posted or updated. An app not on the
-     * list is turned away before its text is read; a secret one is never sent.
+     * list is turned away before its text is read; a secret one is never sent;
+     * a private one is sent only as its public version, and not at all if it
+     * has none.
      */
     fun onPosted(n: PostedNotification): Outcome {
         if (!granted) return drop(DropReason.NOT_GRANTED)
         if (!apps.isAllowed(n.packageName)) return drop(DropReason.UNKNOWN_APP)
-        if (n.visibility == PostedNotification.Visibility.SECRET) return drop(DropReason.SECRET)
+        val (title, text) = when (n.visibility) {
+            PostedNotification.Visibility.SECRET -> return drop(DropReason.SECRET)
+            PostedNotification.Visibility.PRIVATE -> {
+                val pv = n.publicVersion ?: return drop(DropReason.PRIVATE_NO_PUBLIC_VERSION)
+                pv.title to pv.text
+            }
+            PostedNotification.Visibility.PUBLIC -> n.title to n.text
+        }
         val raw = RawNotice(
             id = ids.idFor(n.key),
             appId = n.packageName,
             appLabel = n.appLabel,
-            title = n.title ?: "",
-            body = n.text ?: "",
+            title = title ?: "",
+            body = text ?: "",
             postedAtMs = n.postTimeMs.coerceAtLeast(0),
         )
         return post(raw)
@@ -235,6 +260,7 @@ class NoticeSource(
             DropReason.UNKNOWN_APP -> stats.unknownApp++
             DropReason.RATE_LIMITED -> stats.rateLimited++
             DropReason.SECRET -> stats.secret++
+            DropReason.PRIVATE_NO_PUBLIC_VERSION -> stats.privateNoPublicVersion++
         }
         return Outcome.Dropped(reason)
     }

@@ -1,0 +1,972 @@
+{
+  "frames": [
+    {
+      "count": 0,
+      "length": 0,
+      "wire": []
+    },
+    {
+      "count": 2,
+      "length": 1,
+      "wire": [
+        "0400000001",
+        "0500"
+      ]
+    },
+    {
+      "count": 2,
+      "length": 5,
+      "wire": [
+        "0400000005",
+        "050001020304"
+      ]
+    },
+    {
+      "count": 2,
+      "last_length": 16384,
+      "length": 16383,
+      "lengths_head": [
+        5,
+        16384
+      ],
+      "sha256": "be055e4d1d186f0ac4e2af9b4a3a8c169f408c39246ea8ae942bee8702884240"
+    },
+    {
+      "count": 3,
+      "last_length": 2,
+      "length": 16384,
+      "lengths_head": [
+        5,
+        16384,
+        2
+      ],
+      "sha256": "5a427ee62a2b0b30ea4a97c3a88aa6263b77d815769194fb0db50209b316b1fb"
+    },
+    {
+      "count": 3,
+      "last_length": 16384,
+      "length": 32766,
+      "lengths_head": [
+        5,
+        16384,
+        16384
+      ],
+      "sha256": "3c4db164b2e904fb4aa3e461f474c25875f3ff70949bf417268a005ded0657a6"
+    },
+    {
+      "count": 5,
+      "last_length": 8,
+      "length": 49156,
+      "lengths_head": [
+        5,
+        16384,
+        16384
+      ],
+      "sha256": "88fafc9512528e35b86801059c4ecb1f9e611a458189971800bafd61b59934c1"
+    },
+    {
+      "count": 258,
+      "last_length": 257,
+      "length": 4194304,
+      "lengths_head": [
+        5,
+        16384,
+        16384
+      ],
+      "sha256": "837aac8587eb23001bff8d2742e1cab02d8653b310017693418886b8e153730f"
+    },
+    {
+      "count": 0,
+      "last_length": 0,
+      "length": 4194305,
+      "lengths_head": [],
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "from_computer": [
+    {
+      "result": "started",
+      "wire": "02"
+    },
+    {
+      "result": {
+        "stop": "stopped"
+      },
+      "wire": "0301"
+    },
+    {
+      "result": {
+        "stop": "other"
+      },
+      "wire": "0300"
+    },
+    {
+      "result": {
+        "stop": "other"
+      },
+      "wire": "03ff"
+    },
+    {
+      "result": {
+        "error": "empty"
+      },
+      "wire": ""
+    },
+    {
+      "result": {
+        "error": "bad_length"
+      },
+      "wire": "0200"
+    },
+    {
+      "result": {
+        "error": "bad_length"
+      },
+      "wire": "03"
+    },
+    {
+      "result": {
+        "error": "bad_length"
+      },
+      "wire": "030101"
+    },
+    {
+      "result": {
+        "error": "wrong_side"
+      },
+      "wire": "01"
+    },
+    {
+      "result": {
+        "error": "wrong_side"
+      },
+      "wire": "0400000001"
+    },
+    {
+      "result": {
+        "error": "wrong_side"
+      },
+      "wire": "0501"
+    },
+    {
+      "result": {
+        "error": "unknown_kind"
+      },
+      "wire": "09"
+    }
+  ],
+  "from_phone": [
+    {
+      "max_frame_bytes": 4194304,
+      "name": "start_then_frames_then_stop",
+      "steps": [
+        {
+          "result": {
+            "params": "ok",
+            "start": {
+              "bitrate_kbps": 4000,
+              "codec": 1,
+              "fps": 30,
+              "height": 720,
+              "width": 1280
+            }
+          },
+          "step": "010101050002d01e00000fa0"
+        },
+        {
+          "result": "nothing",
+          "step": "0400000005"
+        },
+        {
+          "result": {
+            "frame": {
+              "length": 5,
+              "sha256": "16df7d2d0c3882334fe0457d298a7b2413e1e5b7a880f0b5ec79eeeae7f58dd8"
+            }
+          },
+          "step": "050102030405"
+        },
+        {
+          "result": "nothing",
+          "step": "0400004001"
+        },
+        {
+          "result": {
+            "frame": {
+              "length": 16385,
+              "sha256": "e5dcbc3ff7c0499a017b3ef2cb5654e74a1f2b9ed6854f8d084a935cda78b8ee"
+            }
+          },
+          "step": {
+            "frame_data_of": 16385
+          }
+        },
+        {
+          "result": {
+            "stop": "stopped"
+          },
+          "step": "0301"
+        }
+      ]
+    },
+    {
+      "max_frame_bytes": 4194304,
+      "name": "every_start_field",
+      "steps": [
+        {
+          "result": {
+            "params": "ok",
+            "start": {
+              "bitrate_kbps": 50000,
+              "codec": 1,
+              "fps": 60,
+              "height": 2160,
+              "width": 3840
+            }
+          },
+          "step": "0101010f0008703c0000c350"
+        },
+        {
+          "result": {
+            "params": "codec",
+            "start": {
+              "bitrate_kbps": 4000,
+              "codec": 2,
+              "fps": 30,
+              "height": 720,
+              "width": 1280
+            }
+          },
+          "step": "010102050002d01e00000fa0"
+        },
+        {
+          "result": {
+            "params": "odd",
+            "start": {
+              "bitrate_kbps": 4000,
+              "codec": 1,
+              "fps": 30,
+              "height": 720,
+              "width": 1281
+            }
+          },
+          "step": "010101050102d01e00000fa0"
+        },
+        {
+          "result": {
+            "params": "fps",
+            "start": {
+              "bitrate_kbps": 4000,
+              "codec": 1,
+              "fps": 0,
+              "height": 720,
+              "width": 1280
+            }
+          },
+          "step": "010101050002d00000000fa0"
+        },
+        {
+          "result": {
+            "params": "fps",
+            "start": {
+              "bitrate_kbps": 4000,
+              "codec": 1,
+              "fps": 61,
+              "height": 720,
+              "width": 1280
+            }
+          },
+          "step": "010101050002d03d00000fa0"
+        },
+        {
+          "result": {
+            "params": "bitrate",
+            "start": {
+              "bitrate_kbps": 99,
+              "codec": 1,
+              "fps": 30,
+              "height": 720,
+              "width": 1280
+            }
+          },
+          "step": "010101050002d01e00000063"
+        },
+        {
+          "result": {
+            "params": "bitrate",
+            "start": {
+              "bitrate_kbps": 4294967295,
+              "codec": 1,
+              "fps": 30,
+              "height": 720,
+              "width": 1280
+            }
+          },
+          "step": "010101050002d01effffffff"
+        },
+        {
+          "result": {
+            "params": "width",
+            "start": {
+              "bitrate_kbps": 4294967295,
+              "codec": 1,
+              "fps": 255,
+              "height": 65535,
+              "width": 65535
+            }
+          },
+          "step": "010101ffffffffffffffffff"
+        },
+        {
+          "result": {
+            "params": "width",
+            "start": {
+              "bitrate_kbps": 0,
+              "codec": 1,
+              "fps": 0,
+              "height": 0,
+              "width": 0
+            }
+          },
+          "step": "010101000000000000000000"
+        }
+      ]
+    },
+    {
+      "max_frame_bytes": 4194304,
+      "name": "stop_codes",
+      "steps": [
+        {
+          "result": {
+            "stop": "other"
+          },
+          "step": "0300"
+        },
+        {
+          "result": {
+            "stop": "stopped"
+          },
+          "step": "0301"
+        },
+        {
+          "result": {
+            "stop": "revoked"
+          },
+          "step": "0302"
+        },
+        {
+          "result": {
+            "stop": "stalled"
+          },
+          "step": "0303"
+        },
+        {
+          "result": {
+            "stop": "misbehaving"
+          },
+          "step": "0304"
+        },
+        {
+          "result": {
+            "stop": "device_failed"
+          },
+          "step": "0305"
+        },
+        {
+          "result": {
+            "stop": "bad_params"
+          },
+          "step": "0306"
+        },
+        {
+          "result": {
+            "stop": "not_allowed"
+          },
+          "step": "0307"
+        },
+        {
+          "result": {
+            "stop": "other"
+          },
+          "step": "0308"
+        },
+        {
+          "result": {
+            "stop": "other"
+          },
+          "step": "03ff"
+        }
+      ]
+    },
+    {
+      "max_frame_bytes": 4194304,
+      "name": "bad_messages_alone_1",
+      "steps": [
+        {
+          "result": {
+            "error": "empty"
+          },
+          "step": ""
+        }
+      ]
+    },
+    {
+      "max_frame_bytes": 4194304,
+      "name": "bad_messages_alone_2",
+      "steps": [
+        {
+          "result": {
+            "error": "unknown_kind"
+          },
+          "step": "09"
+        }
+      ]
+    },
+    {
+      "max_frame_bytes": 4194304,
+      "name": "bad_messages_alone_3",
+      "steps": [
+        {
+          "result": {
+            "error": "wrong_side"
+          },
+          "step": "02"
+        }
+      ]
+    },
+    {
+      "max_frame_bytes": 4194304,
+      "name": "bad_messages_alone_4",
+      "steps": [
+        {
+          "result": {
+            "error": "bad_length"
+          },
+          "step": "010101050002d01e00000f"
+        }
+      ]
+    },
+    {
+      "max_frame_bytes": 4194304,
+      "name": "bad_messages_alone_5",
+      "steps": [
+        {
+          "result": {
+            "error": "bad_version"
+          },
+          "step": "010201050002d01e00000fa0"
+        }
+      ]
+    },
+    {
+      "max_frame_bytes": 4194304,
+      "name": "bad_messages_alone_6",
+      "steps": [
+        {
+          "result": {
+            "error": "bad_length"
+          },
+          "step": "03"
+        }
+      ]
+    },
+    {
+      "max_frame_bytes": 4194304,
+      "name": "bad_messages_alone_7",
+      "steps": [
+        {
+          "result": {
+            "error": "bad_length"
+          },
+          "step": "030101"
+        }
+      ]
+    },
+    {
+      "max_frame_bytes": 4194304,
+      "name": "bad_messages_alone_8",
+      "steps": [
+        {
+          "result": {
+            "params": "ok",
+            "start": {
+              "bitrate_kbps": 4000,
+              "codec": 1,
+              "fps": 30,
+              "height": 720,
+              "width": 1280
+            }
+          },
+          "step": "010101050002d01e00000fa0"
+        },
+        {
+          "result": {
+            "error": "bad_frame_length"
+          },
+          "step": "0400000000"
+        }
+      ]
+    },
+    {
+      "max_frame_bytes": 4194304,
+      "name": "bad_messages_alone_9",
+      "steps": [
+        {
+          "result": {
+            "params": "ok",
+            "start": {
+              "bitrate_kbps": 4000,
+              "codec": 1,
+              "fps": 30,
+              "height": 720,
+              "width": 1280
+            }
+          },
+          "step": "010101050002d01e00000fa0"
+        },
+        {
+          "result": {
+            "error": "bad_frame_length"
+          },
+          "step": "0400400001"
+        }
+      ]
+    },
+    {
+      "max_frame_bytes": 4194304,
+      "name": "bad_messages_alone_10",
+      "steps": [
+        {
+          "result": {
+            "params": "ok",
+            "start": {
+              "bitrate_kbps": 4000,
+              "codec": 1,
+              "fps": 30,
+              "height": 720,
+              "width": 1280
+            }
+          },
+          "step": "010101050002d01e00000fa0"
+        },
+        {
+          "result": {
+            "error": "bad_frame_length"
+          },
+          "step": "04ffffffff"
+        }
+      ]
+    },
+    {
+      "max_frame_bytes": 4194304,
+      "name": "bad_messages_alone_11",
+      "steps": [
+        {
+          "result": {
+            "params": "ok",
+            "start": {
+              "bitrate_kbps": 4000,
+              "codec": 1,
+              "fps": 30,
+              "height": 720,
+              "width": 1280
+            }
+          },
+          "step": "010101050002d01e00000fa0"
+        },
+        {
+          "result": {
+            "error": "bad_length"
+          },
+          "step": "04000001"
+        }
+      ]
+    },
+    {
+      "max_frame_bytes": 4194304,
+      "name": "bad_messages_alone_12",
+      "steps": [
+        {
+          "result": {
+            "error": "data_without_frame"
+          },
+          "step": "0501"
+        }
+      ]
+    },
+    {
+      "max_frame_bytes": 4194304,
+      "name": "too_large_message",
+      "steps": [
+        {
+          "result": {
+            "error": "too_large"
+          },
+          "step": {
+            "length": 16385,
+            "repeat": "05"
+          }
+        }
+      ]
+    },
+    {
+      "max_frame_bytes": 4194304,
+      "name": "largest_frame_accepted",
+      "steps": [
+        {
+          "result": {
+            "params": "ok",
+            "start": {
+              "bitrate_kbps": 4000,
+              "codec": 1,
+              "fps": 30,
+              "height": 720,
+              "width": 1280
+            }
+          },
+          "step": "010101050002d01e00000fa0"
+        },
+        {
+          "result": "nothing",
+          "step": "0400400000"
+        },
+        {
+          "result": {
+            "frame": {
+              "length": 4194304,
+              "sha256": "ae3ce72a3ceb232abe8b9d86b783cdd46e8013e6ab68da340565619e54a77a57"
+            }
+          },
+          "step": {
+            "frame_data_of": 4194304
+          }
+        }
+      ]
+    },
+    {
+      "max_frame_bytes": 4194304,
+      "name": "overrun",
+      "steps": [
+        {
+          "result": {
+            "params": "ok",
+            "start": {
+              "bitrate_kbps": 4000,
+              "codec": 1,
+              "fps": 30,
+              "height": 720,
+              "width": 1280
+            }
+          },
+          "step": "010101050002d01e00000fa0"
+        },
+        {
+          "result": "nothing",
+          "step": "0400000002"
+        },
+        {
+          "result": {
+            "error": "overrun"
+          },
+          "step": "05010203"
+        },
+        {
+          "result": {
+            "error": "data_without_frame"
+          },
+          "step": "0501"
+        }
+      ]
+    },
+    {
+      "max_frame_bytes": 4194304,
+      "name": "empty_data_inside_frame",
+      "steps": [
+        {
+          "result": {
+            "params": "ok",
+            "start": {
+              "bitrate_kbps": 4000,
+              "codec": 1,
+              "fps": 30,
+              "height": 720,
+              "width": 1280
+            }
+          },
+          "step": "010101050002d01e00000fa0"
+        },
+        {
+          "result": "nothing",
+          "step": "0400000002"
+        },
+        {
+          "result": {
+            "error": "bad_length"
+          },
+          "step": "05"
+        },
+        {
+          "result": {
+            "error": "data_without_frame"
+          },
+          "step": "0501"
+        }
+      ]
+    },
+    {
+      "max_frame_bytes": 4194304,
+      "name": "frame_inside_frame",
+      "steps": [
+        {
+          "result": {
+            "params": "ok",
+            "start": {
+              "bitrate_kbps": 4000,
+              "codec": 1,
+              "fps": 30,
+              "height": 720,
+              "width": 1280
+            }
+          },
+          "step": "010101050002d01e00000fa0"
+        },
+        {
+          "result": "nothing",
+          "step": "0400000002"
+        },
+        {
+          "result": {
+            "error": "inside_frame"
+          },
+          "step": "0400000002"
+        },
+        {
+          "result": {
+            "error": "data_without_frame"
+          },
+          "step": "0501"
+        }
+      ]
+    },
+    {
+      "max_frame_bytes": 4194304,
+      "name": "stop_inside_frame",
+      "steps": [
+        {
+          "result": {
+            "params": "ok",
+            "start": {
+              "bitrate_kbps": 4000,
+              "codec": 1,
+              "fps": 30,
+              "height": 720,
+              "width": 1280
+            }
+          },
+          "step": "010101050002d01e00000fa0"
+        },
+        {
+          "result": "nothing",
+          "step": "0400000002"
+        },
+        {
+          "result": {
+            "error": "inside_frame"
+          },
+          "step": "0301"
+        }
+      ]
+    },
+    {
+      "max_frame_bytes": 4194304,
+      "name": "start_inside_frame",
+      "steps": [
+        {
+          "result": {
+            "params": "ok",
+            "start": {
+              "bitrate_kbps": 4000,
+              "codec": 1,
+              "fps": 30,
+              "height": 720,
+              "width": 1280
+            }
+          },
+          "step": "010101050002d01e00000fa0"
+        },
+        {
+          "result": "nothing",
+          "step": "0400000002"
+        },
+        {
+          "result": {
+            "error": "inside_frame"
+          },
+          "step": "010101050002d01e00000fa0"
+        }
+      ]
+    },
+    {
+      "max_frame_bytes": 4194304,
+      "name": "error_then_more",
+      "steps": [
+        {
+          "result": {
+            "params": "ok",
+            "start": {
+              "bitrate_kbps": 4000,
+              "codec": 1,
+              "fps": 30,
+              "height": 720,
+              "width": 1280
+            }
+          },
+          "step": "010101050002d01e00000fa0"
+        },
+        {
+          "result": {
+            "error": "data_without_frame"
+          },
+          "step": "0501"
+        },
+        {
+          "result": "nothing",
+          "step": "0400000001"
+        },
+        {
+          "result": {
+            "frame": {
+              "length": 1,
+              "sha256": "cdf7d98f33b5300710f798c2ff5f49588aa4009d34156e567ca731790e3f438a"
+            }
+          },
+          "step": "05aa"
+        }
+      ]
+    },
+    {
+      "max_frame_bytes": 4194304,
+      "name": "frame_before_start",
+      "steps": [
+        {
+          "result": {
+            "error": "frame_before_start"
+          },
+          "step": "0400000001"
+        },
+        {
+          "result": {
+            "error": "data_without_frame"
+          },
+          "step": "0501"
+        },
+        {
+          "result": {
+            "params": "ok",
+            "start": {
+              "bitrate_kbps": 4000,
+              "codec": 1,
+              "fps": 30,
+              "height": 720,
+              "width": 1280
+            }
+          },
+          "step": "010101050002d01e00000fa0"
+        },
+        {
+          "result": "nothing",
+          "step": "0400000001"
+        },
+        {
+          "result": {
+            "frame": {
+              "length": 1,
+              "sha256": "a1f9a549ddc784959537f084c79ac5564de8080503dfc842a54616337b87d795"
+            }
+          },
+          "step": "0501"
+        }
+      ]
+    }
+  ],
+  "label": "camera",
+  "max_frame_bytes": 4194304,
+  "max_message_bytes": 16384,
+  "start": [
+    {
+      "params": {
+        "bitrate_kbps": 4000,
+        "codec": "h264",
+        "fps": 30,
+        "height": 720,
+        "width": 1280
+      },
+      "wire": "010101050002d01e00000fa0"
+    },
+    {
+      "params": {
+        "bitrate_kbps": 100,
+        "codec": "h264",
+        "fps": 1,
+        "height": 120,
+        "width": 160
+      },
+      "wire": "01010100a000780100000064"
+    },
+    {
+      "params": {
+        "bitrate_kbps": 50000,
+        "codec": "h264",
+        "fps": 60,
+        "height": 2160,
+        "width": 3840
+      },
+      "wire": "0101010f0008703c0000c350"
+    },
+    {
+      "params": {
+        "bitrate_kbps": 12345,
+        "codec": "h264",
+        "fps": 60,
+        "height": 1080,
+        "width": 1920
+      },
+      "wire": "010101078004383c00003039"
+    }
+  ],
+  "started": "02",
+  "stop": [
+    {
+      "code": "other",
+      "wire": "0300"
+    },
+    {
+      "code": "stopped",
+      "wire": "0301"
+    },
+    {
+      "code": "revoked",
+      "wire": "0302"
+    },
+    {
+      "code": "stalled",
+      "wire": "0303"
+    },
+    {
+      "code": "misbehaving",
+      "wire": "0304"
+    },
+    {
+      "code": "device_failed",
+      "wire": "0305"
+    },
+    {
+      "code": "bad_params",
+      "wire": "0306"
+    },
+    {
+      "code": "not_allowed",
+      "wire": "0307"
+    }
+  ]
+}

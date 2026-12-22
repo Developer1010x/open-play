@@ -99,7 +99,6 @@ struct Owner {
     device_id: String,
     display_name: String,
     prompt: Option<PromptId>,
-    params: StreamParams,
 }
 
 /// The camera session, the device it feeds, and the policy for that device.
@@ -173,14 +172,16 @@ impl<C: VirtualCamera> CameraLink<C> {
         self.indicator() != Indicator::Off
     }
 
-    /// A phone asks to be the camera. On success the prompt is open (read it
-    /// from `abilities.prompt()`); nothing is allowed and no frame accepted.
+    /// A phone asks to be the camera (the `ability` request on signaling). On
+    /// success the prompt is open (read it from `abilities.prompt()`); nothing
+    /// is allowed and no frame accepted. The stream parameters come later, in
+    /// the `camera` channel's start message, which opens only after the grant
+    /// (`wire.rs`).
     pub fn ask(
         &mut self,
         abilities: &mut Abilities,
         device_id: &str,
         display_name: &str,
-        params: StreamParams,
     ) -> Result<PromptId, AskError> {
         if self.is_active() {
             return Err(AskError::Busy);
@@ -196,7 +197,6 @@ impl<C: VirtualCamera> CameraLink<C> {
             device_id: device_id.to_string(),
             display_name: display_name.to_string(),
             prompt: Some(id),
-            params,
         });
         self.queue = FrameQueue::new(QUEUE_FRAMES);
         self.dog = None;
@@ -232,12 +232,21 @@ impl<C: VirtualCamera> CameraLink<C> {
         }
     }
 
-    /// Open the device and start accepting frames. Needs state `Allowed`, the
-    /// grant still held, and a device the policy allows. If the device is
-    /// refused the session ends and the grant is revoked.
-    pub fn start(&mut self, abilities: &mut Abilities, now: Millis) -> Result<(), StartError> {
-        let (id, params) = match (&self.owner, self.state) {
-            (Some(o), CameraState::Allowed) => (o.device_id.clone(), o.params),
+    /// `device_id` sent the start message with `params` (already checked by
+    /// [`StreamParams::new`]): open the device and start accepting frames.
+    /// Needs state `Allowed`, `device_id` the phone that was allowed, the
+    /// grant still held, and a device the policy allows. Another phone's start
+    /// changes nothing. If the device is refused the session ends and the
+    /// grant is revoked.
+    pub fn start(
+        &mut self,
+        abilities: &mut Abilities,
+        device_id: &str,
+        params: StreamParams,
+        now: Millis,
+    ) -> Result<(), StartError> {
+        let id = match (&self.owner, self.state) {
+            (Some(o), CameraState::Allowed) if o.device_id == device_id => o.device_id.clone(),
             _ => return Err(StartError::NotAllowed),
         };
         if !abilities.is_granted(&id, Ability::Camera) {
@@ -296,7 +305,7 @@ impl<C: VirtualCamera> CameraLink<C> {
     /// Write queued frames to the device. Returns how many. A failed write ends
     /// the session.
     pub fn pump(&mut self, abilities: &mut Abilities) -> usize {
-        if self.state != CameraState::Streaming {
+        if self.state != CameraState::Streaming || self.revoked_elsewhere(abilities) {
             return 0;
         }
         let mut written = 0;
@@ -310,8 +319,26 @@ impl<C: VirtualCamera> CameraLink<C> {
         written
     }
 
-    /// Call on a timer. Ends a stream that has gone quiet. Returns whether it did.
+    /// Ends a streaming session whose grant is gone (revoked or stopped
+    /// elsewhere), so the device never stays open on a dead grant.
+    fn revoked_elsewhere(&mut self, abilities: &mut Abilities) -> bool {
+        let granted = self
+            .owner
+            .as_ref()
+            .is_some_and(|o| abilities.is_granted(&o.device_id, Ability::Camera));
+        if self.state == CameraState::Streaming && !granted {
+            self.finish(abilities, StopReason::Revoked);
+            return true;
+        }
+        false
+    }
+
+    /// Call on a timer. Ends a stream whose grant is gone or that has gone
+    /// quiet. Returns whether it did.
     pub fn tick(&mut self, abilities: &mut Abilities, now: Millis) -> bool {
+        if self.revoked_elsewhere(abilities) {
+            return true;
+        }
         if self.state == CameraState::Streaming
             && self.dog.as_ref().is_some_and(|d| d.is_stalled(now))
         {
@@ -395,9 +422,9 @@ mod tests {
     fn streaming() -> (CameraLink<FakeCamera>, Abilities) {
         let mut ab = abilities();
         let mut l = link();
-        let id = l.ask(&mut ab, A, "Phone A", params()).unwrap();
+        let id = l.ask(&mut ab, A, "Phone A").unwrap();
         assert_eq!(l.decide(&mut ab, id, true), DecideResult::Allowed);
-        l.start(&mut ab, Millis(0)).unwrap();
+        l.start(&mut ab, A, params(), Millis(0)).unwrap();
         (l, ab)
     }
 
@@ -409,13 +436,16 @@ mod tests {
             l.on_frame(&mut ab, A, frame(), Millis(0)),
             Err(FrameError::NotStreaming)
         );
-        l.ask(&mut ab, A, "Phone A", params()).unwrap();
+        l.ask(&mut ab, A, "Phone A").unwrap();
         assert_eq!(l.state(), CameraState::Asked);
         assert_eq!(
             l.on_frame(&mut ab, A, frame(), Millis(1)),
             Err(FrameError::NotStreaming)
         );
-        assert_eq!(l.start(&mut ab, Millis(1)), Err(StartError::NotAllowed));
+        assert_eq!(
+            l.start(&mut ab, A, params(), Millis(1)),
+            Err(StartError::NotAllowed)
+        );
         assert!(!l.camera().is_open());
         assert!(!ab.is_granted(A, Ability::Camera));
     }
@@ -424,7 +454,7 @@ mod tests {
     fn allowed_but_not_started_accepts_no_frame() {
         let mut ab = abilities();
         let mut l = link();
-        let id = l.ask(&mut ab, A, "Phone A", params()).unwrap();
+        let id = l.ask(&mut ab, A, "Phone A").unwrap();
         l.decide(&mut ab, id, true);
         assert_eq!(l.state(), CameraState::Allowed);
         assert_eq!(
@@ -456,11 +486,11 @@ mod tests {
         let mut ab = abilities();
         let mut l = link();
         assert_eq!(l.indicator(), Indicator::Off);
-        let id = l.ask(&mut ab, A, "Phone A", params()).unwrap();
+        let id = l.ask(&mut ab, A, "Phone A").unwrap();
         assert!(!l.is_camera_on());
         l.decide(&mut ab, id, true);
         assert!(!l.is_camera_on());
-        l.start(&mut ab, Millis(0)).unwrap();
+        l.start(&mut ab, A, params(), Millis(0)).unwrap();
         assert!(l.is_camera_on() && l.camera().is_open());
         l.stop(&mut ab, A);
         assert!(!l.is_camera_on() && !l.camera().is_open());
@@ -477,7 +507,7 @@ mod tests {
     fn deny_ends_it_with_no_grant() {
         let mut ab = abilities();
         let mut l = link();
-        let id = l.ask(&mut ab, A, "Phone A", params()).unwrap();
+        let id = l.ask(&mut ab, A, "Phone A").unwrap();
         assert_eq!(l.decide(&mut ab, id, false), DecideResult::Denied);
         assert_eq!(l.state(), CameraState::Stopped(StopReason::Denied));
         assert!(!ab.is_granted(A, Ability::Camera));
@@ -488,7 +518,7 @@ mod tests {
     fn a_stale_answer_changes_nothing() {
         let mut ab = abilities();
         let mut l = link();
-        let id = l.ask(&mut ab, A, "Phone A", params()).unwrap();
+        let id = l.ask(&mut ab, A, "Phone A").unwrap();
         l.decide(&mut ab, id, true);
         // Answering the same prompt again is stale.
         assert_eq!(l.decide(&mut ab, id, false), DecideResult::Stale);
@@ -500,7 +530,7 @@ mod tests {
     fn there_is_no_timeout_that_accepts() {
         let mut ab = abilities();
         let mut l = link();
-        l.ask(&mut ab, A, "Phone A", params()).unwrap();
+        l.ask(&mut ab, A, "Phone A").unwrap();
         assert!(!l.tick(&mut ab, Millis(u64::MAX)));
         assert_eq!(l.state(), CameraState::Asked);
         assert!(!ab.is_granted(A, Ability::Camera));
@@ -509,7 +539,7 @@ mod tests {
     #[test]
     fn a_second_phone_gets_busy_and_the_first_is_untouched() {
         let (mut l, mut ab) = streaming();
-        assert_eq!(l.ask(&mut ab, B, "Phone B", params()), Err(AskError::Busy));
+        assert_eq!(l.ask(&mut ab, B, "Phone B"), Err(AskError::Busy));
         assert_eq!(
             l.on_frame(&mut ab, B, frame(), Millis(5)),
             Err(FrameError::NotOwner)
@@ -525,8 +555,8 @@ mod tests {
     fn busy_while_asked_and_the_open_prompt_is_not_replaced() {
         let mut ab = abilities();
         let mut l = link();
-        let id = l.ask(&mut ab, A, "Phone A", params()).unwrap();
-        assert_eq!(l.ask(&mut ab, B, "Phone B", params()), Err(AskError::Busy));
+        let id = l.ask(&mut ab, A, "Phone A").unwrap();
+        assert_eq!(l.ask(&mut ab, B, "Phone B"), Err(AskError::Busy));
         assert_eq!(ab.prompt().unwrap().id(), id);
         assert_eq!(ab.prompt().unwrap().device_id(), A);
         // B's session ending does not clear A's prompt.
@@ -541,17 +571,17 @@ mod tests {
         ab.request("dev-x", "Other", Ability::Clipboard, Scope::Session)
             .unwrap();
         let mut l = link();
-        assert_eq!(l.ask(&mut ab, A, "Phone A", params()), Err(AskError::Busy));
+        assert_eq!(l.ask(&mut ab, A, "Phone A"), Err(AskError::Busy));
         assert_eq!(l.state(), CameraState::Idle);
         assert_eq!(ab.prompt().unwrap().device_id(), "dev-x");
     }
 
     #[test]
-    fn bad_params_never_open_a_prompt() {
-        // A value that fails StreamParams::new cannot reach ask; so does a bad name.
+    fn a_bad_name_never_opens_a_prompt() {
+        // Parameters are not asked for here; they come with start.
         let mut ab = abilities();
         let mut l = link();
-        let e = l.ask(&mut ab, A, "Bad\u{202e}Name", params()).unwrap_err();
+        let e = l.ask(&mut ab, A, "Bad\u{202e}Name").unwrap_err();
         assert!(matches!(e, AskError::Request(RequestError::Invalid(_))));
         assert!(ab.prompt().is_none());
         assert_eq!(l.state(), CameraState::Idle);
@@ -566,7 +596,7 @@ mod tests {
             .id();
         ab.decide(id, true);
         let mut l = link();
-        l.ask(&mut ab, A, "Phone A", params()).unwrap();
+        l.ask(&mut ab, A, "Phone A").unwrap();
         assert!(!ab.is_granted(A, Ability::Camera));
         assert_eq!(l.state(), CameraState::Asked);
     }
@@ -583,7 +613,7 @@ mod tests {
             Err(FrameError::NotStreaming)
         );
         // B may now ask, and needs its own Allow.
-        l.ask(&mut ab, B, "Phone B", params()).unwrap();
+        l.ask(&mut ab, B, "Phone B").unwrap();
         assert_eq!(l.state(), CameraState::Asked);
     }
 
@@ -591,7 +621,7 @@ mod tests {
     fn owner_leaving_while_asked_removes_the_prompt() {
         let mut ab = abilities();
         let mut l = link();
-        l.ask(&mut ab, A, "Phone A", params()).unwrap();
+        l.ask(&mut ab, A, "Phone A").unwrap();
         assert!(l.end_session(&mut ab, A));
         assert!(ab.prompt().is_none());
         assert_eq!(l.state(), CameraState::Stopped(StopReason::SessionEnded));
@@ -677,9 +707,12 @@ mod tests {
         ] {
             let mut ab = abilities();
             let mut l = CameraLink::new(cam, policy, WatchdogConfig::default());
-            let id = l.ask(&mut ab, A, "Phone A", params()).unwrap();
+            let id = l.ask(&mut ab, A, "Phone A").unwrap();
             l.decide(&mut ab, id, true);
-            assert_eq!(l.start(&mut ab, Millis(0)), Err(StartError::Device(want)));
+            assert_eq!(
+                l.start(&mut ab, A, params(), Millis(0)),
+                Err(StartError::Device(want))
+            );
             assert_eq!(l.camera().opens, 0);
             assert!(!l.is_camera_on());
             assert!(!ab.is_granted(A, Ability::Camera));
@@ -694,5 +727,41 @@ mod tests {
             .unwrap();
         let s = format!("{l:?}");
         assert!(!s.contains("PIXEL") && !s.contains("Phone A") && !s.contains("phone-a"));
+    }
+
+    /// Only the phone that was allowed can start the camera.
+    #[test]
+    fn only_the_owner_can_start() {
+        let mut ab = abilities();
+        let mut l = link();
+        let id = l.ask(&mut ab, A, "Phone A").unwrap();
+        l.decide(&mut ab, id, true);
+        assert_eq!(
+            l.start(&mut ab, B, params(), Millis(0)),
+            Err(StartError::NotAllowed)
+        );
+        assert_eq!(l.state(), CameraState::Allowed);
+        assert!(!l.camera().is_open());
+        l.start(&mut ab, A, params(), Millis(0)).unwrap();
+        assert_eq!(l.state(), CameraState::Streaming);
+    }
+
+    /// A revoke made elsewhere: queued frames are not written and the device
+    /// closes at the next pump or tick, not when the stall watchdog fires.
+    #[test]
+    fn pump_and_tick_end_a_revoked_stream_at_once() {
+        let (mut l, mut ab) = streaming();
+        l.on_frame(&mut ab, A, frame(), Millis(10)).unwrap();
+        ab.stop(A, Ability::Camera);
+        assert_eq!(l.pump(&mut ab), 0);
+        assert_eq!(l.camera().frames_written, 0);
+        assert_eq!(l.state(), CameraState::Stopped(StopReason::Revoked));
+        assert!(!l.camera().is_open());
+
+        let (mut l, mut ab) = streaming();
+        ab.stop(A, Ability::Camera);
+        assert!(l.tick(&mut ab, Millis(1)));
+        assert_eq!(l.state(), CameraState::Stopped(StopReason::Revoked));
+        assert!(!l.camera().is_open());
     }
 }

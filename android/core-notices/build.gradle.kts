@@ -12,6 +12,8 @@ kotlin {
 dependencies {
     // `isHiddenOrMisleading`: one rule for hidden characters, shared with names.
     implementation(project(":core-protocol"))
+    // `DataChannel` and `Outbox`: the `notices` channel is driven like Shared Clipboard's.
+    api(project(":core-links"))
 
     testImplementation(libs.kotlinx.serialization.json)
     testImplementation(platform(libs.junit.bom))

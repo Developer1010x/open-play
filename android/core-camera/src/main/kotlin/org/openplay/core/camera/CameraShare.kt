@@ -77,8 +77,9 @@ enum class ShareFrameResult {
  * network jitter can still bunch frames; the encoder should run at the
  * announced rate, which leaves the computer's 2x margin for that.
  *
- * Not decided, so not here: the wire format of the request, the answer, Stop
- * and the frames (no data channel or message exists for Camera Link yet).
+ * The request, the answer, Stop and the frames travel on the `camera` data
+ * channel: [CameraWire] holds the messages and [CameraChannel] drives this
+ * class over the channel.
  * Frames and names are never logged; [toString] shows state and counters only.
  * Not thread-safe: call it from one thread.
  */

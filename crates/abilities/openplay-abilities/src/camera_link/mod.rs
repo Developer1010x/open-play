@@ -1,8 +1,9 @@
 //! Camera Link, first slice (issue #115): the rules for using a phone as this
 //! computer's webcam, with no network, no GStreamer, no Android app and no real
-//! v4l2 call. Built and unit-tested only. **There is no Android app and no data
-//! channel yet**, so nothing here has ever received a frame from a phone or
-//! written one to a real `/dev/video` device.
+//! v4l2 call. Built and unit-tested only. The messages on the `camera` data
+//! channel are in `wire.rs`; no app opens that channel yet, so nothing here
+//! has ever received a frame from a phone or written one to a real
+//! `/dev/video` device.
 //!
 //! - [`CameraLink`]: the one session, `Idle -> Asked -> Allowed -> Streaming
 //!   -> Stopped`. It needs [`Ability::Camera`] granted for this session and an
@@ -30,6 +31,7 @@ mod device;
 mod params;
 mod queue;
 mod session;
+mod wire;
 
 pub use device::{
     DeviceError, DevicePath, DevicePolicy, FakeCamera, VirtualCamera, MAX_DEVICE_NUMBER,
@@ -41,4 +43,9 @@ pub use params::{
 pub use queue::{Frame, FrameQueue, FrameRefused, QueueCounters, Watchdog, WatchdogConfig};
 pub use session::{
     AskError, CameraLink, CameraState, DecideResult, FrameError, Indicator, StartError, StopReason,
+};
+pub use wire::{
+    encode_frame, encode_start, encode_started, encode_stop, read_from_computer, CameraReader,
+    CameraWireError, FromComputer, FromPhone, StartRequest, StopCode, CAMERA_CHANNEL_LABEL,
+    MAX_CAMERA_MESSAGE_BYTES,
 };

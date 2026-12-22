@@ -22,13 +22,24 @@ pub const GLOBAL_RATE_MAX: usize = 10;
 /// Notices let through per window, from one app.
 pub const PER_APP_RATE_MAX: usize = 5;
 
-/// A message from the phone. There is no wire format for it yet.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A message from the phone, as `wire.rs` reads it off the `notices` channel.
+#[derive(Clone, PartialEq, Eq)]
 pub enum NoticeMessage {
     /// Show this, or replace the notice with the same id.
     Post(RawNotice),
     /// The notice was dismissed on the phone: take it down here too.
     Withdraw { id: String },
+}
+
+// By hand: the id of a withdraw comes off the wire, so it is the other
+// device's text. Lengths only, as for `RawNotice`.
+impl std::fmt::Debug for NoticeMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Post(raw) => f.debug_tuple("Post").field(raw).finish(),
+            Self::Withdraw { id } => write!(f, "Withdraw {{ id_len: {} }}", id.len()),
+        }
+    }
 }
 
 /// What a message that was not dropped did.
