@@ -1,0 +1,1664 @@
+{
+  "about": "Bytes are lower-case hex, or {prefix, repeat, length} for long runs: prefix, then length bytes of repeat over and over. Shared Clipboard on the `clipboard` data channel (crates/abilities/openplay-abilities/src/clipboard.rs and clipboard/link.rs). `send`: a fresh ClipboardLink in `mode` gets one item, by send_now (`pressed`) or local_copy, at time 0; `result` is the frames it writes or the Refused reason. `receive`: a fresh link is given `steps` in order; each result is nothing, close_channel, {text} or {refused}. Case names ending in _rust_quirk are inputs serde reads that no OpenPlay build sends; a port may close the channel on them instead. `echo`: one link in Auto, an item arrives, then three copies. `mime_hints`: SourceHints::from_mime_entries.",
+  "constants": {
+    "echo_memory": 8,
+    "max_clipboard_bytes": 65536,
+    "max_frame_bytes": 16384,
+    "rate_max_items": 5,
+    "rate_window_ms": 10000
+  },
+  "echo": [
+    {
+      "frame": "017b2274223a2274657874222c2276223a312c226279746573223a397d",
+      "result": "nothing"
+    },
+    {
+      "frame": "0266726f6d2070656572",
+      "result": {
+        "text": "66726f6d2070656572"
+      }
+    },
+    {
+      "copy": "from peer",
+      "now_ms": 1,
+      "result": {
+        "refused": "Echo"
+      }
+    },
+    {
+      "copy": "mine",
+      "now_ms": 2,
+      "result": {
+        "frames": [
+          "017b2274223a2274657874222c2276223a312c226279746573223a347d",
+          "026d696e65"
+        ]
+      }
+    },
+    {
+      "copy": "mine",
+      "now_ms": 3,
+      "result": {
+        "refused": "Echo"
+      }
+    }
+  ],
+  "label": "clipboard",
+  "mime_hints": [
+    {
+      "concealed": false,
+      "entries": [
+        {
+          "data": "7077",
+          "mime": "text/plain"
+        },
+        {
+          "data": "736563726574",
+          "mime": "x-kde-passwordManagerHint"
+        }
+      ],
+      "exclude_from_history": false,
+      "kde_password_manager_secret": true,
+      "name": "kde_secret",
+      "sensitive": true
+    },
+    {
+      "concealed": false,
+      "entries": [
+        {
+          "data": "20097365637265740d0a",
+          "mime": "x-kde-passwordManagerHint"
+        }
+      ],
+      "exclude_from_history": false,
+      "kde_password_manager_secret": true,
+      "name": "kde_secret_with_whitespace",
+      "sensitive": true
+    },
+    {
+      "concealed": false,
+      "entries": [
+        {
+          "data": "0b736563726574",
+          "mime": "x-kde-passwordManagerHint"
+        }
+      ],
+      "exclude_from_history": false,
+      "kde_password_manager_secret": false,
+      "name": "kde_secret_vertical_tab_is_not_trimmed",
+      "sensitive": false
+    },
+    {
+      "concealed": false,
+      "entries": [
+        {
+          "data": "6f74686572",
+          "mime": "x-kde-passwordManagerHint"
+        }
+      ],
+      "exclude_from_history": false,
+      "kde_password_manager_secret": false,
+      "name": "kde_other_value",
+      "sensitive": false
+    },
+    {
+      "concealed": false,
+      "entries": [
+        {
+          "data": "534543524554",
+          "mime": "x-kde-passwordManagerHint"
+        }
+      ],
+      "exclude_from_history": false,
+      "kde_password_manager_secret": false,
+      "name": "kde_upper_case_value",
+      "sensitive": false
+    },
+    {
+      "concealed": true,
+      "entries": [
+        {
+          "data": "",
+          "mime": "org.nspasteboard.ConcealedType"
+        }
+      ],
+      "exclude_from_history": false,
+      "kde_password_manager_secret": false,
+      "name": "mac_concealed",
+      "sensitive": true
+    },
+    {
+      "concealed": true,
+      "entries": [
+        {
+          "data": "",
+          "mime": "ExcludeClipboardContentFromMonitorProcessing"
+        }
+      ],
+      "exclude_from_history": false,
+      "kde_password_manager_secret": false,
+      "name": "windows_exclude",
+      "sensitive": true
+    },
+    {
+      "concealed": false,
+      "entries": [
+        {
+          "data": "",
+          "mime": "org.nspasteboard.TransientType"
+        }
+      ],
+      "exclude_from_history": true,
+      "kde_password_manager_secret": false,
+      "name": "mac_transient",
+      "sensitive": true
+    },
+    {
+      "concealed": false,
+      "entries": [
+        {
+          "data": "",
+          "mime": "org.nspasteboard.concealedtype"
+        }
+      ],
+      "exclude_from_history": false,
+      "kde_password_manager_secret": false,
+      "name": "mime_names_are_case_sensitive",
+      "sensitive": false
+    },
+    {
+      "concealed": false,
+      "entries": [
+        {
+          "data": "78",
+          "mime": "text/plain"
+        }
+      ],
+      "exclude_from_history": false,
+      "kde_password_manager_secret": false,
+      "name": "plain",
+      "sensitive": false
+    }
+  ],
+  "receive": [
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "hi",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a327d",
+          "now_ms": 0,
+          "result": "nothing"
+        },
+        {
+          "frame": "026869",
+          "now_ms": 0,
+          "result": {
+            "text": "6869"
+          }
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "on_demand",
+      "name": "unicode",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a31317d",
+          "now_ms": 0,
+          "result": "nothing"
+        },
+        {
+          "frame": "02c3bc6ec3af20f09f99820a",
+          "now_ms": 0,
+          "result": {
+            "text": "c3bc6ec3af20f09f99820a"
+          }
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "three_frames",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a33323737367d",
+          "now_ms": 0,
+          "result": "nothing"
+        },
+        {
+          "frame": {
+            "length": 16383,
+            "prefix": "02",
+            "repeat": "7a"
+          },
+          "now_ms": 0,
+          "result": "nothing"
+        },
+        {
+          "frame": {
+            "length": 16383,
+            "prefix": "02",
+            "repeat": "7a"
+          },
+          "now_ms": 0,
+          "result": "nothing"
+        },
+        {
+          "frame": "027a7a7a7a7a7a7a7a7a7a",
+          "now_ms": 0,
+          "result": {
+            "text": {
+              "length": 32776,
+              "prefix": "",
+              "repeat": "7a"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "largest",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a36353533367d",
+          "now_ms": 0,
+          "result": "nothing"
+        },
+        {
+          "frame": {
+            "length": 16383,
+            "prefix": "02",
+            "repeat": "c3a9"
+          },
+          "now_ms": 0,
+          "result": "nothing"
+        },
+        {
+          "frame": {
+            "length": 16383,
+            "prefix": "02",
+            "repeat": "a9c3"
+          },
+          "now_ms": 0,
+          "result": "nothing"
+        },
+        {
+          "frame": {
+            "length": 16383,
+            "prefix": "02",
+            "repeat": "c3a9"
+          },
+          "now_ms": 0,
+          "result": "nothing"
+        },
+        {
+          "frame": {
+            "length": 16383,
+            "prefix": "02",
+            "repeat": "a9c3"
+          },
+          "now_ms": 0,
+          "result": "nothing"
+        },
+        {
+          "frame": "02c3a9c3a9",
+          "now_ms": 0,
+          "result": {
+            "text": {
+              "length": 65536,
+              "prefix": "",
+              "repeat": "c3a9"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "off",
+      "name": "off_refuses_whole_item",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a327d",
+          "now_ms": 0,
+          "result": "nothing"
+        },
+        {
+          "frame": "026869",
+          "now_ms": 0,
+          "result": {
+            "refused": "Off"
+          }
+        }
+      ]
+    },
+    {
+      "granted": false,
+      "mode": "auto",
+      "name": "no_grant_refuses_whole_item",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a327d",
+          "now_ms": 0,
+          "result": "nothing"
+        },
+        {
+          "frame": "026869",
+          "now_ms": 0,
+          "result": {
+            "refused": "NotAllowed"
+          }
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "not_utf8_refused_then_next_item_ok",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a327d",
+          "now_ms": 0,
+          "result": "nothing"
+        },
+        {
+          "frame": "02fffe",
+          "now_ms": 0,
+          "result": {
+            "refused": "NotUtf8"
+          }
+        },
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a327d",
+          "now_ms": 1,
+          "result": "nothing"
+        },
+        {
+          "frame": "026f6b",
+          "now_ms": 1,
+          "result": {
+            "text": "6f6b"
+          }
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "control_char_refused",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a337d",
+          "now_ms": 0,
+          "result": "nothing"
+        },
+        {
+          "frame": "02611b62",
+          "now_ms": 0,
+          "result": {
+            "refused": "ControlCharacters"
+          }
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "c1_refused",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a347d",
+          "now_ms": 0,
+          "result": "nothing"
+        },
+        {
+          "frame": "0261c28562",
+          "now_ms": 0,
+          "result": {
+            "refused": "ControlCharacters"
+          }
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "overlong_utf8_refused",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a327d",
+          "now_ms": 0,
+          "result": "nothing"
+        },
+        {
+          "frame": "02c0af",
+          "now_ms": 0,
+          "result": {
+            "refused": "NotUtf8"
+          }
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "surrogate_utf8_refused",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a337d",
+          "now_ms": 0,
+          "result": "nothing"
+        },
+        {
+          "frame": "02eda080",
+          "now_ms": 0,
+          "result": {
+            "refused": "NotUtf8"
+          }
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "above_max_code_point_refused",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a347d",
+          "now_ms": 0,
+          "result": "nothing"
+        },
+        {
+          "frame": "02f4908080",
+          "now_ms": 0,
+          "result": {
+            "refused": "NotUtf8"
+          }
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "tab_and_line_ends_ok",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a367d",
+          "now_ms": 0,
+          "result": "nothing"
+        },
+        {
+          "frame": "026109620d0a63",
+          "now_ms": 0,
+          "result": {
+            "text": "6109620d0a63"
+          }
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "rate_limited_then_window_passes",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a367d",
+          "now_ms": 0,
+          "result": "nothing"
+        },
+        {
+          "frame": "026974656d2030",
+          "now_ms": 0,
+          "result": {
+            "text": "6974656d2030"
+          }
+        },
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a367d",
+          "now_ms": 1,
+          "result": "nothing"
+        },
+        {
+          "frame": "026974656d2031",
+          "now_ms": 1,
+          "result": {
+            "text": "6974656d2031"
+          }
+        },
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a367d",
+          "now_ms": 2,
+          "result": "nothing"
+        },
+        {
+          "frame": "026974656d2032",
+          "now_ms": 2,
+          "result": {
+            "text": "6974656d2032"
+          }
+        },
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a367d",
+          "now_ms": 3,
+          "result": "nothing"
+        },
+        {
+          "frame": "026974656d2033",
+          "now_ms": 3,
+          "result": {
+            "text": "6974656d2033"
+          }
+        },
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a367d",
+          "now_ms": 4,
+          "result": "nothing"
+        },
+        {
+          "frame": "026974656d2034",
+          "now_ms": 4,
+          "result": {
+            "text": "6974656d2034"
+          }
+        },
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a367d",
+          "now_ms": 5,
+          "result": "nothing"
+        },
+        {
+          "frame": "026974656d2035",
+          "now_ms": 5,
+          "result": {
+            "refused": "RateLimited"
+          }
+        },
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a357d",
+          "now_ms": 10001,
+          "result": "nothing"
+        },
+        {
+          "frame": "026c61746572",
+          "now_ms": 10001,
+          "result": {
+            "text": "6c61746572"
+          }
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "arrived_text_twice_is_fine",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a347d",
+          "now_ms": 0,
+          "result": "nothing"
+        },
+        {
+          "frame": "0270696e67",
+          "now_ms": 0,
+          "result": {
+            "text": "70696e67"
+          }
+        },
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a347d",
+          "now_ms": 1,
+          "result": "nothing"
+        },
+        {
+          "frame": "0270696e67",
+          "now_ms": 1,
+          "result": {
+            "text": "70696e67"
+          }
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "empty_frame",
+      "steps": [
+        {
+          "frame": "",
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "unknown_type",
+      "steps": [
+        {
+          "frame": "090102",
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "type_zero",
+      "steps": [
+        {
+          "frame": "00",
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "data_without_start",
+      "steps": [
+        {
+          "frame": "0278",
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "start_without_body",
+      "steps": [
+        {
+          "frame": "01",
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "start_not_json",
+      "steps": [
+        {
+          "frame": "016e6f74206a736f6e",
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "start_image",
+      "steps": [
+        {
+          "frame": "017b2274223a22696d616765222c2276223a312c226279746573223a347d",
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "start_version_2",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a322c226279746573223a347d",
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "start_version_256",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a3235362c226279746573223a347d",
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "start_zero_bytes",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a307d",
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "start_unknown_field",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a342c2272756e223a2278227d",
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "start_negative",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a2d317d",
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "start_float",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a342e307d",
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "start_exponent",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a3465307d",
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "start_negative_zero_version",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a2d302c226279746573223a347d",
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "start_string_number",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a2234227d",
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "start_null",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a6e756c6c7d",
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "start_missing_bytes",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a317d",
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "start_missing_tag",
+      "steps": [
+        {
+          "frame": "017b2276223a312c226279746573223a347d",
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "start_duplicate_field",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a342c226279746573223a347d",
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "start_duplicate_tag",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2274223a2274657874222c2276223a312c226279746573223a347d",
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "start_tag_last_and_spaces",
+      "steps": [
+        {
+          "frame": "01207b0a22627974657322203a2031202c202276223a312c092274223a2274657874227d20",
+          "now_ms": 0,
+          "result": "nothing"
+        },
+        {
+          "frame": "026b",
+          "now_ms": 0,
+          "result": {
+            "text": "6b"
+          }
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "start_trailing_garbage",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a347d78",
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "start_trailing_comma",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a342c7d",
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "start_tag_upper_case",
+      "steps": [
+        {
+          "frame": "017b2274223a2254657874222c2276223a312c226279746573223a347d",
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "start_escaped_tag",
+      "steps": [
+        {
+          "frame": "017b2274223a225c7530303734657874222c2276223a312c226279746573223a317d",
+          "now_ms": 0,
+          "result": "nothing"
+        },
+        {
+          "frame": "026b",
+          "now_ms": 0,
+          "result": {
+            "text": "6b"
+          }
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "start_leading_zero",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a30347d",
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "start_over_the_limit",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a36353533377d",
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "start_at_the_limit",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a36353533367d",
+          "now_ms": 0,
+          "result": "nothing"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "start_u64_overflow",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a31383434363734343037333730393535313631367d",
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "start_as_array_rust_quirk",
+      "steps": [
+        {
+          "frame": "015b2274657874222c312c315d",
+          "now_ms": 0,
+          "result": "nothing"
+        },
+        {
+          "frame": "026b",
+          "now_ms": 0,
+          "result": {
+            "text": "6b"
+          }
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "frame_over_16_kib",
+      "steps": [
+        {
+          "frame": {
+            "length": 16385,
+            "prefix": "",
+            "repeat": "02"
+          },
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "more_than_announced",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a327d",
+          "now_ms": 0,
+          "result": "nothing"
+        },
+        {
+          "frame": "02616263",
+          "now_ms": 0,
+          "result": "close_channel"
+        },
+        {
+          "frame": "0261",
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "empty_data_frame",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a327d",
+          "now_ms": 0,
+          "result": "nothing"
+        },
+        {
+          "frame": "02",
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "second_start",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a327d",
+          "now_ms": 0,
+          "result": "nothing"
+        },
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a327d",
+          "now_ms": 0,
+          "result": "close_channel"
+        }
+      ]
+    },
+    {
+      "granted": true,
+      "mode": "auto",
+      "name": "in_two_pieces",
+      "steps": [
+        {
+          "frame": "017b2274223a2274657874222c2276223a312c226279746573223a327d",
+          "now_ms": 0,
+          "result": "nothing"
+        },
+        {
+          "frame": "0261",
+          "now_ms": 0,
+          "result": "nothing"
+        },
+        {
+          "frame": "0262",
+          "now_ms": 0,
+          "result": {
+            "text": "6162"
+          }
+        }
+      ]
+    }
+  ],
+  "send": [
+    {
+      "bytes": "6869",
+      "granted": true,
+      "hints": {
+        "concealed": false,
+        "exclude_from_history": false,
+        "kde_password_manager_secret": false
+      },
+      "mime": "text/plain;charset=utf-8",
+      "mode": "on_demand",
+      "name": "hi_pressed",
+      "pressed": true,
+      "result": {
+        "frames": [
+          "017b2274223a2274657874222c2276223a312c226279746573223a327d",
+          "026869"
+        ]
+      }
+    },
+    {
+      "bytes": "c3bc6ec3afc2a2c3b864c3a920f09f99820d0a096c696e65",
+      "granted": true,
+      "hints": {
+        "concealed": false,
+        "exclude_from_history": false,
+        "kde_password_manager_secret": false
+      },
+      "mime": "text/plain;charset=utf-8",
+      "mode": "auto",
+      "name": "unicode_pressed",
+      "pressed": true,
+      "result": {
+        "frames": [
+          "017b2274223a2274657874222c2276223a312c226279746573223a32347d",
+          "02c3bc6ec3afc2a2c3b864c3a920f09f99820d0a096c696e65"
+        ]
+      }
+    },
+    {
+      "bytes": "636f70696564",
+      "granted": true,
+      "hints": {
+        "concealed": false,
+        "exclude_from_history": false,
+        "kde_password_manager_secret": false
+      },
+      "mime": "text/plain",
+      "mode": "auto",
+      "name": "copy_in_auto",
+      "pressed": false,
+      "result": {
+        "frames": [
+          "017b2274223a2274657874222c2276223a312c226279746573223a367d",
+          "02636f70696564"
+        ]
+      }
+    },
+    {
+      "bytes": "636f70696564",
+      "granted": true,
+      "hints": {
+        "concealed": false,
+        "exclude_from_history": false,
+        "kde_password_manager_secret": false
+      },
+      "mime": "text/plain",
+      "mode": "on_demand",
+      "name": "copy_in_on_demand",
+      "pressed": false,
+      "result": {
+        "refused": "WaitingForRequest"
+      }
+    },
+    {
+      "bytes": "78",
+      "granted": true,
+      "hints": {
+        "concealed": false,
+        "exclude_from_history": false,
+        "kde_password_manager_secret": false
+      },
+      "mime": "text/plain",
+      "mode": "off",
+      "name": "off",
+      "pressed": true,
+      "result": {
+        "refused": "Off"
+      }
+    },
+    {
+      "bytes": "78",
+      "granted": true,
+      "hints": {
+        "concealed": false,
+        "exclude_from_history": false,
+        "kde_password_manager_secret": false
+      },
+      "mime": "text/plain",
+      "mode": "off",
+      "name": "off_copy",
+      "pressed": false,
+      "result": {
+        "refused": "Off"
+      }
+    },
+    {
+      "bytes": "78",
+      "granted": false,
+      "hints": {
+        "concealed": false,
+        "exclude_from_history": false,
+        "kde_password_manager_secret": false
+      },
+      "mime": "text/plain",
+      "mode": "auto",
+      "name": "no_grant",
+      "pressed": true,
+      "result": {
+        "refused": "NotAllowed"
+      }
+    },
+    {
+      "bytes": "68756e74657232",
+      "granted": true,
+      "hints": {
+        "concealed": false,
+        "exclude_from_history": false,
+        "kde_password_manager_secret": true
+      },
+      "mime": "text/plain",
+      "mode": "auto",
+      "name": "kde_secret",
+      "pressed": true,
+      "result": {
+        "refused": "Sensitive"
+      }
+    },
+    {
+      "bytes": "68756e74657232",
+      "granted": true,
+      "hints": {
+        "concealed": true,
+        "exclude_from_history": false,
+        "kde_password_manager_secret": false
+      },
+      "mime": "text/plain",
+      "mode": "on_demand",
+      "name": "concealed",
+      "pressed": true,
+      "result": {
+        "refused": "Sensitive"
+      }
+    },
+    {
+      "bytes": "68756e74657232",
+      "granted": true,
+      "hints": {
+        "concealed": false,
+        "exclude_from_history": true,
+        "kde_password_manager_secret": false
+      },
+      "mime": "text/plain",
+      "mode": "auto",
+      "name": "exclude_from_history",
+      "pressed": false,
+      "result": {
+        "refused": "Sensitive"
+      }
+    },
+    {
+      "bytes": {
+        "length": 16383,
+        "prefix": "",
+        "repeat": "78"
+      },
+      "granted": true,
+      "hints": {
+        "concealed": false,
+        "exclude_from_history": false,
+        "kde_password_manager_secret": false
+      },
+      "mime": "text/plain",
+      "mode": "auto",
+      "name": "one_full_data_frame",
+      "pressed": true,
+      "result": {
+        "frames": [
+          "017b2274223a2274657874222c2276223a312c226279746573223a31363338337d",
+          {
+            "length": 16383,
+            "prefix": "02",
+            "repeat": "78"
+          }
+        ]
+      }
+    },
+    {
+      "bytes": {
+        "length": 16384,
+        "prefix": "",
+        "repeat": "79"
+      },
+      "granted": true,
+      "hints": {
+        "concealed": false,
+        "exclude_from_history": false,
+        "kde_password_manager_secret": false
+      },
+      "mime": "text/plain",
+      "mode": "auto",
+      "name": "one_byte_over_a_frame",
+      "pressed": true,
+      "result": {
+        "frames": [
+          "017b2274223a2274657874222c2276223a312c226279746573223a31363338347d",
+          {
+            "length": 16383,
+            "prefix": "02",
+            "repeat": "79"
+          },
+          "0279"
+        ]
+      }
+    },
+    {
+      "bytes": {
+        "length": 65536,
+        "prefix": "",
+        "repeat": "c3a9"
+      },
+      "granted": true,
+      "hints": {
+        "concealed": false,
+        "exclude_from_history": false,
+        "kde_password_manager_secret": false
+      },
+      "mime": "text/plain",
+      "mode": "auto",
+      "name": "largest",
+      "pressed": true,
+      "result": {
+        "frames": [
+          "017b2274223a2274657874222c2276223a312c226279746573223a36353533367d",
+          {
+            "length": 16383,
+            "prefix": "02",
+            "repeat": "c3a9"
+          },
+          {
+            "length": 16383,
+            "prefix": "02",
+            "repeat": "a9c3"
+          },
+          {
+            "length": 16383,
+            "prefix": "02",
+            "repeat": "c3a9"
+          },
+          {
+            "length": 16383,
+            "prefix": "02",
+            "repeat": "a9c3"
+          },
+          "02c3a9c3a9"
+        ]
+      }
+    },
+    {
+      "bytes": {
+        "length": 65537,
+        "prefix": "",
+        "repeat": "61"
+      },
+      "granted": true,
+      "hints": {
+        "concealed": false,
+        "exclude_from_history": false,
+        "kde_password_manager_secret": false
+      },
+      "mime": "text/plain",
+      "mode": "auto",
+      "name": "too_large",
+      "pressed": true,
+      "result": {
+        "refused": "TooLarge"
+      }
+    },
+    {
+      "bytes": "",
+      "granted": true,
+      "hints": {
+        "concealed": false,
+        "exclude_from_history": false,
+        "kde_password_manager_secret": false
+      },
+      "mime": "text/plain",
+      "mode": "auto",
+      "name": "empty",
+      "pressed": true,
+      "result": {
+        "refused": "Empty"
+      }
+    },
+    {
+      "bytes": "fffe61",
+      "granted": true,
+      "hints": {
+        "concealed": false,
+        "exclude_from_history": false,
+        "kde_password_manager_secret": false
+      },
+      "mime": "text/plain",
+      "mode": "auto",
+      "name": "not_utf8",
+      "pressed": true,
+      "result": {
+        "refused": "NotUtf8"
+      }
+    },
+    {
+      "bytes": "6c731b5b33316d",
+      "granted": true,
+      "hints": {
+        "concealed": false,
+        "exclude_from_history": false,
+        "kde_password_manager_secret": false
+      },
+      "mime": "text/plain",
+      "mode": "auto",
+      "name": "escape_char",
+      "pressed": true,
+      "result": {
+        "refused": "ControlCharacters"
+      }
+    },
+    {
+      "bytes": "617f62",
+      "granted": true,
+      "hints": {
+        "concealed": false,
+        "exclude_from_history": false,
+        "kde_password_manager_secret": false
+      },
+      "mime": "text/plain",
+      "mode": "auto",
+      "name": "del_char",
+      "pressed": true,
+      "result": {
+        "refused": "ControlCharacters"
+      }
+    },
+    {
+      "bytes": "61c29b62",
+      "granted": true,
+      "hints": {
+        "concealed": false,
+        "exclude_from_history": false,
+        "kde_password_manager_secret": false
+      },
+      "mime": "text/plain",
+      "mode": "auto",
+      "name": "c1_char",
+      "pressed": true,
+      "result": {
+        "refused": "ControlCharacters"
+      }
+    },
+    {
+      "bytes": "61e2808de2808fc2a0",
+      "granted": true,
+      "hints": {
+        "concealed": false,
+        "exclude_from_history": false,
+        "kde_password_manager_secret": false
+      },
+      "mime": "text/plain",
+      "mode": "auto",
+      "name": "bidi_and_joiners_are_text",
+      "pressed": true,
+      "result": {
+        "frames": [
+          "017b2274223a2274657874222c2276223a312c226279746573223a397d",
+          "0261e2808de2808fc2a0"
+        ]
+      }
+    },
+    {
+      "bytes": "78",
+      "granted": true,
+      "hints": {
+        "concealed": false,
+        "exclude_from_history": false,
+        "kde_password_manager_secret": false
+      },
+      "mime": "image/png",
+      "mode": "auto",
+      "name": "mime_png",
+      "pressed": true,
+      "result": {
+        "refused": "NotText"
+      }
+    },
+    {
+      "bytes": "78",
+      "granted": true,
+      "hints": {
+        "concealed": false,
+        "exclude_from_history": false,
+        "kde_password_manager_secret": false
+      },
+      "mime": "text/html",
+      "mode": "auto",
+      "name": "mime_html",
+      "pressed": true,
+      "result": {
+        "refused": "NotText"
+      }
+    },
+    {
+      "bytes": "78",
+      "granted": true,
+      "hints": {
+        "concealed": false,
+        "exclude_from_history": false,
+        "kde_password_manager_secret": false
+      },
+      "mime": "text/plain;charset=iso-8859-1",
+      "mode": "auto",
+      "name": "mime_latin1",
+      "pressed": true,
+      "result": {
+        "refused": "NotText"
+      }
+    },
+    {
+      "bytes": "78",
+      "granted": true,
+      "hints": {
+        "concealed": false,
+        "exclude_from_history": false,
+        "kde_password_manager_secret": false
+      },
+      "mime": " TEXT/PLAIN ; CHARSET=\"UTF-8\" ",
+      "mode": "auto",
+      "name": "mime_upper_case",
+      "pressed": true,
+      "result": {
+        "frames": [
+          "017b2274223a2274657874222c2276223a312c226279746573223a317d",
+          "0278"
+        ]
+      }
+    },
+    {
+      "bytes": "78",
+      "granted": true,
+      "hints": {
+        "concealed": false,
+        "exclude_from_history": false,
+        "kde_password_manager_secret": false
+      },
+      "mime": "UTF8_STRING",
+      "mode": "auto",
+      "name": "mime_utf8_string",
+      "pressed": true,
+      "result": {
+        "frames": [
+          "017b2274223a2274657874222c2276223a312c226279746573223a317d",
+          "0278"
+        ]
+      }
+    },
+    {
+      "bytes": "78",
+      "granted": true,
+      "hints": {
+        "concealed": false,
+        "exclude_from_history": false,
+        "kde_password_manager_secret": false
+      },
+      "mime": "text/plain;charset=utf8",
+      "mode": "auto",
+      "name": "mime_charset_utf8",
+      "pressed": true,
+      "result": {
+        "frames": [
+          "017b2274223a2274657874222c2276223a312c226279746573223a317d",
+          "0278"
+        ]
+      }
+    },
+    {
+      "bytes": "78",
+      "granted": true,
+      "hints": {
+        "concealed": false,
+        "exclude_from_history": false,
+        "kde_password_manager_secret": false
+      },
+      "mime": "text/plain; charset = latin1",
+      "mode": "auto",
+      "name": "mime_charset_with_spaces_is_ignored",
+      "pressed": true,
+      "result": {
+        "frames": [
+          "017b2274223a2274657874222c2276223a312c226279746573223a317d",
+          "0278"
+        ]
+      }
+    },
+    {
+      "bytes": "78",
+      "granted": true,
+      "hints": {
+        "concealed": false,
+        "exclude_from_history": false,
+        "kde_password_manager_secret": false
+      },
+      "mime": "text/plain;format=flowed",
+      "mode": "auto",
+      "name": "mime_other_parameter",
+      "pressed": true,
+      "result": {
+        "frames": [
+          "017b2274223a2274657874222c2276223a312c226279746573223a317d",
+          "0278"
+        ]
+      }
+    },
+    {
+      "bytes": "78",
+      "granted": true,
+      "hints": {
+        "concealed": false,
+        "exclude_from_history": false,
+        "kde_password_manager_secret": false
+      },
+      "mime": "text/plainx",
+      "mode": "auto",
+      "name": "mime_text_plain_prefix",
+      "pressed": true,
+      "result": {
+        "refused": "NotText"
+      }
+    }
+  ]
+}
