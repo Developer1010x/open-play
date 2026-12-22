@@ -8,6 +8,7 @@
 mod add_dialog;
 mod cast_view;
 mod casts;
+mod clipboard;
 mod files;
 mod list;
 mod media;
@@ -52,6 +53,8 @@ pub struct SenderApp {
     casts: Vec<Cast>,
     /// What happened last, shown above the Start button.
     status: String,
+    /// Text from a receiver was put on the clipboard; shown above the status.
+    clipboard_arrived: Option<theme::Notice>,
     /// Set when we paused the Wi-Fi Direct Find scan, so that we resume only a
     /// scan which we paused. Linux only, same as `wifi_direct`, which controls
     /// wpa_supplicant over D-Bus.
@@ -212,6 +215,7 @@ impl SenderApp {
             receiver_keys,
             selected_key: None,
             status: "Searching for receivers...".to_string(),
+            clipboard_arrived: None,
             casts: Vec::new(),
             #[cfg(target_os = "linux")]
             p2p_discovery_paused: false,
@@ -270,6 +274,8 @@ impl eframe::App for SenderApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll();
         self.take_dropped_files(ctx);
+        self.take_arrived_clipboard(ctx);
+        self.send_pasted_clipboard(ctx);
         // A touch screen gets finger sized controls from its first touch on.
         theme::adapt_to_touch(ctx);
 
