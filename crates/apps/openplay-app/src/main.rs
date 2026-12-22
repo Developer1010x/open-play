@@ -189,7 +189,7 @@ impl App {
         if asking
             && self.page == Page::Share
             && ui
-                .button("Someone wants to cast to this computer — show")
+                .button("A device is waiting for an answer — show")
                 .clicked()
         {
             self.page = Page::Receive;
@@ -236,6 +236,14 @@ impl eframe::App for App {
         self.handle_close(ctx);
         // Casting carries on while the other page is shown.
         self.sender.poll();
+        // Text from the other device goes on the clipboard on the next frame,
+        // whichever page is on screen; one text per frame across both sides
+        // (`openplay_ui::clipboard_free`), the other waits. A hidden window
+        // may run no frame until it is shown.
+        self.sender.take_arrived_clipboard(ctx);
+        if let Some(receiver) = &mut self.receiver {
+            receiver.take_arrived_clipboard(ctx);
+        }
         // A remote screen being viewed is announced on every page.
         self.remote.poll(ctx);
         // The receiver's own timers (the iPhone and Mac code) keep running

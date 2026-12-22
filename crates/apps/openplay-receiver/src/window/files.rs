@@ -250,7 +250,7 @@ pub(super) fn question_window(ctx: &egui::Context, id: &str, contents: impl FnOn
 }
 
 /// A green and a red button, centred. Returns which was clicked.
-fn two_buttons(ui: &mut egui::Ui, yes: &str, no: &str, enabled: bool) -> (bool, bool) {
+pub(super) fn two_buttons(ui: &mut egui::Ui, yes: &str, no: &str, enabled: bool) -> (bool, bool) {
     let mut clicked = (false, false);
     ui.horizontal(|ui| {
         let button = Vec2::new(140.0, 42.0);

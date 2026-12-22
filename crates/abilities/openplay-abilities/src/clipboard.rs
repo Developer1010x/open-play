@@ -13,15 +13,20 @@
 //!   from [`Abilities`]. That ability is per session only, never "always"
 //!   ([`request_clipboard`] always asks for [`Scope::Session`]).
 //! - **Text only.** Other types are refused, not converted. Text over
-//!   [`MAX_CLIPBOARD_BYTES`] or that is not valid UTF-8 is refused, never
-//!   cut short, never repaired.
+//!   [`MAX_CLIPBOARD_BYTES`], that is not valid UTF-8 or that has control
+//!   characters (other than tab, line feed and carriage return) is refused,
+//!   never cut short, never repaired.
 //! - **Secrets stay put.** A copy marked concealed by a password manager is
 //!   never sent, even when the person presses "send clipboard".
-//! - **No echo.** Text that came from the peer is not sent straight back.
+//! - **No echo.** A copy that is sent by itself ([`ClipboardMode::Auto`]) is
+//!   not sent if it just crossed. A person pressing "send clipboard" may send
+//!   the same text again: the other clipboard may have changed since.
 //! - **Rate limit** on both directions, on a clock the caller owns.
 //! - **No content in logs.** `Debug` for text shows its length only.
 //!
-//! Nothing here logs or serialises clipboard text.
+//! Nothing in this file logs or serialises clipboard text. [`ClipboardLink`]
+//! (`clipboard/link.rs`) puts text these rules let through on the `clipboard`
+//! data channel, and takes it off at the other end.
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::VecDeque;
@@ -30,6 +35,10 @@ use std::hash::{Hash, Hasher};
 
 use crate::input::Millis;
 use crate::{Abilities, Ability, ConsentPrompt, RequestError, Scope};
+
+mod link;
+
+pub use link::{Arrived, ClipboardLink, CLIPBOARD_CHANNEL_LABEL};
 
 /// Largest text, in bytes, that is sent or accepted.
 pub const MAX_CLIPBOARD_BYTES: usize = 64 * 1024;
@@ -170,7 +179,10 @@ pub enum Refused {
     TooLarge,
     /// Not valid UTF-8.
     NotUtf8,
-    /// Same content as the last item that crossed, in either direction.
+    /// Has a control character other than tab, line feed, carriage return.
+    ControlCharacters,
+    /// An automatic copy with the content of a recent item, in either
+    /// direction.
     Echo,
     /// Too many items in the window.
     RateLimited,
@@ -237,11 +249,12 @@ impl SharedClipboard {
             ClipboardMode::OnDemand => return Err(Refused::WaitingForRequest),
             ClipboardMode::Auto => {}
         }
-        self.send(abilities, device_id, item, now)
+        self.send(abilities, device_id, item, now, false)
     }
 
     /// The person pressed "send clipboard". Works in `Auto` and `OnDemand`,
-    /// not `Off`. A secret is still refused.
+    /// not `Off`. A secret is still refused. A press is not a loop, so text
+    /// that crossed before may be sent again; the rate limit still applies.
     pub fn send_now(
         &mut self,
         abilities: &Abilities,
@@ -252,7 +265,7 @@ impl SharedClipboard {
         if self.mode == ClipboardMode::Off {
             return Err(Refused::Off);
         }
-        self.send(abilities, device_id, item, now)
+        self.send(abilities, device_id, item, now, true)
     }
 
     /// Text arrived from the peer. On success the caller writes the returned
@@ -292,6 +305,7 @@ impl SharedClipboard {
         device_id: &str,
         item: &ClipboardItem,
         now: Millis,
+        pressed: bool,
     ) -> Result<OutgoingText, Refused> {
         if !abilities.is_granted(device_id, Ability::Clipboard) {
             return Err(Refused::NotAllowed);
@@ -301,7 +315,7 @@ impl SharedClipboard {
         }
         let text = check_text(&item.mime, &item.bytes)?;
         let hash = hash_of(text.as_bytes());
-        if self.recent.contains(&hash) {
+        if !pressed && self.recent.contains(&hash) {
             return Err(Refused::Echo);
         }
         if !self.out_rate.allow(now) {
@@ -341,6 +355,13 @@ fn check_text(mime: &str, bytes: &[u8]) -> Result<String, Refused> {
     let text = std::str::from_utf8(bytes).map_err(|_| Refused::NotUtf8)?;
     if text.is_empty() {
         return Err(Refused::Empty);
+    }
+    // C0, DEL and C1: an escape sequence pasted into a terminal can act.
+    if text
+        .chars()
+        .any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
+    {
+        return Err(Refused::ControlCharacters);
     }
     Ok(text.to_string())
 }
@@ -627,6 +648,50 @@ mod tests {
             .on_local_copy(&ab, DEV, &ClipboardItem::text(s), Millis(0))
             .unwrap();
         assert_eq!(out.as_str(), s);
+    }
+
+    #[test]
+    fn control_characters_are_refused_both_ways_but_not_tab_and_line_ends() {
+        let ab = granted();
+        for bad in [
+            '\0', '\u{7}', '\u{8}', '\u{b}', '\u{c}', '\u{1b}', '\u{1f}', '\u{7f}', '\u{80}',
+            '\u{9b}', '\u{9f}',
+        ] {
+            let text = format!("ls{bad}[31m");
+            assert_eq!(
+                auto().send_now(&ab, DEV, &ClipboardItem::text(&text), Millis(0)),
+                Err(Refused::ControlCharacters),
+                "{bad:?}"
+            );
+            assert_eq!(
+                auto().on_received(&ab, DEV, "text/plain", text.as_bytes(), Millis(0)),
+                Err(Refused::ControlCharacters),
+                "{bad:?}"
+            );
+        }
+        // Tab and line ends are text; so are bidi marks and zero-width joiners,
+        // which Arabic, Hebrew and emoji need.
+        let fine = "a\tb\r\nc\u{200d}\u{200f}\u{a0}";
+        assert_eq!(
+            auto().on_received(&ab, DEV, "text/plain", fine.as_bytes(), Millis(0)),
+            Ok(fine.to_string())
+        );
+    }
+
+    /// The other clipboard may have changed since, and this side cannot know.
+    #[test]
+    fn a_person_may_send_the_same_text_again_but_not_past_the_rate_limit() {
+        let ab = granted();
+        let mut c = SharedClipboard::new();
+        c.set_mode(ClipboardMode::OnDemand);
+        let item = ClipboardItem::text("again");
+        for n in 0..RATE_MAX_ITEMS {
+            assert!(c.send_now(&ab, DEV, &item, Millis(n as u64)).is_ok());
+        }
+        assert_eq!(
+            c.send_now(&ab, DEV, &item, Millis(100)),
+            Err(Refused::RateLimited)
+        );
     }
 
     #[test]

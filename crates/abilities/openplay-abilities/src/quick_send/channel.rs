@@ -71,6 +71,11 @@ impl Outbox {
         self.waiting.is_empty()
     }
 
+    /// Adds frames to the end of the line. Send them with [`Self::flush`].
+    pub fn queue(&mut self, frames: impl IntoIterator<Item = Vec<u8>>) {
+        self.waiting.extend(frames);
+    }
+
     /// Sends what is waiting, oldest first, and stops at the first frame the
     /// channel does not take. That frame stays first in line.
     pub fn flush(&mut self, channel: &impl Channel) -> Flush {

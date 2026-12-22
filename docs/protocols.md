@@ -390,17 +390,50 @@ WebRTC **data channel** on the peer connection the cast already has
 
 **Status.** The messages and the channels exist and are tested in-process
 (`tests/data_channel_loopback.rs`, `tests/protocol_test.rs`, the signaling
-loopback). **One ability uses them: Quick Send (`files`).** During a cast the
+loopback). **Two abilities use them: Quick Send (`files`) and Shared Clipboard
+(`clipboard`).** During a cast the
 sender asks for `files`; the receiver asks its user, answers `grant` or `deny`,
 and only after a grant keeps a `files` channel that sender opens
 (`crates/apps/openplay-receiver/src/net/files.rs`,
 `crates/apps/openplay-sender/src/casting/openplay/files.rs`). The sender opens
 one `files` channel per set of files and closes it when the receiver has
 answered `done`. The frames on that channel are in
-`docs/quick-send-design.md`, section 4. This has run only in tests, in one
-process; no file has been sent between two running apps or two machines. Every
-other ability request is answered with `unsupported`, and every other channel
-is closed. A real cast with the base channel has not been run on two
+`docs/quick-send-design.md`, section 4. Files have been sent between a running
+sender and receiver on one machine (20 December 2026); never between two
+machines.
+
+Shared Clipboard works the same way with the kind `clipboard`: the receiver
+asks "Share clipboards with this device?", and after a grant the sender opens
+one `clipboard` channel that stays open and carries text both ways
+(`crates/apps/openplay-receiver/src/net/clipboard.rs`,
+`crates/apps/openplay-sender/src/casting/openplay/clipboard.rs`). One item is a
+start frame (byte `0x01`, then JSON `{"t":"text","v":1,"bytes":N}`) followed by
+data frames (byte `0x02`, then up to 16383 bytes) until `N` bytes have come; at
+most 64 KiB, UTF-8 text only, with no control characters except tab, line feed
+and carriage return. It is on demand only: text leaves a machine when its user
+presses "Send clipboard". There is no automatic mode yet. Text that arrives
+stays on the clipboard after the cast, so a receiver in room mode (a shared
+board) answers `unsupported`. It has run only in tests, in one process.
+
+A device that takes its open `files` or `clipboard` question back (`stop` before
+a person answered) three times in one cast is answered `denied` from then on.
+
+**Password managers.** The mark a password manager puts on a secret copy is
+**not seen by the apps**: egui's paste event carries text only. So both "Send
+clipboard" buttons say that they send whatever is copied, passwords included.
+The rule that refuses a marked copy exists and is tested
+(`SourceHints`, `crates/abilities/openplay-abilities/src/clipboard.rs`), but
+nothing fills it in. That would need a clipboard reader of our own per system,
+in place of egui's paste: it must read the text and the list of types from the
+same clipboard offer, hand the types to `SourceHints::from_mime_entries`, and
+refuse to send if the types cannot be read. The types to look for are
+`x-kde-passwordManagerHint` (Linux), `org.nspasteboard.ConcealedType` and
+`org.nspasteboard.TransientType` (macOS) and
+`ExcludeClipboardContentFromMonitorProcessing` (Windows). What GNOME passes on
+to an app is UNKNOWN.
+
+Every other ability request is answered with `unsupported`, and every other
+channel is closed. A real cast with the base channel has not been run on two
 machines.
 
 The sender lists `opus` in `audio_codecs` only when sound is shared, and the
