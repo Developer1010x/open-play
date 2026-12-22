@@ -256,7 +256,9 @@ pub fn configure_encoder(encoder: &gst::Element, encoder_type: EncoderType, bitr
 /// `nvh264enc`, `mfh264enc`). How soon the new value bites differs: `x264enc`
 /// and `nvh264enc` reconfigure on the next frame, `vaapih264enc` reconfigures
 /// the running encoder, `vah264enc` applies its rate control at the next IDR
-/// (at most `key-int-max` = 60 frames later), `mfh264enc` marks the encoder for
+/// (at most `key-int-max` later: 60 frames for AirPlay and Miracast, 3 s for
+/// OpenPlay to a receiver that repairs losses, 1 s to one that does not; see
+/// `SenderPipeline::receiver_repairs_losses`), `mfh264enc` marks the encoder for
 /// reconfiguration. With a VA driver that offers only `cqp`, the bitrate is
 /// ignored by the driver.
 ///
