@@ -8,10 +8,14 @@ typealias ConnectionId = Long
 /**
  * Names one question on screen: a cast prompt, or the code shown after Allow.
  * Each one gets a new id that the gate never hands out again, so an answer
- * meant for one question can never answer another, even if the server reuses
- * a [ConnectionId]. (The Rust receiver never reuses connection ids,
- * `openplay-signaling` server.rs:311, and #182 names each question,
+ * meant for one question can never answer another. (#182 names each question,
  * window/question.rs.)
+ *
+ * Connection ids are unique only within one signaling server: the Kotlin
+ * server, like Rust's (`openplay-signaling` server.rs:311), counts from 1. So
+ * one [Gate] serves one server, and [Gate.close] when that server stops; a
+ * closed gate ignores everything, so a new server's connection 1 can never
+ * inherit an old prompt, code or session.
  */
 @JvmInline
 value class PromptId(val value: Long)
@@ -85,7 +89,7 @@ data class Admitted(
  *   freed, and the prompt or code leaves the screen. It never ends in a yes.
  *
  * **Threading.** One thread owns the gate, as one task owns the Rust session
- * loop: [onMessage], [decide], [connectionClosed] and [endSession] must all be
+ * loop: [onMessage], [decide], [connectionClosed], [endSession] and [close] must all be
  * called on it; the UI posts its taps there. [status] alone may be read from any
  * thread (it is `@Volatile`); the UI draws from it and answers with the
  * [PromptId] it drew.
@@ -128,6 +132,10 @@ class Gate(
     private class Cooldown(val until: Long, val delay: Long, val last: Long)
 
     private val pending = LinkedHashMap<ConnectionId, Pending>()
+
+    /** Connections that have had their one prompt (gate.rs `prompted`). Forgotten when they close. */
+    private val prompted = HashSet<ConnectionId>()
+    private var closed = false
     private val active = mutableListOf<Admitted>()
     private val cooldowns = HashMap<InetAddress, Cooldown>()
     private val fingerprintBytes = fingerprint.toByteArray(Charsets.US_ASCII)
@@ -148,6 +156,7 @@ class Gate(
      * fails is dropped with no reply, as in Rust.
      */
     fun onMessage(connection: ConnectionId, peer: InetAddress, message: SignalingMessage) {
+        if (closed) return
         try {
             message.validate()
         } catch (_: ValidationException) {
@@ -161,9 +170,11 @@ class Gate(
             is SignalingMessage.SessionEnd -> {
                 // Only the owner can end its session; anyone else is ignored.
                 if (isAdmitted(connection)) tearDown(connection, SessionEndReason.USER_STOPPED)
-                // A sender that gives up while asking takes its prompt or code with it.
+                // A sender that gives up while asking takes its prompt or code with it,
+                // and its connection is closed (session.rs): it cannot ask again on it.
                 pending.remove(connection)?.let {
                     freeStage(it)
+                    closeQuietly(connection)
                     resetStatus()
                 }
             }
@@ -183,6 +194,7 @@ class Gate(
      * the code. An answer whose prompt is no longer on screen is ignored.
      */
     fun decide(connection: ConnectionId, prompt: PromptId, accept: Boolean, remember: Boolean) {
+        if (closed) return
         val p = pending[connection] ?: return
         if (p.prompt != prompt) return // a tap meant for a question that is gone
         if (!accept) {
@@ -207,6 +219,8 @@ class Gate(
 
     /** The connection went away (the Rust liveness tick). Its prompt, code or session ends. */
     fun connectionClosed(connection: ConnectionId) {
+        if (closed) return
+        prompted.remove(connection)
         pending.remove(connection)?.let {
             freeStage(it)
             resetStatus()
@@ -215,7 +229,26 @@ class Gate(
     }
 
     /** The person takes one sender off the screen. The others carry on. */
-    fun endSession(connection: ConnectionId) = tearDown(connection, SessionEndReason.USER_STOPPED)
+    fun endSession(connection: ConnectionId) {
+        if (!closed) tearDown(connection, SessionEndReason.USER_STOPPED)
+    }
+
+    /**
+     * The server this gate served has stopped. Every prompt and code leaves the
+     * screen and its handle is freed, every session is forgotten, and from now
+     * on the gate ignores every call: connection ids restart with a new server.
+     * Nothing is sent; the server's connections are gone with it.
+     */
+    fun close() {
+        if (closed) return
+        closed = true
+        pending.values.forEach(::freeStage)
+        pending.clear()
+        prompted.clear()
+        active.clear()
+        cooldowns.clear()
+        status = GateStatus.Waiting
+    }
 
     // ── gate.rs ──
 
@@ -231,6 +264,14 @@ class Gate(
         // A sender already on screen, or one with a prompt: ignored, so the name
         // cannot change under the person's click. The first request stays.
         if (isAdmitted(connection) || pending.containsKey(connection)) return
+
+        // One prompt for each connection. Else a sender could withdraw its request
+        // and ask again, with another name, till somebody presses Allow.
+        if (connection in prompted) {
+            deliver(connection, SignalingMessage.SessionReject(RejectReason.BUSY))
+            closeQuietly(connection)
+            return
+        }
 
         if (inCooldown(peer)) {
             deliver(connection, SignalingMessage.SessionReject(RejectReason.BUSY))
@@ -258,6 +299,7 @@ class Gate(
             prompt = nextPrompt(),
         )
         pending[connection] = p
+        prompted += connection
         status = GateStatus.PendingConsent(r.displayName, connection, p.prompt)
     }
 

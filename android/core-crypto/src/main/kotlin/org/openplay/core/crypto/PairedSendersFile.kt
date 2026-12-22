@@ -83,8 +83,9 @@ class PairedSendersFile(private val path: Path) : RememberedSenders {
                 Files.move(path, aside, StandardCopyOption.REPLACE_EXISTING)
             } catch (_: IOException) {
             }
-            // Only the file names: the content holds secrets.
-            throw IOException("Remembered devices file ${path.fileName} is damaged; kept as ${aside.fileName}", e)
+            // Only the file names and the parser's class name. Not the parser's
+            // exception, even as a cause: its message can quote the file, which holds secrets.
+            throw IOException("Remembered devices file ${path.fileName} is damaged (${e.javaClass.simpleName}); kept as ${aside.fileName}")
         }
     }
 

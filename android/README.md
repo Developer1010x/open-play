@@ -180,7 +180,13 @@ the `Gate`; nothing in `core-net` answers a `session_request` by itself.
 - `decide(connection, prompt, accept, remember)` takes the `PromptId` from the
   status that was drawn. Every prompt and every code has a new id, so a late tap
   never answers a different question, even if a connection id is reused.
-- Call `onMessage`, `decide`, `connectionClosed` and `endSession` on one thread.
+- One prompt per connection, as Rust's `prompted`: a sender that withdraws is
+  closed, and a second request on a connection that was prompted gets `busy` and
+  is closed.
+- One gate per signaling server: connection ids restart with each server.
+  `ReceiverSession.close()` stops the server and calls `Gate.close()`, which frees
+  every handle, clears every prompt, code and session, and ignores every later call.
+- Call `onMessage`, `decide`, `connectionClosed`, `endSession` and `close` on one thread.
   Only `status` (`@Volatile`) may be read from another.
 - Any failure after Allow ends in a refusal (close, cool-down, handle freed).
   Remembering a sender is best effort, as in Rust: if the store fails, the

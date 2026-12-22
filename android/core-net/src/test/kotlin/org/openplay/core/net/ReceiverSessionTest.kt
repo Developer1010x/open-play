@@ -72,7 +72,7 @@ class ReceiverSessionTest {
             onFailure = ReceiverSession.failureLog { logs += it },
         )
         session = ReceiverSession(
-            events, gate,
+            server, events, gate,
             onChange = { s, a -> changes += s to a },
             onSessionMessage = { c, m -> media += c to m },
             log = { logs += it },
@@ -181,6 +181,20 @@ class ReceiverSessionTest {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
         while (engine.live.isNotEmpty() && System.nanoTime() < deadline) Thread.sleep(10)
         assertTrue(engine.live.isEmpty(), "the handle is freed")
+    }
+
+    @Test
+    fun `closing the session takes the code off the screen and frees its handle`() {
+        start()
+        val c = client()
+        c.send(request("a"))
+        val prompt = awaitStatus<GateStatus.PendingConsent>()
+        session.decide(prompt.connection, prompt.prompt, accept = true, remember = false)
+        awaitStatus<GateStatus.ShowingCode>()
+        session.close()
+        assertEquals(GateStatus.Waiting, session.status, "no code left on screen for a server that is gone")
+        assertTrue(engine.live.isEmpty(), "the handle is freed")
+        assertTrue(session.admitted.isEmpty())
     }
 
     @Test

@@ -11,6 +11,7 @@ import java.util.concurrent.BlockingQueue
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -33,11 +34,18 @@ import java.util.concurrent.atomic.AtomicBoolean
  * message, and its log lines carry only exception class names and Rust error
  * codes, never a code or a secret.
  *
+ * **One server, one gate, one session.** Connection ids restart with each
+ * [SignalingServer], so this class owns [server] and [gate] for their whole
+ * life: [close] stops the server, then closes the gate (every prompt and code
+ * leaves the screen and its handle is freed, every session is forgotten). Build
+ * a new server, gate and session to start again.
+ *
  * Messages that are not the gate's own (SDP, ICE, ping, bitrate hints) from a
  * connection already let in go to [onSessionMessage], for the media layer, on
  * the gate thread. From anyone else they are dropped, as in Rust.
  */
 class ReceiverSession(
+    private val server: SignalingServer,
     private val events: BlockingQueue<ServerEvent>,
     private val gate: Gate,
     private val onChange: (GateStatus, List<Admitted>) -> Unit = { _, _ -> },
@@ -45,7 +53,7 @@ class ReceiverSession(
     private val log: (String) -> Unit = {},
 ) : Closeable {
     private val stopped = AtomicBoolean(false)
-    private val gateThread = Executors.newSingleThreadExecutor { r -> Thread(r, "openplay-gate").apply { isDaemon = true } }
+    private val gateThread = Executors.newSingleThreadExecutor { r -> Thread(r, GATE_THREAD).apply { isDaemon = true } }
     private val pump = Thread(::pumpLoop, "openplay-gate-events").apply { isDaemon = true }
 
     /** The senders on screen, as of the last step. Any thread. */
@@ -72,11 +80,33 @@ class ReceiverSession(
     /** The person takes one sender off the screen. */
     fun endSession(connection: ConnectionId) = post { gate.endSession(connection) }
 
-    /** Stops the loop. The server is the caller's to close. */
+    /** Stops the server and the loop, and clears the gate. */
     override fun close() {
         if (!stopped.compareAndSet(false, true)) return
+        server.close()
         pump.interrupt()
+        if (Thread.currentThread().name == GATE_THREAD) {
+            closeGate()
+        } else {
+            try {
+                gateThread.submit(::closeGate).get(CLOSE_WAIT_SECONDS, TimeUnit.SECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            } catch (e: Exception) {
+                log("gate close failed: ${e.javaClass.simpleName}")
+            }
+        }
         gateThread.shutdownNow()
+    }
+
+    private fun closeGate() {
+        gate.close()
+        admitted = emptyList()
+        try {
+            onChange(gate.status, admitted)
+        } catch (e: Exception) {
+            log("status listener failed: ${e.javaClass.simpleName}")
+        }
     }
 
     private fun pumpLoop() {
@@ -150,6 +180,9 @@ class ReceiverSession(
     }
 
     companion object {
+        private const val GATE_THREAD = "openplay-gate"
+        private const val CLOSE_WAIT_SECONDS = 5L
+
         /**
          * The gate's `onFailure` for a [Gate] run by this class: it logs the
          * exception's class and, for an error from the JNI library, its error

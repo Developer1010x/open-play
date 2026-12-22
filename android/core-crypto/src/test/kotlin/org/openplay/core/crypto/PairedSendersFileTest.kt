@@ -68,6 +68,19 @@ class PairedSendersFileTest {
     }
 
     @Test
+    fun `a damaged file's error carries none of its content, not even as a cause`() {
+        Files.createDirectories(path.parent)
+        Files.writeString(path, """{"openplay-a":"c10a955b05cb6844d6","openplay-b": c10a955b""")
+        val e = assertThrows<IOException> { PairedSendersFile(path).secret("openplay-a") }
+        var t: Throwable? = e
+        while (t != null) {
+            assertTrue("c10a955b" !in t.message.orEmpty(), "a secret in: ${t.javaClass.simpleName}")
+            t = t.cause
+        }
+        assertNull(e.cause, "the parser's exception may quote the file")
+    }
+
+    @Test
     fun `forget all removes every sender`() {
         val store = PairedSendersFile(path)
         store.remember("openplay-a", "11".toByteArray())

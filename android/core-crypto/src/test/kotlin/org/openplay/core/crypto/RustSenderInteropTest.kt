@@ -65,7 +65,7 @@ class RustSenderInteropTest {
             clock = { now.get() },
             onFailure = ReceiverSession.failureLog { logs += it },
         )
-        session = ReceiverSession(events, gate, log = { logs += it }).start()
+        session = ReceiverSession(server, events, gate, log = { logs += it }).start()
     }
 
     @AfterEach
