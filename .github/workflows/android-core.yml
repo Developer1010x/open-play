@@ -4,7 +4,8 @@ name: Android core
 # format and the receiver gate, replaying the shared vectors in fixtures/,
 # fixtures/README.md) and android/core-net (certificate, fingerprint and the TLS
 # WebSocket server, also run against the real Rust client by
-# scripts/android-net-interop). No Android SDK is needed. Not yet a required check.
+# scripts/android-net-interop) and android/core-links (Shared Clipboard and
+# Quick Send on the data channels, replaying fixtures/links). No Android SDK is needed. Not yet a required check.
 
 on:
   workflow_dispatch:
@@ -18,6 +19,7 @@ on:
       - "crates/net/openplay-signaling/**"
       - "crates/core/openplay-crypto/**"
       - "crates/core/openplay-protocol/**"
+      - "crates/abilities/openplay-abilities/**"
       - "scripts/android-net-interop"
   pull_request:
     paths:
@@ -28,6 +30,7 @@ on:
       - "crates/net/openplay-signaling/**"
       - "crates/core/openplay-crypto/**"
       - "crates/core/openplay-protocol/**"
+      - "crates/abilities/openplay-abilities/**"
       - "scripts/android-net-interop"
 
 permissions:
@@ -39,7 +42,7 @@ concurrency:
 
 jobs:
   test:
-    name: core-protocol and core-net tests (ubuntu-24.04, Java 17)
+    name: core-protocol, core-net and core-links tests (ubuntu-24.04, Java 17)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -54,7 +57,7 @@ jobs:
           java-version: "17"
           cache: gradle
 
-      - name: Test core-protocol and core-net
+      - name: Test core-protocol, core-net and core-links
         run: ./android/gradlew -p android test --console=plain
 
       # The real Rust client (`client_config_pinned`) against the Kotlin server:

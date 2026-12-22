@@ -16,12 +16,17 @@ The Rust tests write the files. Never edit them by hand.
 | `crypto/code_exchange.json` | `crates/core/openplay-crypto/src/pairing/fixtures.rs` | SPAKE2 code exchanges with fixed randomness: the code, the fingerprint each side was given, both messages (`receiver_pub_ecdh`, `sender_pub_ecdh`), both keys, `pin_proof`, `confirm`, whether each side accepts the other's proof, the `remembered_secret`, how `verify` reads damaged proofs, and peer messages that `finish` must refuse. Cases: the right code, a code with leading zeros, a wrong code, and the right code over a relay's certificate. |
 | `crypto/certificate_fingerprint.json` | `crates/core/openplay-crypto/tests/fingerprint_fixtures.rs` | `certificate_fingerprint`: SHA-256 of DER bytes as upper-case hex pairs joined by `:` (the `fp` TXT value), with the normalised form. One case is a real `CertificateManager` certificate (public part only, PEM). A certificate cannot be made again from a seed, so the compare run recomputes the fingerprint of the saved certificate instead of a fresh one. Replayed by `android/core-net` (`ReceiverIdentityTest`). |
 | `crypto/remembered.json` | the same file | A remembered device: the secret, both nonces, both `auth_proof`s, and the checks that must pass or fail (replay, swapped nonces, another certificate, the wrong side). It also holds `sender_id_for` outputs and how a fingerprint is normalised. |
+| `links/clipboard.json` | `crates/abilities/openplay-abilities/tests/links_fixtures.rs` | Shared Clipboard on the `clipboard` data channel: the frames a `ClipboardLink` writes for an item (or the `Refused` reason, for every mode, mime type, secret marker and size edge), what it makes of each frame it is given (text, refused, or close the channel, for every malformed start frame), the echo rule, and `SourceHints::from_mime_entries`. Replayed by `android/core-links` (`ClipboardFixturesTest`). |
+| `links/files_frames.json` | the same file | Quick Send frames on the `files` channel: every control written byte for byte, and `Frame::decode` of good and bad frames (JSON edge cases: repeated or unknown keys, numbers out of range, `-0`, floats, escapes, nesting, checksums), with the `FrameError`. |
+| `links/file_names.json` | the same file | `sanitize_file_name` (path traversal, hidden characters, Windows names, our own temporary names, lengths in bytes) and `QuickSend::offer` with the default limits (count, total size, depth, path length, the prompt text). |
+| `links/files_transfer.json` | the same file | Whole transfers between a real `Sender` and a real `Receiver`, every frame both ways and the files saved, and receiver scripts with frames a well-behaved sender never sends. |
 
 ## Regenerate
 
 ```sh
 OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-protocol fixtures
 OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-crypto fixtures
+OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-abilities --test links_fixtures
 ```
 
 Without the variable the same tests compare. They fail, and print the command
@@ -57,6 +62,8 @@ ability action does not compile until `tests/fixtures.rs` gives it a vector
   The Kotlin gate must do the same. Test that in the gate's own tests.
 - **Fingerprint normalisation** keeps only hex digits, in lower case. So
   `xyz:12` becomes `12`. That is Rust's behaviour, and it is recorded on purpose.
+- **Bytes in `links/`** are lower-case hex, or `{"prefix", "repeat", "length"}`
+  for long runs: `prefix`, then `length` bytes of `repeat` over and over.
 - **Hex case.** Rust writes lower case. `verify` and `verify_auth_proof` accept
   either case for the proof, but the remembered *secret* is used as raw key bytes
   of its hex text, so an upper-case secret is a different key.

@@ -1,0 +1,2497 @@
+{
+  "about": "sanitize_file_name (crates/abilities/openplay-abilities/src/quick_send/name.rs): `ok` is the name kept, `error` the NameError. `offers`: QuickSend::offer with Limits::default() for a device that holds the Files grant, display name \"Laptop\"; each `path` is folders then the file name; every sha256 is zero. `result` is the prompt (text, shown paths, total) or the OfferError, written as Rust's Debug (FileName(PathLike)).",
+  "cases": [
+    {
+      "error": "PathLike",
+      "input": "../../etc/passwd"
+    },
+    {
+      "error": "PathLike",
+      "input": "/etc/passwd"
+    },
+    {
+      "error": "PathLike",
+      "input": "C:\\x"
+    },
+    {
+      "error": "PathLike",
+      "input": "C:x"
+    },
+    {
+      "error": "PathLike",
+      "input": "a\\b"
+    },
+    {
+      "error": "PathLike",
+      "input": "a/b"
+    },
+    {
+      "error": "PathLike",
+      "input": ".."
+    },
+    {
+      "error": "Empty",
+      "input": "."
+    },
+    {
+      "error": "PathLike",
+      "input": "..."
+    },
+    {
+      "error": "Empty",
+      "input": ". ."
+    },
+    {
+      "error": "PathLike",
+      "input": " .. "
+    },
+    {
+      "input": ".. x",
+      "ok": ".. x"
+    },
+    {
+      "error": "PathLike",
+      "input": "a:stream"
+    },
+    {
+      "error": "PathLike",
+      "input": "C:"
+    },
+    {
+      "error": "PathLike",
+      "input": "/"
+    },
+    {
+      "error": "PathLike",
+      "input": "\\"
+    },
+    {
+      "error": "PathLike",
+      "input": "x/.."
+    },
+    {
+      "error": "HiddenCharacter",
+      "input": "a\u0000b"
+    },
+    {
+      "error": "HiddenCharacter",
+      "input": "a\nb"
+    },
+    {
+      "error": "HiddenCharacter",
+      "input": "a\tb"
+    },
+    {
+      "error": "HiddenCharacter",
+      "input": "ab"
+    },
+    {
+      "error": "HiddenCharacter",
+      "input": "ab"
+    },
+    {
+      "error": "HiddenCharacter",
+      "input": "ab"
+    },
+    {
+      "error": "HiddenCharacter",
+      "input": "a­b"
+    },
+    {
+      "error": "HiddenCharacter",
+      "input": "a؜b"
+    },
+    {
+      "error": "HiddenCharacter",
+      "input": "a᠎b"
+    },
+    {
+      "error": "HiddenCharacter",
+      "input": "a​b"
+    },
+    {
+      "error": "HiddenCharacter",
+      "input": "a‏b"
+    },
+    {
+      "error": "HiddenCharacter",
+      "input": "a b"
+    },
+    {
+      "error": "HiddenCharacter",
+      "input": "a‮txt.exe"
+    },
+    {
+      "error": "HiddenCharacter",
+      "input": "a⁠b"
+    },
+    {
+      "error": "HiddenCharacter",
+      "input": "a⁯b"
+    },
+    {
+      "error": "HiddenCharacter",
+      "input": "a﻿b"
+    },
+    {
+      "error": "HiddenCharacter",
+      "input": "a￹b"
+    },
+    {
+      "error": "HiddenCharacter",
+      "input": "a￻b"
+    },
+    {
+      "error": "HiddenCharacter",
+      "input": "ab"
+    },
+    {
+      "error": "HiddenCharacter",
+      "input": "ab"
+    },
+    {
+      "error": "HiddenCharacter",
+      "input": "a󠀁b"
+    },
+    {
+      "error": "HiddenCharacter",
+      "input": "a󰀀b"
+    },
+    {
+      "error": "HiddenCharacter",
+      "input": "a􏿿b"
+    },
+    {
+      "error": "HiddenCharacter",
+      "input": "a b"
+    },
+    {
+      "input": "a b",
+      "ok": "a b"
+    },
+    {
+      "input": "a￼b",
+      "ok": "a￼b"
+    },
+    {
+      "error": "BadCharacter",
+      "input": "a<b"
+    },
+    {
+      "error": "BadCharacter",
+      "input": "a>b"
+    },
+    {
+      "error": "BadCharacter",
+      "input": "a\"b"
+    },
+    {
+      "error": "BadCharacter",
+      "input": "a|b"
+    },
+    {
+      "error": "BadCharacter",
+      "input": "a?b"
+    },
+    {
+      "error": "BadCharacter",
+      "input": "a*b"
+    },
+    {
+      "error": "BadCharacter",
+      "input": ".openplay-1-0.part"
+    },
+    {
+      "error": "BadCharacter",
+      "input": "  .OpenPlay-7-2.part"
+    },
+    {
+      "error": "BadCharacter",
+      "input": "　.openplay-x"
+    },
+    {
+      "error": "BadCharacter",
+      "input": " .openplay-x"
+    },
+    {
+      "input": ".openplay",
+      "ok": ".openplay"
+    },
+    {
+      "input": ".openplayx",
+      "ok": ".openplayx"
+    },
+    {
+      "input": "x.openplay-1",
+      "ok": "x.openplay-1"
+    },
+    {
+      "error": "Empty",
+      "input": ""
+    },
+    {
+      "error": "Empty",
+      "input": "   "
+    },
+    {
+      "error": "Empty",
+      "input": " "
+    },
+    {
+      "input": "　",
+      "ok": "　"
+    },
+    {
+      "error": "Reserved",
+      "input": "CON"
+    },
+    {
+      "error": "Reserved",
+      "input": "con"
+    },
+    {
+      "error": "Reserved",
+      "input": "con.txt"
+    },
+    {
+      "error": "Reserved",
+      "input": "Nul"
+    },
+    {
+      "error": "Reserved",
+      "input": "nul.tar.gz"
+    },
+    {
+      "error": "Reserved",
+      "input": "PRN"
+    },
+    {
+      "error": "Reserved",
+      "input": "AUX"
+    },
+    {
+      "error": "Reserved",
+      "input": "COM1"
+    },
+    {
+      "error": "Reserved",
+      "input": "com9"
+    },
+    {
+      "error": "Reserved",
+      "input": "lpt9.log"
+    },
+    {
+      "input": "COM0",
+      "ok": "COM0"
+    },
+    {
+      "input": "COM10",
+      "ok": "COM10"
+    },
+    {
+      "input": "LPT",
+      "ok": "LPT"
+    },
+    {
+      "error": "Reserved",
+      "input": "COM¹"
+    },
+    {
+      "error": "Reserved",
+      "input": "lpt²"
+    },
+    {
+      "error": "Reserved",
+      "input": "COM³.txt"
+    },
+    {
+      "input": "COM´",
+      "ok": "COM´"
+    },
+    {
+      "error": "Reserved",
+      "input": "CONIN$"
+    },
+    {
+      "error": "Reserved",
+      "input": "conout$.x"
+    },
+    {
+      "input": "CONIN",
+      "ok": "CONIN"
+    },
+    {
+      "error": "Reserved",
+      "input": "con .txt"
+    },
+    {
+      "error": "Reserved",
+      "input": "con  "
+    },
+    {
+      "input": "coẛn",
+      "ok": "coẛn"
+    },
+    {
+      "error": "Reserved",
+      "input": "conın$"
+    },
+    {
+      "error": "Reserved",
+      "input": "CONıN$"
+    },
+    {
+      "error": "Reserved",
+      "input": "AUX."
+    },
+    {
+      "error": "Reserved",
+      "input": " AUX"
+    },
+    {
+      "input": "console.txt",
+      "ok": "console.txt"
+    },
+    {
+      "input": "nul-x",
+      "ok": "nul-x"
+    },
+    {
+      "input": "COM1x",
+      "ok": "COM1x"
+    },
+    {
+      "input": "photo.jpg",
+      "ok": "photo.jpg"
+    },
+    {
+      "input": "my file (2).txt",
+      "ok": "my file (2).txt"
+    },
+    {
+      "input": ".bashrc",
+      "ok": ".bashrc"
+    },
+    {
+      "input": "日本語.txt",
+      "ok": "日本語.txt"
+    },
+    {
+      "input": "  a.txt. . ",
+      "ok": "a.txt"
+    },
+    {
+      "input": "a.",
+      "ok": "a"
+    },
+    {
+      "input": "a..",
+      "ok": "a"
+    },
+    {
+      "input": "a .",
+      "ok": "a"
+    },
+    {
+      "input": " a",
+      "ok": "a"
+    },
+    {
+      "input": "a ",
+      "ok": "a"
+    },
+    {
+      "input": ".a.",
+      "ok": ".a"
+    },
+    {
+      "input": "　a",
+      "ok": "　a"
+    },
+    {
+      "input": "a　",
+      "ok": "a　"
+    },
+    {
+      "input": "ß",
+      "ok": "ß"
+    },
+    {
+      "input": "🙂.png",
+      "ok": "🙂.png"
+    },
+    {
+      "input": "a%2e%2e",
+      "ok": "a%2e%2e"
+    },
+    {
+      "input": "~user",
+      "ok": "~user"
+    },
+    {
+      "input": "$HOME",
+      "ok": "$HOME"
+    },
+    {
+      "input": "a;b",
+      "ok": "a;b"
+    },
+    {
+      "input": "a'b",
+      "ok": "a'b"
+    },
+    {
+      "input": "a#b",
+      "ok": "a#b"
+    },
+    {
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "ok": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "error": "TooLong",
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "error": "TooLong",
+      "input": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+    },
+    {
+      "input": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+      "ok": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+    },
+    {
+      "error": "TooLong",
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "error": "TooLong",
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"
+    },
+    {
+      "input": "  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb. . ",
+      "ok": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  ],
+  "limits": {
+    "max_depth": 8,
+    "max_files": 100,
+    "max_name_bytes": 200,
+    "max_path_bytes": 1024,
+    "max_total_bytes": 2147483648,
+    "stall_ms": 60000
+  },
+  "max_name_bytes": 200,
+  "offers": [
+    {
+      "files": [
+        {
+          "path": [
+            "a.txt"
+          ],
+          "size": 1
+        }
+      ],
+      "name": "one_file",
+      "result": {
+        "files": [
+          [
+            "a.txt",
+            1
+          ]
+        ],
+        "text": "Laptop (name chosen by the sender) wants to send you 1 file (1 bytes)",
+        "total_bytes": 1
+      }
+    },
+    {
+      "files": [],
+      "name": "no_files",
+      "result": {
+        "error": "NoFiles"
+      }
+    },
+    {
+      "files": [
+        {
+          "path": [
+            "f0"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f1"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f2"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f3"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f4"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f5"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f6"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f7"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f8"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f9"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f10"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f11"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f12"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f13"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f14"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f15"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f16"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f17"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f18"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f19"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f20"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f21"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f22"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f23"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f24"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f25"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f26"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f27"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f28"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f29"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f30"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f31"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f32"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f33"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f34"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f35"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f36"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f37"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f38"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f39"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f40"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f41"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f42"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f43"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f44"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f45"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f46"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f47"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f48"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f49"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f50"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f51"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f52"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f53"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f54"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f55"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f56"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f57"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f58"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f59"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f60"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f61"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f62"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f63"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f64"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f65"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f66"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f67"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f68"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f69"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f70"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f71"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f72"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f73"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f74"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f75"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f76"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f77"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f78"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f79"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f80"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f81"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f82"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f83"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f84"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f85"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f86"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f87"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f88"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f89"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f90"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f91"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f92"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f93"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f94"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f95"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f96"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f97"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f98"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f99"
+          ],
+          "size": 1
+        }
+      ],
+      "name": "hundred_files",
+      "result": {
+        "files": [
+          [
+            "f0",
+            1
+          ],
+          [
+            "f1",
+            1
+          ],
+          [
+            "f2",
+            1
+          ],
+          [
+            "f3",
+            1
+          ],
+          [
+            "f4",
+            1
+          ],
+          [
+            "f5",
+            1
+          ],
+          [
+            "f6",
+            1
+          ],
+          [
+            "f7",
+            1
+          ],
+          [
+            "f8",
+            1
+          ],
+          [
+            "f9",
+            1
+          ],
+          [
+            "f10",
+            1
+          ],
+          [
+            "f11",
+            1
+          ],
+          [
+            "f12",
+            1
+          ],
+          [
+            "f13",
+            1
+          ],
+          [
+            "f14",
+            1
+          ],
+          [
+            "f15",
+            1
+          ],
+          [
+            "f16",
+            1
+          ],
+          [
+            "f17",
+            1
+          ],
+          [
+            "f18",
+            1
+          ],
+          [
+            "f19",
+            1
+          ],
+          [
+            "f20",
+            1
+          ],
+          [
+            "f21",
+            1
+          ],
+          [
+            "f22",
+            1
+          ],
+          [
+            "f23",
+            1
+          ],
+          [
+            "f24",
+            1
+          ],
+          [
+            "f25",
+            1
+          ],
+          [
+            "f26",
+            1
+          ],
+          [
+            "f27",
+            1
+          ],
+          [
+            "f28",
+            1
+          ],
+          [
+            "f29",
+            1
+          ],
+          [
+            "f30",
+            1
+          ],
+          [
+            "f31",
+            1
+          ],
+          [
+            "f32",
+            1
+          ],
+          [
+            "f33",
+            1
+          ],
+          [
+            "f34",
+            1
+          ],
+          [
+            "f35",
+            1
+          ],
+          [
+            "f36",
+            1
+          ],
+          [
+            "f37",
+            1
+          ],
+          [
+            "f38",
+            1
+          ],
+          [
+            "f39",
+            1
+          ],
+          [
+            "f40",
+            1
+          ],
+          [
+            "f41",
+            1
+          ],
+          [
+            "f42",
+            1
+          ],
+          [
+            "f43",
+            1
+          ],
+          [
+            "f44",
+            1
+          ],
+          [
+            "f45",
+            1
+          ],
+          [
+            "f46",
+            1
+          ],
+          [
+            "f47",
+            1
+          ],
+          [
+            "f48",
+            1
+          ],
+          [
+            "f49",
+            1
+          ],
+          [
+            "f50",
+            1
+          ],
+          [
+            "f51",
+            1
+          ],
+          [
+            "f52",
+            1
+          ],
+          [
+            "f53",
+            1
+          ],
+          [
+            "f54",
+            1
+          ],
+          [
+            "f55",
+            1
+          ],
+          [
+            "f56",
+            1
+          ],
+          [
+            "f57",
+            1
+          ],
+          [
+            "f58",
+            1
+          ],
+          [
+            "f59",
+            1
+          ],
+          [
+            "f60",
+            1
+          ],
+          [
+            "f61",
+            1
+          ],
+          [
+            "f62",
+            1
+          ],
+          [
+            "f63",
+            1
+          ],
+          [
+            "f64",
+            1
+          ],
+          [
+            "f65",
+            1
+          ],
+          [
+            "f66",
+            1
+          ],
+          [
+            "f67",
+            1
+          ],
+          [
+            "f68",
+            1
+          ],
+          [
+            "f69",
+            1
+          ],
+          [
+            "f70",
+            1
+          ],
+          [
+            "f71",
+            1
+          ],
+          [
+            "f72",
+            1
+          ],
+          [
+            "f73",
+            1
+          ],
+          [
+            "f74",
+            1
+          ],
+          [
+            "f75",
+            1
+          ],
+          [
+            "f76",
+            1
+          ],
+          [
+            "f77",
+            1
+          ],
+          [
+            "f78",
+            1
+          ],
+          [
+            "f79",
+            1
+          ],
+          [
+            "f80",
+            1
+          ],
+          [
+            "f81",
+            1
+          ],
+          [
+            "f82",
+            1
+          ],
+          [
+            "f83",
+            1
+          ],
+          [
+            "f84",
+            1
+          ],
+          [
+            "f85",
+            1
+          ],
+          [
+            "f86",
+            1
+          ],
+          [
+            "f87",
+            1
+          ],
+          [
+            "f88",
+            1
+          ],
+          [
+            "f89",
+            1
+          ],
+          [
+            "f90",
+            1
+          ],
+          [
+            "f91",
+            1
+          ],
+          [
+            "f92",
+            1
+          ],
+          [
+            "f93",
+            1
+          ],
+          [
+            "f94",
+            1
+          ],
+          [
+            "f95",
+            1
+          ],
+          [
+            "f96",
+            1
+          ],
+          [
+            "f97",
+            1
+          ],
+          [
+            "f98",
+            1
+          ],
+          [
+            "f99",
+            1
+          ]
+        ],
+        "text": "Laptop (name chosen by the sender) wants to send you 100 files (100 bytes)",
+        "total_bytes": 100
+      }
+    },
+    {
+      "files": [
+        {
+          "path": [
+            "f0"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f1"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f2"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f3"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f4"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f5"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f6"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f7"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f8"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f9"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f10"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f11"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f12"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f13"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f14"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f15"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f16"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f17"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f18"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f19"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f20"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f21"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f22"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f23"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f24"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f25"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f26"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f27"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f28"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f29"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f30"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f31"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f32"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f33"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f34"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f35"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f36"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f37"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f38"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f39"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f40"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f41"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f42"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f43"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f44"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f45"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f46"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f47"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f48"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f49"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f50"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f51"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f52"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f53"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f54"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f55"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f56"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f57"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f58"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f59"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f60"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f61"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f62"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f63"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f64"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f65"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f66"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f67"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f68"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f69"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f70"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f71"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f72"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f73"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f74"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f75"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f76"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f77"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f78"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f79"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f80"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f81"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f82"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f83"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f84"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f85"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f86"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f87"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f88"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f89"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f90"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f91"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f92"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f93"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f94"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f95"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f96"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f97"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f98"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f99"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "f100"
+          ],
+          "size": 1
+        }
+      ],
+      "name": "hundred_and_one_files",
+      "result": {
+        "error": "TooManyFiles"
+      }
+    },
+    {
+      "files": [
+        {
+          "path": [
+            "a"
+          ],
+          "size": 1073741824
+        },
+        {
+          "path": [
+            "b"
+          ],
+          "size": 1073741824
+        }
+      ],
+      "name": "exactly_2_gib",
+      "result": {
+        "files": [
+          [
+            "a",
+            1073741824
+          ],
+          [
+            "b",
+            1073741824
+          ]
+        ],
+        "text": "Laptop (name chosen by the sender) wants to send you 2 files (2147483648 bytes)",
+        "total_bytes": 2147483648
+      }
+    },
+    {
+      "files": [
+        {
+          "path": [
+            "a"
+          ],
+          "size": 1073741824
+        },
+        {
+          "path": [
+            "b"
+          ],
+          "size": 1073741825
+        }
+      ],
+      "name": "over_2_gib",
+      "result": {
+        "error": "TooBig"
+      }
+    },
+    {
+      "files": [
+        {
+          "path": [
+            "a"
+          ],
+          "size": 18446744073709551615
+        },
+        {
+          "path": [
+            "b"
+          ],
+          "size": 18446744073709551615
+        }
+      ],
+      "name": "sizes_overflow",
+      "result": {
+        "error": "TooBig"
+      }
+    },
+    {
+      "files": [
+        {
+          "path": [
+            ".."
+          ],
+          "size": 1
+        }
+      ],
+      "name": "hostile_file_name",
+      "result": {
+        "error": "FileName(PathLike)"
+      }
+    },
+    {
+      "files": [
+        {
+          "path": [
+            "ok",
+            "..",
+            "a"
+          ],
+          "size": 1
+        }
+      ],
+      "name": "hostile_folder_name",
+      "result": {
+        "error": "FileName(PathLike)"
+      }
+    },
+    {
+      "files": [
+        {
+          "path": [
+            "nul.txt",
+            "a"
+          ],
+          "size": 1
+        }
+      ],
+      "name": "reserved_folder_name",
+      "result": {
+        "error": "FileName(Reserved)"
+      }
+    },
+    {
+      "files": [
+        {
+          "path": [
+            " Photos.",
+            "a.txt "
+          ],
+          "size": 1
+        }
+      ],
+      "name": "names_are_trimmed",
+      "result": {
+        "files": [
+          [
+            "Photos/a.txt",
+            1
+          ]
+        ],
+        "text": "Laptop (name chosen by the sender) wants to send you 1 file (1 bytes)",
+        "total_bytes": 1
+      }
+    },
+    {
+      "files": [
+        {
+          "path": [
+            "d0",
+            "d1",
+            "d2",
+            "d3",
+            "d4",
+            "d5",
+            "d6",
+            "f"
+          ],
+          "size": 1
+        }
+      ],
+      "name": "seven_folders",
+      "result": {
+        "files": [
+          [
+            "d0/d1/d2/d3/d4/d5/d6/f",
+            1
+          ]
+        ],
+        "text": "Laptop (name chosen by the sender) wants to send you 1 file (1 bytes)",
+        "total_bytes": 1
+      }
+    },
+    {
+      "files": [
+        {
+          "path": [
+            "d0",
+            "d1",
+            "d2",
+            "d3",
+            "d4",
+            "d5",
+            "d6",
+            "d7",
+            "f"
+          ],
+          "size": 1
+        }
+      ],
+      "name": "eight_folders",
+      "result": {
+        "error": "TooDeep"
+      }
+    },
+    {
+      "files": [
+        {
+          "path": [
+            "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+            "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+            "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+            "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+            "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+            "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+            "f.txt"
+          ],
+          "size": 1
+        }
+      ],
+      "name": "path_too_long",
+      "result": {
+        "error": "PathTooLong"
+      }
+    },
+    {
+      "files": [
+        {
+          "path": [
+            "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+            "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+            "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+            "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+            "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+            "f.txt"
+          ],
+          "size": 1
+        }
+      ],
+      "name": "path_just_fits",
+      "result": {
+        "files": [
+          [
+            "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/f.txt",
+            1
+          ]
+        ],
+        "text": "Laptop (name chosen by the sender) wants to send you 1 file (1 bytes)",
+        "total_bytes": 1
+      }
+    },
+    {
+      "files": [
+        {
+          "path": [
+            ".."
+          ],
+          "size": 3221225472
+        }
+      ],
+      "name": "too_big_before_bad_name",
+      "result": {
+        "error": "TooBig"
+      }
+    },
+    {
+      "files": [
+        {
+          "path": [
+            "d0",
+            "d1",
+            "d2",
+            "d3",
+            "d4",
+            "d5",
+            "d6",
+            "d7",
+            ".."
+          ],
+          "size": 1
+        }
+      ],
+      "name": "bad_name_before_too_deep",
+      "result": {
+        "error": "FileName(PathLike)"
+      }
+    },
+    {
+      "files": [
+        {
+          "path": [
+            "..",
+            "..",
+            "..",
+            "..",
+            "..",
+            "..",
+            "..",
+            "..",
+            "f"
+          ],
+          "size": 1
+        }
+      ],
+      "name": "too_deep_before_bad_folder",
+      "result": {
+        "error": "TooDeep"
+      }
+    },
+    {
+      "files": [
+        {
+          "path": [
+            "a.txt"
+          ],
+          "size": 3
+        },
+        {
+          "path": [
+            "a.txt"
+          ],
+          "size": 3
+        }
+      ],
+      "name": "two_files_same_name",
+      "result": {
+        "files": [
+          [
+            "a.txt",
+            3
+          ],
+          [
+            "a.txt",
+            3
+          ]
+        ],
+        "text": "Laptop (name chosen by the sender) wants to send you 2 files (6 bytes)",
+        "total_bytes": 6
+      }
+    },
+    {
+      "files": [
+        {
+          "path": [
+            "top.txt"
+          ],
+          "size": 1
+        },
+        {
+          "path": [
+            "Photos",
+            "2026",
+            "a.jpg"
+          ],
+          "size": 2
+        }
+      ],
+      "name": "folder_and_file",
+      "result": {
+        "files": [
+          [
+            "top.txt",
+            1
+          ],
+          [
+            "Photos/2026/a.jpg",
+            2
+          ]
+        ],
+        "text": "Laptop (name chosen by the sender) wants to send you 2 files (3 bytes)",
+        "total_bytes": 3
+      }
+    }
+  ]
+}

@@ -14,6 +14,7 @@ issues #184 A1, #185 A2, #186 A3, #187 A4).
 |---|---|
 | `core-protocol` | Pure Kotlin/JVM, no Android classes. Every `SignalingMessage` with a JSON codec that writes the same bytes as Rust, `validate()` with the same limits, `checkName`, and the receiver `Gate`: Allow, then the code or a remembered proof, one guess per Allow, `busy` for a second sender, cool-down, and the replies sent before Allow. |
 | `core-net` | Pure Kotlin/JVM, no library beyond the JDK. `ReceiverIdentity`: a self-signed ECDSA P-256 certificate and key, saved as `openplay.crt.pem` / `openplay.key.pem` (key 0600, directory 0700) and loaded again; `Fingerprint.of` in the exact Rust format. `SignalingServer`: the TLS WebSocket server with the limits of `server.rs` (table below), handing each validated message to the thread that runs the `Gate` and offering a `GateTransport` for its replies. `ReceiverAdvertiser`: an interface only (see "What is missing"). |
+| `core-links` | Pure Kotlin/JVM, no library beyond the JDK (and `core-protocol` for `checkName`). Shared Clipboard and Quick Send on their data channels: every frame of the `clipboard` and `files` channels, both ends of each, the same limits, refusals and timeouts as Rust, file name sanitising, and `DirectorySink` (a folder that is never overwritten or left). Driven through `DataChannel`, which the app implements over its WebRTC library; WebRTC itself is not here. See "Shared Clipboard and Quick Send (core-links)" below. |
 
 The Rust originals: `crates/core/openplay-protocol/src/message.rs` (wire format and
 limits) and `crates/apps/openplay-receiver/src/net/gate.rs` (the gate).
@@ -102,6 +103,36 @@ Kotlin refuses some text that serde accepts. No OpenPlay build sends any of it:
 - a repeated *unknown* key (`{"type":"ping","timestamp_ms":1,"x":1,"x":2}`).
   serde refuses a repeated known field (`duplicate_field`), and Kotlin refuses
   a repeated key at any depth.
+
+## Shared Clipboard and Quick Send (core-links)
+
+The Rust originals are `crates/abilities/openplay-abilities/src/clipboard.rs`,
+`clipboard/link.rs` and `quick_send/`, with the receiver's channel limits from
+`crates/apps/openplay-receiver/src/net/clipboard.rs`. No wire change; the bytes
+are pinned by `fixtures/links/` (`fixtures/README.md`).
+
+- `ClipboardLink` / `ClipboardChannel`: start frame `0x01` + `{"t":"text","v":1,"bytes":N}`,
+  data frames `0x02`, 64 KiB at most, 16 KiB a frame; off by default, Clipboard
+  grant checked on every item, secrets never sent, no echo of an automatic
+  copy, 5 items per 10 s each way; the channel closes after 3 items in a row no
+  honest device sends, or 20 refused in a row.
+- `Frame`, `Sender`, `Receiver`, `QuickSend`: the `files` frames; 100 files,
+  2 GiB, 8 names deep, 1024 path bytes, 200 bytes a name, 512 KiB of offer;
+  every transfer needs a person's Allow; 60 s without a byte fails (`stalled`),
+  an offer waiting for a person never times out; a 512 KiB send window acked
+  every 64 KiB; size and SHA-256 checked before a file gets its name.
+- JSON is read by `StrictJson`, written to accept exactly what serde accepts.
+  The one difference: serde's array form (`["file_begin",3]`) is refused;
+  those fixture cases end in `_rust_quirk`.
+- `FileSink` is how the `Receiver` writes. `DirectorySink` is the folder
+  version (dest.rs). An app writing through MediaStore or the Storage Access
+  Framework needs its own `FileSink` with the same rules.
+
+Not here: the WebRTC binding of `DataChannel` (busy when `bufferedAmount` is
+high, messages handed to one thread), the Allow prompts and the screens, the
+Android clipboard (`ClipDescription.EXTRA_IS_SENSITIVE` should map to
+`SourceHints.concealed`), the 60 s "waited too long" rule of the receiver's
+window, and anything on a device.
 
 ## Signaling server limits (core-net)
 
