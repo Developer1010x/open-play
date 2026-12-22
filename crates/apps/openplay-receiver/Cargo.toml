@@ -48,6 +48,11 @@ anyhow = { workspace = true }
 tracing = { workspace = true }
 if-addrs = { workspace = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# The iPhone and Mac code (UxPlay PIN) is picked here, from the system's random
+# source. Only the Linux-only `uxplay` module uses it.
+rand = { workspace = true }
+
 [dev-dependencies]
 # The captions loopback test starts a real receiver pipeline.
 gstreamer = { workspace = true }

@@ -240,6 +240,32 @@ impl ReceiverWindow {
         !question::pending(&status, &files, &clipboard, self.is_showing_video()).is_empty()
     }
 
+    /// Work which may not wait for a page to be drawn: the iPhone and Mac
+    /// receiver counts wrong codes and changes its code here. Called by
+    /// [`eframe::App::update`] on every frame, and by the PC app on every
+    /// frame whatever page it shows, so this goes on while the Receive page
+    /// is hidden. Dropping the window (receiving off) stops it all.
+    pub fn poll_background(&mut self, ctx: &egui::Context) {
+        #[cfg(target_os = "linux")]
+        if self.apple.is_on() {
+            self.apple.poll();
+            // Events come from another thread, and a wait for a new code
+            // has to end on time: look again soon.
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = ctx;
+    }
+
+    /// Whether the iPhone and Mac code is in the middle of the screen now.
+    fn showing_apple_code(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        let showing = self.apple.showing_code();
+        #[cfg(not(target_os = "linux"))]
+        let showing = false;
+        showing
+    }
+
     /// Tells if anybody's screen is being shown now.
     pub fn is_showing_video(&self) -> bool {
         self.net.as_ref().is_some_and(|n| !n.tiles().is_empty())
@@ -314,8 +340,10 @@ fn local_address() -> Option<std::net::IpAddr> {
 
 impl ReceiverWindow {
     /// Room mode's part of a frame: keep the window fullscreen and open while
-    /// locked, and track idleness. Returns whether to dim this frame.
+    /// locked, and track idleness. Returns whether to dim this frame. A code
+    /// for an iPhone or Mac on screen counts as activity: it is never dimmed.
     fn room_frame(&mut self, ctx: &egui::Context, status: &Status, streaming: bool) -> bool {
+        let showing_code = self.showing_apple_code();
         let Some(room) = &mut self.room else {
             return false;
         };
@@ -335,8 +363,10 @@ impl ReceiverWindow {
         let now = Instant::now();
         // Decided before waking, so the touch that wakes the screen lands on
         // the dim layer and not on a button under it.
-        let dimmed = room.is_dimmed(now) && !streaming && matches!(status, Status::Waiting);
+        let dimmed =
+            room.is_dimmed(now) && !streaming && !showing_code && matches!(status, Status::Waiting);
         let active = streaming
+            || showing_code
             || !matches!(status, Status::Waiting)
             || ctx.input(|i| {
                 !i.events.is_empty() || i.pointer.any_down() || i.pointer.delta() != Vec2::ZERO
@@ -373,6 +403,8 @@ impl eframe::App for ReceiverWindow {
 impl ReceiverWindow {
     /// One frame of the whole window.
     fn draw(&mut self, ctx: &egui::Context) {
+        // First, so that a code which just appeared is never dimmed.
+        self.poll_background(ctx);
         let status = self.current_status();
         let tiles = self.net.as_ref().map(NetHandle::tiles).unwrap_or_default();
         let dimmed = self.room_frame(ctx, &status, !tiles.is_empty());
@@ -453,6 +485,12 @@ impl ReceiverWindow {
         self.files_overlay(ctx, &files, question);
         self.clipboard_overlay(ctx, &clipboard, question);
 
+        // Only over the waiting page: a question or a cast has the screen first.
+        #[cfg(target_os = "linux")]
+        if !streaming && matches!(status, Status::Waiting) {
+            self.apple.pin_window(ctx);
+        }
+
         if dimmed {
             dim_overlay(ctx);
         }
@@ -471,5 +509,39 @@ impl ReceiverWindow {
             Duration::from_millis(250)
         };
         ctx.request_repaint_after(interval);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn room_mode_never_dims_over_a_code_being_shown() {
+        let ctx = egui::Context::default();
+        let mut w = ReceiverWindow::new(&ctx, AppConfig::default(), None, false);
+        let idle = Instant::now()
+            .checked_sub(room::DIM_AFTER + Duration::from_secs(1))
+            .expect("the clock is far enough from its start");
+        w.room = Some(RoomLock::new("2468".into(), idle));
+        let mut dimmed = None;
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            dimmed = Some(w.room_frame(ctx, &Status::Waiting, false));
+        });
+        assert_eq!(dimmed, Some(true), "an idle room dims");
+
+        #[cfg(target_os = "linux")]
+        {
+            w.room = Some(RoomLock::new("2468".into(), idle));
+            let dir = tempfile::tempdir().unwrap();
+            w.apple.show_code_for_test(dir.path());
+            assert!(w.showing_apple_code());
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                dimmed = Some(w.room_frame(ctx, &Status::Waiting, false));
+            });
+            assert_eq!(dimmed, Some(false), "the dim layer covered the code");
+            let room = w.room.as_ref().unwrap();
+            assert!(!room.is_dimmed(Instant::now()), "a shown code is activity");
+        }
     }
 }

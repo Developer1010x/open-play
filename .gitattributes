@@ -4,3 +4,6 @@
 
 # Vendored code: excluded from GitHub's language statistics and diffs by default.
 third_party/** linguist-vendored
+
+# Patches: a blank context line is a single space, which the patch needs to apply.
+patches/** -whitespace

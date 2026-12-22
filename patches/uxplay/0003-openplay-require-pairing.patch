@@ -1,0 +1,406 @@
+Refuse every request but pairing on a connection which has not paired, while
+a PIN is set; and do not crash on pair-setup-pin steps out of order.
+
+UxPlay's PIN (-pin) is not enforced by itself: lib/raop.c hands SETUP, RECORD,
+/fp-setup, SET_PARAMETER, FLUSH, /feedback, /audioMode and the rest straight
+to their handlers, and raop_handler_setup only checks a password (-pw), which
+-pin does not set. So a client which never paired could set up a stream.
+-pw would not close this either: its digest check is in the first SETUP only.
+
+With a PIN set (raop->use_pin), this patch:
+
+- marks a connection verified only after pair-setup-pin step 3 succeeds, or
+  after pair-verify step 2 succeeds for a key that step 1 found in the
+  register (-reg) of this run;
+- serves an unverified connection only GET /info, OPTIONS, /pair-pin-start,
+  /pair-setup-pin and /pair-verify, and answers anything else with 470;
+- never serves legacy /pair-setup (no PIN, and it marks the session as set
+  up, which let a second pair-verify skip the register check);
+- accepts pair-setup-pin step 3 only straight after a step 2 that passed on
+  the same connection, and only with a 32-byte epk and 16-byte tag (without
+  step 2 the SRP session key is all zeros, so anyone could make a tag that
+  passes, and short data was read past its end);
+- returns an error instead of crashing for step 2 or 3 with no step 1 (NULL
+  session->srp) and for A = 0 mod N (srp_verifier_new returns NULL).
+- does not let an unpaired connection take the one RAOP slot (which made
+  every later device get 409), closes a connection after a request it
+  refused, and, when all 12 connection slots are taken, closes the oldest
+  connection that never became RAOP, AirPlay or HLS;
+- with $OPENPLAY_EVENT_FD set, refuses to start without -reg (writes
+  `refused no-registration-list`: without a register, check_register accepts
+  any key at pair-verify), and does not load keys from the register file,
+  so only keys paired in this run are trusted;
+- frees what it allocated on a bad proof length and on A = 0 mod N.
+- makes a new salt and verifier at pair-setup-pin step 1 when either comes
+  out one byte short (a leading zero byte, about 1 time in 128), instead of
+  failing the step: that failure was reported as a wrong code (pair-failed)
+  and broke a real pairing about as often.
+
+Without a PIN nothing changes. Applied by scripts/build-uxplay after 0002, to
+a copy of third_party/uxplay; third_party/ itself stays unmodified. Each
+patched file gets a modification notice.
+
+Licence: changes to files in lib/ are LGPL-2.1-or-later, as those files;
+changes to uxplay.cpp are GPL-3.0-or-later, as UxPlay.
+---
+--- b/lib/httpd.c	2026-12-22 10:35:02
++++ c/lib/httpd.c	2026-12-22 11:14:31
+@@ -1,3 +1,5 @@
++/* Modified by the OpenPlay project, 22 Dec 2026 (patches/uxplay/0001 to 0003 in
++ * https://github.com/Developer1010x/open-play): when every connection slot is taken, close the oldest unpaired connection. */
+ /**
+  *  Copyright (C) 2011-2012  Juho Vähä-Herttua
+  *
+@@ -44,6 +46,7 @@
+     connection_type_t type;
+     http_request_t *request;
+     int pending_remove;
++    unsigned long openplay_order; /* OpenPlay: when it was accepted */
+ };
+ typedef struct http_connection_s http_connection_t;
+ 
+@@ -52,6 +55,7 @@
+     httpd_callbacks_t callbacks;
+     int max_connections;
+     int open_connections;
++    unsigned long openplay_accepted;
+     http_connection_t *connections;
+     char nohold;
+ 
+@@ -273,6 +277,7 @@
+     httpd->connections[i].connected = 1;
+     httpd->connections[i].user_data = user_data;
+     httpd->connections[i].pending_remove = 0;
++    httpd->connections[i].openplay_order = ++httpd->openplay_accepted;
+     httpd->connections[i].type = CONNECTION_TYPE_UNKNOWN;   //should not be necessary ...
+     return 0;
+ }
+@@ -383,6 +388,23 @@
+         /* Set timeout value to 5ms */
+         tv.tv_sec = 1;
+         tv.tv_usec = 5000;
++
++        /* OpenPlay: when every slot is taken, close the oldest connection
++         * which never became RAOP, AirPlay or HLS (with a PIN: never paired),
++         * so idle sockets cannot keep every device out. */
++        if (httpd->open_connections >= httpd->max_connections) {
++            int oldest = -1;
++            for (int i = 0; i < httpd->max_connections; i++) {
++                if (httpd->connections[i].connected && httpd->connections[i].type == CONNECTION_TYPE_UNKNOWN &&
++                    (oldest < 0 || httpd->connections[i].openplay_order < httpd->connections[oldest].openplay_order)) {
++                    oldest = i;
++                }
++            }
++            if (oldest >= 0) {
++                logger_log(httpd->logger, LOGGER_INFO, "all connections in use: closing the oldest unpaired one");
++                httpd_remove_connection(httpd, &httpd->connections[oldest], 0);
++            }
++        }
+ 
+         /* Get the correct nfds value and set rfds */
+         FD_ZERO(&rfds);
+--- b/lib/pairing.c	2026-12-22 10:35:02
++++ c/lib/pairing.c	2026-12-22 11:37:46
+@@ -1,3 +1,5 @@
++/* Modified by the OpenPlay project, 22 Dec 2026 (patches/uxplay/0001 to 0003 in
++ * https://github.com/Developer1010x/open-play): no crash on pair-setup-pin steps out of order or A = 0 mod N; no failed step 1 from a short random salt or verifier. */
+ /**
+  *  Copyright (C) 2018  Juho Vähä-Herttua
+  *  Copyright (C) 2020  Jaslo Ziska
+@@ -525,17 +527,34 @@
+     int len_B = 0;
+     int len_s = 0;
+     int len_v = 0;
+-    srp_create_salted_verification_key(SRP_SHA, SRP_NG, device_id,
+-                                       (const unsigned char *) pin, strlen (pin),
+-                                       (const unsigned char **) &srp_s, &len_s,
+-                                       (const unsigned char **) &srp_v, &len_v,
+-                                       NULL, NULL);
++    /* OpenPlay: a random salt or verifier with a leading zero byte is one
++     * byte short (about 1 time in 128), which failed the pairing and counted
++     * as a wrong code. Make a new pair instead; padding would change the salt
++     * the verifier was computed from. */
++    for (int tries = 0; tries < 32; tries++) {
++        free(srp_s);
++        free(srp_v);
++        srp_s = srp_v = NULL;
++        len_s = len_v = 0;
++        srp_create_salted_verification_key(SRP_SHA, SRP_NG, device_id,
++                                           (const unsigned char *) pin, strlen (pin),
++                                           (const unsigned char **) &srp_s, &len_s,
++                                           (const unsigned char **) &srp_v, &len_v,
++                                           NULL, NULL);
++        if (len_s == SRP_SALT_SIZE && len_v == SRP_VERIFIER_SIZE) {
++            break;
++        }
++    }
+     if (len_s != SRP_SALT_SIZE || len_v != SRP_VERIFIER_SIZE) {
++        free(srp_s);
++        free(srp_v);
+         return -3;
+     }
+ 
+     memcpy(session->srp->salt, srp_s, SRP_SALT_SIZE);
+     memcpy(session->srp->verifier, srp_v, SRP_VERIFIER_SIZE);
++    free(srp_s);
++    srp_s = NULL;
+ 
+     *salt = (char *) session->srp->salt;
+     *len_salt = len_s;
+@@ -545,6 +564,7 @@
+                                     srp_b, len_b,
+                                     (const unsigned char **) &srp_B, &len_B,
+                                     NULL, NULL, 1);
++    free(srp_v);
+ 
+     *pk = (char *) srp_B;
+     *len_pk = len_B;
+@@ -557,13 +577,19 @@
+                     int len_A, unsigned char *proof, int client_proof_len, int proof_len) {
+     int authenticated  = 0;
+     const unsigned char *B =  NULL;
+-    const unsigned char *b = session->srp->private_key;
++    const unsigned char *b = NULL;
+     int len_b = SRP_PRIVATE_KEY_SIZE;
+     int len_B = 0;
+     int len_K = 0;
+     const unsigned char *session_key  = NULL;
+     const unsigned char *M2 = NULL;
+ 
++    /* OpenPlay: step 2 without step 1 has no SRP state. */
++    if (!session->srp) {
++        return -1;
++    }
++    b = session->srp->private_key;
++
+     struct SRPVerifier *verifier = srp_verifier_new(SRP_SHA, SRP_NG, (const char *) session->username,
+                                                     (const unsigned char *) session->srp->salt, SRP_SALT_SIZE,
+                                                     (const unsigned char *) session->srp->verifier, SRP_VERIFIER_SIZE,
+@@ -571,6 +597,12 @@
+                                                     b, len_b,
+                                                     &B, &len_B, NULL, NULL, 1);
+ 
++    /* OpenPlay: NULL when A is 0 mod N (the SRP-6a safety check). */
++    if (!verifier) {
++        free (session->srp);
++        session->srp = NULL;
++        return -1;
++    }
+     srp_verifier_verify_session(verifier, proof, &M2);
+     authenticated = srp_verifier_is_authenticated(verifier);
+     if (authenticated == 0) {
+@@ -596,6 +628,11 @@
+     unsigned char hash[SHA512_DIGEST_LENGTH] = {0};
+     unsigned char pk[ED25519_KEY_SIZE] = {0};
+     /* decrypt client epk to get client pk, authenticate with auth_tag*/ 
++
++    /* OpenPlay: step 3 without step 1 has no SRP state. */
++    if (!session->srp) {
++        return -1;
++    }
+ 
+     const char *salt = "Pair-Setup-AES-Key";
+     sha_ctx_t *ctx = sha_init();
+--- b/lib/raop.c	2026-12-22 10:35:02
++++ c/lib/raop.c	2026-12-22 11:14:31
+@@ -1,3 +1,5 @@
++/* Modified by the OpenPlay project, 22 Dec 2026 (patches/uxplay/0001 to 0003 in
++ * https://github.com/Developer1010x/open-play): refuse requests on connections which have not paired, while a PIN is set, and close them; they do not take the RAOP slot. */
+ /**  Copyright (C) 2011-2012  Juho Vähä-Herttua
+  *
+  *  This library is free software; you can redistribute it and/or
+@@ -119,6 +121,13 @@
+     char *client_session_id;
+     bool authenticated;
+     bool have_active_remote;
++    /* OpenPlay: this connection proved the PIN (pair-setup-pin step 3) or a
++     * key registered in this run (pair-verify). */
++    bool openplay_verified;
++    /* OpenPlay: pair-setup-pin step 2 passed; step 3 is allowed once. */
++    bool openplay_pin_proof;
++    /* OpenPlay: the last pair-verify step 1 found a registered key. */
++    bool openplay_registered;
+ };
+ typedef struct raop_conn_s raop_conn_t;
+ 
+@@ -176,6 +185,9 @@
+     conn->client_session_id = NULL;
+ 
+     conn->authenticated = false;
++    conn->openplay_verified = false;
++    conn->openplay_pin_proof = false;
++    conn->openplay_registered = false;
+ 
+     conn->have_active_remote = false;
+     
+@@ -186,6 +198,23 @@
+     return conn;
+ }
+ 
++/* OpenPlay: with a PIN (raop->use_pin), what a connection may ask for before it
++ * is verified: the server's info and the PIN pairing steps. Legacy /pair-setup
++ * (no PIN) is never served. */
++static bool
++openplay_may_serve(raop_conn_t *conn, raop_handler_t handler)
++{
++    if (handler == &raop_handler_pairsetup) {
++        return false;
++    }
++    if (conn->openplay_verified) {
++        return true;
++    }
++    return handler == &raop_handler_info || handler == &raop_handler_options ||
++           handler == &raop_handler_pairpinstart || handler == &raop_handler_pairsetup_pin ||
++           handler == &raop_handler_pairverify;
++}
++
+ static void
+ conn_request(void *ptr, http_request_t *request, http_response_t **response) {
+     char *response_data = NULL;
+@@ -268,7 +297,10 @@
+     hls_request =  (host && !cseq && !client_session_id);
+ 
+     if (conn->connection_type == CONNECTION_TYPE_UNKNOWN) {
+-        if (cseq || ble) {
++        if ((cseq || ble) && raop->use_pin && !conn->openplay_verified) {
++            /* OpenPlay: an unpaired connection does not take the one RAOP
++             * slot, so it cannot make every other device get 409. */
++        } else if (cseq || ble) {
+             if (httpd_count_connection_type(raop->httpd, CONNECTION_TYPE_RAOP)) {
+                 char ipaddr[40] = { '\0' };
+                 utils_ipaddress_to_string(conn->remotelen, conn->remote, conn->zone_id, ipaddr, (int) (sizeof(ipaddr)));
+@@ -475,7 +507,12 @@
+         handler = &http_handler_hls;
+     }
+ 
+-    if (handler != NULL) {
++    if (handler != NULL && raop->use_pin && !openplay_may_serve(conn, handler)) {
++        logger_log(raop->logger, LOGGER_INFO, "refusing a request on a connection which has not paired");
++        http_response_init(*response, protocol, 470, "Connection Authorization Required");
++        http_response_set_disconnect(*response, 1);
++        handler = NULL;
++    } else if (handler != NULL) {
+         handler(conn, request, *response, &response_data, &response_datalen);
+     } else {
+         logger_log(raop->logger, LOGGER_INFO,
+--- b/lib/raop_handlers.h	2026-12-22 10:36:32
++++ c/lib/raop_handlers.h	2026-12-22 11:14:00
+@@ -313,6 +313,9 @@
+     plist_t req_epk_node = plist_dict_get_item(req_root_node, "epk");
+     plist_t req_authtag_node = plist_dict_get_item(req_root_node, "authTag");
+   
++    /* OpenPlay: a proof counts only for the step 3 which follows it. */
++    bool pin_proof = conn->openplay_pin_proof;
++    conn->openplay_pin_proof = false;
+     if (PLIST_IS_STRING(req_method_node) && PLIST_IS_STRING(req_user_node)) {
+         /* this is the initial pair-setup-pin request */
+         const char *salt = NULL;
+@@ -366,6 +369,7 @@
+         plist_get_data_val(req_proof_node, &client_proof, &client_proof_len);
+         if (client_proof_len != SRP_PROOF_LEN) {
+             logger_log(raop->logger, LOGGER_ERR, "Client Authentication Failure (client_proof_len %d invalid)", (int) client_proof_len);
++            free (client_pk); free (client_proof); plist_free(req_root_node); /* OpenPlay: no leak */
+             goto authentication_failed;
+         }
+         if (logger_debug) {
+@@ -383,6 +387,7 @@
+             logger_log(raop->logger, LOGGER_ERR, "Client Authentication Failure (client proof not validated)");
+             goto authentication_failed;
+         }
++        conn->openplay_pin_proof = true;
+         if (logger_debug) {
+ 	    char *str = utils_data_to_string((const unsigned char *) proof, sizeof(proof), 20);
+             logger_log(raop->logger, LOGGER_DEBUG, "server SRP6a proof <M1> :\n%s", str);
+@@ -406,6 +411,16 @@
+         int ret = 0;
+         plist_get_data_val(req_epk_node, &client_epk, &client_epk_len); 
+         plist_get_data_val(req_authtag_node, &client_authtag, &client_authtag_len);
++        /* OpenPlay: step 3 only straight after a step 2 that passed (else the
++         * SRP session key is all zeros and anyone could make the auth tag),
++         * and only with the sizes it copies. */
++        if (!pin_proof || client_epk_len != ED25519_KEY_SIZE || client_authtag_len != GCM_AUTHTAG_SIZE) {
++            logger_log(raop->logger, LOGGER_ERR, "pair-pin-setup (step 3): refused, no valid step 2 or wrong sizes");
++            free (client_authtag);
++            free (client_epk);
++            plist_free(req_root_node);
++            goto authentication_failed;
++        }
+ 
+         if (logger_debug) {
+             char *str = utils_data_to_string((const unsigned char *) client_epk, client_epk_len, 16);
+@@ -426,6 +441,7 @@
+             goto authentication_failed;
+         } else {
+             logger_log(raop->logger, LOGGER_DEBUG, "pair-pin-setup success\n");
++            conn->openplay_verified = true;
+             openplay_event("pair-ok");
+         }
+         pairing_session_set_setup_status(conn->session);
+@@ -499,6 +515,7 @@
+     }
+     switch (data[0]) {
+     case 1:
++        conn->openplay_registered = false;
+         if (datalen != 4 + X25519_KEY_SIZE + ED25519_KEY_SIZE) {
+             logger_log(raop->logger, LOGGER_ERR, "Invalid pair-verify data");
+             return;
+@@ -526,6 +543,8 @@
+             if (!registered_client) {
+                 return;
+             }
++            /* OpenPlay: with no register to check, the key is not registered. */
++            conn->openplay_registered = (raop->callbacks.check_register != NULL);
+         }
+         *response_data = calloc(1, sizeof(public_key) + sizeof(signature));
+         if (*response_data) {
+@@ -548,6 +567,10 @@
+             return;
+         }
+         logger_log(raop->logger, LOGGER_DEBUG, "pair-verify: signature is verified");	    
++        /* OpenPlay: a key registered in this run, proved by its signature. */
++        if (conn->openplay_registered) {
++            conn->openplay_verified = true;
++        }
+         http_response_add_header(response, "Content-Type", "application/octet-stream");
+         break;
+     }
+--- b/lib/srp.c	2026-12-22 10:35:02
++++ c/lib/srp.c	2026-12-22 11:14:31
+@@ -1,3 +1,5 @@
++/* Modified by the OpenPlay project, 22 Dec 2026 (patches/uxplay/0001 to 0003 in
++ * https://github.com/Developer1010x/open-play): no leak when A = 0 mod N. */
+ /*
+  * Secure Remote Password 6a implementation
+  * Copyright (c) 2010 Tom Cocagne. All rights reserved.
+@@ -882,6 +884,7 @@
+ 
+        ver->bytes_B = *bytes_B;
+     } else {
++       free((char *) ver->username); delete_ng(ng); /* OpenPlay: no leak when A = 0 mod N */
+        free(ver);
+        ver = 0;
+     }
+--- b/uxplay.cpp	2026-12-22 11:14:31
++++ c/uxplay.cpp	2026-12-22 11:14:31
+@@ -2946,6 +2946,11 @@
+         openplay_event("refused no-fixed-pin");
+         exit(1);
+     }
++    /* OpenPlay: without -reg, check_register accepts any key at pair-verify. */
++    if (getenv("OPENPLAY_EVENT_FD") && !registration_list) {
++        openplay_event("refused no-registration-list");
++        exit(1);
++    }
+ 
+     log_level = (debug_log ? LOGGER_DEBUG_DATA : LOGGER_INFO);
+     if (debug_log && suppress_packet_debug_data) {
+@@ -3095,7 +3100,8 @@
+     }
+ 
+     /* read in public keys that were previously registered with pair-setup-pin */
+-    if (pin_pw == 1 && registration_list && strlen(pairing_register.c_str())) {
++    /* OpenPlay: not when OpenPlay runs it: only keys paired in this run count. */
++    if (pin_pw == 1 && registration_list && strlen(pairing_register.c_str()) && !getenv("OPENPLAY_EVENT_FD")) {
+         size_t len = 0;
+         std::string  key;
+         int clients = 0;

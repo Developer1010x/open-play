@@ -2,12 +2,35 @@
 
 Code in this folder was written by other projects and is included here
 **unmodified**. It keeps its own licence and authors. Do not edit it in place:
-fix problems upstream, then update the copy. The one exception is a small
-patch in `patches/uxplay/`, which `scripts/build-uxplay` applies to a *copy*
-of the source before building; the files here stay as upstream wrote them.
-Current patch: `0001-accept-20-byte-srp-proof.patch` (UxPlay 1.73.7 refuses
-every PIN pairing because a length check wants 64 bytes where SHA-1 SRP gives
-20). Drop it once upstream fixes the check.
+fix problems upstream, then update the copy. The one exception is the small
+patches in `patches/uxplay/`, which `scripts/build-uxplay` applies, in order,
+to a *copy* of the source before building; the files here stay as upstream
+wrote them. The patches change `uxplay.cpp` (GPL-3.0) and files in `lib/`
+(LGPL-2.1-or-later); each change is under the licence of the file it changes,
+and each patched file gets a notice saying OpenPlay modified it. The UxPlay
+that OpenPlay builds and ships (the .deb's `/usr/lib/openplay/uxplay`) is
+therefore a **modified** UxPlay: its source is this folder plus these patches.
+Current patches:
+
+- `0001-accept-20-byte-srp-proof.patch`: UxPlay 1.73.7 refuses every PIN
+  pairing because a length check wants 64 bytes where SHA-1 SRP gives 20. Drop
+  it once upstream fixes the check.
+- `0002-openplay-event-channel.patch`: with `$OPENPLAY_EVENT_FD` set, UxPlay
+  writes fixed event tokens (pairing failed or succeeded, mirroring started or
+  ended, ready with its PIN) to that descriptor, and refuses to start without a
+  fixed PIN. OpenPlay reads its events only from there, because UxPlay's stdout
+  carries text chosen by the connecting device. The descriptor is moved to a
+  close-on-exec one first thing, so programs UxPlay starts do not inherit it.
+- `0003-openplay-require-pairing.patch`: with a PIN set, refuses every request
+  but `GET /info`, `OPTIONS` and the PIN pairing steps on a connection which
+  has not paired (UxPlay alone serves `SETUP`, `RECORD`, `/fp-setup` and the
+  rest to anyone), never serves legacy `/pair-setup`, and no longer crashes on
+  pair-setup-pin steps sent out of order or with A = 0 mod N. An unpaired
+  connection no longer takes the one RAOP slot, and is closed after a refused
+  request; when all connection slots are taken, the oldest unpaired one is
+  closed. When OpenPlay runs it, it refuses to start without `-reg` and trusts
+  only keys paired in that run. It also makes a new salt and verifier when
+  either comes out a byte short, which made step 1 fail about 1 time in 128.
 
 ## UxPlay
 
