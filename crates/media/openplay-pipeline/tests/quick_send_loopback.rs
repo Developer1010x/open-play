@@ -62,6 +62,12 @@ async fn next_event(events: &mut DataChannelEvents, waiting_for: &str) -> DataCh
         .unwrap_or_else(|| panic!("event stream ended while waiting for {waiting_for}"))
 }
 
+/// Waits for `events` to report the channel closed; messages before it are
+/// skipped.
+async fn closed(events: &mut DataChannelEvents, waiting_for: &str) {
+    while next_event(events, waiting_for).await != DataChannelEvent::Closed {}
+}
+
 async fn connect() -> Cast {
     gst::init().expect("GStreamer init");
     for element in ["nicesrc", "sctpenc", "sctpdec"] {
@@ -402,9 +408,15 @@ async fn a_channel_that_closes_mid_file_leaves_no_half_file() {
     cast.receiver.stop().ok();
 }
 
-/// What happens to the `files` label when the receiver closes the channel
-/// and the sender closes it a moment later, as "Stop files from this device"
-/// did on 20 Dec: can the sender open a `files` channel again?
+/// After "Stop files from this device" (the receiver closes `files`) or a
+/// finished transfer (the sender does), the sender can open a `files` channel
+/// again, round after round, and the receiver gets each one.
+///
+/// One end closes and the other follows on the reset, as the apps do. Both
+/// ends calling `close` at once is not tested because the apps avoid it (the
+/// sender's `Stage::Ending`): in GStreamer 1.28 a `close` on a channel the peer
+/// is already closing can report it closed without the peer ever being told,
+/// and the peer's end then stays closing for the rest of the connection.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_files_channel_can_be_opened_again_after_both_ends_closed_it() {
     let cast = connect().await;
@@ -424,54 +436,37 @@ async fn a_files_channel_can_be_opened_again_after_both_ends_closed_it() {
     for round in 0..6u64 {
         // Round 0 uses the channel `connect` opened.
         if round > 0 {
-            // The label is free only once the close has finished.
-            let mut tries = 0;
-            let (channel, mut events) = loop {
-                match create_data_channel(sender.webrtcbin(), FILES_CHANNEL_LABEL) {
-                    Ok(opened) => break opened,
-                    Err(e) if tries < 100 => {
-                        tries += 1;
-                        let _ = e;
-                        tokio::time::sleep(Duration::from_millis(50)).await;
-                    }
-                    Err(e) => panic!("round {round}: the label never came free: {e}"),
-                }
-            };
-            if tries > 0 {
-                println!("round {round}: label free after {} ms", tries * 50);
-            }
-            let opened = timeout(Duration::from_secs(5), events.recv()).await;
+            // Both ends have closed the last one, so the label is free.
+            let (channel, mut events) =
+                create_data_channel(sender.webrtcbin(), FILES_CHANNEL_LABEL)
+                    .unwrap_or_else(|e| panic!("round {round}: the label is not free: {e}"));
             assert_eq!(
-                opened.ok().flatten(),
-                Some(DataChannelEvent::Open),
-                "round {round}: `files` did not open again at the sender"
+                next_event(&mut events, "`files` to open again at the sender").await,
+                DataChannelEvent::Open,
+                "round {round}"
             );
             ours = Some((channel, events));
             theirs = Some(
-                timeout(Duration::from_secs(5), incoming.recv())
+                timeout(DEADLINE, incoming.recv())
                     .await
                     .unwrap_or_else(|_| panic!("round {round}: the receiver never saw `files`"))
                     .expect("incoming stream ended"),
             );
         }
-        let (ours_channel, ours_events) = ours.take().unwrap();
-        let (theirs_channel, theirs_events) = theirs.take().unwrap();
+        let (ours_channel, mut ours_events) = ours.take().unwrap();
+        let (theirs_channel, mut theirs_events) = theirs.take().unwrap();
         ours_channel.send(&[0x02, 1, 2, 3]).ok();
-        let gap = Duration::from_micros(round % 20 * 250);
         if round % 2 == 0 {
             theirs_channel.close();
-            drop((theirs_channel, theirs_events));
-            tokio::time::sleep(gap).await;
-            ours_channel.close();
-            drop((ours_channel, ours_events));
         } else {
             ours_channel.close();
-            drop((ours_channel, ours_events));
-            tokio::time::sleep(gap).await;
-            theirs_channel.close();
-            drop((theirs_channel, theirs_events));
         }
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        // The next channel waits for both ends, not only ours: our `webrtcbin`
+        // gives it the same SCTP stream id, and a receiver still closing its
+        // old channel on that id feeds the new one into the old one and never
+        // reports it (GStreamer 1.28, `_on_sctpdec_pad_added`).
+        closed(&mut ours_events, "`files` to close at the sender").await;
+        closed(&mut theirs_events, "`files` to close at the receiver").await;
     }
     sender.stop().ok();
     receiver.stop().ok();
