@@ -1,0 +1,82 @@
+#!/bin/sh
+# Self-test for scripts/two-machine-test --tailscale (card #103): with tailscale
+# missing it says so and the rest of the report still prints; with a fake
+# tailscale it prints status, netcheck and ping, and names the path DIRECT,
+# RELAYED or NO REPLY. No network and no real tailscale are used.
+#
+#   scripts/test-two-machine-test
+#
+# Pure POSIX sh. Run by .github/workflows/ci.yml with the other QA checks.
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd)
+script="$here/two-machine-test"
+shell=$(command -v sh)
+pass=0
+fail=0
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+
+# A PATH holding only the tools the report needs, so "tailscale is missing" is
+# true even on a machine that has it. nc is left out on purpose: --peer then
+# says SKIPPED instead of trying a real connection.
+mkdir "$dir/bin"
+for tool in sed grep head tail uname hostname wc tr find paste awk timeout; do
+    p=$(command -v "$tool" 2>/dev/null || true)
+    [ -z "$p" ] || ln -s "$p" "$dir/bin/$tool"
+done
+
+# A fake tailscale. FAKE_TS_PATH picks what `ping` reports: direct, derp or none.
+fake() {
+    mkdir -p "$dir/ts"
+    cat >"$dir/ts/tailscale" <<'FAKE'
+#!/bin/sh
+case "$1" in
+    status) printf '100.64.0.1  this-box  me@  linux  -\n100.64.0.2  peer-box  me@  linux  idle\n' ;;
+    netcheck) printf 'Report:\n\t* UDP: true\n\t* IPv4: yes, 203.0.113.7:41641\n\t* Nearest DERP: Frankfurt\n' ;;
+    ip) printf '100.64.0.1\n' ;;
+    ping)
+        case "${FAKE_TS_PATH:-direct}" in
+            direct) printf 'pong from peer-box (100.64.0.2) via 192.168.1.20:41641 in 4ms\n' ;;
+            derp) printf 'pong from peer-box (100.64.0.2) via DERP(fra) in 40ms\n' ;;
+            none) printf 'timeout waiting for ping reply\n'; exit 1 ;;
+        esac
+        ;;
+esac
+FAKE
+    chmod +x "$dir/ts/tailscale"
+}
+
+# expect <name> <want exit> <text that must appear> <PATH> [args...]
+expect() {
+    name=$1 want=$2 needle=$3 path=$4
+    shift 4
+    set +e
+    out=$(cd "$dir" && PATH=$path "$shell" "$script" "$@" 2>&1)
+    code=$?
+    set -e
+    if [ "$code" = "$want" ] && printf '%s\n' "$out" | grep -qF "$needle"; then
+        pass=$((pass + 1))
+        printf 'ok      %s\n' "$name"
+    else
+        fail=$((fail + 1))
+        printf 'FAILED  %s (wanted exit %s and "%s", got exit %s)\n' "$name" "$want" "$needle" "$code"
+        printf '%s\n' "$out" | sed 's/^/        /'
+    fi
+}
+
+expect "missing tailscale is said plainly" 0 "tailscale: NOT INSTALLED" "$dir/bin" --tailscale
+expect "missing tailscale still prints the report" 0 "## Machine report" "$dir/bin" --tailscale
+expect "missing tailscale does not stop --peer" 0 "TCP reachable: SKIPPED" "$dir/bin" --tailscale --peer 100.64.0.2:7290
+
+fake
+expect "status is printed" 0 "100.64.0.2  peer-box" "$dir/ts:$dir/bin" --tailscale
+expect "netcheck is printed" 0 "* UDP: true" "$dir/ts:$dir/bin" --tailscale
+expect "own tailnet address is printed" 0 "on the tailnet: 100.64.0.1" "$dir/ts:$dir/bin" --tailscale
+expect "no --peer skips the ping" 0 "Path to the peer: SKIPPED" "$dir/ts:$dir/bin" --tailscale
+export FAKE_TS_PATH=direct; expect "a direct pong reads DIRECT" 0 "Path to the peer: DIRECT" "$dir/ts:$dir/bin" --tailscale --peer 100.64.0.2:7290
+export FAKE_TS_PATH=derp; expect "a DERP pong reads RELAYED" 0 "Path to the peer: RELAYED" "$dir/ts:$dir/bin" --tailscale --peer 100.64.0.2:7290
+export FAKE_TS_PATH=none; expect "no pong reads NO REPLY" 0 "Path to the peer: NO REPLY" "$dir/ts:$dir/bin" --tailscale --peer 100.64.0.2:7290
+
+printf '\n%s passed, %s failed\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]
