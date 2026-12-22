@@ -43,10 +43,41 @@ fn check_fixture(name: &str, fresh: Value) {
             panic!("cannot read fixtures/drawing/{name} ({e}). Write it with: {REGENERATE}")
         });
     assert!(
-        saved == fresh,
+        same(&saved, &fresh),
         "fixtures/drawing/{name} no longer matches what the Rust code does. \
          Read the change, then write it with: {REGENERATE}"
     );
+}
+
+/// Equal, except that numbers may differ in their last bits: `sin`, `cos` and
+/// `hypot` come from the platform's maths library, and Windows' differs from
+/// macOS' and Linux's there. The Kotlin replay allows 1e-4 for the same
+/// reason; this stays far tighter, so a real rule change still fails.
+fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => {
+            let (x, y) = (x.as_f64().unwrap(), y.as_f64().unwrap());
+            x == y || (x - y).abs() <= 1e-5 * x.abs().max(y.abs()).max(1.0)
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same(x, y))
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| same(v, w)))
+        }
+        _ => a == b,
+    }
+}
+
+#[test]
+fn numbers_may_differ_only_in_their_last_bits() {
+    assert!(same(
+        &json!([1.0, {"x": 0.3}]),
+        &json!([1.000001, {"x": 0.3000001}])
+    ));
+    assert!(!same(&json!([1.0]), &json!([1.01])));
+    assert!(!same(&json!({"x": 1}), &json!({"x": 1, "y": 2})));
+    assert!(!same(&json!("a"), &json!("b")));
 }
 
 /// An `f32` as the shortest decimal that reads back as the same `f32`

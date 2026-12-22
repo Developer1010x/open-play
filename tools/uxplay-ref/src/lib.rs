@@ -66,9 +66,16 @@ fn missing<T>(what: &str) -> Option<T> {
     None
 }
 
-/// Handle to the compiled C. Only obtainable where it was built.
+/// Handle to the compiled C. Only obtainable where it was built: elsewhere
+/// it holds a type with no values, so the stubs below can never run.
 #[derive(Clone, Copy, Debug)]
-pub struct Playfair(());
+pub struct Playfair(Token);
+
+#[cfg(uxplay_c)]
+type Token = ();
+#[cfg(not(uxplay_c))]
+#[derive(Clone, Copy, Debug)]
+enum Token {}
 
 /// The C, or `None` where it is not built (Windows).
 pub fn playfair() -> Option<Playfair> {
@@ -233,6 +240,64 @@ impl Playfair {
         // SAFETY: fp came from fairplay_init and is freed once.
         unsafe { ffi::fairplay_destroy(fp) };
         run
+    }
+}
+
+/// Where the C is not built, `Playfair` cannot be made (`Token` has no
+/// values), so these only keep callers compiling.
+#[cfg(not(uxplay_c))]
+#[allow(unused_variables)]
+impl Playfair {
+    pub fn table(self, name: &str) -> Option<CTable> {
+        match self.0 {}
+    }
+
+    pub fn garble(
+        self,
+        b0: &mut [u8; 20],
+        b1: &mut [u8; 210],
+        b2: &mut [u8; 35],
+        b3: &mut [u8; 132],
+        b4: &mut [u8; 21],
+    ) {
+        match self.0 {}
+    }
+
+    pub fn modified_md5(self, block: &[u8; 64], key: &[u8; 16]) -> [u8; 16] {
+        match self.0 {}
+    }
+
+    pub fn sap_hash(self, block: &[u8; 64]) -> [u8; 16] {
+        match self.0 {}
+    }
+
+    pub fn generate_key_schedule(self, key_material: &[u8; 16]) -> [[u32; 4]; 11] {
+        match self.0 {}
+    }
+
+    pub fn cycle(self, block: &mut [u8; 16], key_schedule: &[[u32; 4]; 11]) {
+        match self.0 {}
+    }
+
+    pub fn decrypt_message(self, message: &[u8; 164]) -> [u8; 128] {
+        match self.0 {}
+    }
+
+    pub fn generate_session_key(self, old_sap: &[u8], message: &[u8; 164]) -> [u8; 16] {
+        match self.0 {}
+    }
+
+    pub fn playfair_decrypt(self, message3: &[u8; 164], cipher: &[u8; 72]) -> [u8; 16] {
+        match self.0 {}
+    }
+
+    pub fn fairplay_session(
+        self,
+        setup: &[u8; 16],
+        handshake: &[u8; 164],
+        ekey: &[u8; 72],
+    ) -> FairPlayRun {
+        match self.0 {}
     }
 }
 
