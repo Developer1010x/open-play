@@ -679,7 +679,10 @@ impl ClipboardTask {
             ));
         }
         edit_view(&self.view, |view| {
-            view.shared.retain(|p| p.connection != self.connection);
+            // Only this channel's own (connected) row: a person may already have
+            // allowed the device again, which adds a new, unconnected row.
+            view.shared
+                .retain(|p| p.connection != self.connection || !p.connected);
         });
     }
 }

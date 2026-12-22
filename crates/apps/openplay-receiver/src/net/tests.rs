@@ -2529,8 +2529,6 @@ fn stopping_files_leaves_the_clipboard_shared_and_the_other_way_round() {
     assert_eq!(rx.try_recv().ok(), clipboard_answer(AbilityAction::Grant));
 }
 
-/// Text that arrived and was not yet put on the clipboard is dropped when
-/// sharing with that device stops.
 /// After Allow, and before the sender opens its channel, the person already
 /// sees the permission and can stop it.
 #[test]
@@ -2553,6 +2551,8 @@ fn an_allowed_but_unconnected_device_can_be_seen_and_stopped() {
     assert!(clipboard_view(&session).shared.is_empty());
 }
 
+/// Text that arrived and was not yet put on the clipboard is dropped when
+/// sharing with that device stops.
 #[test]
 fn text_that_waits_is_dropped_when_sharing_stops() {
     let mut session = loop_under_test();
