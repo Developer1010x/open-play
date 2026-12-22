@@ -136,6 +136,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "aes-gcm"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "831010a0f742e1209b3bcea8fab6a8e149051ba6099432c8cb2cc117dec3ead1"
+dependencies = [
+ "aead",
+ "aes",
+ "cipher",
+ "ctr",
+ "ghash",
+ "subtle",
+]
+
+[[package]]
 name = "ahash"
 version = "0.8.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1757,6 +1771,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ghash"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f0d8a4362ccb29cb0b265253fb0a2728f592895ee6854fd9bc13f2ffda266ff1"
+dependencies = [
+ "opaque-debug",
+ "polyval",
+]
+
+[[package]]
 name = "gio-sys"
 version = "0.20.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3264,6 +3288,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "openplay-airplay-rx"
+version = "0.2.0"
+dependencies = [
+ "aes",
+ "aes-gcm",
+ "cipher",
+ "ctr",
+ "ed25519-dalek",
+ "mdns-sd",
+ "num-bigint",
+ "num-traits",
+ "openplay-protocol",
+ "plist",
+ "rand 0.8.8",
+ "sha1",
+ "sha2",
+ "thiserror 2.0.21",
+ "tokio",
+ "uxplay-ref",
+ "x25519-dalek",
+]
+
+[[package]]
 name = "openplay-app"
 version = "0.2.0"
 dependencies = [
@@ -3803,6 +3850,18 @@ version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8159bd90725d2df49889a078b54f4f79e87f1f8a8444194cdca81d38f5393abf"
 dependencies = [
+ "cpufeatures",
+ "opaque-debug",
+ "universal-hash",
+]
+
+[[package]]
+name = "polyval"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d1fe60d06143b2430aa532c94cfe9e29783047f06c0d7fd359a9a51b729fa25"
+dependencies = [
+ "cfg-if",
  "cpufeatures",
  "opaque-debug",
  "universal-hash",
@@ -5207,6 +5266,14 @@ dependencies = [
  "js-sys",
  "serde_core",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "uxplay-ref"
+version = "0.2.0"
+dependencies = [
+ "cc",
+ "pkg-config",
 ]
 
 [[package]]

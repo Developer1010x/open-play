@@ -11,6 +11,7 @@ members = [
     "crates/net/openplay-signaling",
     "crates/net/openplay-reach",
     "crates/protocols/openplay-airplay",
+    "crates/protocols/openplay-airplay-rx",
     "crates/protocols/openplay-miracast",
     "crates/protocols/openplay-dlna",
     "crates/protocols/openplay-vnc",
@@ -20,6 +21,7 @@ members = [
     "crates/apps/openplay-app",
     "crates/abilities/openplay-abilities",
     "tools/openplay-relay",
+    "tools/uxplay-ref",
 ]
 resolver = "2"
 
@@ -48,6 +50,8 @@ openplay-signaling = { path = "crates/net/openplay-signaling" }
 openplay-reach = { path = "crates/net/openplay-reach" }
 openplay-relay = { path = "tools/openplay-relay" }
 openplay-airplay = { path = "crates/protocols/openplay-airplay" }
+openplay-airplay-rx = { path = "crates/protocols/openplay-airplay-rx" }
+uxplay-ref = { path = "tools/uxplay-ref" }
 openplay-miracast = { path = "crates/protocols/openplay-miracast" }
 openplay-dlna = { path = "crates/protocols/openplay-dlna" }
 openplay-vnc = { path = "crates/protocols/openplay-vnc" }
@@ -92,6 +96,9 @@ hkdf = "0.12"
 hmac = "0.12"
 spake2 = "0.4"
 chacha20poly1305 = "0.10"
+# AES-128-GCM with a 16-byte nonce, for AirPlay pair-setup-pin (openplay-airplay-rx),
+# as UxPlay's crypto.c does. RustCrypto, Apache-2.0 OR MIT.
+aes-gcm = "0.10"
 aes = "0.8"
 ctr = "0.9"
 cipher = "0.4"
@@ -154,6 +161,13 @@ clap = { version = "4", features = ["derive"] }
 # takes any AsyncRead + AsyncWrite stream; see docs/vnc-design.md, "Slice 0 result".
 vnc-rs = "0.6.1"
 
+# Test-only C builds (tools/uxplay-ref). Already in the lock through ring and
+# aws-lc-sys; MIT OR Apache-2.0.
+cc = "1"
+# Finds OpenSSL for the same test-only build. Already in the lock (glib-sys and
+# others); MIT OR Apache-2.0.
+pkg-config = "0.3"
+
 # Error handling
 thiserror = "2"
 anyhow = "1"
@@ -168,3 +182,8 @@ tempfile = "3"
 [profile.release]
 lto = "thin"
 strip = "symbols"
+
+# 2048-bit SRP arithmetic (AirPlay pairing, both directions) is 10-50x slower
+# unoptimised: the pairing tests took a minute each in a debug build.
+[profile.dev.package.num-bigint]
+opt-level = 3

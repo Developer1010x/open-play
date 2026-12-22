@@ -305,7 +305,19 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      # The FairPlay tables and the SRP group are copied from UxPlay's C by
+      # these scripts; fail if the copies and the C have drifted apart.
+      - name: Check generated AirPlay receiver constants
+        run: |
+          scripts/gen-playfair-tables --check
+          scripts/gen-srp-group --check
+
+      # UXPLAY_REF_REQUIRED: the comparisons with UxPlay's C in
+      # openplay-airplay-rx must run here, never skip (linux-deps installs
+      # OpenSSL for them). Not set on Windows, where the C is not built.
       - name: Run tests
+        env:
+          UXPLAY_REF_REQUIRED: "1"
         run: cargo test --locked --all
 
   build:

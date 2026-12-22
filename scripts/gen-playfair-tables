@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""Extract the FairPlay tables from UxPlay's C source into Rust.
+
+    scripts/gen-playfair-tables            write the Rust file
+    scripts/gen-playfair-tables --check    exit 1 if the file is out of date
+
+Reads third_party/uxplay/lib/playfair/*.c, omg_hax.h and fairplay_playfair.c
+(UxPlay 1.73.7, GPL / LGPL-2.1+, see third_party/README.md) and writes
+crates/protocols/openplay-airplay-rx/src/fairplay/tables.rs.
+
+Why a script: docs/crypto.md forbids typing a FairPlay value in by hand or from
+memory. Every table here is copied mechanically from the C arrays, and the
+tests in openplay-airplay-rx compare each one, byte for byte, with the same
+array in UxPlay's compiled C (tools/uxplay-ref).
+
+The MD5 sine constants are not an array in the C (modified_md5.c computes them
+with sin()); they are computed here the same way, and a Rust test checks them
+against the C function's output.
+"""
+
+import math
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LIB = os.path.join(ROOT, "third_party", "uxplay", "lib")
+PF = os.path.join(LIB, "playfair")
+OUT = os.path.join(
+    ROOT, "crates", "protocols", "openplay-airplay-rx", "src", "fairplay", "tables.rs"
+)
+
+# (C file, C name, Rust name, element type, expected shape)
+# Shape: (n,) or (rows, cols). Element type: u8 or u32.
+TABLES = [
+    ("playfair/omg_hax.h", "message_key", "MESSAGE_KEY", "u8", (4, 144)),
+    ("playfair/omg_hax.h", "message_iv", "MESSAGE_IV", "u8", (4, 16)),
+    ("playfair/omg_hax.h", "z_key", "Z_KEY", "u8", (16,)),
+    ("playfair/omg_hax.h", "x_key", "X_KEY", "u8", (16,)),
+    ("playfair/omg_hax.h", "t_key", "T_KEY", "u8", (16,)),
+    ("playfair/omg_hax.h", "table_s1", "TABLE_S1", "u8", None),
+    ("playfair/omg_hax.h", "table_s2", "TABLE_S2", "u8", None),
+    ("playfair/omg_hax.h", "table_s3", "TABLE_S3", "u8", None),
+    ("playfair/omg_hax.h", "table_s4", "TABLE_S4", "u8", None),
+    # unsigned long in the C, but read into uint32_t: every value must fit.
+    ("playfair/omg_hax.h", "table_s5", "TABLE_S5", "u32", (256,)),
+    ("playfair/omg_hax.h", "table_s6", "TABLE_S6", "u32", (256,)),
+    ("playfair/omg_hax.h", "table_s7", "TABLE_S7", "u32", (256,)),
+    ("playfair/omg_hax.h", "table_s8", "TABLE_S8", "u32", (256,)),
+    ("playfair/omg_hax.h", "table_s9", "TABLE_S9", "u32", (1024,)),
+    ("playfair/omg_hax.h", "table_s10", "TABLE_S10", "u8", (4096,)),
+    ("playfair/omg_hax.c", "index_mangle", "INDEX_MANGLE", "u8", (11,)),
+    ("playfair/omg_hax.c", "initial_session_key", "INITIAL_SESSION_KEY", "u8", (16,)),
+    ("playfair/omg_hax.c", "static_source_1", "STATIC_SOURCE_1", "u8", (17,)),
+    ("playfair/omg_hax.c", "static_source_2", "STATIC_SOURCE_2", "u8", (47,)),
+    ("playfair/omg_hax.c", "default_sap", "DEFAULT_SAP", "u8", None),
+    ("playfair/sap_hash.c", "buffer0", "SAP_BUFFER0", "u8", (20,)),
+    ("playfair/sap_hash.c", "buffer2", "SAP_BUFFER2", "u8", (35,)),
+    ("playfair/sap_hash.c", "buffer4", "SAP_BUFFER4", "u8", (21,)),
+    ("playfair/sap_hash.c", "i0_index", "SAP_I0_INDEX", "usize", (11,)),
+    ("playfair/modified_md5.c", "shift", "MD5_SHIFT", "u32", (64,)),
+    ("fairplay_playfair.c", "reply_message", "REPLY_MESSAGE", "u8", (4, 142)),
+    ("fairplay_playfair.c", "fp_header", "FP_HEADER", "u8", (12,)),
+]
+
+NUM = re.compile(r"0[xX][0-9A-Fa-f]+|\d+")
+
+
+def strip_comments(s):
+    s = re.sub(r"/\*.*?\*/", " ", s, flags=re.S)
+    return re.sub(r"//[^\n]*", " ", s)
+
+
+def extract(path, name):
+    src = strip_comments(open(os.path.join(LIB, path), encoding="latin-1").read())
+    m = re.search(r"\b" + re.escape(name) + r"\s*(\[[^\]]*\]\s*)+=\s*\{", src)
+    if not m:
+        sys.exit(f"{name} not found in {path}")
+    i = m.end() - 1
+    depth = 0
+    j = i
+    while True:
+        if src[j] == "{":
+            depth += 1
+        elif src[j] == "}":
+            depth -= 1
+            if depth == 0:
+                break
+        j += 1
+    body = src[i + 1 : j]
+    if "{" in body:
+        # two-dimensional: one list per inner pair of braces
+        return [[int(v, 0) for v in NUM.findall(r)] for r in re.findall(r"\{([^{}]*)\}", body)]
+    return [int(v, 0) for v in NUM.findall(body)]
+
+
+def md5_sines():
+    # modified_md5.c: (int)(long long)((1LL << 32) * fabs(sin(i + 1)))
+    out = []
+    for i in range(64):
+        v = int((1 << 32) * abs(math.sin(i + 1)))  # truncation toward zero
+        out.append(v & 0xFFFFFFFF)
+    return out
+
+
+def fmt_row(vals, ty):
+    width = 8 if ty == "u32" else 2
+    per = 8 if ty == "u32" else 16
+    lines = []
+    for k in range(0, len(vals), per):
+        chunk = vals[k : k + per]
+        if ty == "usize":
+            lines.append("    " + ", ".join(str(v) for v in chunk) + ",")
+        else:
+            lines.append("    " + ", ".join(f"0x{v:0{width}x}" for v in chunk) + ",")
+    return "\n".join(lines)
+
+
+def render():
+    out = [
+        "// @generated by scripts/gen-playfair-tables from UxPlay 1.73.7",
+        "// (third_party/uxplay/lib/playfair/, fairplay_playfair.c; GPL / LGPL-2.1+,",
+        "// credits in third_party/README.md). Do not edit: change the script and",
+        "// run it again. Every table is compared with UxPlay's compiled C in the",
+        "// tests (tools/uxplay-ref).",
+        "",
+    ]
+    for path, cname, rname, ty, shape in TABLES:
+        v = extract(path, cname)
+        if v and isinstance(v[0], list):
+            rows = len(v)
+            cols = len(v[0])
+            assert all(len(r) == cols for r in v), cname
+            if shape:
+                assert (rows, cols) == shape, (cname, rows, cols)
+            out.append(f"/// `{cname}` in `{path}`.")
+            out.append(f"pub(crate) static {rname}: [[{ty}; {cols}]; {rows}] = [")
+            for r in v:
+                out.append("    [")
+                out.append("\n".join("    " + l for l in fmt_row(r, ty).split("\n")))
+                out.append("    ],")
+            out.append("];")
+        else:
+            if shape:
+                assert (len(v),) == shape, (cname, len(v), shape)
+            if ty == "u32":
+                assert all(x <= 0xFFFFFFFF for x in v), cname
+            else:
+                if ty == "u8":
+                    assert all(x <= 0xFF for x in v), cname
+            out.append(f"/// `{cname}` in `{path}`.")
+            out.append(f"pub(crate) static {rname}: [{ty}; {len(v)}] = [")
+            out.append(fmt_row(v, ty))
+            out.append("];")
+        out.append("")
+    out.append("/// `(int)(long long)((1LL << 32) * fabs(sin(i + 1)))` in `playfair/modified_md5.c`.")
+    out.append("pub(crate) static MD5_SINES: [u32; 64] = [")
+    out.append(fmt_row(md5_sines(), "u32"))
+    out.append("];")
+    return "\n".join(out) + "\n"
+
+
+def main():
+    text = render()
+    if "--check" in sys.argv[1:]:
+        cur = open(OUT).read() if os.path.exists(OUT) else ""
+        if cur != text:
+            sys.exit(f"{OUT} is out of date: run scripts/gen-playfair-tables")
+        return
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
+    with open(OUT, "w") as f:
+        f.write(text)
+
+
+if __name__ == "__main__":
+    main()

@@ -75,6 +75,14 @@ runs:
           # libpipewire-0.3.pc, for openplay-capture's Linux portal path.
           libpipewire-0.3-dev
 
+          # OpenSSL headers and pkg-config, for tools/uxplay-ref: it compiles
+          # UxPlay's pairing and mirror C (crypto.c, srp.c, pairing.c,
+          # mirror_buffer.c) so openplay-airplay-rx's tests compare with it.
+          # Without them those comparisons are skipped; the Linux test job sets
+          # UXPLAY_REF_REQUIRED=1 so that is a failure there, not a silent pass.
+          libssl-dev
+          pkg-config
+
           # ── Runtime plugins, from here down ───────────────────────────────
           # Needed because tests now load a real element graph. Until the
           # WebRTC path was wired up, no test called gstreamer::init(), so no

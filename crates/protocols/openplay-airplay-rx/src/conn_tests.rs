@@ -1,0 +1,721 @@
+//! The connection state machine against a test device and a fake Allow
+//! screen: the gate's rules, the patch 0003 rules, and hostile requests.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use ed25519_dalek::SigningKey;
+use plist::Value;
+use rand::rngs::StdRng;
+use rand::{Rng, RngCore, SeedableRng};
+use tokio::sync::oneshot;
+
+use crate::conn::{Conn, Display, Outcome, Ports};
+use crate::fairplay::FairPlay;
+use crate::gate::{Admission, Ask, Gate};
+use crate::pairing::pin::{client_open_step3, client_step3};
+use crate::pairing::srp::client;
+use crate::pairing::verify;
+use crate::pairing::{stream_key, Identity};
+use crate::rtsp::{parse, Request, Response};
+use crate::txt::ServiceInfo;
+
+#[derive(Default)]
+struct Fake {
+    events: Mutex<Vec<String>>,
+    code: Mutex<Option<String>>,
+    remembered: Mutex<HashMap<[u8; 32], String>>,
+    cleared: Mutex<Vec<u64>>,
+}
+
+impl Admission for Fake {
+    fn ask(&self, ask: Ask, _reply: oneshot::Sender<bool>) {
+        self.events
+            .lock()
+            .unwrap()
+            .push(format!("ask {:?}", ask.remembered_name));
+    }
+    fn show_code(&self, _ticket: u64, code: &str) {
+        *self.code.lock().unwrap() = Some(code.to_string());
+        self.events.lock().unwrap().push("code".into());
+    }
+    fn clear(&self, ticket: u64) {
+        self.events.lock().unwrap().push("clear".into());
+        self.cleared.lock().unwrap().push(ticket);
+    }
+    fn remembered(&self, k: &[u8; 32]) -> Option<String> {
+        self.remembered.lock().unwrap().get(k).cloned()
+    }
+    fn remember(&self, k: &[u8; 32], name: &str) {
+        self.remembered.lock().unwrap().insert(*k, name.to_string());
+        self.events.lock().unwrap().push(format!("remember {name}"));
+    }
+    fn cast_started(&self, name: &str) {
+        self.events.lock().unwrap().push(format!("started {name}"));
+    }
+    fn cast_ended(&self) {
+        self.events.lock().unwrap().push("ended".into());
+    }
+}
+
+struct NoPorts;
+impl Ports for NoPorts {
+    fn timing(&mut self) -> std::io::Result<u16> {
+        Ok(7011)
+    }
+    fn mirror(&mut self) -> std::io::Result<u16> {
+        Ok(7100)
+    }
+    fn audio(&mut self) -> std::io::Result<(u16, u16)> {
+        Ok((6000, 6001))
+    }
+}
+
+struct World {
+    fake: Arc<Fake>,
+    gate: Gate,
+    identity: Arc<Identity>,
+    info: Arc<ServiceInfo>,
+}
+
+impl World {
+    fn new() -> Self {
+        let fake = Arc::new(Fake::default());
+        Self {
+            gate: Gate::new(fake.clone()),
+            fake,
+            identity: Arc::new(Identity::from_secret([5; 32])),
+            info: Arc::new(ServiceInfo {
+                name: "Board".into(),
+                device_id: [1, 2, 3, 4, 5, 6],
+                pk: Identity::from_secret([5; 32]).public(),
+            }),
+        }
+    }
+    fn conn(&self, id: u64) -> Conn {
+        Conn::new(
+            id,
+            "192.0.2.7".into(),
+            self.gate.clone(),
+            self.identity.clone(),
+            self.info.clone(),
+            Display::default(),
+        )
+    }
+    fn code(&self) -> String {
+        self.fake
+            .code
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("a code was shown")
+    }
+    fn events(&self) -> Vec<String> {
+        self.fake.events.lock().unwrap().clone()
+    }
+}
+
+fn req(method: &str, uri: &str, ctype: Option<&str>, body: &[u8]) -> Request {
+    let mut raw = format!(
+        "{method} {uri} RTSP/1.0\r\nCSeq: 1\r\nContent-Length: {}\r\n",
+        body.len()
+    );
+    if let Some(c) = ctype {
+        raw.push_str(&format!("Content-Type: {c}\r\n"));
+    }
+    raw.push_str("\r\n");
+    let mut raw = raw.into_bytes();
+    raw.extend_from_slice(body);
+    parse(&raw).unwrap().unwrap().0
+}
+
+fn bp(pairs: Vec<(&str, Value)>) -> Request {
+    let mut d = plist::Dictionary::new();
+    for (k, v) in pairs {
+        d.insert(k.into(), v);
+    }
+    let body = crate::bplist::to_bytes(&Value::Dictionary(d));
+    req(
+        "POST",
+        "/pair-setup-pin",
+        Some("application/x-apple-binary-plist"),
+        &body,
+    )
+}
+
+fn reply(o: Outcome) -> Response {
+    match o {
+        Outcome::Reply(r) => r,
+        other => panic!("expected a reply, got {other:?}"),
+    }
+}
+
+fn dict_of(r: &Response) -> plist::Dictionary {
+    crate::bplist::parse(&r.body)
+        .unwrap()
+        .into_dictionary()
+        .unwrap()
+}
+
+fn data(d: &plist::Dictionary, k: &str) -> Vec<u8> {
+    d.get(k).and_then(Value::as_data).unwrap().to_vec()
+}
+
+/// A test iPhone.
+struct Device {
+    ed: SigningKey,
+    x: [u8; 32],
+    user: String,
+}
+
+impl Device {
+    fn new(seed: u8) -> Self {
+        Self {
+            ed: SigningKey::from_bytes(&[seed; 32]),
+            x: [seed.wrapping_add(100); 32],
+            user: format!("AA:BB:CC:DD:EE:{seed:02X}"),
+        }
+    }
+
+    /// pair-setup-pin steps 1 to 3 with `code`. Ok(()) if all three passed.
+    fn pair(&self, c: &mut Conn, code: &str, server_pk: &[u8; 32]) -> Result<(), u16> {
+        let r = reply(c.handle(
+            &bp(vec![
+                ("method", Value::String("pin".into())),
+                ("user", Value::String(self.user.clone())),
+            ]),
+            &mut NoPorts,
+        ));
+        if r.status != 200 {
+            return Err(r.status);
+        }
+        let d = dict_of(&r);
+        let cl = client::respond(
+            &self.user,
+            code.as_bytes(),
+            &data(&d, "salt"),
+            &data(&d, "pk"),
+            &[9; 32],
+        );
+        let r = reply(c.handle(
+            &bp(vec![
+                ("pk", Value::Data(cl.a_pub.clone())),
+                ("proof", Value::Data(cl.proof.to_vec())),
+            ]),
+            &mut NoPorts,
+        ));
+        if r.status != 200 {
+            return Err(r.status);
+        }
+        assert_eq!(
+            data(&dict_of(&r), "proof"),
+            cl.expected_server_proof.to_vec()
+        );
+        let (epk, tag) = client_step3(&cl.session_key, &self.ed.verifying_key().to_bytes());
+        let r = reply(c.handle(
+            &bp(vec![
+                ("epk", Value::Data(epk.to_vec())),
+                ("authTag", Value::Data(tag.to_vec())),
+            ]),
+            &mut NoPorts,
+        ));
+        if r.status != 200 {
+            return Err(r.status);
+        }
+        let d = dict_of(&r);
+        let (e, t): ([u8; 32], [u8; 16]) = (
+            data(&d, "epk").try_into().unwrap(),
+            data(&d, "authTag").try_into().unwrap(),
+        );
+        assert_eq!(client_open_step3(&cl.session_key, &e, &t), Some(*server_pk));
+        Ok(())
+    }
+
+    /// pair-verify step 1; the outcome of step 2 and the shared secret.
+    fn verify(&self, c: &mut Conn, server_pk: &[u8; 32]) -> (Outcome, Option<[u8; 32]>) {
+        let hello = verify::client::hello(&self.x, &self.ed);
+        let r = reply(c.handle(
+            &req(
+                "POST",
+                "/pair-verify",
+                Some("application/octet-stream"),
+                &hello,
+            ),
+            &mut NoPorts,
+        ));
+        if r.body.is_empty() {
+            return (Outcome::Reply(r), None);
+        }
+        let body: [u8; 96] = r.body.as_slice().try_into().unwrap();
+        let (step2, secret) =
+            verify::client::finish(&self.x, &self.ed, server_pk, &body).expect("server signature");
+        (
+            c.handle(
+                &req(
+                    "POST",
+                    "/pair-verify",
+                    Some("application/octet-stream"),
+                    &step2,
+                ),
+                &mut NoPorts,
+            ),
+            Some(secret),
+        )
+    }
+}
+
+fn fp_setup(c: &mut Conn) -> Option<[u8; 16]> {
+    let mut s = [0u8; 16];
+    s[4] = 3;
+    s[14] = 1;
+    assert_eq!(
+        reply(c.handle(&req("POST", "/fp-setup", None, &s), &mut NoPorts)).status,
+        200
+    );
+    let mut h = [7u8; 164];
+    h[4] = 3;
+    h[12] = 1;
+    assert_eq!(
+        reply(c.handle(&req("POST", "/fp-setup", None, &h), &mut NoPorts)).status,
+        200
+    );
+    let mut fp = FairPlay::new();
+    fp.setup(&s).unwrap();
+    fp.handshake(&h).unwrap();
+    fp.decrypt(&[3u8; 72]).ok()
+}
+
+fn setup_keys(c: &mut Conn, name: &str) -> Response {
+    let mut d = plist::Dictionary::new();
+    d.insert("ekey".into(), Value::Data(vec![3; 72]));
+    d.insert("eiv".into(), Value::Data(vec![4; 16]));
+    d.insert("name".into(), Value::String(name.into()));
+    let body = crate::bplist::to_bytes(&Value::Dictionary(d));
+    reply(c.handle(
+        &req(
+            "SETUP",
+            "rtsp://x/1",
+            Some("application/x-apple-binary-plist"),
+            &body,
+        ),
+        &mut NoPorts,
+    ))
+}
+
+fn setup_mirror(c: &mut Conn, id: u64) -> Outcome {
+    let mut s = plist::Dictionary::new();
+    s.insert("type".into(), Value::Integer(110u64.into()));
+    s.insert("streamConnectionID".into(), Value::Integer(id.into()));
+    let mut d = plist::Dictionary::new();
+    d.insert("streams".into(), Value::Array(vec![Value::Dictionary(s)]));
+    let body = crate::bplist::to_bytes(&Value::Dictionary(d));
+    c.handle(
+        &req(
+            "SETUP",
+            "rtsp://x/1",
+            Some("application/x-apple-binary-plist"),
+            &body,
+        ),
+        &mut NoPorts,
+    )
+}
+
+#[test]
+fn a_new_device_passes_allow_then_the_code_and_mirrors() {
+    let w = World::new();
+    let dev = Device::new(1);
+    let pk = w.identity.public();
+    let mut c = w.conn(1);
+
+    // Unknown key at pair-verify: an empty 200, and no prompt.
+    let (o, _) = dev.verify(&mut c, &pk);
+    assert_eq!(reply(o).status, 200);
+    assert!(w.events().is_empty());
+
+    let o = c.handle(&req("POST", "/pair-pin-start", None, b""), &mut NoPorts);
+    assert!(
+        matches!(o, Outcome::ReplyThenAsk(ref r, Ask { remembered_name: None, .. }) if r.status == 200)
+    );
+    assert_eq!(c.decided(true), None);
+    let code = w.code();
+    assert_eq!(code.len(), 4);
+    dev.pair(&mut c, &code, &pk).expect("right code pairs");
+    assert!(c.is_verified());
+
+    // Same connection, straight after pairing: no second Allow.
+    let (o, secret) = dev.verify(&mut c, &pk);
+    assert_eq!(reply(o).status, 200);
+    let fp_key = fp_setup(&mut c).unwrap();
+    let r = setup_keys(&mut c, "Kitchen iPhone\u{202e}");
+    assert_eq!(r.status, 200);
+    assert_eq!(
+        dict_of(&r)
+            .get("timingPort")
+            .and_then(Value::as_unsigned_integer),
+        Some(7011)
+    );
+    let Outcome::Mirror {
+        reply: r,
+        stream_key: k,
+        stream_connection_id: id,
+    } = setup_mirror(&mut c, 0xfedc_ba98_7654_3210)
+    else {
+        panic!("no mirror")
+    };
+    assert_eq!(r.status, 200);
+    assert_eq!(id, 0xfedc_ba98_7654_3210);
+    assert_eq!(k, stream_key(&fp_key, Some(&secret.unwrap())));
+    let ev = w.events();
+    assert!(
+        ev.contains(&"remember Kitchen iPhone".to_string()),
+        "{ev:?}"
+    );
+    assert!(ev.contains(&"started Kitchen iPhone".to_string()));
+    c.closed();
+    assert_eq!(w.events().last().map(String::as_str), Some("clear"));
+    assert!(w.events().contains(&"ended".to_string()));
+}
+
+#[test]
+fn one_guess_per_allow() {
+    let w = World::new();
+    let dev = Device::new(2);
+    let pk = w.identity.public();
+    let mut c = w.conn(1);
+    c.handle(&req("POST", "/pair-pin-start", None, b""), &mut NoPorts);
+    c.decided(true);
+    let code = w.code();
+    let wrong = format!("{:04}", (code.parse::<u32>().unwrap() + 1) % 10_000);
+    assert_eq!(dev.pair(&mut c, &wrong, &pk), Err(470));
+    // The right code now is too late: the attempt is over.
+    assert_eq!(dev.pair(&mut c, &code, &pk), Err(470));
+    // And the gate is free for the next attempt (or someone else).
+    assert!(w.gate.claim(99));
+}
+
+#[test]
+fn deny_or_no_answer_means_no_code() {
+    let w = World::new();
+    let dev = Device::new(3);
+    let pk = w.identity.public();
+    let mut c = w.conn(1);
+    c.handle(&req("POST", "/pair-pin-start", None, b""), &mut NoPorts);
+    // Before any answer, a guess is refused and ends the attempt.
+    assert_eq!(dev.pair(&mut c, "0000", &pk), Err(470));
+    assert!(w.fake.code.lock().unwrap().is_none());
+
+    let mut c = w.conn(2);
+    c.handle(&req("POST", "/pair-pin-start", None, b""), &mut NoPorts);
+    assert_eq!(c.decided(false), None);
+    assert!(w.fake.code.lock().unwrap().is_none());
+    assert_eq!(dev.pair(&mut c, "0000", &pk), Err(470));
+}
+
+#[test]
+fn a_second_device_gets_busy_and_cannot_clear_the_first() {
+    let w = World::new();
+    let mut a = w.conn(1);
+    let mut b = w.conn(2);
+    a.handle(&req("POST", "/pair-pin-start", None, b""), &mut NoPorts);
+    let before = w.events().len();
+    let r = reply(b.handle(&req("POST", "/pair-pin-start", None, b""), &mut NoPorts));
+    assert_eq!((r.status, r.close), (409, true));
+    b.closed();
+    assert_eq!(w.events().len(), before, "B touched A's prompt");
+    assert!(w.gate.owns(1));
+    // A remembered device is busy too.
+    let dev = Device::new(4);
+    w.fake
+        .remembered
+        .lock()
+        .unwrap()
+        .insert(dev.ed.verifying_key().to_bytes(), "x".into());
+    let mut c = w.conn(3);
+    let (o, _) = dev.verify(&mut c, &w.identity.public());
+    assert_eq!(reply(o).status, 409);
+}
+
+#[test]
+fn a_remembered_device_still_needs_allow() {
+    let w = World::new();
+    let dev = Device::new(5);
+    let pk = w.identity.public();
+    w.fake
+        .remembered
+        .lock()
+        .unwrap()
+        .insert(dev.ed.verifying_key().to_bytes(), "Old\nPhone".into());
+
+    let mut c = w.conn(1);
+    let (o, _) = dev.verify(&mut c, &pk);
+    assert!(
+        matches!(o, Outcome::AskThenReply(Ask { remembered_name: Some(ref n), .. }) if n == "OldPhone")
+    );
+    // While the prompt is up, nothing else is served.
+    assert_eq!(
+        reply(c.handle(&req("POST", "/fp-setup", None, &[0; 16]), &mut NoPorts)).status,
+        470
+    );
+
+    let mut c = w.conn(2);
+    let (o, _) = dev.verify(&mut c, &pk);
+    assert!(matches!(o, Outcome::AskThenReply(_)));
+    assert_eq!(c.decided(false).map(|r| r.status), Some(470));
+    assert!(!c.is_verified());
+
+    let mut c = w.conn(3);
+    let (o, secret) = dev.verify(&mut c, &pk);
+    assert!(matches!(o, Outcome::AskThenReply(_)));
+    assert_eq!(c.decided(true).map(|r| r.status), Some(200));
+    assert!(c.is_verified());
+    let fp_key = fp_setup(&mut c).unwrap();
+    assert_eq!(setup_keys(&mut c, "Phone").status, 200);
+    let Outcome::Mirror { stream_key: k, .. } = setup_mirror(&mut c, 1) else {
+        panic!()
+    };
+    assert_eq!(k, stream_key(&fp_key, Some(&secret.unwrap())));
+}
+
+#[test]
+fn a_fresh_pairing_cannot_take_the_gate_from_another_device() {
+    let w = World::new();
+    let dev = Device::new(6);
+    let pk = w.identity.public();
+    let mut a = w.conn(1);
+    a.handle(&req("POST", "/pair-pin-start", None, b""), &mut NoPorts);
+    a.decided(true);
+    dev.pair(&mut a, &w.code(), &pk).unwrap();
+    a.closed(); // before SETUP: not remembered, gate free
+    let mut other = w.conn(2);
+    other.handle(&req("POST", "/pair-pin-start", None, b""), &mut NoPorts);
+    assert!(w.gate.owns(2));
+    let mut a2 = w.conn(3);
+    let (o, _) = dev.verify(&mut a2, &pk);
+    assert_eq!(reply(o).status, 200); // treated as unknown: empty reply
+    assert!(!a2.is_verified());
+    assert!(w.gate.owns(2));
+}
+
+#[test]
+fn unverified_connections_get_470_for_everything_else() {
+    let w = World::new();
+    for (m, u) in [
+        ("POST", "/fp-setup"),
+        ("SETUP", "rtsp://x/1"),
+        ("RECORD", "rtsp://x/1"),
+        ("GET_PARAMETER", "rtsp://x/1"),
+        ("SET_PARAMETER", "rtsp://x/1"),
+        ("TEARDOWN", "rtsp://x/1"),
+        ("POST", "/pair-setup"),
+        ("POST", "/feedback"),
+        ("GET", "/server-info"),
+        ("FLUSH", "rtsp://x/1"),
+    ] {
+        let mut c = w.conn(1);
+        let r = reply(c.handle(&req(m, u, None, b""), &mut NoPorts));
+        assert_eq!((r.status, r.close), (470, true), "{m} {u}");
+    }
+    let mut c = w.conn(1);
+    let r = reply(c.handle(&req("GET", "/info", None, b""), &mut NoPorts));
+    let d = dict_of(&r);
+    assert_eq!(
+        d.get("features").and_then(Value::as_unsigned_integer),
+        Some(crate::txt::FEATURES)
+    );
+    assert_eq!(data(&d, "pk"), w.identity.public().to_vec());
+}
+
+#[test]
+fn method_must_be_pin() {
+    let w = World::new();
+    for m in ["", "pi", "pinx", "PIN"] {
+        let mut c = w.conn(1);
+        c.handle(&req("POST", "/pair-pin-start", None, b""), &mut NoPorts);
+        c.decided(true);
+        let r = reply(c.handle(
+            &bp(vec![
+                ("method", Value::String(m.into())),
+                ("user", Value::String("u".into())),
+            ]),
+            &mut NoPorts,
+        ));
+        assert_eq!(r.status, 470, "{m:?}");
+        c.closed();
+    }
+}
+
+/// Random requests to every endpoint, in every state: no panic.
+#[test]
+fn hostile_requests_never_panic() {
+    let mut r = StdRng::seed_from_u64(70);
+    let w = World::new();
+    let uris = [
+        ("GET", "/info"),
+        ("POST", "/pair-pin-start"),
+        ("POST", "/pair-setup-pin"),
+        ("POST", "/pair-verify"),
+        ("POST", "/fp-setup"),
+        ("SETUP", "rtsp://x/1"),
+        ("TEARDOWN", "rtsp://x/1"),
+        ("GET_PARAMETER", "rtsp://x/1"),
+    ];
+    for round in 0..300 {
+        let mut c = w.conn(round);
+        for _ in 0..20 {
+            let (m, u) = uris[r.gen_range(0..uris.len())];
+            let mut body = vec![0u8; [0, 16, 68, 164, r.gen_range(0..400)][r.gen_range(0..5)]];
+            r.fill_bytes(&mut body);
+            if r.gen_bool(0.3) && !body.is_empty() {
+                body[0] = r.gen_range(0..2);
+            }
+            let ctype = if r.gen_bool(0.5) {
+                Some("application/x-apple-binary-plist")
+            } else {
+                None
+            };
+            match c.handle(&req(m, u, ctype, &body), &mut NoPorts) {
+                Outcome::ReplyThenAsk(..) | Outcome::AskThenReply(..) => {
+                    let _ = c.decided(r.gen_bool(0.5));
+                }
+                _ => {}
+            }
+        }
+        c.closed();
+    }
+}
+
+/// Review blocker 2a: a device that paired and verified on one connection
+/// must not, after that cast ends, start a new session on a new connection
+/// without Allow by reusing the 30-second fresh-pairing entry.
+#[test]
+fn the_fresh_pairing_is_used_up_on_the_same_connection() {
+    let w = World::new();
+    let dev = Device::new(7);
+    let pk = w.identity.public();
+    let mut a = w.conn(1);
+    a.handle(&req("POST", "/pair-pin-start", None, b""), &mut NoPorts);
+    a.decided(true);
+    dev.pair(&mut a, &w.code(), &pk).unwrap();
+    let (o, _) = dev.verify(&mut a, &pk);
+    assert_eq!(reply(o).status, 200);
+    fp_setup(&mut a).unwrap();
+    assert_eq!(setup_keys(&mut a, "Phone").status, 200);
+    a.closed();
+    // Within 30 s, a new connection: remembered now, so Allow is asked.
+    let mut b = w.conn(2);
+    let (o, _) = dev.verify(&mut b, &pk);
+    assert!(
+        matches!(o, Outcome::AskThenReply(_)),
+        "a new session without Allow: {o:?}"
+    );
+    assert!(!b.is_verified());
+}
+
+/// A pair-verify step 1 that names a key (sent in clear in the device's own
+/// message 1) proves nothing; the gate must not move or be claimed until the
+/// signature in step 2 checks.
+fn hello_naming(key: &[u8; 32]) -> Vec<u8> {
+    let thief = SigningKey::from_bytes(&[0x77; 32]);
+    let mut h = verify::client::hello(&[0x66; 32], &thief).to_vec();
+    h[36..68].copy_from_slice(key);
+    h
+}
+
+/// Review blocker 2b.
+#[test]
+fn an_unproved_fresh_key_does_not_move_the_gate() {
+    let w = World::new();
+    let dev = Device::new(8);
+    let pk = w.identity.public();
+    let mut a = w.conn(1);
+    a.handle(&req("POST", "/pair-pin-start", None, b""), &mut NoPorts);
+    a.decided(true);
+    dev.pair(&mut a, &w.code(), &pk).unwrap();
+    let key = dev.ed.verifying_key().to_bytes();
+    let mut thief = w.conn(2);
+    let _ = thief.handle(
+        &req("POST", "/pair-verify", None, &hello_naming(&key)),
+        &mut NoPorts,
+    );
+    assert!(w.gate.owns(1), "step 1 alone moved the gate");
+    // The thief cannot sign: step 2 fails, and the device carries on.
+    let _ = thief.handle(&req("POST", "/pair-verify", None, &[0u8; 68]), &mut NoPorts);
+    assert!(w.gate.owns(1));
+    let (o, _) = dev.verify(&mut a, &pk);
+    assert_eq!(reply(o).status, 200);
+    assert!(a.is_verified());
+}
+
+/// Crypto review 5: same for a remembered key.
+#[test]
+fn an_unproved_remembered_key_does_not_take_the_gate() {
+    let w = World::new();
+    let dev = Device::new(9);
+    let key = dev.ed.verifying_key().to_bytes();
+    w.fake
+        .remembered
+        .lock()
+        .unwrap()
+        .insert(key, "Phone".into());
+    let mut thief = w.conn(1);
+    let _ = thief.handle(
+        &req("POST", "/pair-verify", None, &hello_naming(&key)),
+        &mut NoPorts,
+    );
+    assert!(!w.gate.owns(1), "step 1 alone claimed the gate");
+    // The real device is not turned away as busy.
+    let mut c = w.conn(2);
+    let (o, _) = dev.verify(&mut c, &w.identity.public());
+    assert!(matches!(o, Outcome::AskThenReply(_)), "{o:?}");
+}
+
+/// Review 3: a connection takes down only its own prompt, by ticket, and a
+/// connection dropped later does not touch the next device's prompt.
+#[test]
+fn clear_names_its_own_ticket() {
+    let w = World::new();
+    let mut a = w.conn(1);
+    a.handle(&req("POST", "/pair-pin-start", None, b""), &mut NoPorts);
+    assert_eq!(a.decided(false), None);
+    let mut b = w.conn(2);
+    let o = b.handle(&req("POST", "/pair-pin-start", None, b""), &mut NoPorts);
+    assert!(matches!(o, Outcome::ReplyThenAsk(_, Ask { ticket: 2, .. })));
+    drop(a);
+    assert_eq!(*w.fake.cleared.lock().unwrap(), vec![1]);
+    assert!(w.gate.owns(2));
+}
+
+/// Review 5: the characters openplay-receiver strips from names.
+#[test]
+fn names_lose_hidden_and_reordering_characters() {
+    for c in [
+        '\u{2028}',
+        '\u{2029}',
+        '\u{061C}',
+        '\u{200B}',
+        '\u{200F}',
+        '\u{2060}',
+        '\u{2064}',
+        '\u{00AD}',
+        '\u{FEFF}',
+        '\u{202E}',
+        '\u{2066}',
+        '\u{E0000}',
+        '\u{E0041}',
+        '\u{E007F}',
+        '\n',
+        '\u{7}',
+    ] {
+        assert_eq!(
+            crate::conn::sanitize_name(&format!("Ki{c}tchen")),
+            "Kitchen",
+            "{:04X}",
+            c as u32
+        );
+    }
+    assert_eq!(
+        crate::conn::sanitize_name("\u{202E}\u{200B}"),
+        "Apple device"
+    );
+    assert_eq!(crate::conn::sanitize_name(&"x".repeat(50)).len(), 40);
+}

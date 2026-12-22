@@ -1,0 +1,32 @@
+[package]
+name = "openplay-airplay-rx"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "OpenPlay's own AirPlay receiver: a Rust port of UxPlay 1.73.7"
+
+[dependencies]
+thiserror = { workspace = true }
+rand = { workspace = true }
+
+# Pairing: SRP-6a (SHA-1, 2048-bit, Apple variant), Ed25519, X25519, AES-CTR, AES-GCM
+num-bigint = { workspace = true }
+num-traits = { workspace = true }
+sha1 = { workspace = true }
+sha2 = { workspace = true }
+ed25519-dalek = { workspace = true }
+x25519-dalek = { workspace = true }
+aes = { workspace = true }
+ctr = { workspace = true }
+cipher = { workspace = true }
+aes-gcm = { workspace = true }
+plist = { workspace = true }
+openplay-protocol = { workspace = true }
+tokio = { workspace = true }
+mdns-sd = { workspace = true }
+
+[dev-dependencies]
+# UxPlay's own C, for the byte-for-byte comparisons. Test-only.
+uxplay-ref = { workspace = true }

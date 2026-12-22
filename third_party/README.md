@@ -54,6 +54,7 @@ authors (`uxplay/README.md`, "UxPlay authors"):
 - **Juho Vähä-Herttua** and contributors: [ShairPlay](https://github.com/juhovh/shairplay), the origin of most of `lib/`, LGPL-2.1+.
 - **EstebanKubata**: [PlayFair](https://github.com/EstebanKubata/playfair), the FairPlay library in `lib/playfair`, GPL.
 - **Fedor Indutny** and contributors: [llhttp](https://github.com/nodejs/llhttp) in `lib/llhttp`, MIT.
+- **Tom Cocagne**: [csrp](https://github.com/cocagne/csrp), the SRP-6a code in `lib/srp.c`, MIT.
 
 All of these licences are compatible with OpenPlay's GPL-3.0-or-later.
 
@@ -62,6 +63,14 @@ require before they will mirror. Including it is a deliberate decision recorded
 in `docs/crypto.md` ("Revised 13 December 2026"). It is used only by UxPlay, for
 receiving. OpenPlay's own AirPlay *sender* still has no FairPlay
 (`crates/protocols/openplay-airplay/src/fairplay.rs` has no callers).
+
+**OpenPlay's own receiver is a Rust port of this UxPlay** (decision of 22
+December 2026 in `docs/crypto.md`): `crates/protocols/openplay-airplay-rx`,
+GPL-3.0-or-later, credits in its README. Its FairPlay tables are copied from
+`lib/playfair` and `lib/fairplay_playfair.c` by `scripts/gen-playfair-tables`,
+and its tests compare it byte for byte with this C, which `tools/uxplay-ref`
+compiles for the tests only. If you update UxPlay, run
+`scripts/gen-playfair-tables --check` and those tests.
 
 ### Updating
 
