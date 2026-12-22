@@ -37,7 +37,10 @@ sealed interface GateStatus {
         val code: String,
         val connection: ConnectionId,
         val prompt: PromptId,
-    ) : GateStatus
+    ) : GateStatus {
+        /** Never the code: a status written to a log or an exception must not give it away. */
+        override fun toString() = "ShowingCode(senderName=$senderName, code=******, connection=$connection, prompt=$prompt)"
+    }
 }
 
 /**

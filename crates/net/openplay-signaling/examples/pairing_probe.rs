@@ -1,0 +1,261 @@
+//! A sender's whole approval handshake against an OpenPlay receiver: TLS pinned
+//! to `fingerprint`, `SessionRequest`, the wait for Allow, then the typed code or
+//! the remembered secret, and `SessionAccept` believed only after the receiver
+//! has proved itself. Used to check another implementation of the receiver (the
+//! Android one: `android/core-crypto`'s RustSenderInteropTest, run by
+//! `scripts/android-pairing-interop`) against Rust's pairing.
+//!
+//! **This is a mirror of the sender's handshake, not the sender's code.**
+//! `wait_for_session_accept` in
+//! `crates/apps/openplay-sender/src/casting/openplay/handshake.rs` is private
+//! to that crate, and the crate needs GStreamer and egui to build. This probe
+//! makes the same `openplay_crypto::pairing` calls in the same order, with the
+//! same rule (an accept before the receiver's proof is refused), and keeps
+//! remembered receivers in a `PairedStore` keyed by the fingerprint, as the
+//! sender's `paired-receivers.json`. What differs: the code is read from stdin,
+//! not from the window; there is no status line, no Stop and no reconnect. If
+//! `handshake.rs` changes how it proves itself, change this too.
+//!
+//! ```sh
+//! cargo run -p openplay-signaling --example pairing_probe -- \
+//!     127.0.0.1:7290 AB:CD:... /tmp/paired-receivers.json [--twice]
+//! ```
+//!
+//! Prints one line per step: `CONNECTED`, `CODE_WANTED` (then reads the code
+//! from stdin; with `--twice` it reads a second code and sends both answers back
+//! to back, as a sender trying a second guess on one Allow would),
+//! `CODE_SENT`, `RECEIVER_PROVED_CODE`, `AUTH_SENT`, `RECEIVER_PROVED_SECRET`,
+//! `ACCEPTED`. The code is never printed. Exit 0 on an accept after a proof;
+//! 2 if the connection is refused; 3 if the receiver closes or says nothing for
+//! 120 s; 4 if the receiver fails its proof or accepts without one (`UNPROVEN
+//! <what>`); 5 on a `session_reject` (`REJECTED <json>`).
+
+use openplay_crypto::client_config_pinned;
+use openplay_crypto::pairing::{self, CodeExchange, PairedStore, Side};
+use openplay_protocol::{Capabilities, RejectReason, SignalingMessage};
+use openplay_signaling::SignalingClient;
+use std::io::BufRead;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::Duration;
+use tokio::sync::mpsc;
+use url::Url;
+
+/// Same as `openplay_common::PROTOCOL_VERSION`, hardcoded as in `pinned_probe.rs`.
+const PROTOCOL_VERSION: u32 = 3;
+
+/// Stands in for the sender's install id (`sender-id` in its data directory),
+/// so the receiver sees one `sender_id` across runs and can remember it.
+const INSTALL_ID: &str = "pairing-probe-install";
+
+/// Long enough for a person; a test that stalls still ends.
+const SILENCE_LIMIT: Duration = Duration::from_secs(120);
+
+enum Proof {
+    NotAsked,
+    CodeSent {
+        key: pairing::SessionKey,
+    },
+    SecretSent {
+        receiver_nonce: String,
+        nonce: String,
+    },
+    Verified,
+}
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (address, fingerprint, store_path, twice) = match args.as_slice() {
+        [a, f, s] => (a, f, s, false),
+        [a, f, s, flag] if flag == "--twice" => (a, f, s, true),
+        _ => {
+            eprintln!(
+                "usage: pairing_probe <host:port> <fingerprint> <paired-receivers.json> [--twice]"
+            );
+            return ExitCode::from(64);
+        }
+    };
+    let tls = match client_config_pinned(fingerprint) {
+        Ok(tls) => tls,
+        Err(e) => {
+            eprintln!("bad fingerprint: {e:#}");
+            return ExitCode::from(64);
+        }
+    };
+    let Ok(url) = Url::parse(&format!("wss://{address}/")) else {
+        eprintln!("bad address");
+        return ExitCode::from(64);
+    };
+    let store = PairedStore::new(PathBuf::from(store_path));
+    let secret = store.secret(fingerprint);
+
+    // Typed codes, one per line, as the sender's window hands them over.
+    let (code_tx, mut codes) = mpsc::unbounded_channel::<String>();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            let Ok(line) = line else { return };
+            if code_tx.send(line.trim().to_string()).is_err() {
+                return;
+            }
+        }
+    });
+
+    let (outgoing, mut incoming) = match SignalingClient::new(url, tls).connect().await {
+        Ok(channels) => channels,
+        Err(e) => {
+            println!("REFUSED {e:#}");
+            return ExitCode::from(2);
+        }
+    };
+    println!("CONNECTED");
+
+    let request = SignalingMessage::SessionRequest {
+        sender_id: pairing::sender_id_for(INSTALL_ID, fingerprint),
+        display_name: "Pairing probe".to_string(),
+        protocol_version: PROTOCOL_VERSION,
+        capabilities: Capabilities {
+            video_codecs: vec!["h264".to_string()],
+            audio_codecs: Vec::new(),
+            max_resolution: None,
+            max_framerate: Some(30),
+            supports_cursor: true,
+        },
+        paired: secret.is_some(),
+    };
+    if outgoing.send(request).await.is_err() {
+        println!("CLOSED before the request was sent");
+        return ExitCode::from(3);
+    }
+
+    let mut proof = Proof::NotAsked;
+    loop {
+        let message = match tokio::time::timeout(SILENCE_LIMIT, incoming.recv()).await {
+            Ok(Some(message)) => message,
+            Ok(None) => {
+                println!("CLOSED");
+                return ExitCode::from(3);
+            }
+            Err(_) => {
+                println!("NO_REPLY");
+                return ExitCode::from(3);
+            }
+        };
+        match message {
+            SignalingMessage::PairingChallenge { receiver_pub_ecdh } => {
+                println!("CODE_WANTED");
+                let guesses = if twice { 2 } else { 1 };
+                let mut first_key = None;
+                for _ in 0..guesses {
+                    let Some(code) = codes.recv().await else {
+                        println!("CLOSED no code was typed");
+                        return ExitCode::from(3);
+                    };
+                    let (exchange, message) = CodeExchange::start(Side::Sender, &code, fingerprint);
+                    let key = match exchange.finish(&receiver_pub_ecdh) {
+                        Ok(key) => key,
+                        Err(e) => {
+                            println!("UNPROVEN the receiver's challenge is broken: {e}");
+                            return ExitCode::from(4);
+                        }
+                    };
+                    let answer = SignalingMessage::PairingResponse {
+                        sender_pub_ecdh: message,
+                        pin_proof: key.proof(Side::Sender),
+                    };
+                    if outgoing.send(answer).await.is_err() {
+                        println!("CLOSED");
+                        return ExitCode::from(3);
+                    }
+                    println!("CODE_SENT");
+                    first_key.get_or_insert(key);
+                }
+                // With `--twice` the receiver may only ever confirm the first.
+                proof = Proof::CodeSent {
+                    key: first_key.expect("at least one guess"),
+                };
+            }
+            SignalingMessage::PairingConfirm { confirm, .. } => {
+                let Proof::CodeSent { key } = &proof else {
+                    println!("UNPROVEN a confirm for a code never sent");
+                    return ExitCode::from(4);
+                };
+                if !key.verify(Side::Receiver, &confirm) {
+                    println!("UNPROVEN the receiver could not prove it knows the code");
+                    return ExitCode::from(4);
+                }
+                if let Err(e) = store.remember(fingerprint, &key.remembered_secret()) {
+                    println!("STORE_FAILED {e}");
+                }
+                println!("RECEIVER_PROVED_CODE");
+                proof = Proof::Verified;
+            }
+            SignalingMessage::AuthChallenge { nonce } => {
+                let Some(secret) = &secret else {
+                    println!("UNPROVEN the receiver expects a pairing this sender does not have");
+                    return ExitCode::from(4);
+                };
+                let mine = pairing::random_hex();
+                let answer = SignalingMessage::AuthResponse {
+                    proof: pairing::auth_proof(secret, Side::Sender, &nonce, &mine, fingerprint),
+                    nonce: mine.clone(),
+                };
+                if outgoing.send(answer).await.is_err() {
+                    println!("CLOSED");
+                    return ExitCode::from(3);
+                }
+                println!("AUTH_SENT");
+                proof = Proof::SecretSent {
+                    receiver_nonce: nonce,
+                    nonce: mine,
+                };
+            }
+            SignalingMessage::AuthConfirm { proof: theirs } => {
+                let (
+                    Proof::SecretSent {
+                        receiver_nonce,
+                        nonce,
+                    },
+                    Some(secret),
+                ) = (&proof, &secret)
+                else {
+                    println!("UNPROVEN a confirm for a pairing never offered");
+                    return ExitCode::from(4);
+                };
+                if !pairing::verify_auth_proof(
+                    secret,
+                    Side::Receiver,
+                    receiver_nonce,
+                    nonce,
+                    fingerprint,
+                    &theirs,
+                ) {
+                    println!("UNPROVEN this is not the receiver paired with earlier");
+                    return ExitCode::from(4);
+                }
+                println!("RECEIVER_PROVED_SECRET");
+                proof = Proof::Verified;
+            }
+            SignalingMessage::SessionAccept { .. } => {
+                if !matches!(proof, Proof::Verified) {
+                    println!("UNPROVEN the receiver accepted without a proof");
+                    return ExitCode::from(4);
+                }
+                println!("ACCEPTED");
+                return ExitCode::SUCCESS;
+            }
+            SignalingMessage::SessionReject { reason } => {
+                if reason == RejectReason::NotPaired {
+                    let _ = store.forget(fingerprint);
+                }
+                println!(
+                    "REJECTED {}",
+                    serde_json::to_string(&SignalingMessage::SessionReject { reason })
+                        .expect("a message serialises")
+                );
+                return ExitCode::from(5);
+            }
+            _ => {}
+        }
+    }
+}

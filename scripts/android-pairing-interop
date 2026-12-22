@@ -1,0 +1,44 @@
+#!/bin/sh
+# Runs a Rust sender's approval handshake against the Kotlin receiver
+# (android/core-net's SignalingServer and ReceiverSession, core-protocol's Gate,
+# android/core-crypto's JniPairingEngine over the real pairing.rs), on this
+# machine, over loopback TLS:
+#
+#   - JniPairingEngineTest: the JNI library's handles in the Kotlin Gate;
+#   - RustSenderInteropTest: `pairing_probe` (crates/net/openplay-signaling/
+#     examples/, a mirror of openplay-sender's handshake.rs) waits for Allow,
+#     types the code the Kotlin side shows, and checks the receiver's proof
+#     before it believes the accept; a wrong code, a second guess on one Allow,
+#     a second sender (busy) and a remembered sender (no code, still Allow).
+#
+# Needs cargo and Java 17 (JAVA_HOME). Prints the probe's output and the totals.
+#
+#   scripts/android-pairing-interop
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+
+cargo build --locked -p openplay-crypto-jni -p openplay-signaling --lib --example pairing_probe
+target=${CARGO_TARGET_DIR:-$root/target}
+# Cargo reads a relative CARGO_TARGET_DIR from here; Gradle would read it from android/.
+case $target in /*) ;; *) target="$root/$target" ;; esac
+probe="$target/debug/examples/pairing_probe"
+case $(uname -s) in Darwin) lib="$target/debug/libopenplay_crypto_jni.dylib" ;; *) lib="$target/debug/libopenplay_crypto_jni.so" ;; esac
+[ -x "$probe" ] || { echo "no probe at $probe" >&2; exit 1; }
+[ -f "$lib" ] || { echo "no JNI library at $lib" >&2; exit 1; }
+
+./android/gradlew -p android :core-crypto:test --console=plain \
+    --tests org.openplay.core.crypto.JniPairingEngineTest \
+    --tests org.openplay.core.crypto.RustSenderInteropTest \
+    -Popenplay.jniLib="$lib" -Popenplay.rustSender="$probe" --rerun-tasks
+
+status=0
+for class in JniPairingEngineTest RustSenderInteropTest; do
+    xml="android/core-crypto/build/test-results/test/TEST-org.openplay.core.crypto.$class.xml"
+    # The probe's lines (only RustSenderInteropTest prints any).
+    [ "$class" = RustSenderInteropTest ] && sed -n '/<system-out>/,/<\/system-out>/p' "$xml" | sed -e 's/<system-out><!\[CDATA\[//' -e 's/\]\]><\/system-out>//' -e '/^$/d'
+    grep -o '<testsuite [^>]*>' "$xml" | sed -E "s/.*tests=\"([0-9]+)\" skipped=\"([0-9]+)\" failures=\"([0-9]+)\" errors=\"([0-9]+)\".*/$class tests=\1 skipped=\2 failures=\3 errors=\4/"
+    # Skipped means a path did not reach the test: that is a failure here.
+    grep -q 'skipped="0" failures="0" errors="0"' "$xml" || status=1
+done
+exit $status

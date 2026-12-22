@@ -67,6 +67,17 @@ class GateTest {
     }
 
     @Test
+    fun `the status on screen never prints the code`() {
+        val g = gate()
+        g.onMessage(1, alice, request())
+        allow(g, 1)
+        val shown = shown(g)
+        assertEquals(6, shown.code.length)
+        assertFalse(shown.code in shown.toString(), "toString gives the code away")
+        assertTrue("Alice" in shown.toString())
+    }
+
+    @Test
     fun `the right code after Allow lets the sender in, confirm before accept`() {
         val g = gate()
         g.onMessage(1, alice, request(audio = true))

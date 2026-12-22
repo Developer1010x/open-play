@@ -258,6 +258,17 @@ Server hardening to mirror (`crates/net/openplay-signaling/src/server.rs`):
 11. Do not replace a saved remembered entry with a sender-chosen id (`gate.rs:229-245`
     area).
 
+**Built (JVM only, #187):** the gate is `android/core-protocol`'s `Gate`;
+`android/core-crypto` runs it over the real `pairing.rs` through the JNI crate
+(`JniPairingEngine`) and keeps remembered senders in Rust's `paired-senders.json`
+format (`PairedSendersFile`); `android/core-net`'s `ReceiverSession` joins it to the
+server on one thread. `scripts/android-pairing-interop` runs a Rust sender's handshake
+(`pairing_probe`, a mirror of `handshake.rs`) against it on a desktop JVM: Allow and
+the shown code get in, a wrong code and a second guess on one Allow are refused, a
+second sender gets `busy`, a remembered sender skips the code but not Allow. This
+answers slice 0 (b) on the desktop only: the crate has not been built for Android.
+Not built: the Allow and code screens.
+
 The **receiver app shows Allow and the code**. The Android UI must make Allow a
 physical tap that cannot be triggered by the video surface, a notification action, an
 accessibility service or a deep link. The code is shown only after Allow, to the

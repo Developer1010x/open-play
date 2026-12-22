@@ -6,22 +6,25 @@ issues #184 A1, #185 A2, #186 A3, #187 A4).
 > **Status: only the plain-Kotlin core exists.** It is unit-tested on a desktop
 > JVM. There is no app, no APK, and nothing has run on an Android device. The
 > signaling server has been run against the real Rust client on one machine over
-> loopback (`scripts/android-net-interop`), never against a sender on the network.
+> loopback (`scripts/android-net-interop`), and the gate with the real pairing code
+> against a Rust sender's handshake the same way (`scripts/android-pairing-interop`),
+> never against a sender on the network.
 
 ## What is here
 
 | Module | What it holds |
 |---|---|
 | `core-protocol` | Pure Kotlin/JVM, no Android classes. Every `SignalingMessage` with a JSON codec that writes the same bytes as Rust, `validate()` with the same limits, `checkName`, and the receiver `Gate`: Allow, then the code or a remembered proof, one guess per Allow, `busy` for a second sender, cool-down, and the replies sent before Allow. |
-| `core-net` | Pure Kotlin/JVM, no library beyond the JDK. `ReceiverIdentity`: a self-signed ECDSA P-256 certificate and key, saved as `openplay.crt.pem` / `openplay.key.pem` (key 0600, directory 0700) and loaded again; `Fingerprint.of` in the exact Rust format. `SignalingServer`: the TLS WebSocket server with the limits of `server.rs` (table below), handing each validated message to the thread that runs the `Gate` and offering a `GateTransport` for its replies. `ReceiverAdvertiser`: an interface only (see "What is missing"). |
+| `core-crypto` | Pure Kotlin/JVM. `Pairing`: the native methods of `crates/core/openplay-crypto-jni`, loaded only by `Pairing.load(<absolute path>)`. `JniPairingEngine`: the gate's `PairingEngine` over them, one call per method, so the real `pairing.rs` keeps every handle rule. `PairedSendersFile`: the remembered senders in Rust's `PairedStore` format (`paired-senders.json`, keys without colons in lower case, sorted; file 0600, directory 0700; a damaged file is moved aside and is an error, never read as empty). |
+| `core-net` | Pure Kotlin/JVM, no library beyond the JDK. `ReceiverIdentity`: a self-signed ECDSA P-256 certificate and key, saved as `openplay.crt.pem` / `openplay.key.pem` (key 0600, directory 0700) and loaded again; `Fingerprint.of` in the exact Rust format. `SignalingServer`: the TLS WebSocket server with the limits of `server.rs` (table below), handing each validated message to the thread that runs the `Gate` and offering a `GateTransport` for its replies. `ReceiverAdvertiser`: an interface only (see "What is missing"). `ReceiverSession`: the session loop joining the server's events to the `Gate` on one thread, with the person's taps (`decide`, `endSession`) posted to the same thread; messages other than the gate's go to the media layer only for a sender let in. It never logs a status or a message. |
 
 The Rust originals: `crates/core/openplay-protocol/src/message.rs` (wire format and
 limits) and `crates/apps/openplay-receiver/src/net/gate.rs` (the gate).
 
 Pairing cryptography is not written in Kotlin. The gate calls it through
 `PairingEngine`, which has the same shape as the JNI crate `openplay-crypto-jni`
-(branch `feat/prajwall-apk-jni-crate`, its README lists the methods). The tests use
-a fake engine that keeps the JNI's handle rules.
+(its README lists the methods); `core-crypto`'s `JniPairingEngine` is the real one.
+`GateTest` uses a fake engine that keeps the JNI's handle rules.
 
 ## Build and test
 
@@ -37,6 +40,7 @@ From the repository root, as CI runs it (`.github/workflows/android-core.yml`):
 ```sh
 ./android/gradlew -p android test
 scripts/android-net-interop    # also needs cargo
+scripts/android-pairing-interop  # also needs cargo; builds the JNI library
 ```
 
 The tests read the shared vectors from `../fixtures` directly; they are never
@@ -84,6 +88,28 @@ What runs:
   it, and the reply reaches Rust; the fingerprint in lower case without colons
   works too; with a wrong fingerprint Rust refuses ("certificate fingerprint
   mismatch") and nothing reaches the server's queue.
+- `ReceiverSessionTest` (core-net): the session loop over the real server with a
+  stand-in engine: Allow then the right proof, media messages only after that, a
+  wrong proof and a second guess, `busy` for a second sender, a sender that leaves
+  takes its code with it, nothing logged holds the code.
+- `PairedSendersFileTest` (core-crypto): the file as serde_json writes it, read
+  back from a Rust-written one, modes, a damaged file kept aside, forget all.
+- `JniPairingEngineTest` (core-crypto): **skipped** unless
+  `-Popenplay.jniLib=<path to libopenplay_crypto_jni>`. The real handles: one
+  guess, a receiver never proves first; the `Gate` with them, right code,
+  remembered next time with Allow still asked, wrong code then a right one on
+  the same Allow refused.
+- `RustSenderInteropTest` (core-crypto): **skipped** unless both
+  `-Popenplay.jniLib` and `-Popenplay.rustSender=<path>` name the built library
+  and `crates/net/openplay-signaling/examples/pairing_probe.rs`;
+  `scripts/android-pairing-interop` builds both and runs it with
+  `JniPairingEngineTest`. The probe makes the Rust sender's pairing calls in the
+  order of `openplay-sender`'s `handshake.rs` (that function is private to its
+  crate, so this is a mirror, not the sender's own code): it waits for Allow,
+  types the code Kotlin shows, and believes the accept only after the receiver's
+  proof. Also a wrong code, a wrong then a right guess on one Allow (refused), a
+  second sender (`busy`), and a remembered sender (Deny refuses it, Allow lets it
+  in by the secret with no code).
 - `CryptoFixturesTest`: **disabled**. `fixtures/crypto/*.json` need the real
   SPAKE2, so they are checked by `cargo test -p openplay-crypto-jni` and the JNI
   smoke script until a JVM test can load the library.
@@ -178,8 +204,11 @@ the `Gate`; nothing in `core-net` answers a `session_request` by itself.
   closing the raw TCP socket and never closes the `SSLSocket` on top (closing it
   can block); whether Conscrypt then frees its native TLS state promptly, or only
   at garbage collection, has to be checked on a device.
-- `core-media` and `core-crypto` (the JNI binding and the `Pairing` class), from
-  the design note's layout.
-- A `PairingEngine` over the JNI library, and replaying `fixtures/crypto` through it.
+- `core-media`, from the design note's layout.
+- Replaying `fixtures/crypto` on the JVM. The vectors use fixed randomness, and
+  the JNI handles make their own code and nonces, so they cannot be fed through
+  `Pairing`; they stay checked by `cargo test -p openplay-crypto-jni`.
+- The JNI library has never been built for Android or loaded by ART; the Allow
+  and code screens do not exist (the app module).
 - Ping/pong, SDP and ICE handling. The gate leaves them to the media layer, which
   takes them only for a connection where `Gate.isAdmitted` is true.

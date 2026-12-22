@@ -18,3 +18,4 @@ dependencyResolutionManagement {
 
 include(":core-protocol")
 include(":core-net")
+include(":core-crypto")
