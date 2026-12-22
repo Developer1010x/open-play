@@ -464,11 +464,3 @@ Live captions (being added; off by default, nothing is shown to users yet) use *
 ## Licence
 
 OpenPlay is licensed under the GNU General Public License v3.0 or later. See [LICENSE](LICENSE).
-
----
-
-<div align="center">
-
-Built by **S. Prajwall Narayana** · [Portfolio](https://sprajwallnarayana.vercel.app) · [GitHub](https://github.com/Developer1010x)
-
-</div>
