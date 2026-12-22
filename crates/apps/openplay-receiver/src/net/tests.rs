@@ -2460,6 +2460,7 @@ async fn items_refused_in_a_row_close_the_channel() {
 fn clipboard_text_does_not_show_in_debug_output() {
     let view = ClipboardView {
         arrived: Some(ArrivedText {
+            at: std::time::Instant::now(),
             connection: ConnectionId::for_test(1),
             sender_name: "Guest".to_string(),
             text: "top secret".to_string(),
@@ -2539,6 +2540,7 @@ fn text_that_waits_is_dropped_when_sharing_stops() {
     send_as_owner(&mut session, clipboard_request());
     decide_clipboard(&mut session, id, true);
     session.clipboard.view.lock().unwrap().arrived = Some(ArrivedText {
+        at: std::time::Instant::now(),
         connection: ConnectionId::for_test(1),
         sender_name: "Guest".to_string(),
         text: "waiting".to_string(),
@@ -2550,15 +2552,16 @@ fn text_that_waits_is_dropped_when_sharing_stops() {
     // this device, and not by the end of a session that never shared.
     let mut other = join(&mut session, 2);
     drain(&mut other);
-    let waiting = || ArrivedText {
+    let waiting = ArrivedText {
+        at: std::time::Instant::now(),
         connection: ConnectionId::for_test(2),
         sender_name: "Other".to_string(),
         text: "from the other device".to_string(),
     };
-    session.clipboard.view.lock().unwrap().arrived = Some(waiting());
+    session.clipboard.view.lock().unwrap().arrived = Some(waiting.clone());
     session.stop_clipboard(id);
     session.tear_down(id, SessionEndReason::UserStopped);
-    assert!(session.clipboard.view.lock().unwrap().arrived == Some(waiting()));
+    assert!(session.clipboard.view.lock().unwrap().arrived == Some(waiting));
     session.stop_clipboard(ConnectionId::for_test(2));
     assert!(session.clipboard.view.lock().unwrap().arrived.is_none());
 }

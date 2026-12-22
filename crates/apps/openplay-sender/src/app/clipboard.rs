@@ -272,6 +272,28 @@ mod tests {
         );
     }
 
+    /// A window without focus is not written to: some systems drop the write
+    /// and say nothing. The text waits, and no notice claims it was copied.
+    #[test]
+    fn text_waits_while_the_window_has_no_focus() {
+        let control = shared();
+        control.set_clipboard_arrived("from the board".into());
+        let ctx = egui::Context::default();
+        let frame = |focused: bool| {
+            let mut notice = None;
+            let input = egui::RawInput {
+                focused,
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                notice = put_arrived(ctx, [("Board", &control)].into_iter());
+            });
+            (output.platform_output.copied_text, notice.is_some())
+        };
+        assert_eq!(frame(false), (String::new(), false));
+        assert_eq!(frame(true), ("from the board".to_string(), true));
+    }
+
     /// Two receivers' texts in one frame, or one written by the receiving
     /// side of the combined app: one write per frame, nothing is dropped.
     #[test]
