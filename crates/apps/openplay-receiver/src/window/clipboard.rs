@@ -68,12 +68,12 @@ impl ReceiverWindow {
             ));
             return;
         }
-        theme::copy_text(ctx, arrived.text);
+        theme::copy_text(ctx, arrived.text.clone());
         // Only a focused window writes (see `theme::clipboard_free`); the
         // system does not say whether the write worked.
-        self.clipboard.arrived = Some(theme::Notice::new(format!(
-            "Text from {} was put on the clipboard.",
-            arrived.sender_name
+        self.clipboard.arrived = Some(theme::Notice::new(theme::clipboard_arrival_text(
+            &arrived.sender_name,
+            &arrived.text,
         )));
     }
 
@@ -187,6 +187,16 @@ impl ReceiverWindow {
                     .small()
                     .color(theme::MUTED),
                 );
+                if ask.via_internet {
+                    ui.label(
+                        RichText::new(
+                            "This cast comes over the internet, through a relay. Text \
+                             sent in either direction crosses the internet.",
+                        )
+                        .small()
+                        .color(theme::WARNING),
+                    );
+                }
             });
         });
         ui.add_space(4.0);
@@ -201,6 +211,22 @@ impl ReceiverWindow {
     }
 
     fn clipboard_peer(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, peer: &ClipboardPeer) {
+        if !peer.connected {
+            // Allow was pressed; the sender has not opened its channel yet.
+            ui.label(
+                RichText::new(format!(
+                    "Clipboard allowed for {}. Waiting for it to connect.",
+                    peer.sender_name
+                ))
+                .strong(),
+            );
+            if ui.button("Stop").clicked() {
+                if let Some(net) = &self.net {
+                    net.stop_clipboard(peer.connection);
+                }
+            }
+            return;
+        }
         ui.label(RichText::new(format!("Clipboard shared with {}", peer.sender_name)).strong());
         ui.horizontal(|ui| {
             let waiting = self.clipboard.waiting.is_some();
@@ -268,6 +294,7 @@ mod tests {
 
     fn peer() -> ClipboardPeer {
         ClipboardPeer {
+            connected: true,
             connection: id(1),
             sender_name: "Guest".into(),
         }
@@ -359,6 +386,7 @@ mod tests {
         *view.lock().unwrap() = ClipboardView {
             shared: vec![peer()],
             ask: Some(ClipboardAsk {
+                via_internet: false,
                 connection: id(1),
                 sender_name: "Guest".into(),
                 prompt,
@@ -372,6 +400,55 @@ mod tests {
         let texts = frame(&mut window, &ctx, vec![], question);
         assert!(texts.contains("including passwords"), "{texts}");
         assert!(texts.contains("stays there after the cast"), "{texts}");
+    }
+
+    /// Allow was pressed but the channel is not open: Stop is there, and
+    /// "Send clipboard" is not (nothing could cross yet).
+    #[test]
+    fn an_unconnected_peer_has_stop_but_no_send() {
+        let ctx = egui::Context::default();
+        let view = SharedClipboardView::default();
+        view.lock().unwrap().shared = vec![ClipboardPeer {
+            connected: false,
+            ..peer()
+        }];
+        let (net, _sent) = NetHandle::for_test(view);
+        let mut window = ReceiverWindow::new(&ctx, AppConfig::default(), Some(net), false);
+        frame(&mut window, &ctx, vec![], None);
+        let texts = frame(&mut window, &ctx, vec![], None);
+        assert!(texts.contains("Waiting for it to connect"), "{texts}");
+        assert!(texts.contains("Stop"), "{texts}");
+        assert!(!texts.contains("Send clipboard"), "{texts}");
+    }
+
+    /// A cast that comes through the relay says that text crosses the internet.
+    #[test]
+    fn the_question_says_so_when_the_cast_comes_over_the_internet() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = openplay_crypto::pairing::PairedStore::new(dir.path().join("paired.json"));
+        let prompt = openplay_abilities::clipboard::request_clipboard(
+            &mut openplay_abilities::Abilities::new(store),
+            "1",
+            "Guest",
+        )
+        .unwrap()
+        .id();
+        for via_internet in [false, true] {
+            let ctx = egui::Context::default();
+            let view = SharedClipboardView::default();
+            view.lock().unwrap().ask = Some(ClipboardAsk {
+                connection: id(1),
+                sender_name: "Guest".into(),
+                prompt,
+                via_internet,
+            });
+            let (net, _sent) = NetHandle::for_test(view);
+            let mut window = ReceiverWindow::new(&ctx, AppConfig::default(), Some(net), false);
+            let question = Some(Question::ClipboardAsk(id(1), prompt));
+            frame(&mut window, &ctx, vec![], question);
+            let texts = frame(&mut window, &ctx, vec![], question);
+            assert_eq!(texts.contains("over the internet"), via_internet, "{texts}");
+        }
     }
 
     /// Text the sender side put on the clipboard this frame is not
@@ -474,6 +551,7 @@ mod tests {
         let ctx = egui::Context::default();
         let view = SharedClipboardView::default();
         view.lock().unwrap().ask = Some(ClipboardAsk {
+            via_internet: false,
             connection: id(1),
             sender_name: "Guest".into(),
             prompt,

@@ -65,12 +65,17 @@ pub struct ClipboardAsk {
     pub sender_name: String,
     /// The answer must name this question.
     pub prompt: PromptId,
+    /// The cast came through a relay, so text may cross the internet.
+    pub via_internet: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClipboardPeer {
     pub connection: ConnectionId,
     pub sender_name: String,
+    /// The `clipboard` channel is open. Before that Allow was pressed and
+    /// nothing can cross yet, but Stop must already be there.
+    pub connected: bool,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -241,12 +246,17 @@ impl SessionLoop {
         match asked {
             Ok(prompt) => {
                 info!(%connection, "Sender asks to share clipboards; asking the user");
+                let via_internet = self
+                    .active
+                    .iter()
+                    .any(|a| a.connection == connection && a.via_relay);
                 self.clipboard.links.entry(connection).or_default().prompt = Some(prompt);
                 edit_view(&self.clipboard.view, |view| {
                     view.ask = Some(ClipboardAsk {
                         connection,
                         sender_name: name.to_string(),
                         prompt,
+                        via_internet,
                     });
                 });
             }
@@ -306,6 +316,17 @@ impl SessionLoop {
                 if let Some(link) = self.clipboard.links.get(&connection) {
                     link.allowed.store(true, Ordering::SeqCst);
                 }
+                // From now on the person can see it and stop it, even before
+                // the sender opens its channel.
+                let name = active.display_name.clone();
+                edit_view(&self.clipboard.view, |view| {
+                    view.shared.retain(|p| p.connection != connection);
+                    view.shared.push(ClipboardPeer {
+                        connection,
+                        sender_name: name,
+                        connected: false,
+                    });
+                });
                 answer(&active.reply, AbilityAction::Grant);
             }
             Outcome::Denied { .. } => {
@@ -376,6 +397,7 @@ impl SessionLoop {
             view.shared.push(ClipboardPeer {
                 connection,
                 sender_name: name.clone(),
+                connected: true,
             });
         });
         let job = ClipboardTask {
@@ -657,7 +679,10 @@ impl ClipboardTask {
             ));
         }
         edit_view(&self.view, |view| {
-            view.shared.retain(|p| p.connection != self.connection);
+            // Only this channel's own (connected) row: a person may already have
+            // allowed the device again, which adds a new, unconnected row.
+            view.shared
+                .retain(|p| p.connection != self.connection || !p.connected);
         });
     }
 }

@@ -71,9 +71,9 @@ fn put_arrived<'a>(
     }
     let (name, text) =
         casts.find_map(|(name, control)| Some((name, control.take_clipboard_arrived()?)))?;
-    theme::copy_text(ctx, text);
-    Some(theme::Notice::new(format!(
-        "Text from {name} was put on the clipboard."
+    theme::copy_text(ctx, text.clone());
+    Some(theme::Notice::new(theme::clipboard_arrival_text(
+        name, &text,
     )))
 }
 
@@ -95,6 +95,21 @@ fn hand_over_paste<'a>(
             control.end_clipboard_read();
             control.send_clipboard(text);
         }
+    }
+}
+
+/// Said when the cast goes through a relay: clipboard text then crosses the
+/// internet, not only this network.
+fn internet_warning(ui: &mut egui::Ui, control: &CastControl) {
+    if control.via_internet() {
+        ui.label(
+            RichText::new(
+                "This cast goes through a relay over the internet. Clipboard text \
+                 crosses the internet.",
+            )
+            .small()
+            .color(theme::WARNING),
+        );
     }
 }
 
@@ -122,6 +137,7 @@ pub(super) fn clipboard_row(ui: &mut egui::Ui, control: &CastControl, reading: b
                         .small()
                         .color(theme::MUTED),
                 );
+                internet_warning(ui, control);
             }
         }
         ClipboardShare::Asking => {
@@ -163,6 +179,7 @@ pub(super) fn clipboard_row(ui: &mut egui::Ui, control: &CastControl, reading: b
                     .small()
                     .color(theme::WARNING),
             );
+            internet_warning(ui, control);
         }
     }
     if let Some(note) = control.clipboard_note() {

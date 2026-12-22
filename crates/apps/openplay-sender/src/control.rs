@@ -127,6 +127,8 @@ struct Live {
     stats: Option<CastStats>,
     limit: Option<Duration>,
     deadline: Option<Instant>,
+    /// The cast goes through a relay, so what it carries crosses the internet.
+    via_internet: bool,
 }
 
 /// Handle of one cast. All clones point to the same cast.
@@ -285,6 +287,15 @@ impl CastControl {
         if !possible {
             live.files.request = None;
         }
+    }
+
+    /// Set by whoever starts the cast: it goes through a relay.
+    pub fn set_via_internet(&self, via_internet: bool) {
+        self.live().via_internet = via_internet;
+    }
+
+    pub fn via_internet(&self) -> bool {
+        self.live().via_internet
     }
 
     pub fn files_possible(&self) -> bool {
@@ -543,6 +554,14 @@ mod tests {
         assert_eq!(control.take_clipboard_to_send(), None);
         assert_eq!(control.take_clipboard_arrived(), None);
         assert_eq!(control.clipboard_read_since(), None);
+    }
+
+    #[test]
+    fn a_cast_knows_if_it_goes_through_a_relay() {
+        let control = CastControl::new(None);
+        assert!(!control.via_internet());
+        control.set_via_internet(true);
+        assert!(control.clone().via_internet());
     }
 
     /// Text that waited longer than the limit is dropped with a sentence, not

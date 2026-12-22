@@ -269,6 +269,7 @@ impl SenderApp {
                         return;
                     }
                 };
+                control.set_via_internet(target.is_reach());
                 let rt_handle = handle.clone();
                 std::thread::spawn(move || {
                     rt_handle.block_on(start_openplay_cast(
