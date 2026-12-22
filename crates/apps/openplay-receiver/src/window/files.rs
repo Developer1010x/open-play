@@ -237,7 +237,7 @@ impl ReceiverWindow {
 }
 
 /// A question in the middle of the screen, over whatever is shown.
-fn question_window(ctx: &egui::Context, id: &str, contents: impl FnOnce(&mut egui::Ui)) {
+pub(super) fn question_window(ctx: &egui::Context, id: &str, contents: impl FnOnce(&mut egui::Ui)) {
     egui::Window::new(id)
         .title_bar(false)
         .resizable(false)

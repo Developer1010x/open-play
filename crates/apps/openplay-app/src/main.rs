@@ -238,6 +238,11 @@ impl eframe::App for App {
         self.sender.poll();
         // A remote screen being viewed is announced on every page.
         self.remote.poll(ctx);
+        // The receiver's own timers (the iPhone and Mac code) keep running
+        // while another page is shown. Dropping it stops them.
+        if let Some(receiver) = &mut self.receiver {
+            receiver.poll_background(ctx);
+        }
 
         let fullscreen_video = self.page == Page::Receive
             && ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))

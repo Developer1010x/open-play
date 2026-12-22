@@ -10,7 +10,8 @@ inside the client buffer. Applied by scripts/build-uxplay to a copy of
 third_party/uxplay; third_party/ itself stays unmodified. Drop it when
 upstream fixes the check.
 
-Licence: GPL-3.0, as UxPlay.
+Licence: LGPL-2.1-or-later, as lib/raop_handlers.h, which it changes (its
+modification notice is added by 0002).
 ---
 --- a/lib/raop_handlers.h	2026-12-16 01:24:03.671285482 +0530
 +++ b/lib/raop_handlers.h	2026-12-16 01:24:03.672929379 +0530

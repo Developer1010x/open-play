@@ -151,7 +151,7 @@ OpenPlay is under active development. **Wired** means the code path is there. **
 | Receiver: grid of up to 5 senders, presenter control, drawing, touch, room mode for boards | Unit-tested; not tried on a real board |
 | Linux tray icon, command line | Built; the tray menu was read back over D-Bus, never seen working by a person |
 | Play a file on a DLNA TV | Built; never tried on a real TV |
-| Receiving from iPhones and Macs (vendored UxPlay) | Vendored, built separately; **not wired into the receiver yet** |
+| Receiving from iPhones and Macs (vendored UxPlay) | Built separately with `scripts/build-uxplay`; the receiver can start it (Linux only, off by default, a 4-digit PIN). **Never tried with an Apple device in this form** |
 | Screen capture on macOS and Windows | Written, **not tested** |
 
 The full table, with the files behind each row, is in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md). What comes next is in the [roadmap](docs/roadmap.md).
@@ -454,7 +454,7 @@ Open an issue before a large change. Small fixes can go straight to a pull reque
 
 ## Credits
 
-Receiving from iPhones, iPads and Macs (being added; not yet wired into the receiver) builds on **[UxPlay](https://github.com/FDH2/UxPlay)** by F. Duncanh and contributors, and on the work it inherits from RPiPlay, ShairPlay, PlayFair and dsafa22's AirplayServer. It is included unmodified under its own GPL-3.0 licence in `third_party/uxplay/`; see [third_party/README.md](third_party/README.md) for every author and licence.
+Receiving from iPhones, iPads and Macs (Linux only, off by default) builds on **[UxPlay](https://github.com/FDH2/UxPlay)** by F. Duncanh and contributors, and on the work it inherits from RPiPlay, ShairPlay, PlayFair and dsafa22's AirplayServer. Its source is included as upstream wrote it, under its own licences (GPL-3.0, with LGPL-2.1+ and MIT parts), in `third_party/uxplay/`; OpenPlay builds it with the small patches in `patches/uxplay/`, so the binary it ships is a modified UxPlay. See [third_party/README.md](third_party/README.md) for every author, licence and patch.
 
 Live captions (being added; off by default, nothing is shown to users yet) use **[Whisper](https://github.com/openai/whisper)**, OpenAI's speech recognition model, run on the device only. They load it through **[whisper.cpp](https://github.com/ggml-org/whisper.cpp)** by Georgi Gerganov and the ggml authors (MIT) and its Rust bindings **[whisper-rs](https://codeberg.org/tazz4843/whisper-rs)** by tazz4843 and contributors (Unlicense). The model file is downloaded by the user, not shipped.
 
