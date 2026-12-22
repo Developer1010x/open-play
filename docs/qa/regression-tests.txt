@@ -46,4 +46,4 @@ RG20 no  openplay-abilities consent  a_second_request_while_a_prompt_is_open_get
 RG21 yes openplay-receiver lib       a_version_mismatch_is_rejected_without_a_prompt       # v2 meets v3 cleanly (PROTOCOL_VERSION 3, #93, #168)
 RG22 no  openplay-abilities quick_send_transfer a_hostile_file_name_is_refused_and_nothing_is_written # Quick Send: no ../ or absolute paths (#96)
 RG23 no  openplay-abilities lib      never_overwrites                                      # Quick Send: a second file never replaces the first (#96)
-RG24 no  openplay-abilities lib      password_manager_copy_is_not_sent                     # Clipboard: password-manager copies stay local (#97)
+RG24 no  openplay-abilities lib      password_manager_copy_is_not_sent                     # Clipboard, the rule only: a copy marked secret is refused. NOT the app, which cannot see the mark (#97)
