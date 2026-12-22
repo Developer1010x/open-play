@@ -4,7 +4,8 @@ name: Android core
 # format and the receiver gate, replaying the shared vectors in fixtures/,
 # fixtures/README.md) and android/core-net (certificate, fingerprint and the TLS
 # WebSocket server, also run against the real Rust client by
-# scripts/android-net-interop). No Android SDK is needed. Not yet a required check.
+# scripts/android-net-interop), and android/core-notices (Notice Sync on the
+# phone, replaying fixtures/notices). No Android SDK is needed. Not yet a required check.
 
 on:
   workflow_dispatch:
@@ -19,6 +20,9 @@ on:
       - "crates/core/openplay-crypto/**"
       - "crates/core/openplay-protocol/**"
       - "scripts/android-net-interop"
+      # android/core-notices replays the vectors notice_sync writes.
+      - "crates/abilities/openplay-abilities/src/notice_sync/**"
+      - "crates/abilities/openplay-abilities/tests/notice_fixtures.rs"
   pull_request:
     paths:
       - "android/**"
@@ -29,6 +33,9 @@ on:
       - "crates/core/openplay-crypto/**"
       - "crates/core/openplay-protocol/**"
       - "scripts/android-net-interop"
+      # android/core-notices replays the vectors notice_sync writes.
+      - "crates/abilities/openplay-abilities/src/notice_sync/**"
+      - "crates/abilities/openplay-abilities/tests/notice_fixtures.rs"
 
 permissions:
   contents: read

@@ -1,0 +1,2397 @@
+{
+  "about": "notice_sync::NoticeSync::handle over scripted runs for one device. A post is accepted (queued or replaced) or dropped with a reason; nothing is flushed except by revoke.",
+  "cases": [
+    {
+      "name": "nothing_allowed_by_default",
+      "steps": [
+        {
+          "op": "grant"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "1",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "unknown_app"
+        }
+      ]
+    },
+    {
+      "name": "only_the_allowed_app",
+      "steps": [
+        {
+          "op": "grant"
+        },
+        {
+          "app_id": "good.app",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "good.app",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "1",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "evil.app",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "2",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "unknown_app"
+        }
+      ]
+    },
+    {
+      "name": "nothing_without_the_grant",
+      "steps": [
+        {
+          "app_id": "a.b",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "1",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "not_granted"
+        },
+        {
+          "id": "1",
+          "op": "withdraw",
+          "result": "not_granted"
+        }
+      ]
+    },
+    {
+      "name": "allow_list_bounded",
+      "steps": [
+        {
+          "app_id": "app.n0",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n1",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n2",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n3",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n4",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n5",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n6",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n7",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n8",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n9",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n10",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n11",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n12",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n13",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n14",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n15",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n16",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n17",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n18",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n19",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n20",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n21",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n22",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n23",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n24",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n25",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n26",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n27",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n28",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n29",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n30",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n31",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n32",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n33",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n34",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n35",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n36",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n37",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n38",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n39",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n40",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n41",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n42",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n43",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n44",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n45",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n46",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n47",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n48",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n49",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n50",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n51",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n52",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n53",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n54",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n55",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n56",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n57",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n58",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n59",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n60",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n61",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n62",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n63",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n64",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n65",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n66",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n67",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n68",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n69",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n70",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n71",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n72",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n73",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n74",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n75",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n76",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n77",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n78",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n79",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n80",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n81",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n82",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n83",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n84",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n85",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n86",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n87",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n88",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n89",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n90",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n91",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n92",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n93",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n94",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n95",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n96",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n97",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n98",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n99",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n100",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n101",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n102",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n103",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n104",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n105",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n106",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n107",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n108",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n109",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n110",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n111",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n112",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n113",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n114",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n115",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n116",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n117",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n118",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n119",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n120",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n121",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n122",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n123",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n124",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n125",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n126",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n127",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n128",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n129",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n130",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n131",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n132",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n133",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n134",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n135",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n136",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n137",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n138",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n139",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n140",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n141",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n142",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n143",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n144",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n145",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n146",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n147",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n148",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n149",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n150",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n151",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n152",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n153",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n154",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n155",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n156",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n157",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n158",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n159",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n160",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n161",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n162",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n163",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n164",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n165",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n166",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n167",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n168",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n169",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n170",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n171",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n172",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n173",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n174",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n175",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n176",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n177",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n178",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n179",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n180",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n181",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n182",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n183",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n184",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n185",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n186",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n187",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n188",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n189",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n190",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n191",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n192",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n193",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n194",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n195",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n196",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n197",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n198",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n199",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "one.more",
+          "op": "allow",
+          "result": "full"
+        },
+        {
+          "app_id": "app.n0",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n0",
+          "op": "disallow",
+          "result": true
+        },
+        {
+          "app_id": "one.more",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "bad id",
+          "error": {
+            "field": "app id",
+            "kind": "bad_char"
+          },
+          "op": "allow",
+          "result": "invalid"
+        },
+        {
+          "app_id": "",
+          "error": {
+            "field": "app id",
+            "kind": "empty"
+          },
+          "op": "allow",
+          "result": "invalid"
+        },
+        {
+          "app_id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "error": {
+            "field": "app id",
+            "kind": "too_long"
+          },
+          "op": "allow",
+          "result": "invalid"
+        },
+        {
+          "app_id": "never.allowed",
+          "op": "disallow",
+          "result": false
+        }
+      ]
+    },
+    {
+      "name": "per_app_rate_limit",
+      "steps": [
+        {
+          "op": "grant"
+        },
+        {
+          "app_id": "a.b",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "c.d",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n0",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 1,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n1",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 2,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n2",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 3,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n3",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 4,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n4",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 100,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "late",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "rate_limited"
+        },
+        {
+          "at_ms": 100,
+          "notice": {
+            "app_id": "c.d",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "other",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 9999,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "edge",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "rate_limited"
+        },
+        {
+          "at_ms": 10000,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "again",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        }
+      ]
+    },
+    {
+      "name": "global_rate_limit",
+      "steps": [
+        {
+          "op": "grant"
+        },
+        {
+          "app_id": "app.n0",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n1",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n2",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n3",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n4",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n5",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n6",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n7",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n8",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n9",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "app.n10",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "app.n0",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n0",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "app.n1",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n1",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "app.n2",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n2",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "app.n3",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n3",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "app.n4",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n4",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "app.n5",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n5",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "app.n6",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n6",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "app.n7",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n7",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "app.n8",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n8",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "app.n9",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n9",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "app.n10",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n10",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "rate_limited"
+        },
+        {
+          "at_ms": 10000,
+          "notice": {
+            "app_id": "app.n0",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "after",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        }
+      ]
+    },
+    {
+      "name": "refused_posts_do_not_use_the_budget",
+      "steps": [
+        {
+          "op": "grant"
+        },
+        {
+          "app_id": "a.b",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n0",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n1",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n2",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n3",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n4",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 5000,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "spam",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "rate_limited"
+        },
+        {
+          "at_ms": 5000,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "spam",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "rate_limited"
+        },
+        {
+          "at_ms": 5000,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "spam",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "rate_limited"
+        },
+        {
+          "at_ms": 5000,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "spam",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "rate_limited"
+        },
+        {
+          "at_ms": 5000,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "spam",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "rate_limited"
+        },
+        {
+          "at_ms": 5000,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "spam",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "rate_limited"
+        },
+        {
+          "at_ms": 5000,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "spam",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "rate_limited"
+        },
+        {
+          "at_ms": 5000,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "spam",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "rate_limited"
+        },
+        {
+          "at_ms": 5000,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "spam",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "rate_limited"
+        },
+        {
+          "at_ms": 5000,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "spam",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "rate_limited"
+        },
+        {
+          "at_ms": 5000,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "spam",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "rate_limited"
+        },
+        {
+          "at_ms": 5000,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "spam",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "rate_limited"
+        },
+        {
+          "at_ms": 5000,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "spam",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "rate_limited"
+        },
+        {
+          "at_ms": 5000,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "spam",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "rate_limited"
+        },
+        {
+          "at_ms": 5000,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "spam",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "rate_limited"
+        },
+        {
+          "at_ms": 5000,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "spam",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "rate_limited"
+        },
+        {
+          "at_ms": 5000,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "spam",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "rate_limited"
+        },
+        {
+          "at_ms": 5000,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "spam",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "rate_limited"
+        },
+        {
+          "at_ms": 5000,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "spam",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "rate_limited"
+        },
+        {
+          "at_ms": 5000,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "spam",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "rate_limited"
+        },
+        {
+          "at_ms": 10000,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "ok",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        }
+      ]
+    },
+    {
+      "name": "clock_going_backwards",
+      "steps": [
+        {
+          "op": "grant"
+        },
+        {
+          "app_id": "a.b",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "at_ms": 50000,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n0",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 50000,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n1",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 50000,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n2",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 50000,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n3",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 50000,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n4",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "earlier",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "rate_limited"
+        },
+        {
+          "at_ms": 60000,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "later",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        }
+      ]
+    },
+    {
+      "name": "a_replace_counts_against_the_rate",
+      "steps": [
+        {
+          "op": "grant"
+        },
+        {
+          "app_id": "a.b",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "same",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "same",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "same",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "same",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "same",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "same",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "rate_limited"
+        }
+      ]
+    },
+    {
+      "name": "replace_and_withdraw",
+      "steps": [
+        {
+          "op": "grant"
+        },
+        {
+          "app_id": "a.b",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "1",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "1",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "id": "1",
+          "op": "withdraw",
+          "result": "withdrawn"
+        },
+        {
+          "id": "1",
+          "op": "withdraw",
+          "result": "nothing_to_withdraw"
+        },
+        {
+          "id": "never",
+          "op": "withdraw",
+          "result": "nothing_to_withdraw"
+        }
+      ]
+    },
+    {
+      "name": "disallow_takes_an_app_away",
+      "steps": [
+        {
+          "op": "grant"
+        },
+        {
+          "app_id": "a.one",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "app_id": "b.two",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "a.one",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "1",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "b.two",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "3",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "app_id": "a.one",
+          "op": "disallow",
+          "result": true
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "a.one",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "4",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "unknown_app"
+        },
+        {
+          "id": "1",
+          "op": "withdraw",
+          "result": "nothing_to_withdraw"
+        },
+        {
+          "id": "3",
+          "op": "withdraw",
+          "result": "withdrawn"
+        }
+      ]
+    },
+    {
+      "name": "revoke_clears_and_regrant_starts_fresh",
+      "steps": [
+        {
+          "op": "grant"
+        },
+        {
+          "app_id": "a.b",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n0",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n1",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n2",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n3",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "n4",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "op": "revoke"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "x",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "not_granted"
+        },
+        {
+          "id": "n0",
+          "op": "withdraw",
+          "result": "not_granted"
+        },
+        {
+          "op": "grant"
+        },
+        {
+          "at_ms": 0,
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "y",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "accepted"
+        },
+        {
+          "id": "n0",
+          "op": "withdraw",
+          "result": "nothing_to_withdraw"
+        },
+        {
+          "id": "y",
+          "op": "withdraw",
+          "result": "withdrawn"
+        }
+      ]
+    },
+    {
+      "name": "invalid_notices",
+      "steps": [
+        {
+          "op": "grant"
+        },
+        {
+          "app_id": "a.b",
+          "op": "allow",
+          "result": "ok"
+        },
+        {
+          "at_ms": 0,
+          "error": {
+            "field": "id",
+            "kind": "bad_char"
+          },
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "bad id",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "invalid"
+        },
+        {
+          "at_ms": 0,
+          "error": {
+            "field": "app id",
+            "kind": "bad_char"
+          },
+          "notice": {
+            "app_id": "bad app",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "1",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "invalid"
+        },
+        {
+          "at_ms": 0,
+          "error": {
+            "field": null,
+            "kind": "no_text"
+          },
+          "notice": {
+            "app_id": "a.b",
+            "app_label": "Chat",
+            "body": "",
+            "id": "t",
+            "posted_at_ms": 1,
+            "title": "​"
+          },
+          "op": "post",
+          "result": "invalid"
+        },
+        {
+          "at_ms": 0,
+          "error": {
+            "field": "id",
+            "kind": "bad_char"
+          },
+          "notice": {
+            "app_id": "un.known",
+            "app_label": "Chat",
+            "body": "hello",
+            "id": "bad id",
+            "posted_at_ms": 1,
+            "title": "Alice"
+          },
+          "op": "post",
+          "result": "invalid"
+        }
+      ]
+    }
+  ],
+  "device_id": "phone-1",
+  "limits": {
+    "global_rate_max": 10,
+    "max_allowed_apps": 200,
+    "max_app_id_chars": 128,
+    "max_app_label_chars": 64,
+    "max_body_chars": 500,
+    "max_id_chars": 64,
+    "max_queue": 20,
+    "max_raw_field_bytes": 16384,
+    "max_shown_tracked": 64,
+    "max_title_chars": 100,
+    "per_app_rate_max": 5,
+    "rate_window_ms": 10000
+  }
+}

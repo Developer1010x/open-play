@@ -14,6 +14,7 @@ issues #184 A1, #185 A2, #186 A3, #187 A4).
 |---|---|
 | `core-protocol` | Pure Kotlin/JVM, no Android classes. Every `SignalingMessage` with a JSON codec that writes the same bytes as Rust, `validate()` with the same limits, `checkName`, and the receiver `Gate`: Allow, then the code or a remembered proof, one guess per Allow, `busy` for a second sender, cool-down, and the replies sent before Allow. |
 | `core-net` | Pure Kotlin/JVM, no library beyond the JDK. `ReceiverIdentity`: a self-signed ECDSA P-256 certificate and key, saved as `openplay.crt.pem` / `openplay.key.pem` (key 0600, directory 0700) and loaded again; `Fingerprint.of` in the exact Rust format. `SignalingServer`: the TLS WebSocket server with the limits of `server.rs` (table below), handing each validated message to the thread that runs the `Gate` and offering a `GateTransport` for its replies. `ReceiverAdvertiser`: an interface only (see "What is missing"). |
+| `core-notices` | Pure Kotlin/JVM, no Android classes (issue #198). The phone side of Notice Sync, ported from `crates/abilities/openplay-abilities/src/notice_sync`: `sanitize` with the same cleaning and limits, `AppAllowList` (empty by default), and `NoticeSource`, which applies the computer's checks in its order (grant, shape, allow list, per-app and global rate limits on an injected clock) so that nothing is sent for an app the person did not allow. Section "Notice Sync (core-notices)" below. |
 
 The Rust originals: `crates/core/openplay-protocol/src/message.rs` (wire format and
 limits) and `crates/apps/openplay-receiver/src/net/gate.rs` (the gate).
@@ -161,6 +162,29 @@ the `Gate`; nothing in `core-net` answers a `session_request` by itself.
   right code still gets in, and the sender is asked for the code next time.
 - Not ported: the 800 ms arming delay on new questions (`window/question.rs`).
   That belongs to the app's UI.
+
+## Notice Sync (core-notices)
+
+The Rust side is the computer's (`notice_sync`, unit-tested, not wired); it has
+**no wire format yet**, so this module produces `NoticeMessage.Post` /
+`NoticeMessage.Withdraw` objects, not bytes. `fixtures/notices/` pins
+`sanitize` and scripted runs of `NoticeSync::handle`; `NoticeFixturesTest`
+replays them. Rules the phone adds, not in Rust:
+
+- The listener's `key` is never sent: the id is the first 128 bits of
+  HMAC-SHA256(per-session random key, `key`), 32 hex characters, because a key
+  can break Rust's id rule (over 64 characters, a space in the tag).
+- An app not on the list is turned away before its text is read; a notice with
+  `VISIBILITY_SECRET` is never sent. Whether `VISIBILITY_PRIVATE` notices should
+  send their public version instead is not decided.
+- A dismissal is sent only for an id this session sent, and at most
+  `MAX_SHOWN_TRACKED + MAX_QUEUE` (84) ids are remembered.
+- The text sent is already cleaned and cut; Rust's `sanitize` leaves it
+  unchanged (checked for every fixture on both sides).
+
+Not built: the `NotificationListenerService`, the allow-list screen and its
+storage, the transport (a data channel and a message format, which need a
+`PROTOCOL_VERSION` decision), and anything on a device.
 
 ## What is missing
 

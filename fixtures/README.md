@@ -16,12 +16,15 @@ The Rust tests write the files. Never edit them by hand.
 | `crypto/code_exchange.json` | `crates/core/openplay-crypto/src/pairing/fixtures.rs` | SPAKE2 code exchanges with fixed randomness: the code, the fingerprint each side was given, both messages (`receiver_pub_ecdh`, `sender_pub_ecdh`), both keys, `pin_proof`, `confirm`, whether each side accepts the other's proof, the `remembered_secret`, how `verify` reads damaged proofs, and peer messages that `finish` must refuse. Cases: the right code, a code with leading zeros, a wrong code, and the right code over a relay's certificate. |
 | `crypto/certificate_fingerprint.json` | `crates/core/openplay-crypto/tests/fingerprint_fixtures.rs` | `certificate_fingerprint`: SHA-256 of DER bytes as upper-case hex pairs joined by `:` (the `fp` TXT value), with the normalised form. One case is a real `CertificateManager` certificate (public part only, PEM). A certificate cannot be made again from a seed, so the compare run recomputes the fingerprint of the saved certificate instead of a fresh one. Replayed by `android/core-net` (`ReceiverIdentityTest`). |
 | `crypto/remembered.json` | the same file | A remembered device: the secret, both nonces, both `auth_proof`s, and the checks that must pass or fail (replay, swapped nonces, another certificate, the wrong side). It also holds `sender_id_for` outputs and how a fingerprint is normalised. |
+| `notices/sanitize.json` | `crates/abilities/openplay-abilities/tests/notice_fixtures.rs` | Notice Sync's `sanitize`: an untrusted notice in, the cleaned notice (`expect: ok`) or the refusal (`kind`, `field`) out, with every limit. Rust also checks that cleaning a cleaned notice changes nothing. Replayed by `android/core-notices` (`NoticeFixturesTest`). Notice Sync has no wire format yet, so these pin rules, not bytes. |
+| `notices/sync.json` | the same file | Scripted runs of `NoticeSync::handle` for one device: `grant`, `revoke`, `allow`, `disallow`, `post` (at a clock time) and `withdraw`, each with Rust's result. |
 
 ## Regenerate
 
 ```sh
 OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-protocol fixtures
 OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-crypto fixtures
+OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-abilities fixtures
 ```
 
 Without the variable the same tests compare. They fail, and print the command
