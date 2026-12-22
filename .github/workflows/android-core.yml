@@ -14,6 +14,8 @@ name: Android core
 
 on:
   workflow_dispatch:
+  # release.yml runs these tests before it builds anything.
+  workflow_call:
   push:
     branches: [master]
     paths:
@@ -70,7 +72,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-core-${{ github.ref }}
+  # github.workflow is the caller's name when release.yml calls this.
+  group: android-core-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

@@ -1,10 +1,12 @@
 name: macOS DMG (dry run)
 
-# Manual only, and it publishes nothing: the .dmg and the log are uploaded as a
+# Run by hand (or by release.yml for a tag), and it publishes nothing: the .dmg and the log are uploaded as a
 # workflow artifact. The build is UNTESTED until this has run; see
 # docs/packaging.md.
 on:
   workflow_dispatch:
+  # release.yml calls this for a tag; the .dmg is the `openplay-macos-dmg` artifact.
+  workflow_call:
   pull_request:
     # Runs only when the packaging files themselves change, so the PR that adds or
     # edits them is its own dry run. Builds and uploads an artifact; publishes nothing.

@@ -41,6 +41,23 @@ android {
         }
     }
 
+    // Release signing, only when the environment names a keystore: release.yml
+    // decodes it from the ANDROID_KEYSTORE_* secrets (docs/releasing.md). Without
+    // one a release build is unsigned and the release attaches debug APKs. No
+    // keystore or password is ever in the repository.
+    val releaseKeystore = System.getenv("OPENPLAY_ANDROID_KEYSTORE")
+    if (!releaseKeystore.isNullOrEmpty()) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("OPENPLAY_ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("OPENPLAY_ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("OPENPLAY_ANDROID_KEY_PASSWORD")
+            }
+        }
+        buildTypes.getByName("release").signingConfig = signingConfigs.getByName("release")
+    }
+
     buildFeatures {
         buildConfig = true
     }

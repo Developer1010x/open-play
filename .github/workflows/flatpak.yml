@@ -31,7 +31,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: flatpak-${{ github.ref }}
+  # github.workflow is the caller's name when release.yml calls this, so a
+  # release build never shares a group with (or is cancelled by) a manual run.
+  group: flatpak-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
