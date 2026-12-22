@@ -816,8 +816,8 @@ Each slice ends with a pasted check, and is labelled "built" not "works" until t
 - Android API behavior (`NsdManager` TXT handling, multicast, foreground service
   types, local-network permission, `filterTouchesWhenObscured`, `FLAG_SECURE`):
   from memory.
-- libwebrtc AAR source, version, licence text, size, H.264 support and SDP size:
-  not checked. GStreamer Android licence and size: not checked.
+- libwebrtc AAR source, version, licence, size, H.264 decode and SDP size: checked in
+  section 17 (emulator only). GStreamer Android licence and size: not checked.
 - Play and F-Droid policy on GPL-3.0 and prebuilt binaries: not checked.
 - RemoteDesktop portal absolute-pointer and touch methods and the `ashpd` surface:
   from memory, not checked.
@@ -835,3 +835,135 @@ Each slice ends with a pasted check, and is labelled "built" not "works" until t
   from `CLAUDE.md` only.
 - The data channels and ability messages (#93, #168) exist but are tested in process only; no touch
   event type exists, so section 7 is still a design against a base that is not complete.
+
+## 17. Slice 0 (A0) results: media (#183), 22 Dec 2026
+
+What ran where: everything below ran on the **Android emulator** (AVD `openplay36`,
+Android 16 / API 36 `google_apis` x86_64 image, 2 cores, on a 4-core Linux laptop that
+also ran the sender) and, for the sender side, on that laptop. **Nothing here ran on a
+real phone.** The emulator's H.264 decoder (`c2.goldfish.h264.decoder`) hands the work
+to the host, so its timings say nothing about a phone's `MediaCodec`.
+
+### 17.1 The libwebrtc dependency (decision 1)
+
+Google no longer publishes a libwebrtc AAR: `org.webrtc:google-webrtc` is absent from
+Google's Maven (`https://dl.google.com/android/maven2/org/webrtc/group-index.xml` gives
+404) and from Maven Central. Two maintained third-party builds are on Maven Central:
+
+| | `io.github.webrtc-sdk:android` (chosen) | `io.getstream:stream-webrtc-android` |
+|---|---|---|
+| Publisher | webrtc-sdk (LiveKit's builds), <https://github.com/webrtc-sdk/android> (packaging, MIT), binaries from <https://github.com/webrtc-sdk/webrtc-build>, source fork <https://github.com/webrtc-sdk/webrtc> (BSD-3-Clause, branch `m150_release`) | Stream (GetStream) |
+| Latest | `150.7871.10`, 8 Dec 2026 (WebRTC m150) | `1.3.10`, metadata last updated 11 Sep 2025 |
+| Licence (POM) | The 3-Clause BSD License | not checked further |
+
+Chosen: **`io.github.webrtc-sdk:android:150.7871.10`**, because it tracks current WebRTC
+(m150, released two weeks ago) and its binaries can be traced to a public build. Checks
+made on 22 Dec 2026:
+
+- POM (`https://repo1.maven.org/maven2/io/github/webrtc-sdk/android/150.7871.10/android-150.7871.10.pom`):
+  packaging `aar`, licence BSD-3-Clause, SCM `github.com/webrtc-sdk/android`.
+- SHA-256 of the AAR `a7fce0bd117e52e7dcf5f89a8a706ff4b7c03fb54f496fb404a03f87b215e343`,
+  equal to Central's `.sha256` file.
+- PGP: `gpg --verify` of `android-150.7871.10.aar.asc` gives **Good signature** from key
+  `E65B D435 1D0F F0EF 9C0C 15FF 3CCB D94F 6FC0 F446` ("dliu1030 <dl@watercooler.fm>",
+  fetched from keys.openpgp.org). The key is not certified by anyone we trust, so this
+  proves the file is what that key signed, not who holds the key.
+- Provenance: the four `libjingle_peerconnection_so.so` files in the Maven AAR are
+  **byte-identical** to those in `libwebrtc.aar` of the GitHub release
+  `webrtc-sdk/webrtc-build` `m150.7871.10` (release asset digest
+  `sha256:f6cdb0a6...e257`). Only `classes.jar` differs: the packaging repo's
+  `downloadAar.sh` re-stamps the classes from Java 21 (class version 65) to Java 17 (61)
+  with `tools/downgrade_class_version.py`; we confirmed the version difference with `javap -v`.
+- The "sources" jar on Central is an empty 206-byte placeholder; the source is the
+  BSD-3 fork above. Building it ourselves (Chromium's `gn`/`ninja`, hours, tens of GB)
+  was not tried; that is what F-Droid would need (section 10).
+- Size: AAR 49.3 MB. Native library per ABI: arm64-v8a 12.3 MB, armeabi-v7a 6.8 MB,
+  x86_64 16.2 MB, x86 12.8 MB (uncompressed, from `unzip -l`); `classes.jar` 1.1 MB. The
+  APK grows by about one ABI's library (compressed in the APK, not measured) when split
+  per ABI. The core-media test APK with all four ABIs is 49.8 MB.
+- Manifest: `minSdkVersion 21`, **no permissions**. libwebrtc does need
+  `ACCESS_NETWORK_STATE`: without it the process aborts the moment a connection starts
+  (`jvm.cc:81 Check failed: false` after a `SecurityException` in
+  `NetworkMonitorAutoDetect`, seen on the emulator). `core-media`'s manifest declares
+  `INTERNET` and `ACCESS_NETWORK_STATE`, both normal permissions.
+- It contains `org.webrtc.ScreenCapturerAndroid`, which refers to
+  `android.media.projection.MediaProjection`. The board's `verifyBoard*NoCapture` check
+  scans the dex for that type, so **adding `core-media` to the board build as it is will
+  fail that check** (in debug, where nothing is shrunk). Wiring the board needs R8 to
+  drop the class (and the check to run on the shrunk dex), or the check to tell a
+  library class that is never called from our own code. Owner decision; not done here.
+
+GStreamer for Android (option B) was not tried: libwebrtc answered our sender's offer
+(below), which was the condition for keeping A.
+
+### 17.2 What was built
+
+- `android/core-media` (Android library, needs the SDK; included only when an SDK is
+  found, like `:app`). `MediaEngine` (factory, EGL context, default decoder factory:
+  `MediaCodec` hardware, then platform software). `ReceiverMedia`: the answerer for one
+  admitted sender, fed `SignalingMessage`s from `ReceiverSession.onSessionMessage` and
+  answering through a `(SignalingMessage) -> Unit`; codec preferences limit video to
+  H.264 (+ its rtx) and sound to Opus; the answer is then checked by
+  `SdpCodecs.answerProblem` (core-protocol, pure, JVM-tested) and never sent if it fails;
+  remote candidates that arrive before the offer is applied are held; local candidates
+  outside the wire limits are not sent; video goes to any `VideoSink` (a
+  `SurfaceViewRenderer` in the app, using `MediaEngine.eglBase`); `stats()` gives codec,
+  decoder, frames decoded/dropped, fps, decode time per frame, size, bitrate. No STUN or
+  TURN. It logs states and sizes only.
+- `crates/media/openplay-pipeline/examples/offer_to_android.rs`: the sender's **own**
+  pipeline (`SenderPipeline::with_source`, x264, 1280x720 at 30 fps from `videotestsrc`,
+  4 Mbit/s), the "Share computer sound" branch (silent `audiotestsrc`, Opus) and the base
+  data channel, offering exactly as `casting/openplay/session.rs` does, speaking
+  `SignalingMessage` JSON lines over loopback TCP (no TLS or gate: a media harness).
+- Instrumented tests (`core-media/src/androidTest`, JUnit 3 on the platform runner, no
+  AndroidX): `InteropTest` (answers the example's offer; the emulator reaches the
+  laptop's loopback at `10.0.2.2`) and `LoopbackTest` (two libwebrtc peers in one process).
+
+### 17.3 Answers
+
+| A0 question (section 13) | Answer | Evidence |
+|---|---|---|
+| (a) Can libwebrtc answer a real `webrtcbin` offer from the Linux sender, limited to H.264 + Opus, answer under 16 KiB, and show frames? | **Yes on the emulator** (frames decoded; not drawn on screen, see below). Phone: not tried | Offer 2,029 bytes (H.264 pt 96 `profile-level-id=42c015` + rtx 98, Opus 97, data channel; audio and data bundled). Answer **1,493 bytes**, video H.264 96 + rtx 98 with NACK, Opus 97, data channel accepted, `a=setup:active`; passes `validate()` on the sender and the sender applies it. 30 s run: connected 2.6 s after the sender's pipeline started (2.76 s after the phone side opened the TCP link); **first decoded frame 2.56 s after the offer arrived**; 903 frames decoded at 1280x720, **30 fps** steady (sender sent 951), 44 dropped, 0 packets lost; decode time 40 ms/frame as libwebrtc counts it (goldfish decoder on the host; not a phone number); test process CPU 14 % of one emulated core while receiving; decoder `c2.goldfish.h264.decoder`; Opus arrived (silent, so 5 kB); video bitrate 175 kbit/s, because the moving-ball test picture compresses that far, not a load test |
+| (b) JNI pairing on Android | not this slice (#184/#187) | |
+| (c) APK size per ABI with and without libwebrtc | Partly: libwebrtc adds 6.8 to 16.2 MB of native code per ABI uncompressed (table above); the per-ABI APK delta was not measured | |
+| (d) `NsdManager` `fp` | not this slice (#186) | |
+| (e) libwebrtc's own offer accepted by our receiver | **Not tried** (needs an H.264 encoder, see below) | |
+| (f) `MediaProjection` + `MediaCodec` feeding the offer | **Not tried** | |
+
+Problems found and fixed on the way (each is a real-phone risk too):
+
+1. **No candidates from the phone.** With `GATHER_ONCE`, gathering finished before
+   Android's network monitor reported the first network, so the receiver sent **zero**
+   candidates and the cast connected only because the emulator's checks created
+   peer-reflexive candidates on the sender. `ReceiverMedia` now gathers continually;
+   the phone then sends its host candidates (2 on the emulator). The cost: no
+   `ice_complete` from the phone, which the sender only logs.
+2. **`ACCESS_NETWORK_STATE`** (above): without it, a native abort.
+3. The sender's `webrtcbin` ends gathering with an **empty candidate**, which the sender
+   forwards and every receiver's `validate()` refuses ("candidate must start with
+   candidate:"). The Rust server and core-net drop it and go on, so it is noise, not a
+   failure; left as it is (Rust behaviour unchanged by this slice).
+
+What did **not** work on the emulator: `LoopbackTest` fails with "this device's
+libwebrtc has no H.264 encoder". The emulator's only H.264 encoder is the software
+`c2.android.avc.encoder`, and libwebrtc accepts only hardware encoders by name prefix
+(`OMX.qcom.`, `OMX.Exynos.`, `OMX.Intel.`, read from its `HardwareVideoEncoderFactory`);
+it has no software H.264 encoder of its own. So libwebrtc *sending* H.264 (questions e
+and f, the Android sender) can only be tested on a phone with a listed hardware encoder;
+on a phone whose encoder is not listed, the Android sender would have no H.264 at all.
+That needs an answer on real devices before slice 5.
+
+### 17.4 What a real phone must still show (#183, #188)
+
+- The same `InteropTest` against the laptop's sender over Wi-Fi (not loopback NAT):
+  ICE with the phone's real host candidates, `MediaCodec` hardware decode, real
+  first-frame time, fps, decode time and CPU on a mid-range phone at 1080p.
+- `LoopbackTest` on a phone with a Qualcomm or Exynos encoder.
+- Drawing: frames went to a `VideoSink`, not to a `SurfaceViewRenderer` on screen; the
+  app has no video screen yet (#188 needs `ReceiverSession` → `ReceiverMedia` wiring, the
+  video view, and the board-check decision in 17.1).
+- The full path through the TLS signaling server and the gate, with the real Linux
+  sender casting a screen (tier 4).
+
+Reproduce: `crates/media/openplay-pipeline/examples/offer_to_android.rs` (its doc
+comment) on the computer, then the `am instrument` line in `InteropTest`'s doc comment.

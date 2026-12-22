@@ -1,0 +1,89 @@
+package org.openplay.core.protocol
+
+/**
+ * The codec rule for the SDP answer an Android receiver sends
+ * (docs/android-receiver-design.md, section 6: "Keep SDP to H.264 and Opus
+ * only"). The sender offers H.264 video (`SenderPipeline`), Opus sound when it
+ * shares sound, and a data channel; a stock libwebrtc answer could name codecs
+ * the sender cannot send, or grow past [MAX_SDP_BYTES], which the sender's
+ * `validate()` refuses.
+ *
+ * The media layer limits the codecs itself (transceiver codec preferences); this
+ * check runs on the answer it produced, before it is applied or sent, so that a
+ * library change cannot slip a VP8 answer or an oversized one past us.
+ * Pure Kotlin so it runs on the desktop JVM.
+ */
+object SdpCodecs {
+    /** Codec names allowed in an active `m=video` section. `rtx` only as H.264's retransmission. */
+    private val VIDEO = setOf("h264", "rtx")
+
+    /** Codec names allowed in an active `m=audio` section. */
+    private val AUDIO = setOf("opus")
+
+    /**
+     * Why [sdp] is not an answer we may send, or null if it is one. The reason
+     * names a rule and a codec name, never the SDP itself.
+     */
+    fun answerProblem(sdp: String): String? {
+        val bytes = sdp.toByteArray(Charsets.UTF_8).size
+        if (bytes > MAX_SDP_BYTES) return "answer is $bytes bytes, over $MAX_SDP_BYTES"
+        for (section in sections(sdp)) {
+            if (section.port == 0) continue // rejected line, carries nothing
+            when (section.media) {
+                "video" -> {
+                    val names = section.payloadTypes.map { section.codecs[it] }
+                    if (names.any { it == null }) return "video payload type without rtpmap"
+                    val bad = names.filterNotNull().firstOrNull { it !in VIDEO }
+                    if (bad != null) return "video codec $bad is not H.264"
+                    if ("h264" !in names) return "video section has no H.264"
+                    for (pt in section.payloadTypes.filter { section.codecs[it] == "rtx" }) {
+                        val apt = section.apt[pt]
+                        if (apt == null || section.codecs[apt] != "h264") return "rtx not tied to H.264"
+                    }
+                }
+                "audio" -> {
+                    val names = section.payloadTypes.map { section.codecs[it] }
+                    if (names.any { it == null }) return "audio payload type without rtpmap"
+                    val bad = names.filterNotNull().firstOrNull { it !in AUDIO }
+                    if (bad != null) return "audio codec $bad is not Opus"
+                }
+                "application" -> {}
+                else -> return "unexpected media section ${section.media.take(16)}"
+            }
+        }
+        return null
+    }
+
+    private class Section(val media: String, val port: Int, val payloadTypes: List<String>) {
+        /** Payload type to lower-case codec name, from `a=rtpmap`. */
+        val codecs = HashMap<String, String>()
+
+        /** rtx payload type to the payload type it repairs, from `a=fmtp:<pt> apt=<pt>`. */
+        val apt = HashMap<String, String>()
+    }
+
+    private fun sections(sdp: String): List<Section> {
+        val out = ArrayList<Section>()
+        for (raw in sdp.split('\n')) {
+            val line = raw.trimEnd('\r')
+            if (line.startsWith("m=")) {
+                val parts = line.substring(2).split(' ')
+                val port = parts.getOrNull(1)?.toIntOrNull() ?: -1
+                out += Section(parts[0], port, if (parts.size > 3) parts.drop(3) else emptyList())
+                continue
+            }
+            val section = out.lastOrNull() ?: continue
+            if (line.startsWith("a=rtpmap:")) {
+                val pt = line.substring(9).substringBefore(' ')
+                val name = line.substringAfter(' ', "").substringBefore('/').lowercase()
+                section.codecs[pt] = name
+            } else if (line.startsWith("a=fmtp:")) {
+                val pt = line.substring(7).substringBefore(' ')
+                line.substringAfter(' ', "").split(';').map { it.trim() }
+                    .firstOrNull { it.startsWith("apt=") }
+                    ?.let { section.apt[pt] = it.removePrefix("apt=") }
+            }
+        }
+        return out
+    }
+}

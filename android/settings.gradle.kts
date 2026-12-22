@@ -56,4 +56,6 @@ val sdkDir: String? =
         }
 if (sdkDir != null && file(sdkDir).isDirectory) {
     include(":app")
+    // WebRTC (libwebrtc AAR) for receiving a cast: an Android library, so it needs the SDK too.
+    include(":core-media")
 }

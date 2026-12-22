@@ -7,13 +7,19 @@ junit = "5.14.5"
 # AGP 9.5.3: needs Gradle 9.6 or later and JDK 17, supports up to API 37, and
 # compiles Kotlin itself (built-in Kotlin, so no kotlin-android plugin).
 agp = "9.5.3"
+# libwebrtc for Android, built by the webrtc-sdk project (LiveKit) from Chromium's
+# WebRTC m150; BSD-3-Clause; Maven Central, PGP-signed. Why this one and how it was
+# checked: docs/android-receiver-design.md, section 17 (A0). core-media only.
+webrtc = "150.7871.10"
 
 [libraries]
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
+webrtc-android = { module = "io.github.webrtc-sdk:android", version.ref = "webrtc" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 android-application = { id = "com.android.application", version.ref = "agp" }
+android-library = { id = "com.android.library", version.ref = "agp" }

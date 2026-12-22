@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Receiving media needs the network and nothing else: no camera, no microphone,
+     no capture (the board build must stay unable to capture, section 9b).
+     ACCESS_NETWORK_STATE: libwebrtc's NetworkMonitor reads the active network when
+     a connection starts and aborts the process without it (seen on the emulator,
+     jvm.cc:81 "Check failed", A0). A normal permission, granted at install. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+</manifest>
