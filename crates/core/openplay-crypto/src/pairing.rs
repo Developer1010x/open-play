@@ -369,7 +369,10 @@ fn write_private(path: &Path, contents: &[u8]) -> io::Result<()> {
     std::fs::rename(&temporary, path)
 }
 
-#[cfg(test)]
+// A path from this file, not from the module: openplay-crypto-jni compiles this
+// file in with `#[path]`, and there the module directory would be wrong.
+#[cfg(all(test, not(target_os = "android")))]
+#[path = "pairing/fixtures.rs"]
 mod fixtures;
 
 #[cfg(test)]

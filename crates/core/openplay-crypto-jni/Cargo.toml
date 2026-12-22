@@ -25,8 +25,9 @@ tracing = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
-# pairing.rs's own tests use it.
+# pairing.rs's own tests use them (serde_json: the shared vectors, `pairing/fixtures.rs`).
 tempfile = { workspace = true }
+serde_json = { workspace = true }
 
 # The desktop crate, to check the copy compiled in here against it. Host only:
 # a dev-dependency is never in the cdylib, but on an Android test build this
