@@ -127,6 +127,11 @@ impl ReceiverWindow {
                     net.decide_transfer(connection, offer, false);
                 }
             }
+            Question::ClipboardAsk(connection, prompt) => {
+                if let Some(net) = &self.net {
+                    net.decide_clipboard(connection, prompt, false);
+                }
+            }
         }
     }
 

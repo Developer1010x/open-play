@@ -309,6 +309,27 @@ mod tests {
         assert_eq!(sent(), None, "nobody asked for this one");
     }
 
+    /// Esc, shortcuts and the tray say no through `refuse`. For the clipboard
+    /// question that must reach the network as a refusal of that prompt.
+    #[test]
+    fn refusing_the_clipboard_question_says_no() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = openplay_crypto::pairing::PairedStore::new(dir.path().join("paired.json"));
+        let prompt = openplay_abilities::clipboard::request_clipboard(
+            &mut openplay_abilities::Abilities::new(store),
+            "1",
+            "Guest",
+        )
+        .unwrap()
+        .id();
+        let ctx = egui::Context::default();
+        let (net, mut sent) = NetHandle::for_test(SharedClipboardView::default());
+        let mut window = ReceiverWindow::new(&ctx, AppConfig::default(), Some(net), false);
+        window.refuse(Question::ClipboardAsk(id(1), prompt));
+        assert_eq!(sent(), Some((id(1), "decide false".to_string())));
+        assert_eq!(sent(), None);
+    }
+
     #[test]
     fn the_person_is_told_what_send_sends_and_that_text_stays() {
         let dir = tempfile::tempdir().unwrap();
