@@ -1009,7 +1009,9 @@ fn nothing_to_send_is_an_error() {
 
 // ── The sender's own checks ─────────────────────────────────────────────────
 
-/// Accepted, with the first file not opened yet.
+/// Accepted, with the first file not opened yet. Only the Unix-only tests
+/// below use it.
+#[cfg(unix)]
 fn accepted(sender: &mut Sender) {
     while sender.next_frame().unwrap().is_some() {}
     assert_eq!(
