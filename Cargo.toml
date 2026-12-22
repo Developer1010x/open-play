@@ -149,6 +149,10 @@ ksni = { version = "0.3.9", features = ["blocking"] }
 # Win32 (Windows only — primary display metrics for the capture stub)
 windows = { version = "0.58", features = ["Win32_UI_WindowsAndMessaging"] }
 
+# POSIX open flags (Unix only — Quick Send opens files with O_NOFOLLOW).
+# MIT OR Apache-2.0; already in the tree through other crates.
+libc = "0.2"
+
 # Logging
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

@@ -1,8 +1,9 @@
 //! The sending end of a transfer: files on disk in, frames out.
 //!
 //! [`SendPlan`] is made first, away from the channel: it lists the files,
-//! skipping links and anything that is not a plain file, and computes each
-//! file's SHA-256, because the offer must carry it. [`Sender`] then hands out
+//! skipping links and anything that is not a plain file, checks the list
+//! against the receiver's [`Limits`] before reading a byte, and then computes
+//! each file's SHA-256, because the offer must carry it. [`Sender`] then hands out
 //! one frame at a time through [`Sender::next_frame`] and is told what comes
 //! back through [`Sender::on_frame`].
 //!
@@ -14,15 +15,17 @@
 //! Like the receiving end it has no channel of its own. The caller sends the
 //! frames, and if the channel is busy it keeps the frame and tries again.
 
-use std::fs::{self, File};
+use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use super::frame::{Control, FailCode, FileEntry, Frame, FRAME_VERSION, MAX_DATA_BYTES};
 use super::name::sanitize_file_name;
+use super::transfer::Limits;
 
 /// Most file bytes sent and not yet confirmed. 32 full data frames: under the
 /// receiver's unread limit of 1 MiB, with room left for control frames.
@@ -39,17 +42,82 @@ pub enum PlanError {
     BadName,
     #[error("too many folders inside each other")]
     TooDeep,
+    /// More files than [`Limits::max_files`].
+    #[error("too many files")]
+    TooMany,
+    /// More bytes than [`Limits::max_total_bytes`].
+    #[error("the files are too large")]
+    TooBig,
+    /// A path longer than [`Limits::max_path_bytes`].
+    #[error("a file's path is too long")]
+    PathTooLong,
+    /// The person cancelled while the files were being read.
+    #[error("cancelled")]
+    Cancelled,
     #[error("the files could not be read")]
     Io(#[from] io::Error),
 }
 
-/// Folders deeper than this are refused before anything is read. The
-/// receiver's own limit decides; this only stops a runaway walk.
-const MAX_WALK_DEPTH: usize = 32;
-
 struct Planned {
     source: PathBuf,
     entry: FileEntry,
+    /// The file that was hashed, so the one opened to send can be checked.
+    id: FileId,
+}
+
+/// Which file on disk an open file is. On Unix the device and inode: a file
+/// moved or linked into the path in its place has others. Elsewhere there is
+/// no stable way to ask, and only the no-follow open and the size are checked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileId {
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+}
+
+impl FileId {
+    fn of(meta: &Metadata) -> Self {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            Self {
+                dev: meta.dev(),
+                ino: meta.ino(),
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = meta;
+            Self {}
+        }
+    }
+}
+
+/// Opens a plain file for reading without following a link at the last
+/// name, and checks what was opened, not what the path names: a plain file,
+/// and the very file `expected` says. Never blocks on a FIFO
+/// planted in the path.
+fn open_plain(path: &Path, expected: FileId) -> io::Result<(File, Metadata)> {
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_OPEN_REPARSE_POINT: open a link itself, never its target.
+        opts.custom_flags(0x0020_0000);
+    }
+    let file = opts.open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || FileId::of(&meta) != expected {
+        return Err(io::Error::other("not the file that was chosen"));
+    }
+    Ok((file, meta))
 }
 
 /// The files of one transfer, each with its size and checksum.
@@ -80,50 +148,52 @@ impl SendPlan {
     /// folders are not sent.
     ///
     /// This reads every file once. Call it off the thread that draws.
+    /// Checks against the receiver's default [`Limits`] and cannot be
+    /// stopped; see [`SendPlan::from_paths_with`].
     pub fn from_paths(paths: &[PathBuf]) -> Result<Self, PlanError> {
-        let mut plan = SendPlan {
-            files: Vec::new(),
+        Self::from_paths_with(paths, &Limits::default(), &AtomicBool::new(false))
+    }
+
+    /// As [`SendPlan::from_paths`], refusing what a receiver with `limits`
+    /// would refuse, from the listing alone, before any file is read. Setting
+    /// `stop` ends the reading soon after with [`PlanError::Cancelled`].
+    pub fn from_paths_with(
+        paths: &[PathBuf],
+        limits: &Limits,
+        stop: &AtomicBool,
+    ) -> Result<Self, PlanError> {
+        let mut walk = Walk {
+            limits,
+            stop,
+            found: Vec::new(),
             total: 0,
             skipped: 0,
         };
         for path in paths {
-            let name = name_of(path)?;
-            plan.add(path, vec![name], 0)?;
+            let name = walk.name_of(path)?;
+            walk.add(path, vec![name])?;
         }
-        if plan.files.is_empty() {
+        if walk.found.is_empty() {
             return Err(PlanError::Empty);
         }
-        Ok(plan)
-    }
-
-    fn add(&mut self, source: &Path, path: Vec<String>, depth: usize) -> Result<(), PlanError> {
-        // The link itself is looked at, never what it points to.
-        let meta = fs::symlink_metadata(source)?;
-        if meta.is_file() {
-            let (size, sha256) = hash_file(source)?;
-            self.total = self.total.saturating_add(size);
-            self.files.push(Planned {
-                source: source.to_path_buf(),
+        let mut plan = SendPlan {
+            files: Vec::with_capacity(walk.found.len()),
+            total: 0,
+            skipped: walk.skipped,
+        };
+        for (source, path, id) in walk.found {
+            // A file that grew since it was listed still counts, and is not
+            // read past what the limit leaves.
+            let budget = limits.max_total_bytes.saturating_sub(plan.total);
+            let (size, sha256) = hash_file(&source, id, stop, budget)?;
+            plan.total += size;
+            plan.files.push(Planned {
+                source,
                 entry: FileEntry { path, size, sha256 },
+                id,
             });
-        } else if meta.is_dir() {
-            if depth >= MAX_WALK_DEPTH {
-                return Err(PlanError::TooDeep);
-            }
-            // Sorted, so the same folder always gives the same offer.
-            let mut children: Vec<PathBuf> = fs::read_dir(source)?
-                .map(|entry| entry.map(|e| e.path()))
-                .collect::<io::Result<_>>()?;
-            children.sort();
-            for child in children {
-                let mut below = path.clone();
-                below.push(name_of(&child)?);
-                self.add(&child, below, depth + 1)?;
-            }
-        } else {
-            self.skipped += 1;
         }
-        Ok(())
+        Ok(plan)
     }
 
     /// How many files will be sent.
@@ -142,31 +212,100 @@ impl SendPlan {
     }
 }
 
-/// The last name of `path`, if the receiver would take it as it is.
-fn name_of(path: &Path) -> Result<String, PlanError> {
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or(PlanError::BadName)?;
-    // The receiver refuses a name it would have to change. Find out now.
-    match sanitize_file_name(name) {
-        Ok(clean) if clean == name => Ok(clean),
-        _ => Err(PlanError::BadName),
+/// The listing, before anything is read: the same checks, in the same
+/// terms, as the receiver's `QuickSend::offer`.
+struct Walk<'a> {
+    limits: &'a Limits,
+    stop: &'a AtomicBool,
+    found: Vec<(PathBuf, Vec<String>, FileId)>,
+    total: u64,
+    skipped: usize,
+}
+
+impl Walk<'_> {
+    fn add(&mut self, source: &Path, path: Vec<String>) -> Result<(), PlanError> {
+        if self.stop.load(Ordering::Relaxed) {
+            return Err(PlanError::Cancelled);
+        }
+        // Folders plus the file name; a folder deeper than that can hold
+        // nothing the receiver takes, so the walk stops there too.
+        if path.len() > self.limits.max_depth {
+            return Err(PlanError::TooDeep);
+        }
+        // The link itself is looked at, never what it points to.
+        let meta = fs::symlink_metadata(source)?;
+        if meta.is_file() {
+            // One byte between names, as the receiver counts.
+            let bytes = path.iter().map(String::len).sum::<usize>() + path.len() - 1;
+            if bytes > self.limits.max_path_bytes {
+                return Err(PlanError::PathTooLong);
+            }
+            if self.found.len() >= self.limits.max_files {
+                return Err(PlanError::TooMany);
+            }
+            self.total = self.total.saturating_add(meta.len());
+            if self.total > self.limits.max_total_bytes {
+                return Err(PlanError::TooBig);
+            }
+            self.found
+                .push((source.to_path_buf(), path, FileId::of(&meta)));
+        } else if meta.is_dir() {
+            // Sorted, so the same folder always gives the same offer.
+            let mut children: Vec<PathBuf> = fs::read_dir(source)?
+                .map(|entry| entry.map(|e| e.path()))
+                .collect::<io::Result<_>>()?;
+            children.sort();
+            for child in children {
+                let mut below = path.clone();
+                below.push(self.name_of(&child)?);
+                self.add(&child, below)?;
+            }
+        } else {
+            self.skipped += 1;
+        }
+        Ok(())
+    }
+
+    /// The last name of `path`, if the receiver would take it as it is.
+    fn name_of(&self, path: &Path) -> Result<String, PlanError> {
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or(PlanError::BadName)?;
+        // The receiver refuses a name it would have to change. Find out now.
+        match sanitize_file_name(name) {
+            Ok(clean) if clean == name && clean.len() <= self.limits.max_name_bytes => Ok(clean),
+            _ => Err(PlanError::BadName),
+        }
     }
 }
 
-fn hash_file(path: &Path) -> io::Result<(u64, [u8; 32])> {
-    let mut file = File::open(path)?;
+/// Hashes the file that was listed as `id`, and nothing put in its place.
+/// More than `budget` bytes is [`PlanError::TooBig`], found as soon as it is
+/// read, so a file that keeps growing is not read to its end.
+fn hash_file(
+    path: &Path,
+    id: FileId,
+    stop: &AtomicBool,
+    budget: u64,
+) -> Result<(u64, [u8; 32]), PlanError> {
+    let (mut file, _) = open_plain(path, id)?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 64 * 1024];
     let mut size = 0u64;
     loop {
+        if stop.load(Ordering::Relaxed) {
+            return Err(PlanError::Cancelled);
+        }
         let read = file.read(&mut buffer)?;
         if read == 0 {
             break;
         }
-        hasher.update(&buffer[..read]);
         size += read as u64;
+        if size > budget {
+            return Err(PlanError::TooBig);
+        }
+        hasher.update(&buffer[..read]);
     }
     Ok((size, hasher.finalize().into()))
 }
@@ -284,11 +423,12 @@ impl Sender {
             }
             Stage::Begin => {
                 let planned = &self.plan.files[self.next];
-                let opened = File::open(&planned.source).ok().filter(|file| {
-                    file.metadata()
-                        .is_ok_and(|meta| meta.is_file() && meta.len() == planned.entry.size)
-                });
-                let Some(file) = opened else {
+                // The very file that was hashed, still its size: not a link
+                // or another file moved into its place since.
+                let opened = open_plain(&planned.source, planned.id)
+                    .ok()
+                    .filter(|(_, meta)| meta.len() == planned.entry.size);
+                let Some((file, _)) = opened else {
                     return self.source_changed();
                 };
                 let left = planned.entry.size;
@@ -444,4 +584,59 @@ fn offer_frames(plan: &SendPlan) -> Vec<Vec<u8>> {
     };
     frames.extend(Frame::Control(end).encode());
     frames
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn one_file() -> (tempfile::TempDir, PathBuf, FileId) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.bin");
+        fs::write(&path, vec![7u8; 100 * 1024]).unwrap();
+        let id = FileId::of(&fs::symlink_metadata(&path).unwrap());
+        (dir, path, id)
+    }
+
+    #[test]
+    fn hashing_stops_when_told_to() {
+        let (_dir, path, id) = one_file();
+        let stop = AtomicBool::new(true);
+        assert!(matches!(
+            hash_file(&path, id, &stop, u64::MAX),
+            Err(PlanError::Cancelled)
+        ));
+        stop.store(false, Ordering::SeqCst);
+        assert_eq!(hash_file(&path, id, &stop, u64::MAX).unwrap().0, 100 * 1024);
+    }
+
+    /// A file that grows while it is read stops at the byte budget, not at
+    /// its end.
+    #[test]
+    fn hashing_stops_at_the_byte_budget() {
+        let (_dir, path, id) = one_file();
+        let go = AtomicBool::new(false);
+        let over = hash_file(&path, id, &go, 100 * 1024 - 1);
+        assert!(matches!(over, Err(PlanError::TooBig)), "{over:?}");
+        assert_eq!(hash_file(&path, id, &go, 100 * 1024).unwrap().0, 100 * 1024);
+    }
+
+    #[test]
+    fn listing_stops_when_told_to() {
+        let (_dir, path, _) = one_file();
+        let limits = Limits::default();
+        let stop = AtomicBool::new(true);
+        let mut walk = Walk {
+            limits: &limits,
+            stop: &stop,
+            found: Vec::new(),
+            total: 0,
+            skipped: 0,
+        };
+        assert!(matches!(
+            walk.add(&path, vec!["a.bin".into()]),
+            Err(PlanError::Cancelled)
+        ));
+        assert!(walk.found.is_empty());
+    }
 }

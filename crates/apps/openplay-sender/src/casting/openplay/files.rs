@@ -13,10 +13,12 @@
 //! No file name and no file content is logged here.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use openplay_abilities::quick_send::{
-    FailCode, Flush, Outbox, PlanError, SendPlan, Sender, SenderEvent, FILES_CHANNEL_LABEL,
+    FailCode, Flush, Limits, Outbox, PlanError, SendPlan, Sender, SenderEvent, FILES_CHANNEL_LABEL,
 };
 use openplay_pipeline::{DataChannel, DataChannelEvent, DataChannelEvents};
 use openplay_protocol::{AbilityAction, AbilityDenyReason, AbilityMessage, SignalingMessage};
@@ -46,8 +48,13 @@ const OPEN_WAIT: Duration = Duration::from_secs(15);
 
 enum Stage {
     Idle,
-    /// Listing and hashing the files, off this thread.
-    Planning(JoinHandle<Result<SendPlan, PlanError>>),
+    /// Listing and hashing the files, off this thread. Setting `stop` ends
+    /// the reading: aborting a blocking task does not stop it once it runs.
+    Planning {
+        task: JoinHandle<Result<SendPlan, PlanError>>,
+        /// Held only to be dropped: see [`StopOnDrop`].
+        _stop: StopOnDrop,
+    },
     /// The receiver's user has been asked to allow files from this device.
     /// Also, once allowed, waiting for the label of the last `files` channel
     /// to come free: closing a channel takes a moment.
@@ -77,6 +84,16 @@ enum Stage {
         events: DataChannelEvents,
         since: Instant,
     },
+}
+
+/// Tells a reading of the files to stop when it is dropped, so that the
+/// stage ending on any path, not only through `close`, stops a running hash.
+struct StopOnDrop(Arc<AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
 }
 
 /// What [`FileSender::next`] woke up for.
@@ -119,7 +136,7 @@ impl FileSender {
     /// while there is nothing to wait for.
     pub(super) async fn next(&mut self) -> FileEvent {
         match &mut self.stage {
-            Stage::Planning(task) => {
+            Stage::Planning { task, .. } => {
                 let planned = task.await.unwrap_or(Err(PlanError::Empty));
                 FileEvent::Planned(planned)
             }
@@ -168,10 +185,17 @@ impl FileSender {
         }
         info!(chosen = paths.len(), "Preparing files to send");
         control.set_file_send(FileSend::Preparing);
-        // Reads every file once to hash it: not on this thread.
-        self.stage = Stage::Planning(tokio::task::spawn_blocking(move || {
-            SendPlan::from_paths(&paths)
-        }));
+        // Reads every file once to hash it: not on this thread. Checked
+        // against the receiver's default limits before a byte is read.
+        let stop = Arc::new(AtomicBool::new(false));
+        let reading = Arc::clone(&stop);
+        let task = tokio::task::spawn_blocking(move || {
+            SendPlan::from_paths_with(&paths, &Limits::default(), &reading)
+        });
+        self.stage = Stage::Planning {
+            task,
+            _stop: StopOnDrop(stop),
+        };
     }
 
     /// One event from [`Self::next`].
@@ -489,7 +513,8 @@ impl FileSender {
             Stage::Opening { channel, .. }
             | Stage::Running { channel, .. }
             | Stage::Ending { channel, .. } => channel.close(),
-            Stage::Planning(task) => task.abort(),
+            // Dropping `stop` here stops the reading as well.
+            Stage::Planning { task, .. } => task.abort(),
             Stage::Idle | Stage::AwaitingGrant(_) => {}
         }
     }
@@ -517,6 +542,10 @@ fn plan_error_text(error: &PlanError) -> &'static str {
              space at the end). Rename it and try again."
         }
         PlanError::TooDeep => "The folder has too many folders inside each other.",
+        PlanError::TooMany => "Too many files to send at once.",
+        PlanError::TooBig => "The files are too large to send at once.",
+        PlanError::PathTooLong => "A file is inside folders whose names are too long together.",
+        PlanError::Cancelled => "Cancelled.",
         PlanError::Io(_) => "A file could not be read.",
     }
 }
@@ -916,6 +945,48 @@ mod tests {
         assert!(!control.files_possible());
         cast.sender.stop().ok();
         cast.receiver.stop().ok();
+    }
+
+    /// Cancel while the files are still being read stops the reading, which
+    /// aborting the blocking task alone cannot do.
+    #[tokio::test]
+    async fn cancel_while_reading_the_files_stops_the_reading() {
+        let (outgoing, _signaling) = mpsc::channel::<SignalingMessage>(8);
+        let (_source, paths, _) = files_to_send();
+        let control = CastControl::new(None);
+        let mut files = FileSender::new(true, &control);
+        files.start(paths, &control);
+        let Stage::Planning { _stop: stop, .. } = &files.stage else {
+            panic!("not reading the files");
+        };
+        let stop = Arc::clone(&stop.0);
+        assert!(!stop.load(Ordering::SeqCst));
+        control.cancel_files();
+        files.cancel(&control, &outgoing);
+        assert!(
+            stop.load(Ordering::SeqCst),
+            "the reading was not told to stop"
+        );
+        assert_eq!(control.file_send(), FileSend::NotSent("Cancelled.".into()));
+    }
+
+    /// Dropping the sender on any path, not only through `close`, stops a
+    /// reading that is still running.
+    #[tokio::test]
+    async fn dropping_the_sender_stops_the_reading() {
+        let (_source, paths, _) = files_to_send();
+        let control = CastControl::new(None);
+        let mut files = FileSender::new(true, &control);
+        files.start(paths, &control);
+        let Stage::Planning { _stop: stop, .. } = &files.stage else {
+            panic!("not reading the files");
+        };
+        let stop = Arc::clone(&stop.0);
+        drop(files);
+        assert!(
+            stop.load(Ordering::SeqCst),
+            "the reading was not told to stop"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

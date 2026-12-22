@@ -3,11 +3,12 @@
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use thiserror::Error;
 
 use super::name::{sanitize_file_name, NameError};
-use super::transfer::TransferId;
+use super::transfer::{Limits, TransferId};
 
 /// Why no destination could be given.
 #[derive(Debug, Error)]
@@ -157,6 +158,102 @@ fn run_mark() -> u32 {
             .map_or(0, |d| d.subsec_nanos());
         nanos ^ std::process::id().rotate_left(16)
     })
+}
+
+/// How old a half file must be before [`remove_stale_temps`] removes it. A
+/// transfer in progress writes to its half file far more often than this (it
+/// fails after `Limits::stall_ms` of silence), so a half file this old
+/// belongs to no transfer, even one of another OpenPlay on this computer.
+pub const STALE_TEMP_AGE: Duration = Duration::from_secs(10 * 60);
+
+/// Most folder entries [`remove_stale_temps`] looks at. It only reads names.
+const MAX_SWEEP_ENTRIES: usize = 20_000;
+
+/// Removes the half files that runs of OpenPlay killed mid-transfer left in
+/// `base` and the folders below it, and returns how many went.
+///
+/// Only a file OpenPlay made goes: a plain file (never a link, never a
+/// folder), named exactly as [`temp_path`] names one, with a mark from
+/// another run (this run's own half files are left to this run),
+/// owner-only on Unix as [`create_temp`] makes it, and untouched for at
+/// least `older_than` (normally [`STALE_TEMP_AGE`]). Links are never
+/// followed, the walk goes no deeper than a received folder can, and it
+/// stops after a bounded number of entries. Errors leave a file where it is.
+pub fn remove_stale_temps(base: &Path, older_than: Duration) -> usize {
+    let mut seen = 0;
+    sweep(base, older_than, Limits::default().max_depth, &mut seen)
+}
+
+fn sweep(dir: &Path, older_than: Duration, depth: usize, seen: &mut usize) -> usize {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        *seen += 1;
+        if *seen > MAX_SWEEP_ENTRIES {
+            break;
+        }
+        let path = entry.path();
+        // The entry itself, never what a link points to.
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.is_dir() {
+            if depth > 1 {
+                removed += sweep(&path, older_than, depth - 1, seen);
+            }
+        } else if meta.is_file()
+            && is_stale_temp_name(&entry.file_name())
+            && made_by_create_temp(&meta)
+            && meta
+                .modified()
+                .ok()
+                .and_then(|at| at.elapsed().ok())
+                .is_some_and(|age| age >= older_than)
+            && fs::remove_file(&path).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// `.openplay-<8 lowercase hex>-<digits>-<digits>.part`, with a mark that is
+/// not this run's.
+fn is_stale_temp_name(name: &std::ffi::OsStr) -> bool {
+    let Some(rest) = name
+        .to_str()
+        .and_then(|n| n.strip_prefix(".openplay-"))
+        .and_then(|n| n.strip_suffix(".part"))
+    else {
+        return false;
+    };
+    let mut parts = rest.split('-');
+    let (Some(mark), Some(id), Some(index), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    mark.len() == 8
+        && mark.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        && digits(id)
+        && digits(index)
+        && mark != format!("{:08x}", run_mark())
+}
+
+fn made_by_create_temp(meta: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o777 == 0o600
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        true
+    }
 }
 
 /// Create the temporary file, failing if anything is already there (a link
@@ -433,5 +530,90 @@ mod tests {
         let made = create_folder_root(dir.path(), "Docs").unwrap();
         assert_eq!(made.file_name().unwrap(), "Docs (1)");
         assert!(fs::read_dir(outside.path()).unwrap().next().is_none());
+    }
+
+    /// A file as `create_temp` makes it: owner-only on Unix.
+    fn make(path: &Path) {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        opts.open(path).unwrap();
+    }
+
+    #[test]
+    fn stale_half_files_of_earlier_runs_are_removed_and_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        // A mark from another run of the program.
+        let other = if run_mark() == 0x0bad_f00d {
+            "0badf00e"
+        } else {
+            "0badf00d"
+        };
+        let old = base.join(format!(".openplay-{other}-1-0.part"));
+        make(&old);
+        // Inside a received folder, as a folder transfer leaves it.
+        fs::create_dir_all(base.join("Photos").join("2026")).unwrap();
+        let nested = base
+            .join("Photos")
+            .join("2026")
+            .join(format!(".openplay-{other}-3-2.part"));
+        make(&nested);
+
+        // Kept: this run's own half file, and every name OpenPlay never made.
+        let mine = temp_path(base, TransferId::for_test(1), 0).unwrap();
+        make(&mine);
+        let mut kept = vec![mine];
+        for name in [
+            "notes.part".to_string(),
+            ".openplay-1-0.part".to_string(),
+            format!(".openplay-{other}-1-0.part.txt"),
+            format!(".openplay-{}-6-0.part", other.to_uppercase()),
+            format!(".openplay-{other}-x-0.part"),
+            format!(".openplay-{other}-1-.part"),
+            format!(".openplay-{other}0-1-0.part"),
+        ] {
+            let path = base.join(name);
+            make(&path);
+            kept.push(path);
+        }
+        let folder = base.join(format!(".openplay-{other}-5-0.part"));
+        fs::create_dir(&folder).unwrap();
+        kept.push(folder);
+        #[cfg(unix)]
+        let outside = tempfile::tempdir().unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            // Not owner-only: not made by `create_temp`.
+            let open = base.join(format!(".openplay-{other}-2-0.part"));
+            make(&open);
+            fs::set_permissions(&open, fs::Permissions::from_mode(0o644)).unwrap();
+            kept.push(open);
+            // A link with the name: neither it nor what it points to goes.
+            let target = outside.path().join("keep.txt");
+            make(&target);
+            let link = base.join(format!(".openplay-{other}-4-0.part"));
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            kept.push(link);
+            kept.push(target);
+        }
+
+        // A recent one may belong to another OpenPlay still receiving.
+        assert_eq!(remove_stale_temps(base, Duration::from_secs(3600)), 0);
+        assert!(old.exists() && nested.exists());
+
+        assert_eq!(remove_stale_temps(base, Duration::ZERO), 2);
+        assert!(!old.exists());
+        assert!(!nested.exists());
+        for path in &kept {
+            assert!(fs::symlink_metadata(path).is_ok(), "{path:?} was removed");
+        }
+        // A folder that is not there removes nothing and does not panic.
+        assert_eq!(remove_stale_temps(&base.join("missing"), Duration::ZERO), 0);
     }
 }

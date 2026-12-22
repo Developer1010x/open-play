@@ -7,11 +7,12 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use openplay_abilities::input::Millis;
 use openplay_abilities::quick_send::{
-    Channel, ChannelError, Control, FailCode, FileEntry, Flush, Frame, Limits, Outbox, QuickSend,
-    Receiver, ReceiverEvent, SendError, SendPlan, Sender, SenderEvent, ACK_EVERY_BYTES,
+    Channel, ChannelError, Control, FailCode, FileEntry, Flush, Frame, Limits, Outbox, PlanError,
+    QuickSend, Receiver, ReceiverEvent, SendError, SendPlan, Sender, SenderEvent, ACK_EVERY_BYTES,
     FRAME_VERSION, MAX_DATA_BYTES, MAX_OFFER_BYTES, WINDOW_BYTES,
 };
 use openplay_abilities::{Abilities, Ability, Scope};
@@ -1004,6 +1005,196 @@ fn nothing_to_send_is_an_error() {
     fs::create_dir(&empty).unwrap();
     assert!(SendPlan::from_paths(&[empty]).is_err());
     assert!(SendPlan::from_paths(&[source.path().join("missing.txt")]).is_err());
+}
+
+// ── The sender's own checks ─────────────────────────────────────────────────
+
+/// Accepted, with the first file not opened yet.
+fn accepted(sender: &mut Sender) {
+    while sender.next_frame().unwrap().is_some() {}
+    assert_eq!(
+        sender.on_frame(&control(Control::Accept)),
+        SenderEvent::Accepted
+    );
+}
+
+/// The file was swapped for a link after it was hashed: the link is not
+/// followed, so what it points to is never read or sent.
+#[cfg(unix)]
+#[test]
+fn a_file_swapped_for_a_link_after_hashing_is_not_sent() {
+    let outside = tempfile::tempdir().unwrap();
+    let secret = outside.path().join("secret.key");
+    fs::write(&secret, b"private!").unwrap();
+    let source = tempfile::tempdir().unwrap();
+    let path = source.path().join("a.txt");
+    fs::write(&path, b"harmless").unwrap();
+    let mut sender = Sender::new(SendPlan::from_paths(std::slice::from_ref(&path)).unwrap());
+    accepted(&mut sender);
+
+    // Same size, so a length check alone would let it through.
+    fs::remove_file(&path).unwrap();
+    std::os::unix::fs::symlink(&secret, &path).unwrap();
+    assert!(matches!(sender.next_frame(), Err(SendError::SourceChanged)));
+    assert_eq!(
+        decode(&sender.next_frame().unwrap().unwrap()),
+        Control::Cancel
+    );
+    assert!(sender.next_frame().unwrap().is_none());
+}
+
+/// Another file of the same size moved into its place: the file opened is
+/// not the file that was hashed.
+#[cfg(unix)]
+#[test]
+fn a_file_replaced_by_another_of_the_same_size_is_not_sent() {
+    let source = tempfile::tempdir().unwrap();
+    let path = source.path().join("a.txt");
+    fs::write(&path, b"harmless").unwrap();
+    let mut sender = Sender::new(SendPlan::from_paths(std::slice::from_ref(&path)).unwrap());
+    accepted(&mut sender);
+
+    let other = source.path().join("other.txt");
+    fs::write(&other, b"replaced").unwrap();
+    fs::rename(&other, &path).unwrap();
+    assert!(matches!(sender.next_frame(), Err(SendError::SourceChanged)));
+}
+
+/// A FIFO put in the file's place is refused at once: opening one to read
+/// would otherwise wait for a writer for ever.
+#[cfg(unix)]
+#[test]
+fn a_file_swapped_for_a_fifo_is_refused_without_waiting() {
+    let source = tempfile::tempdir().unwrap();
+    let path = source.path().join("a.txt");
+    fs::write(&path, b"harmless").unwrap();
+    let mut sender = Sender::new(SendPlan::from_paths(std::slice::from_ref(&path)).unwrap());
+    accepted(&mut sender);
+
+    fs::remove_file(&path).unwrap();
+    let made = std::process::Command::new("mkfifo")
+        .arg(&path)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(matches!(sender.next_frame(), Err(SendError::SourceChanged)));
+    });
+    let refused = rx.recv_timeout(std::time::Duration::from_secs(10));
+    assert_eq!(
+        refused,
+        Ok(true),
+        "the sender waited on the FIFO or sent it"
+    );
+}
+
+/// Cancel while the files are still being read stops the reading.
+#[test]
+fn a_plan_stops_reading_when_told_to() {
+    let source = tempfile::tempdir().unwrap();
+    let path = source.path().join("a.bin");
+    fs::write(&path, pattern(200 * 1024, 3)).unwrap();
+    let stop = AtomicBool::new(true);
+    let planned = SendPlan::from_paths_with(std::slice::from_ref(&path), &Limits::default(), &stop);
+    assert!(matches!(planned, Err(PlanError::Cancelled)), "{planned:?}");
+    stop.store(false, Ordering::SeqCst);
+    assert!(SendPlan::from_paths_with(&[path], &Limits::default(), &stop).is_ok());
+}
+
+/// What the receiver would refuse is refused here first, from the listing
+/// alone, before a byte is read: the unreadable file is never opened.
+#[test]
+fn the_sender_refuses_what_the_receiver_would_before_reading_a_byte() {
+    let source = tempfile::tempdir().unwrap();
+    let share = source.path().join("share");
+    fs::create_dir_all(share.join("deep")).unwrap();
+    fs::write(share.join("a.txt"), b"12").unwrap();
+    fs::write(share.join("b.txt"), b"34").unwrap();
+    fs::write(share.join("deep").join("c.txt"), b"56").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(share.join("b.txt"), fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    let stop = AtomicBool::new(false);
+    let plan =
+        |limits: Limits| SendPlan::from_paths_with(std::slice::from_ref(&share), &limits, &stop);
+    let base = Limits::default();
+    assert!(matches!(
+        plan(Limits {
+            max_files: 2,
+            ..base
+        }),
+        Err(PlanError::TooMany)
+    ));
+    assert!(matches!(
+        plan(Limits {
+            max_total_bytes: 5,
+            ..base
+        }),
+        Err(PlanError::TooBig)
+    ));
+    // share/deep/c.txt is three names.
+    assert!(matches!(
+        plan(Limits {
+            max_depth: 2,
+            ..base
+        }),
+        Err(PlanError::TooDeep)
+    ));
+    // "share/deep/c.txt" is 16 bytes.
+    assert!(matches!(
+        plan(Limits {
+            max_path_bytes: 15,
+            ..base
+        }),
+        Err(PlanError::PathTooLong)
+    ));
+    assert!(matches!(
+        plan(Limits {
+            max_name_bytes: 4,
+            ..base
+        }),
+        Err(PlanError::BadName)
+    ));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(share.join("b.txt"), fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    // Exactly at every limit is fine, and the receiver takes the offer.
+    let exact = Limits {
+        max_files: 3,
+        max_total_bytes: 6,
+        max_depth: 3,
+        max_path_bytes: 16,
+        max_name_bytes: 5,
+        ..base
+    };
+    let plan = plan(exact).unwrap();
+    assert_eq!(plan.file_count(), 3);
+    let mut desk = Desk::new();
+    desk.rules = QuickSend::new(exact);
+    let (mut sender, mut receiver) = (Sender::new(plan), desk.receiver());
+    let outcome = run(&mut desk, &mut sender, &mut receiver, true);
+    assert_eq!(outcome.sender.last(), Some(&SenderEvent::Done));
+}
+
+/// One file more than the receiver takes by default is refused by the sender.
+#[test]
+fn more_files_than_the_receiver_takes_are_refused_by_the_sender() {
+    let source = tempfile::tempdir().unwrap();
+    let share = source.path().join("share");
+    fs::create_dir(&share).unwrap();
+    for n in 0..=Limits::default().max_files {
+        fs::write(share.join(format!("{n}.txt")), b"x").unwrap();
+    }
+    assert!(matches!(
+        SendPlan::from_paths(&[share]),
+        Err(PlanError::TooMany)
+    ));
 }
 
 // ── A channel that says "not now" ───────────────────────────────────────────

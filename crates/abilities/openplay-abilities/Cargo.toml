@@ -24,6 +24,10 @@ openplay-protocol = { workspace = true }
 ashpd = { workspace = true }
 tokio = { workspace = true }
 
+# O_NOFOLLOW for the files Quick Send sends (quick_send/send.rs).
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
 [dev-dependencies]
 tempfile = { workspace = true }
 tokio = { workspace = true }

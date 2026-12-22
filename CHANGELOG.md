@@ -22,6 +22,7 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
   stopped for the rest of the session instead of letting the sender ask again at
   once; a very long file name is cut short on the Accept page so the buttons stay
   on screen.
+- **Quick Send** (#96, built and tested on one computer, never between two): the receiver removes half-received files that OpenPlay itself left when it was closed mid-transfer (only its own, only ones older than 10 minutes); the sender's Cancel now stops it reading the files; the sender refuses too many files, too many bytes or too deep a folder before reading any of them; and a file swapped for a link or another file after it was chosen is not sent.
 
 ### Added
 - **Live captions, Android core and a clearer band (built, not in any release, nothing on a phone):** a new `android/core-captions` module holds the rules for captions on the Android receiver with the phone's own on-device speech recognition (Android 13 or newer, the cast's sound only, never the microphone or a server), checked against the same test vectors as the desktop; the recogniser itself and the screen are not built yet. On the desktop the caption band now empties after 8 seconds without new words. Captions stay out of release builds until someone has seen them work on a real screen (`docs/live-captions-design.md`, "Release decision"). Refs #117 #194

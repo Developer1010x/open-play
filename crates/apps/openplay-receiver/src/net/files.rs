@@ -23,8 +23,8 @@ use std::time::{Duration, Instant};
 use openplay_abilities::clipboard::CLIPBOARD_CHANNEL_LABEL;
 use openplay_abilities::input::Millis;
 use openplay_abilities::quick_send::{
-    Channel, FailCode, Flush, IncomingOffer, Limits, Outbox, QuickSend, Receiver, ReceiverEvent,
-    FILES_CHANNEL_LABEL,
+    remove_stale_temps, Channel, FailCode, Flush, IncomingOffer, Limits, Outbox, QuickSend,
+    Receiver, ReceiverEvent, FILES_CHANNEL_LABEL, STALE_TEMP_AGE,
 };
 use openplay_abilities::{Abilities, Ability, Outcome, PromptId, RequestError, Scope};
 use openplay_pipeline::{DataChannelEvent, DataChannelEvents, OpenedChannel};
@@ -170,6 +170,10 @@ pub(super) struct FilesHub {
 
 impl FilesHub {
     pub(super) fn new(paired: PairedStore, folder: PathBuf) -> Self {
+        // Not in unit tests: they would sweep the real Downloads folder.
+        if !cfg!(test) {
+            clean_up_half_files(folder.clone());
+        }
         Self {
             rules: Arc::new(Rules {
                 abilities: Mutex::new(Abilities::new(paired)),
@@ -180,6 +184,26 @@ impl FilesHub {
             folder,
             started: Instant::now(),
         }
+    }
+}
+
+/// Removes, off this thread, the half files a run killed mid-transfer left
+/// in `folder`. Only OpenPlay's own and only old ones: see
+/// `remove_stale_temps`. Logs a count, never a name or a path.
+fn clean_up_half_files(folder: PathBuf) {
+    let spawned = std::thread::Builder::new()
+        .name("quick-send-cleanup".into())
+        .spawn(move || {
+            let removed = remove_stale_temps(&folder, STALE_TEMP_AGE);
+            if removed > 0 {
+                info!(
+                    removed,
+                    "Removed half-received files left by an earlier run"
+                );
+            }
+        });
+    if let Err(e) = spawned {
+        warn!("Could not start the clean-up of half-received files: {e}");
     }
 }
 

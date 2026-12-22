@@ -19,7 +19,8 @@
 //!   There is no timeout that accepts; a clock jump changes nothing.
 //!
 //! Only the temp-file helpers in [`dest`] touch the disk, and only to create
-//! and rename files in the base directory. Nothing here opens, runs or
+//! and rename files in the base directory, and to remove half files that
+//! OpenPlay itself left there ([`remove_stale_temps`]). Nothing here opens, runs or
 //! previews a received file, and nothing logs a name or a byte.
 //!
 //! [`Ability::Files`]: crate::Ability::Files
@@ -34,8 +35,8 @@ mod transfer;
 
 pub use channel::{Channel, ChannelError, Flush, Outbox, FILES_CHANNEL_LABEL};
 pub use dest::{
-    choose_destination, create_folder_root, create_temp, ensure_subdir, install, temp_path,
-    DestError,
+    choose_destination, create_folder_root, create_temp, ensure_subdir, install,
+    remove_stale_temps, temp_path, DestError, STALE_TEMP_AGE,
 };
 pub use frame::{
     Control, FailCode, FileEntry, Frame, FrameError, FRAME_VERSION, MAX_DATA_BYTES, MAX_FRAME_BYTES,

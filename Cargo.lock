@@ -3248,6 +3248,7 @@ name = "openplay-abilities"
 version = "0.2.0"
 dependencies = [
  "ashpd",
+ "libc",
  "openplay-crypto",
  "openplay-protocol",
  "serde",
