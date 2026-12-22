@@ -811,8 +811,10 @@ fn send_as_owner(session: &mut SessionLoop, message: SignalingMessage) {
     );
 }
 
-/// Quick Send (`files`) and Shared Clipboard (`clipboard`) are wired. An
-/// approved sender asking for any other ability is told so at once. Without an answer it would wait for a prompt
+/// Quick Send, Shared Clipboard, touch control, Camera Link and Notice Sync
+/// are wired (the last three are refused as unsupported where the system has
+/// no backend). An approved sender asking for any other ability is told so at
+/// once. Without an answer it would wait for a prompt
 /// that never comes.
 #[test]
 fn an_approved_sender_asking_for_an_ability_is_told_it_is_unsupported() {
@@ -820,7 +822,11 @@ fn an_approved_sender_asking_for_an_ability_is_told_it_is_unsupported() {
     let mut rx = join(&mut session, 1);
     drain(&mut rx);
 
-    for kind in ["input", "notices", "something_from_a_newer_version"] {
+    for kind in [
+        "remote_view",
+        "second_screen",
+        "something_from_a_newer_version",
+    ] {
         send_as_owner(&mut session, ability(kind, AbilityAction::Request));
         assert_eq!(
             rx.try_recv().ok(),
@@ -3161,3 +3167,5 @@ fn a_remembered_sender_waiting_for_its_proof_counts_as_pending() {
         .has_pending
         .load(std::sync::atomic::Ordering::SeqCst));
 }
+
+mod phone;

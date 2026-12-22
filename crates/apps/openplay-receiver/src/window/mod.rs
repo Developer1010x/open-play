@@ -19,6 +19,7 @@ mod clipboard;
 mod files;
 mod layout;
 mod netaddr;
+mod phone;
 mod prompt;
 mod question;
 mod reach;
@@ -63,6 +64,8 @@ pub struct ReceiverWindow {
     remember: bool,
     /// Shared Clipboard: a pending "Send clipboard" and what to tell the person.
     clipboard: clipboard::ClipboardPanel,
+    /// Touch control, Camera Link, Notice Sync: a sentence shown for a while.
+    phone_note: Option<(String, Instant)>,
     /// The one question on screen.
     questions: question::QuestionSlot,
     show_stats: bool,
@@ -130,6 +133,7 @@ impl ReceiverWindow {
             // Off: one quick Allow must not switch the code off for good.
             remember: false,
             clipboard: Default::default(),
+            phone_note: None,
             questions: Default::default(),
             show_stats: false,
             reach: Default::default(),
@@ -237,12 +241,13 @@ impl ReceiverWindow {
     /// Whether somebody is waiting for an answer that this window would
     /// show: the same questions [`question::pending`] puts on screen.
     pub fn wants_attention(&self) -> bool {
-        let (status, files, clipboard) = (
+        let (status, files, clipboard, phone) = (
             self.current_status(),
             self.files_view(),
             self.clipboard_view(),
+            self.phone_view(),
         );
-        !question::pending(&status, &files, &clipboard, self.is_showing_video()).is_empty()
+        !question::pending(&status, &files, &clipboard, &phone, self.is_showing_video()).is_empty()
             || question::apple(&self.apple_rx.view()).is_some()
     }
 
@@ -443,9 +448,13 @@ impl ReceiverWindow {
         // the clipboard.
         let files = self.files_view();
         let clipboard = self.clipboard_view();
-        let mut waiting = question::pending(&status, &files, &clipboard, streaming);
+        let phone = self.phone_view();
+        let mut waiting = question::pending(&status, &files, &clipboard, &phone, streaming);
         waiting.extend(question::apple(&apple));
         let question = self.questions.show(&waiting, Instant::now());
+        if let Some(net) = &self.net {
+            net.set_question_on_screen(question.is_some());
+        }
         self.handle_keys(ctx, question);
         if question.is_some() {
             self.block_answer_keys(ctx);
@@ -512,7 +521,9 @@ impl ReceiverWindow {
         }
         // Files come only from a device that is casting, so over the video.
         self.files_overlay(ctx, &files, question);
-        self.clipboard_overlay(ctx, &clipboard, question);
+        self.clipboard_overlay(ctx, &clipboard, question, phone.input.is_some());
+        // The indicators are drawn whatever page is up.
+        self.phone_overlay(ctx, &phone, question);
 
         // Only over the waiting page: a question or a cast has the screen first.
         #[cfg(target_os = "linux")]
@@ -544,6 +555,98 @@ impl ReceiverWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::net::{NoticesPeer, PhoneView};
+
+    /// Consent review: whatever question is in the slot, the session is
+    /// told, so touch control pauses over it.
+    #[test]
+    fn the_session_is_told_when_a_question_is_on_screen() {
+        let ctx = egui::Context::default();
+        let (net, _sent) = NetHandle::for_test(Default::default());
+        let status = net.status();
+        let mut w = ReceiverWindow::new(&ctx, AppConfig::default(), Some(net), false);
+        let on_screen = |w: &ReceiverWindow| w.net.as_ref().unwrap().phone().question_on_screen;
+
+        *status.lock().unwrap() = Status::PendingConsent {
+            sender_name: "Guest".into(),
+            connection: ConnectionId::for_test(1),
+            via_relay: false,
+        };
+        let _ = ctx.run(egui::RawInput::default(), |ctx| w.draw(ctx));
+        assert!(on_screen(&w));
+
+        *status.lock().unwrap() = Status::Waiting;
+        let _ = ctx.run(egui::RawInput::default(), |ctx| w.draw(ctx));
+        assert!(!on_screen(&w));
+    }
+
+    /// Consent review: a device that controls this computer cannot turn on
+    /// "Show this phone's notices" (its own or another's).
+    #[test]
+    fn the_notices_switch_is_locked_while_another_device_controls() {
+        fn click_switch(controlled: bool) -> Option<String> {
+            let ctx = egui::Context::default();
+            let (net, mut sent) = NetHandle::for_test(Default::default());
+            let mut w = ReceiverWindow::new(&ctx, AppConfig::default(), Some(net), false);
+            let peer = ConnectionId::for_test(2);
+            let view = PhoneView {
+                input: controlled.then(|| crate::net::InputShown {
+                    connection: ConnectionId::for_test(1),
+                    text: "Phone controls this computer".into(),
+                    paused: false,
+                    hint: "",
+                    drawn: true,
+                }),
+                notices: vec![NoticesPeer {
+                    connection: peer,
+                    sender_name: "Other phone".into(),
+                    show: false,
+                    connected: true,
+                }],
+                ..Default::default()
+            };
+            let screen = Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 800.0),
+            ));
+            let mut frame = |events: Vec<egui::Event>| {
+                let input = egui::RawInput {
+                    screen_rect: screen,
+                    events,
+                    ..Default::default()
+                };
+                let out = ctx.run(input, |ctx| w.phone_overlay(ctx, &view, None));
+                out.shapes.iter().find_map(|c| match &c.shape {
+                    egui::Shape::Text(t) if t.galley.text() == "Show this phone's notices" => {
+                        Some(t.pos + egui::vec2(4.0, 4.0))
+                    }
+                    _ => None,
+                })
+            };
+            // A new egui window is laid out before it is drawn.
+            let at = (0..3)
+                .find_map(|_| frame(vec![]))
+                .expect("the switch is drawn");
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            frame(vec![egui::Event::PointerMoved(at), button(true)]);
+            frame(vec![button(false)]);
+            frame(vec![]);
+            std::iter::from_fn(&mut sent)
+                .find(|(c, _)| *c == peer)
+                .map(|(_, s)| s)
+        }
+        assert_eq!(click_switch(false).as_deref(), Some("notices true"));
+        assert_eq!(
+            click_switch(true),
+            None,
+            "a controlled computer took the click"
+        );
+    }
 
     #[test]
     fn room_mode_never_dims_over_a_code_being_shown() {

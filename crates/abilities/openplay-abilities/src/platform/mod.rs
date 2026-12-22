@@ -7,8 +7,8 @@
 //! |---|---|---|
 //! | [`UrlOpener`] | `PortalUrlOpener` (Linux, XDG OpenURI portal) | [`fake::FakeUrlOpener`] |
 //! | [`Clipboard`] | none yet — Shared Clipboard job | [`fake::FakeClipboard`] |
-//! | [`Notifier`] | none yet — Notice Sync job | [`fake::FakeNotifier`] |
-//! | [`InputInjector`] | none yet — Shared Keyboard and Mouse job | [`fake::FakeInputInjector`] |
+//! | [`Notifier`] | none (Notice Sync uses `DesktopNotifications` on Linux, which can replace and withdraw) | [`fake::FakeNotifier`] |
+//! | [`InputInjector`] | `PortalInputInjector` (Linux, XDG RemoteDesktop portal) | [`fake::FakeInputInjector`] |
 //! | [`InputCapture`] | none yet — Shared Keyboard and Mouse job | [`fake::FakeInputCapture`] |
 //! | [`VirtualDisplay`] | none yet — Second Screen job | [`fake::FakeVirtualDisplay`] |
 //!
@@ -30,7 +30,9 @@ pub mod fake;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::PortalUrlOpener;
+pub use linux::{
+    is_v4l2loopback, loopback_devices, DesktopNotifications, PortalInputInjector, PortalUrlOpener,
+};
 
 /// Why an OS service did not do what was asked. Never holds the payload.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]

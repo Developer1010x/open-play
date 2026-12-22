@@ -243,9 +243,13 @@ impl SessionLoop {
             debug!(%connection, "Ignoring an ability message with no approved session");
             return;
         };
+        let name = active.display_name.clone();
         if ability.kind == CLIPBOARD_CHANNEL_LABEL {
-            let name = active.display_name.clone();
             self.handle_clipboard_ability(connection, reply, &name, ability.action);
+            return;
+        }
+        // Touch control, Camera Link and Notice Sync (`abilities.rs`).
+        if self.handle_phone_ability(connection, reply, &name, &ability) {
             return;
         }
         if ability.kind != FILES_CHANNEL_LABEL {
@@ -257,7 +261,6 @@ impl SessionLoop {
         }
         match ability.action {
             AbilityAction::Request => {
-                let name = active.display_name.clone();
                 self.files_requested(connection, reply, &name);
             }
             AbilityAction::Stop => {
@@ -387,6 +390,10 @@ impl SessionLoop {
             self.handle_clipboard_channel(connection, opened);
             return;
         }
+        let opened = match self.handle_phone_channel(connection, opened) {
+            Ok(()) => return,
+            Err(opened) => opened,
+        };
         let (channel, events) = opened;
         if channel.label() != FILES_CHANNEL_LABEL {
             // The base channel. Nothing uses it; it only keeps the data

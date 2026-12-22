@@ -1,7 +1,7 @@
 //! Which question is on screen.
 //!
 //! The cast prompt, the code, "send you files?", "accept these files?" and
-//! "share clipboards?" all sit in the middle of the screen with buttons in the same place. So there is
+//! "share clipboards?" and the touch control, camera and notices questions all sit in the middle of the screen with buttons in the same place. So there is
 //! one slot for all of them: a question which is visible is never replaced by
 //! another one, and the buttons of a new question wait a moment, so that a tap
 //! meant for the last one does not answer it.
@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use openplay_abilities::PromptId;
 use openplay_signaling::ConnectionId;
 
-use crate::net::{ClipboardView, FilesView, Status, TransferStage};
+use crate::net::{ClipboardView, FilesView, PhoneView, Status, TransferStage};
 
 /// How long a new question's buttons stay off.
 const ARM_AFTER: Duration = Duration::from_millis(800);
@@ -24,6 +24,8 @@ pub(super) enum Question {
     FilesAsk(ConnectionId, PromptId),
     Offer(ConnectionId, u64),
     ClipboardAsk(ConnectionId, PromptId),
+    /// Touch control, Camera Link or Notice Sync.
+    PhoneAsk(ConnectionId, PromptId),
     /// An Apple device's Allow prompt and code, by their ids on this screen.
     AppleCast(u64),
     AppleCode(u64),
@@ -46,6 +48,7 @@ pub(super) fn pending(
     status: &Status,
     files: &FilesView,
     clipboard: &ClipboardView,
+    phone: &PhoneView,
     streaming: bool,
 ) -> Vec<Question> {
     let mut waiting = Vec::new();
@@ -65,6 +68,9 @@ pub(super) fn pending(
         }
         if let Some(ask) = &clipboard.ask {
             waiting.push(Question::ClipboardAsk(ask.connection, ask.prompt));
+        }
+        if let Some(ask) = &phone.ask {
+            waiting.push(Question::PhoneAsk(ask.connection, ask.prompt));
         }
     }
     waiting
@@ -138,11 +144,24 @@ mod tests {
         let files = FilesView::default();
         let question = Question::ClipboardAsk(id(1), prompt);
         assert_eq!(
-            pending(&Status::Waiting, &files, &clipboard, true),
+            pending(
+                &Status::Waiting,
+                &files,
+                &clipboard,
+                &PhoneView::default(),
+                true
+            ),
             [question]
         );
         // Only a device that is casting can ask.
-        assert!(pending(&Status::Waiting, &files, &clipboard, false).is_empty());
+        assert!(pending(
+            &Status::Waiting,
+            &files,
+            &clipboard,
+            &PhoneView::default(),
+            false
+        )
+        .is_empty());
 
         // Behind an offer on screen, then up, with its buttons off at first.
         let mut slot = QuestionSlot::default();

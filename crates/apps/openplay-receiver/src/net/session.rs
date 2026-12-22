@@ -21,6 +21,8 @@ impl SessionLoop {
     ) -> Self {
         let files_paired = security.paired.clone();
         let (channels_tx, channels_rx) = mpsc::unbounded_channel();
+        let files = files::FilesHub::new(files_paired, openplay_common::downloads_dir());
+        let phone = abilities::PhoneHub::new(Arc::clone(&files.rules), Default::default());
         Self {
             config,
             status,
@@ -31,7 +33,8 @@ impl SessionLoop {
             tiles: SharedTiles::default(),
             cooldowns: HashMap::new(),
             prompted: HashMap::new(),
-            files: files::FilesHub::new(files_paired, openplay_common::downloads_dir()),
+            files,
+            phone,
             reach: Default::default(),
             clipboard: clipboard::ClipboardHub::default(),
             channels_tx,
@@ -64,6 +67,8 @@ impl SessionLoop {
             tokio::select! {
                 Some(incoming) = incoming.recv() => {
                     self.handle_message(incoming, &webrtc_tx);
+                    // A cast question that just came up pauses touch control.
+                    self.sync_phone();
                 }
                 Some(command) = commands.recv() => match command {
                     Command::Decide(decision) => self.handle_decision(decision),
@@ -91,6 +96,19 @@ impl SessionLoop {
                     Command::ClipboardStop(connection) => {
                         self.stop_clipboard_and_tell(connection);
                     }
+                    Command::PhoneDecide {
+                        connection,
+                        prompt,
+                        ability,
+                        allow,
+                    } => self.handle_phone_decision(connection, prompt, ability, allow),
+                    Command::PhoneStop(connection, ability) => {
+                        self.stop_phone_ability(connection, ability);
+                    }
+                    Command::InputDrawn(connection) => self.phone.input.drawn(connection),
+                    Command::NoticesShow(connection, show) => {
+                        self.phone.notices.set_show(connection, show);
+                    }
                 },
                 Some((connection, opened)) = channels.recv() => {
                     self.handle_channel(connection, opened);
@@ -99,6 +117,7 @@ impl SessionLoop {
                     self.handle_webrtc_event(connection, event);
                 }
                 _ = liveness.tick() => {
+                    self.sync_phone();
                     self.drop_dead_connections();
                     self.adapt_bitrate().await;
                 }
@@ -283,6 +302,7 @@ impl SessionLoop {
         // any channel the sender opens open.
         let files_allowed = self.files_allowed_flag(connection);
         let clipboard_allowed = self.clipboard_allowed_flag(connection);
+        let phone_allowed = self.phone_flags(connection);
         let (channels_tx, mut channels_rx) = mpsc::unbounded_channel();
         accept_data_channels(
             pipeline.webrtcbin(),
@@ -291,6 +311,7 @@ impl SessionLoop {
                     || (label == FILES_CHANNEL_LABEL && files_allowed.load(Ordering::SeqCst))
                     || (label == CLIPBOARD_CHANNEL_LABEL
                         && clipboard_allowed.load(Ordering::SeqCst))
+                    || phone_allowed.allows(label)
             },
             channels_tx,
         );
@@ -508,6 +529,7 @@ impl SessionLoop {
         // Its files grant, its question and its transfer end with it.
         self.end_files(connection);
         self.end_clipboard(connection);
+        self.end_phone(connection);
         if let Some(media) = &active.media {
             if let Err(e) = media.pipeline.stop() {
                 warn!("Failed to stop the receiver pipeline: {e:#}");

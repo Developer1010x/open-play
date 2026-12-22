@@ -144,6 +144,19 @@ enum Command {
     ClipboardSend(ConnectionId, ClipboardText),
     /// Stop sharing clipboards with this device. Its cast carries on.
     ClipboardStop(ConnectionId),
+    /// The answer to a touch control, camera or notices question.
+    PhoneDecide {
+        connection: ConnectionId,
+        prompt: PromptId,
+        ability: openplay_abilities::Ability,
+        allow: bool,
+    },
+    /// Stop one of those for this device. Its cast carries on.
+    PhoneStop(ConnectionId, openplay_abilities::Ability),
+    /// The window drew the "being controlled" indicator.
+    InputDrawn(ConnectionId),
+    /// "Show this phone's notices" was switched.
+    NoticesShow(ConnectionId, bool),
 }
 
 /// Clipboard text on its way from the window to the session loop. Its
@@ -172,6 +185,7 @@ pub struct NetHandle {
     files: SharedFiles,
     reach: reach::ReachControl,
     clipboard: SharedClipboardView,
+    phone: SharedPhoneView,
     apple: crate::airplay_rx::AppleScreen,
     has_pending: Arc<std::sync::atomic::AtomicBool>,
 }
@@ -200,6 +214,7 @@ impl NetHandle {
                 SharedTiles::default(),
             ),
             clipboard,
+            phone: SharedPhoneView::default(),
             apple: Default::default(),
             has_pending: Default::default(),
         };
@@ -208,6 +223,9 @@ impl NetHandle {
             Ok(Command::ClipboardDecide {
                 connection, allow, ..
             }) => Some((connection, format!("decide {allow}"))),
+            Ok(Command::NoticesShow(connection, show)) => {
+                Some((connection, format!("notices {show}")))
+            }
             _ => None,
         };
         (net, next)
@@ -357,6 +375,52 @@ impl NetHandle {
         self.send(Command::ClipboardStop(connection));
     }
 
+    /// What to show about touch control, Camera Link and Notice Sync.
+    pub fn phone(&self) -> PhoneView {
+        self.phone.lock().map(|v| v.clone()).unwrap_or_default()
+    }
+
+    /// Answers the touch control, camera or notices question on screen.
+    pub fn decide_phone(&self, ask: &PhoneAsk, allow: bool) {
+        self.send(Command::PhoneDecide {
+            connection: ask.connection,
+            prompt: ask.prompt,
+            ability: ask.ability,
+            allow,
+        });
+    }
+
+    /// Stops `ability` for `connection`: control comes back, the camera
+    /// goes off, or its notices come down. The cast carries on.
+    pub fn stop_phone(&self, connection: ConnectionId, ability: openplay_abilities::Ability) {
+        self.send(Command::PhoneStop(connection, ability));
+    }
+
+    /// Tells the session the "being controlled" indicator is on screen.
+    pub fn input_indicator_drawn(&self, connection: ConnectionId) {
+        self.send(Command::InputDrawn(connection));
+    }
+
+    /// Switches "Show this phone's notices" for `connection`.
+    pub fn show_notices(&self, connection: ConnectionId, show: bool) {
+        self.send(Command::NoticesShow(connection, show));
+    }
+
+    /// Tells the session whether a question is on screen; touch control is
+    /// paused while one is. Called by the window on every frame.
+    pub fn set_question_on_screen(&self, on_screen: bool) {
+        if let Ok(mut view) = self.phone.lock() {
+            view.question_on_screen = on_screen;
+        }
+    }
+
+    /// Takes the phone abilities' note off the screen.
+    pub fn dismiss_phone_note(&self) {
+        if let Ok(mut view) = self.phone.lock() {
+            view.note = None;
+        }
+    }
+
     /// Senders which can skip the code.
     pub fn paired(&self) -> &PairedStore {
         &self.paired
@@ -503,6 +567,8 @@ pub fn start(config: &AppConfig) -> Result<NetHandle> {
     let loop_reach = reach.shared();
     let clipboard = SharedClipboardView::default();
     let loop_clipboard = Arc::clone(&clipboard);
+    let phone = SharedPhoneView::default();
+    let loop_phone = Arc::clone(&phone);
     let apple = crate::airplay_rx::AppleScreen::default();
     let loop_apple = apple.clone();
     let has_pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -515,6 +581,7 @@ pub fn start(config: &AppConfig) -> Result<NetHandle> {
         session.files.view = loop_files;
         session.reach = loop_reach;
         session.clipboard.view = loop_clipboard;
+        session.phone.set_view(loop_phone);
         session.run(incoming_rx, commands_rx).await;
     });
 
@@ -530,6 +597,7 @@ pub fn start(config: &AppConfig) -> Result<NetHandle> {
         files,
         reach,
         clipboard,
+        phone,
         apple,
         has_pending,
     })
@@ -644,6 +712,8 @@ struct SessionLoop {
     reach: reach::SharedReach,
     /// Shared Clipboard: who clipboards are shared with. See `clipboard.rs`.
     clipboard: clipboard::ClipboardHub,
+    /// Touch control, Camera Link and Notice Sync. See `abilities.rs`.
+    phone: abilities::PhoneHub,
     /// Data channels the accept rule let through, tagged with their session.
     /// The sending end is cloned into each session's forwarding task.
     channels_tx: mpsc::UnboundedSender<(ConnectionId, OpenedChannel)>,
@@ -665,12 +735,18 @@ struct Cooldown {
     last: std::time::Instant,
 }
 
+mod abilities;
+mod camera;
 mod clipboard;
 mod files;
 mod gate;
+mod input;
+mod notices;
 mod reach;
 mod session;
 
+#[allow(unused_imports)] // The window reads them through `PhoneView`.
+pub use abilities::{CameraShown, InputShown, NoticesPeer, PhoneAsk, PhoneView, SharedPhoneView};
 pub use clipboard::{ArrivedText, ClipboardAsk, ClipboardPeer, ClipboardView, SharedClipboardView};
 pub use files::{FilesAsk, FilesView, SharedFiles, TransferStage, TransferView};
 use openplay_pipeline::OpenedChannel;

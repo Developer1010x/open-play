@@ -17,6 +17,7 @@ mod airplay_audio_pipeline;
 mod airplay_receiver_pipeline;
 mod airplay_sender_pipeline;
 mod bitrate;
+mod camera_link_pipeline;
 mod capture_config;
 mod data_channel;
 mod encoder;
@@ -36,6 +37,7 @@ pub use airplay_receiver_pipeline::{
 };
 pub use airplay_sender_pipeline::AirPlaySenderPipeline;
 pub use bitrate::{AdaptReason, BitrateController, BitrateTarget, NetworkSample};
+pub use camera_link_pipeline::{CameraLinkPipeline, CAMERA_LINK_FORMAT};
 pub use capture_config::{CaptureConfig, Crop};
 pub use data_channel::{
     accept_data_channels, create_data_channel, data_channels_available, valid_label, DataChannel,
