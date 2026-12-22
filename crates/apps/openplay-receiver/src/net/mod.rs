@@ -117,7 +117,7 @@ struct Decision {
 }
 
 /// What the window asks the session loop to do.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum Command {
     Decide(Decision),
     /// Take one sender off the screen.
@@ -134,6 +134,27 @@ enum Command {
     FilesStop(ConnectionId),
     /// Reach was turned off: no prompt from the relay may stay.
     ReachOff,
+    /// The answer to "Share clipboards with this device?".
+    ClipboardDecide {
+        connection: ConnectionId,
+        prompt: PromptId,
+        allow: bool,
+    },
+    /// "Send clipboard" was pressed and the window read this text.
+    ClipboardSend(ConnectionId, ClipboardText),
+    /// Stop sharing clipboards with this device. Its cast carries on.
+    ClipboardStop(ConnectionId),
+}
+
+/// Clipboard text on its way from the window to the session loop. Its
+/// `Debug` shows the length only, so a logged command never shows the text.
+#[derive(Clone)]
+struct ClipboardText(String);
+
+impl std::fmt::Debug for ClipboardText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ClipboardText({} bytes)", self.0.len())
+    }
 }
 
 /// Holds everything started for the network side.
@@ -150,6 +171,40 @@ pub struct NetHandle {
     paired: PairedStore,
     files: SharedFiles,
     reach: reach::ReachControl,
+    clipboard: SharedClipboardView,
+}
+
+#[cfg(test)]
+impl NetHandle {
+    /// A handle with nothing behind it, for window tests. The second value
+    /// gives the clipboard text the window asked to send, one per call.
+    pub(crate) fn for_test(
+        clipboard: SharedClipboardView,
+    ) -> (Self, impl FnMut() -> Option<(ConnectionId, String)>) {
+        let (commands, mut sent) = mpsc::unbounded_channel();
+        let net = Self {
+            _runtime: tokio::runtime::Builder::new_current_thread()
+                .build()
+                .expect("runtime"),
+            _advertiser: None,
+            status: Arc::new(Mutex::new(Status::Waiting)),
+            tiles: SharedTiles::default(),
+            commands,
+            paired: PairedStore::new(std::path::PathBuf::new()),
+            files: SharedFiles::default(),
+            reach: reach::ReachControl::new(
+                openplay_signaling::StreamFeed::unconnected_for_test(),
+                1,
+                SharedTiles::default(),
+            ),
+            clipboard,
+        };
+        let next = move || match sent.try_recv() {
+            Ok(Command::ClipboardSend(connection, text)) => Some((connection, text.0)),
+            _ => None,
+        };
+        (net, next)
+    }
 }
 
 impl NetHandle {
@@ -245,6 +300,54 @@ impl NetHandle {
     /// Whether a cast on screen came through a relay.
     pub fn has_relayed_cast(&self) -> bool {
         self.reach.has_cast()
+    }
+
+    /// What to show about the clipboard: a device asking to share, and who
+    /// it is shared with. Text that arrived is not in this copy; take it
+    /// with [`Self::take_arrived_clipboard`].
+    pub fn clipboard(&self) -> ClipboardView {
+        self.clipboard
+            .lock()
+            .map(|v| ClipboardView {
+                arrived: None,
+                ..v.clone()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Text from another device that waits to be put on the clipboard, only
+    /// once.
+    pub fn take_arrived_clipboard(&self) -> Option<ArrivedText> {
+        self.clipboard.lock().ok()?.arrived.take()
+    }
+
+    /// Takes the clipboard note off the screen.
+    pub fn dismiss_clipboard_note(&self) {
+        if let Ok(mut view) = self.clipboard.lock() {
+            view.note = None;
+        }
+    }
+
+    /// Answers "Share clipboards with this device?". The connection and the
+    /// prompt come from the [`ClipboardAsk`] on screen, so the answer cannot
+    /// reach another device or a later question.
+    pub fn decide_clipboard(&self, connection: ConnectionId, prompt: PromptId, allow: bool) {
+        self.send(Command::ClipboardDecide {
+            connection,
+            prompt,
+            allow,
+        });
+    }
+
+    /// Sends `text`, which the window just read from the clipboard because
+    /// its user pressed "Send clipboard", to `connection`.
+    pub fn send_clipboard(&self, connection: ConnectionId, text: String) {
+        self.send(Command::ClipboardSend(connection, ClipboardText(text)));
+    }
+
+    /// Stops sharing clipboards with `connection`. Its cast carries on.
+    pub fn stop_clipboard(&self, connection: ConnectionId) {
+        self.send(Command::ClipboardStop(connection));
     }
 
     /// Senders which can skip the code.
@@ -376,11 +479,14 @@ pub fn start(config: &AppConfig) -> Result<NetHandle> {
     let loop_files = Arc::clone(&files);
     let reach = reach::ReachControl::new(feed, config.max_screens, Arc::clone(&tiles));
     let loop_reach = reach.shared();
+    let clipboard = SharedClipboardView::default();
+    let loop_clipboard = Arc::clone(&clipboard);
     runtime.spawn(async move {
         let mut session = SessionLoop::new(loop_config, loop_status, undiscoverable, security);
         session.tiles = loop_tiles;
         session.files.view = loop_files;
         session.reach = loop_reach;
+        session.clipboard.view = loop_clipboard;
         session.run(incoming_rx, commands_rx).await;
     });
 
@@ -395,6 +501,7 @@ pub fn start(config: &AppConfig) -> Result<NetHandle> {
         paired,
         files,
         reach,
+        clipboard,
     })
 }
 
@@ -505,6 +612,8 @@ struct SessionLoop {
     files: files::FilesHub,
     /// Reach: the STUN server, and which casts came through a relay.
     reach: reach::SharedReach,
+    /// Shared Clipboard: who clipboards are shared with. See `clipboard.rs`.
+    clipboard: clipboard::ClipboardHub,
     /// Data channels the accept rule let through, tagged with their session.
     /// The sending end is cloned into each session's forwarding task.
     channels_tx: mpsc::UnboundedSender<(ConnectionId, OpenedChannel)>,
@@ -521,11 +630,13 @@ struct Cooldown {
     last: std::time::Instant,
 }
 
+mod clipboard;
 mod files;
 mod gate;
 mod reach;
 mod session;
 
+pub use clipboard::{ArrivedText, ClipboardAsk, ClipboardPeer, ClipboardView, SharedClipboardView};
 pub use files::{FilesAsk, FilesView, SharedFiles, TransferStage, TransferView};
 use openplay_pipeline::OpenedChannel;
 pub use reach::{ReachSettings, ReachView};

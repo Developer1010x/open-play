@@ -12,6 +12,7 @@ mod annotate;
 mod apple;
 #[cfg(feature = "captions")]
 mod captions;
+mod clipboard;
 mod files;
 mod layout;
 mod netaddr;
@@ -54,6 +55,8 @@ pub struct ReceiverWindow {
     board: annotate::Board,
     /// "Remember this device" checkbox on the prompt.
     remember: bool,
+    /// Shared Clipboard: a pending "Send clipboard" and what to tell the person.
+    clipboard: clipboard::ClipboardPanel,
     /// The one question on screen.
     questions: question::QuestionSlot,
     show_stats: bool,
@@ -113,6 +116,7 @@ impl ReceiverWindow {
             board: Default::default(),
             // Off: one quick Allow must not switch the code off for good.
             remember: false,
+            clipboard: Default::default(),
             questions: Default::default(),
             show_stats: false,
             reach: Default::default(),
@@ -214,16 +218,15 @@ impl ReceiverWindow {
         }
     }
 
-    /// Whether somebody is waiting for an answer on this screen.
+    /// Whether somebody is waiting for an answer that this window would
+    /// show: the same questions [`question::pending`] puts on screen.
     pub fn wants_attention(&self) -> bool {
-        let files = self.files_view();
-        matches!(
+        let (status, files, clipboard) = (
             self.current_status(),
-            Status::PendingConsent { .. } | Status::ShowingCode { .. }
-        ) || files.ask.is_some()
-            || files
-                .transfer
-                .is_some_and(|t| matches!(t.stage, crate::net::TransferStage::Offered { .. }))
+            self.files_view(),
+            self.clipboard_view(),
+        );
+        !question::pending(&status, &files, &clipboard, self.is_showing_video()).is_empty()
     }
 
     /// Tells if anybody's screen is being shown now.
@@ -377,9 +380,11 @@ impl eframe::App for ReceiverWindow {
             theme::BACKGROUND
         };
 
-        // Decided before anything is drawn, from one reading of the files.
+        // Decided before anything is drawn, from one reading of the files and
+        // the clipboard.
         let files = self.files_view();
-        let waiting = question::pending(&status, &files, streaming);
+        let clipboard = self.clipboard_view();
+        let waiting = question::pending(&status, &files, &clipboard, streaming);
         let question = self.questions.show(&waiting, Instant::now());
 
         egui::CentralPanel::default()
@@ -423,6 +428,7 @@ impl eframe::App for ReceiverWindow {
         }
         // Files come only from a device that is casting, so over the video.
         self.files_overlay(ctx, &files, question);
+        self.clipboard_overlay(ctx, &clipboard, question);
 
         if dimmed {
             dim_overlay(ctx);

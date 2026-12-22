@@ -611,6 +611,7 @@ fn reach_off_through_the_net_handle_refuses_a_sender_at_the_code() {
         paired: PairedStore::new(std::env::temp_dir().join(pairing::random_hex())),
         files: SharedFiles::default(),
         reach,
+        clipboard: SharedClipboardView::default(),
     };
 
     net.reach_off();

@@ -233,6 +233,15 @@ impl StreamFeed {
             })
         })
     }
+
+    /// A feed with no server behind it: every `offer` fails with "The server has
+    /// stopped". For tests of code that holds a feed but never uses it. Not part
+    /// of the supported API.
+    #[doc(hidden)]
+    pub fn unconnected_for_test() -> Self {
+        let (tx, _) = mpsc::channel(1);
+        Self { tx }
+    }
 }
 
 /// The address we show for a connection from a [`StreamFeed`].

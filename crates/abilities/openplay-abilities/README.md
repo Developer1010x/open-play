@@ -4,11 +4,15 @@ What a paired device may do on this one, who said yes, and the small OS
 service traits those abilities will need. Foundation F1 and F4 of the plan
 book (issue #83).
 
-> **Status: built; only Quick Send is wired.** `openplay-receiver` uses the
-> Files grant and the `quick_send` module (`net/files.rs`), and
-> `openplay-sender` the sending engine (`casting/openplay/files.rs`). It has
-> run only in tests: no file has been sent between two running apps. Nothing
-> else of this crate is called or carried over the network. The data channels (F2) and the
+> **Status: built; Quick Send and Shared Clipboard are wired.** Both apps use
+> the Files grant and the `quick_send` module (`net/files.rs`,
+> `casting/openplay/files.rs`): files have been sent between a running sender
+> and receiver on one machine, never between two. Both apps use the Clipboard
+> grant and `clipboard` (`net/clipboard.rs`, `casting/openplay/clipboard.rs`),
+> on demand only, run only in tests. The rule that a copy marked secret by a
+> password manager is not sent is tested here, but the apps cannot see that
+> mark yet (`docs/protocols.md`). Nothing else of this crate is called or
+> carried over the network. The data channels (F2) and the
 > protocol v3 messages (F3) are in `docs/protocols.md` (#93). All tests are
 > in-process (tier 1/2) with fakes.
 
