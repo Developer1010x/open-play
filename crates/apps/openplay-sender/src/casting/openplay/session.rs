@@ -2,6 +2,7 @@
 
 use super::*;
 
+use super::clipboard::ClipboardSharer;
 use super::connect::{connect_to_receiver, Connection};
 use super::files::FileSender;
 use super::handshake::{wait_for_session_accept, Admission, Handshake};
@@ -103,6 +104,7 @@ pub(super) async fn run_openplay_pipeline(
     let peer = WebRtcPeer::new(pipeline.webrtcbin(), Role::Offerer, webrtc_tx);
     let can_carry_data = open_base_data_channel(pipeline.webrtcbin(), receiver_takes_data);
     let mut files = FileSender::new(can_carry_data, &control);
+    let mut clipboard = ClipboardSharer::new(can_carry_data);
 
     // Playing the pipeline makes webrtcbin ask for negotiation, which gives the offer.
     pipeline.start()?;
@@ -117,12 +119,14 @@ pub(super) async fn run_openplay_pipeline(
         &mut webrtc_rx,
         &mut meter,
         &mut files,
+        &mut clipboard,
         &control,
         &status,
     )
     .await;
     control.set_stats(None);
     files.session_ended(&control);
+    clipboard.session_ended(&control);
 
     let reason = match &outcome {
         Ok(SessionOutcome::Lost(_)) => SessionEndReason::NetworkLost,
@@ -290,6 +294,7 @@ async fn drive_session(
     webrtc_rx: &mut mpsc::UnboundedReceiver<WebRtcEvent>,
     meter: &mut StatsMeter,
     files: &mut FileSender,
+    clipboard: &mut ClipboardSharer,
     control: &CastControl,
     status: &mpsc::UnboundedSender<&'static str>,
 ) -> anyhow::Result<SessionOutcome> {
@@ -312,6 +317,7 @@ async fn drive_session(
         }
         // Quick Send: take a new request or a Cancel, and send what can go now.
         files.step(control, outgoing, pipeline.webrtcbin());
+        clipboard.step(control, outgoing);
         // Short while frames wait for a busy files channel, else 250 ms.
         let look_again = files.retry_after();
 
@@ -319,6 +325,7 @@ async fn drive_session(
             event = files.next() => {
                 files.on_event(event, control, outgoing, pipeline.webrtcbin());
             }
+            event = clipboard.next() => clipboard.on_event(event, control),
 
             event = webrtc_rx.recv() => {
                 let Some(event) = event else {
@@ -412,6 +419,12 @@ async fn drive_session(
                     if FileSender::handles(&ability.kind, &ability.action) =>
                 {
                     files.on_ability(&ability.action, control);
+                }
+                // The receiver's answer about sharing clipboards, or its Stop.
+                Some(SignalingMessage::Ability(ability))
+                    if ClipboardSharer::handles(&ability.kind, &ability.action) =>
+                {
+                    clipboard.on_ability(&ability.action, control, pipeline.webrtcbin());
                 }
                 // Nothing may be asked of this sender: a request from the
                 // receiver gets "unsupported", so it is not left waiting.

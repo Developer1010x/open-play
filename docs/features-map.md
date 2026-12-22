@@ -144,7 +144,11 @@ Copy on one device, paste on the other. Text first.
   trait in `openplay-platform`; the `Clipboard` grant in `openplay-link`.
 - **Must not touch:** files (that is Quick Send). It must not send anything
   while its switch is off, must not send entries marked by a password manager,
-  and must not log contents. No GNOME Shell extension.
+  and must not log contents. No GNOME Shell extension. **This build does not
+  detect the password-manager mark:** the apps read the clipboard through
+  egui's paste, which gives text only, so a marked copy is sent when "Send
+  clipboard" is pressed (the button says so). The rule exists and is tested in
+  `openplay-abilities`; what detection would need is in `docs/protocols.md`.
 - **Proven by:** tier 1 for the password-manager rule; tier 2 with a fake
   clipboard; tier 3 per desktop (automatic sync where the compositor allows a
   background clipboard reader, on demand on GNOME); tier 4 between two
