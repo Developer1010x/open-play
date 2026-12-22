@@ -1,0 +1,20 @@
+--------- beginning of main
+12-23 01:57:48.468 13052 13262 I OpenPlayShare: connected to the receiver
+12-23 01:57:59.275 13052 13262 I OpenPlayShare: session accepted
+12-23 01:58:00.522 13052 13262 I OpenPlayShare: capture: 576x1280 at 30 fps (screen 1080x2400)
+12-23 01:58:00.587 13052 13344 I OpenPlayShare: offer sent, 1701 bytes
+12-23 01:58:00.885 13052 13344 I OpenPlayShare: answer applied, 623 bytes
+12-23 01:58:00.902 13052 13349 I OpenPlayShare: encoder: platform MediaCodec c2.android.avc.encoder
+12-23 01:58:00.995 13052 13265 I OpenPlayShare: dropped a message that does not parse or validate: candidate must start with "candidate:" and be printable ASCII
+12-23 01:58:01.045 13052 13344 I OpenPlayShare: connection CONNECTING
+12-23 01:58:01.137 13052 13344 I OpenPlayShare: connection CONNECTED
+12-23 01:58:01.323 13052 13349 I OpenPlayShare: encoder: c2.android.avc.encoder 576x1280 at 60 fps, 300 kbit/s, colour 19
+12-23 01:58:21.871 13052 13344 I OpenPlayShare: bitrate hint 5100 kbit/s
+12-23 01:58:29.698 13052 13344 I OpenPlayShare: bitrate hint 4335 kbit/s
+12-23 01:58:45.716 13052 13344 I OpenPlayShare: bitrate hint 3685 kbit/s
+12-23 01:58:53.660 13052 13344 I OpenPlayShare: bitrate hint 3132 kbit/s
+12-23 01:58:56.283 13052 13344 I OpenPlayShare: bitrate hint 500 kbit/s
+12-23 01:59:06.068 13052 13262 I OpenPlayShare: receiver did not answer on one address: ConnectException
+12-23 01:59:08.077 13052 13262 I OpenPlayShare: receiver did not answer on one address: ConnectException
+12-23 01:59:10.084 13052 13262 I OpenPlayShare: receiver did not answer on one address: ConnectException
+12-23 01:59:10.197 13052 13262 I OpenPlayShare: share over: Could not reach 10.0.2.2:7300

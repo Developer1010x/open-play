@@ -1,0 +1,60 @@
+Android Share screen (#190) and Share phone sound (#192): emulator run, 23 Dec 2026
+
+Setup
+  Phone:    Android emulator (x86_64, Android 16 / API 36, 1080x2400) on the Linux laptop,
+            phone debug build of this branch (org.openplay), libopenplay_crypto_jni.so
+            from scripts/android-jni-build x86_64.
+  Computer: the real Rust receiver on the same laptop, reached from the emulator at
+            10.0.2.2:7300: crates/apps/openplay-receiver/examples/receiver_probe.rs, which
+            is openplay_receiver::start (the receiver's own net/ session loop, gate and
+            ReceiverPipeline) with no window. The probe presses Allow and passes the code
+            to the emulator through a 0600 file and `adb shell input text`; it is never
+            printed. Its certificate was new and thrown away after each run.
+  Script:   emulator-run.sh (a copy of the script that drove the run).
+
+Flow, every run
+  1. "Share to this address" (typed 10.0.2.2:7300, so unpinned: the code is the check).
+  2. Android's capture dialog (android-capture-dialog.txt): "Share entire screen", "Share screen".
+  3. The receiver shows the prompt (PENDING), Allow (ALLOWED), the code (CODE_SHOWN).
+  4. The code is typed on the phone; the phone checks the receiver's proof
+     ("session accepted"), then starts capture, sends the offer, the receiver answers.
+  5. The phone goes to its home screen, opens Settings, scrolls; then Stop on the phone.
+
+video/  (sound off, the default)
+  probe.log:  PENDING, ALLOWED, CODE_SHOWN, then one MEDIA line a second;
+              SUMMARY decoded=245 size=576x1280 audio_bytes=0 prompts=1 codes=1
+  phone-logcat.txt: session accepted -> capture 576x1280 at 30 fps (screen 1080x2400)
+              -> offer -> answer -> encoder "platform MediaCodec c2.android.avc.encoder"
+              (colour 19 = I420) -> connection CONNECTED -> bitrate hints from the receiver.
+              The cast ran until the probe's own time limit closed it (01:59:06); the phone
+              then tried to reconnect three times, found nothing listening, and said
+              "Could not reach 10.0.2.2:7300".
+  receiver-decoded-frame.png: a frame decoded by the Rust receiver (RGBA from its tile),
+              the phone's home screen. phone-screen.png: the phone's own screenshot of it.
+  phone-share-page.png: the Share page while sharing ("Sharing to 10.0.2.2:7300", Stop).
+
+sound/  (Share phone sound on; a debug-only 440 Hz tone played by the app with USAGE_MEDIA)
+  probe.log:  audio reached the receiver: audio_bytes 0 -> 184132 over 55 one-second
+              MEDIA lines, about 3.4 KB/s of Opus; video as above.
+  phone-logcat.txt: "sound: capturing other apps' playback, 48000 Hz, 2 ch".
+
+sound-opted-out/  (the same tone, played with ALLOW_CAPTURE_BY_NONE)
+  probe.log:  audio_bytes 0 -> 76144 over 55 lines, about 1.4 KB/s: Opus still flows (the
+              track is there) but at the rate of near-silence, against 3.4 KB/s with the tone.
+  This is indirect: the probe counts encoded bytes and does not measure loudness.
+
+Not shown here
+  A real phone, a real network, discovery over mDNS (the emulator is behind NAT; the
+  runs used a typed address), the hardware encoder path (the emulator has only the
+  software c2.android.avc.encoder), a cast longer than a minute, screen lock, calls,
+  and the app being killed while sharing.
+
+Seen in every run: the receiver sends one ICE candidate that does not pass the shared
+validation ("candidate must start with candidate:"), which the phone drops; the
+connection is made from the others. Rust's own validate() has the same rule.
+
+final-build/  (the last build of this branch, after the encoder's fallback was changed to
+  build a new MediaFormat instead of MediaFormat.removeKey, which needs API 29; sound on)
+  probe.log: PENDING, ALLOWED, CODE_SHOWN, then 173 frames of 576x1280 decoded and 193632 bytes of
+  Opus received by the last MEDIA line (copied before the probe reached its time limit, so
+  no SUMMARY line).

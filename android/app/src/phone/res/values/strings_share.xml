@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Share screen (phone build only, issues #190 and #192). -->
+<resources>
+    <string name="share_title">Share screen</string>
+</resources>

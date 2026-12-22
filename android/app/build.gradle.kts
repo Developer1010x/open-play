@@ -96,6 +96,10 @@ dependencies {
     implementation(project(":core-media"))
     // Notice Sync (#198) is phone only: the board never reads notifications.
     "phoneImplementation"(project(":core-notices"))
+    // Share screen (#190, #192) is phone only: the sender's handshake and libwebrtc
+    // to offer the screen. The board check refuses both packages in its dex.
+    "phoneImplementation"(project(":core-sender"))
+    "phoneImplementation"(libs.webrtc.android)
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
@@ -198,6 +202,7 @@ abstract class VerifyBoardNoCapture : DefaultTask() {
         val FORBIDDEN_DEX_TYPES = listOf(
             "Landroid/media/projection/",
             "Lorg/openplay/app/share/",
+            "Lorg/openplay/core/sender/",
             // Notice Sync (#198): reading notifications is phone only.
             "Landroid/service/notification/NotificationListenerService;",
             "Lorg/openplay/app/notices/",

@@ -1,0 +1,5 @@
+Share your screen with OpenPlay?||TextView|540|954
+Share one app||TextView|540|1190
+When you’re sharing an app, anything shown or played in that app is visible to OpenPlay. So be careful with things like passwords, payment details, messages, photos, and audio and video.||TextView|540|1453
+Cancel||Button|696|1674
+Next||Button|895|1674

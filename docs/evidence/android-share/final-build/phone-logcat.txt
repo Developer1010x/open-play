@@ -1,0 +1,18 @@
+--------- beginning of main
+12-23 02:13:45.915 16234 16234 I OpenPlayShare: test tone: playing
+12-23 02:14:20.184 16234 16457 I OpenPlayShare: connected to the receiver
+12-23 02:14:30.392 16234 16457 I OpenPlayShare: session accepted
+12-23 02:14:31.506 16234 16457 I OpenPlayShare: capture: 576x1280 at 30 fps (screen 1080x2400)
+12-23 02:14:31.634 16234 16542 I OpenPlayShare: offer sent, 2533 bytes
+12-23 02:14:31.888 16234 16542 I OpenPlayShare: answer applied, 1031 bytes
+12-23 02:14:31.906 16234 16542 I OpenPlayShare: connection CONNECTING
+12-23 02:14:31.962 16234 16542 I OpenPlayShare: connection CONNECTED
+12-23 02:14:31.970 16234 16460 I OpenPlayShare: dropped a message that does not parse or validate: candidate must start with "candidate:" and be printable ASCII
+12-23 02:14:32.001 16234 16552 I OpenPlayShare: encoder: platform MediaCodec c2.android.avc.encoder
+12-23 02:14:32.038 16234 16544 I OpenPlayShare: sound: capturing other apps' playback, 48000 Hz, 2 ch
+12-23 02:14:32.177 16234 16552 I OpenPlayShare: encoder: c2.android.avc.encoder 576x1280 at 60 fps, 300 kbit/s, colour 19
+12-23 02:14:46.511 16234 16542 I OpenPlayShare: bitrate hint 5100 kbit/s
+12-23 02:14:50.628 16234 16542 I OpenPlayShare: bitrate hint 4335 kbit/s
+12-23 02:14:54.830 16234 16542 I OpenPlayShare: bitrate hint 3685 kbit/s
+12-23 02:14:56.821 16234 16542 I OpenPlayShare: bitrate hint 500 kbit/s
+12-23 02:15:30.188 16234 16457 I OpenPlayShare: share over: Sharing stopped

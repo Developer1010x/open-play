@@ -32,6 +32,8 @@ issues #184 A1, #185 A2, #186 A3, #187 A4).
 | `core-drawing` | Pure Kotlin/JVM, no library beyond the JDK (issue #193). Presenter drawing over the video, ported from the receiver window (`crates/apps/openplay-receiver/src/window/annotate.rs`, `annotate/tidy.rs`, `layout.rs`): `Board` (strokes per sender, the five pens, undo on any tile, clear, the stroke and point limits, the 1-pixel step), `Tidy` (a finished stroke snapped to a line, arrow, box or ellipse), `Mapping` (where the picture goes in a view, letterboxed on whole pixels, and a touch to 0..1 across the picture and back) and `Presenter` (two fingers make no ink, Draw needs a sender, the spotlight order). Local only: nothing is sent or saved. Section "Drawing (core-drawing)" below. |
 | `core-reach` | Pure Kotlin/JVM, no library beyond the JDK (issue #200, EXPERIMENTAL). The client side of Reach, ported from `crates/net/openplay-reach`: `ReachId` (generate, parse with the same forgiving typing, the same check character), `RelayAddress` (`wss://`, `ws://` only for a loopback IP), the relay's control messages (`RelayMessage`, `ConnectRequest`, read by its own copy of `StrictJson`), and `ReachClient`: `park()` as a receiver (then `Parked.paired()`), `connect(id)` as a sender, each giving a `RelayPipe` (binary WebSocket frames as a byte stream) over JDK TLS and its own WebSocket client. `ReachTarget.typed` is the only way to make a sender's target, and connects once. See "Reach (core-reach)" below. |
 | `core-media` | Android library (needs the SDK, built only where one is found, like `app`), issue #183/#188. The one WebRTC dependency, `io.github.webrtc-sdk:android` (libwebrtc m150, BSD-3; checks in the design note, section 17). `ReceiverMedia` answers the sender's offer for one admitted sender, held to H.264 and Opus (and the answer checked by core-protocol's `SdpCodecs`), trickle ICE both ways as `SignalingMessage`s, video to a `VideoSink`, and `stats()`. Instrumented tests only (`am instrument`, JUnit 3, no AndroidX); `InteropTest` answers the real Rust sender pipeline (`openplay-pipeline` example `offer_to_android`) and decoded 1280x720 H.264 at 30 fps on the emulator. Used by `app` in both flavours (#188); the board build is shrunk by R8 so libwebrtc's `ScreenCapturerAndroid` is not in it (see "The board cannot capture"). Never run on a phone. |
+| `core-sender` | Pure Kotlin/JVM (issues #190, #192). The phone as a **sender**: `ReceiverTarget` with two types, `Discovered` (from `_openplay._tcp`, TLS pinned to its `fp`, no fallback) and `Manual` (typed address, unpinned, the code binds the certificate this connection saw); the TLS pin; a WebSocket client; and `SenderHandshake`, the port of `handshake.rs`: a `session_accept` before the receiver proved the code or the remembered secret is refused, no timeout that accepts, Stop checked every 200 ms. `ShareSender` connects, sends `SessionRequest` (H.264, Opus only with sound on, the name sanitised) and runs the handshake; pairing is `JniSenderPairing` over core-crypto's JNI. See "Share screen (core-sender and the phone app)" below. |
+| `core-media` | Android library (needs the SDK, built only where one is found, like `app`), issue #183/#188. The one WebRTC dependency, `io.github.webrtc-sdk:android` (libwebrtc m150, BSD-3; checks in the design note, section 17). `ReceiverMedia` answers the sender's offer for one admitted sender, held to H.264 and Opus (and the answer checked by core-protocol's `SdpCodecs`), trickle ICE both ways as `SignalingMessage`s, video to a `VideoSink`, and `stats()`. Instrumented tests only (`am instrument`, JUnit 3, no AndroidX); `InteropTest` answers the real Rust sender pipeline (`openplay-pipeline` example `offer_to_android`) and decoded 1280x720 H.264 at 30 fps on the emulator. Not used by `app` yet; on the board it would trip `verifyBoard*NoCapture` (libwebrtc ships `ScreenCapturerAndroid`). Never run on a phone. |
 
 The Rust originals: `crates/core/openplay-protocol/src/message.rs` (wire format and
 limits) and `crates/apps/openplay-receiver/src/net/gate.rs` (the gate).
@@ -627,6 +629,61 @@ ANDROID_HOME=... scripts/android-jni-build      # or: scripts/android-jni-build 
 
 CI's `android-app.yml` runs it before assembling, so its APKs can pair.
 
+## Share screen (core-sender and the phone app)
+
+The phone shares its screen, and optionally its sound, to a computer running
+`openplay-receiver` (#190, #192). Phone build only: `src/phone/.../share/`, the
+`mediaProjection` foreground service and its permissions are in the phone
+manifest, and `verifyBoard*NoCapture` refuses `org/openplay/app/share/`,
+`org/openplay/core/sender/`, any foreground service and `RECORD_AUDIO` in a
+board build.
+
+- **Who to share to.** "Share screen" (from the main page) lists receivers found
+  with `NsdManager` (multicast lock held while browsing; entries without an
+  address or a valid `fp` are dropped, names cleaned, at most 64), or takes an
+  address. A typed address connects unpinned and the page says the code is the
+  check; nothing from the network can make a `Manual` target.
+- **Handshake.** `core-sender`'s `ShareSender`: Allow is pressed on the
+  computer, then the code shown there is typed on the phone, then the
+  receiver's proof is checked; only then is the screen captured (Android's
+  dialog comes first, when Share is pressed). Every share asks
+  for the code: remembered receivers wait for an Android Keystore store
+  (design note, decision 7). A lost session reconnects (up to 3 times) only through a new
+  Allow, on the same capture.
+- **Capture.** Android's own dialog every time (`createScreenCaptureIntent`, the
+  result used once and never stored), then libwebrtc's `ScreenCapturerAndroid`
+  in the foreground service, scaled to at most 1280 on the long side, 30 fps.
+  The notification names the receiver and has Stop; Stop on the page, Stop in
+  the notification, the projection ending (revoked, or ended by the system),
+  "Stop after N min" and a refusal each end the share and send `session_end`.
+- **Encoder.** `ShareEncoderFactory`: H.264 Constrained Baseline 3.1,
+  packetization-mode 1, only. libwebrtc's hardware factory first; otherwise the
+  platform's `MediaCodec` H.264 encoder through `MediaCodecH264Encoder` (I420 or
+  NV12 in byte buffers, as the codec lists; bitrate from libwebrtc's congestion
+  control through `PARAMETER_KEY_VIDEO_BITRATE`; key frames on request and every
+  2 s with SPS/PPS in front). That is the emulator's path
+  (`c2.android.avc.encoder`).
+- **Sound** ("Share phone sound", off by default, Android 10+). libwebrtc's own
+  recording is switched off (`setAudioRecordEnabled(false)`), so it never opens
+  the microphone; `PlaybackAudio` fills its buffers from an `AudioRecord` built
+  with an `AudioPlaybackCaptureConfiguration` on the share's projection (media,
+  game and unknown usages). Android asks for `RECORD_AUDIO` for that, and only
+  when the switch is on. Apps that opt out of capture, and calls, are silent,
+  and the page says so. Opus is offered only with the switch on.
+- **Offer.** `SenderPeer`: the offerer, codec preferences H.264 (+ rtx) and Opus,
+  offer checked under 16 KiB, trickle ICE both ways, no STUN or TURN.
+
+Tests: `./gradlew :core-sender:test` (handshake states with a fake pairing that
+keeps the JNI handle rules, the pin against core-net's Kotlin server, targets,
+names, the fingerprint fixture); `scripts/android-share-interop` runs the
+Kotlin sender against the **real Rust receiver** (`receiver_probe`, below) over
+loopback: pinned, by address, wrong pin (no prompt), Decline, wrong code,
+remembered. The emulator cast is in `docs/evidence/android-share/`.
+
+`crates/apps/openplay-receiver/examples/receiver_probe.rs` is
+`openplay_receiver::start` with no window, pressing Allow and handing the code
+to the test through a 0600 file; it logs decoded frames and can save one.
+
 ## What is missing
 
 - **Reach in the app (#200).** TLS over a pipe on Android (Conscrypt; only the
@@ -642,7 +699,10 @@ CI's `android-app.yml` runs it before assembling, so its APKs can pair.
   size is not sent to the computer (no wire field; `PROTOCOL_VERSION` stays 3),
   so the waiting page names the Second Screen size to pick. Data channels
   (Quick Send, Clipboard) are not offered by the app's gate yet.
-- **Share.** The phone does not send its screen yet.
+- **Share on a real phone (#190, #192).** Shown on the emulator only, to a Rust
+  receiver on the laptop through a typed address: no real phone, no mDNS
+  discovery, no hardware encoder, no cast longer than a minute, and no
+  remembered receivers (every share asks for the code).
 - **mDNS seen from a computer.** `NsdReceiverAdvertiser` registers (the log says
   so on the emulator), but a Linux `openplay list` finding a phone needs a real
   phone on the same Wi-Fi: issue #186's "done when" is **not** met yet.
