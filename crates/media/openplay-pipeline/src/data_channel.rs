@@ -50,8 +50,10 @@
 //!   stream of a channel, its messages are dropped and it stays open (unless
 //!   one is over the size limit).
 //! - [`DataChannel::send`] refuses with [`PipelineError::DataChannelBusy`] while
-//!   more than [`MAX_BUFFERED_BYTES`] wait to go out. The caller waits and tries
-//!   again; nothing is dropped.
+//!   more than [`MAX_BUFFERED_BYTES`] wait to go out, and, on a channel the peer
+//!   opened, until our acknowledgement of it has gone out (moments after it is
+//!   handed over; see `Acknowledgement`). The caller waits and tries again;
+//!   nothing is dropped.
 //!
 //! Message contents are never logged, at any level.
 //!
@@ -196,6 +198,9 @@ pub struct DataChannel {
     /// holds it under. See [`Self::close`].
     connection: Arc<Connection>,
     number: u64,
+    /// For a channel the peer opened: whether our acknowledgement has gone
+    /// out. See [`Acknowledgement`].
+    ack: Option<Arc<Acknowledgement>>,
 }
 
 impl std::fmt::Debug for DataChannel {
@@ -227,7 +232,9 @@ impl DataChannel {
     /// Fails if the message is bigger than [`MAX_DATA_MESSAGE_BYTES`], if the
     /// channel is not open, or if `webrtcbin` refuses it. Fails with
     /// [`PipelineError::DataChannelBusy`] while more than
-    /// [`MAX_BUFFERED_BYTES`] already wait to go out: wait, then send again.
+    /// [`MAX_BUFFERED_BYTES`] already wait to go out, or, on a channel the
+    /// peer opened, for the moment before our acknowledgement of it has gone
+    /// out: wait, then send again.
     ///
     /// `Ok` means the message was accepted for sending on an ordered, reliable
     /// channel. It does not mean the peer has it: if the channel closes first,
@@ -246,7 +253,12 @@ impl DataChannel {
                 "channel is not open".to_string(),
             ));
         }
-        if over_buffer_limit(self.buffered_bytes(), data.len()) {
+        // Before our acknowledgement of a channel the peer opened has gone
+        // out, a message of ours would be counted as it, and a close would be
+        // let through too early. It goes out within moments.
+        if over_buffer_limit(self.buffered_bytes(), data.len())
+            || self.ack.as_ref().is_some_and(|ack| !ack.is_sent())
+        {
             return Err(PipelineError::DataChannelBusy);
         }
         self.inner
@@ -262,8 +274,14 @@ impl DataChannel {
     /// close for a channel that never opened, or whose peer never answers the
     /// close, and without this the label would stay taken for the whole
     /// connection.
+    ///
+    /// A channel the peer opened is closed only once our acknowledgement of it
+    /// has gone out; see [`Acknowledgement`].
     pub fn close(&self) {
-        self.inner.close();
+        match &self.ack {
+            Some(ack) => ack.close(&self.inner),
+            None => self.inner.close(),
+        }
         let connection = Arc::clone(&self.connection);
         let label = self.label.clone();
         let number = self.number;
@@ -278,6 +296,134 @@ impl DataChannel {
 /// [`MAX_BUFFERED_BYTES`].
 fn over_buffer_limit(buffered: u64, len: usize) -> bool {
     buffered.saturating_add(len as u64) > MAX_BUFFERED_BYTES
+}
+
+/// How long after a channel the peer opened is handed over its
+/// acknowledgement is taken as gone out even if `webrtcbin` never said so.
+/// Normally it says so within milliseconds; this only keeps a channel from
+/// waiting for ever on a GStreamer that does not.
+const ACK_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Holds back the close of a channel the peer opened until our
+/// acknowledgement of it has gone out.
+///
+/// `webrtcbin` reports such a channel open (and hands it over in
+/// `on-data-channel`) first, and only then, on its streaming thread, sends the
+/// peer the acknowledgement. A close in between ends the channel's outgoing
+/// stream, the acknowledgement fails, and the channel then never finishes
+/// closing (seen with GStreamer 1.28; the same code is in 1.22 to 1.26):
+/// `_transport_closed` clears the error before it checks it, so `on-close` is
+/// skipped, and the failed acknowledgement stays counted in
+/// `buffered-amount`, so the peer's close cannot finish it either. It stays in
+/// `webrtcbin`'s list for the rest of the connection, and the next channel the
+/// peer opens on its SCTP stream is fed into it and never reported. A Quick
+/// Send stopped just as it started could not be opened again.
+///
+/// The acknowledgement is the first thing that leaves the channel (our
+/// messages wait for it, see [`DataChannel::send`]), so the first
+/// `on-buffered-amount-low` says it has gone: the threshold is left at its
+/// default of 0, and `webrtcbin` raises the signal when the amount falls to
+/// `<=` the threshold (`on_appsrc_data` in `webrtcdatachannel.c`, the same in
+/// 1.24.2 and 1.28.2). It raises it from its task queue, after the task that
+/// reported the channel open, so a handler connected in `on-data-channel`
+/// cannot miss it. Should it never come, [`ACK_GRACE`] after the handover the
+/// acknowledgement is taken as sent anyway, so the channel cannot be stuck
+/// unable to open, send or close.
+struct Acknowledgement {
+    state: Mutex<AckState>,
+    /// How many closes this gate has passed on to `webrtcbin`.
+    #[cfg(test)]
+    closes: AtomicUsize,
+}
+
+#[derive(Default)]
+struct AckState {
+    sent: bool,
+    close_wanted: bool,
+    /// Runs once, when the acknowledgement has gone out.
+    on_sent: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl Acknowledgement {
+    /// Starts watching `channel`, a channel the peer opened, for our
+    /// acknowledgement. Call this in `on-data-channel`.
+    fn watch(channel: &gst_webrtc::WebRTCDataChannel) -> Arc<Self> {
+        Self::watch_for(channel, ACK_GRACE)
+    }
+
+    fn watch_for(channel: &gst_webrtc::WebRTCDataChannel, grace: std::time::Duration) -> Arc<Self> {
+        let ack = Arc::new(Self {
+            state: Mutex::new(AckState::default()),
+            #[cfg(test)]
+            closes: AtomicUsize::new(0),
+        });
+        let on_signal = Arc::clone(&ack);
+        channel.connect_on_buffered_amount_low(move |channel| on_signal.sent(channel));
+        // Not on a GStreamer thread, so that no streaming thread waits.
+        let on_timer = Arc::clone(&ack);
+        let channel = channel.downgrade();
+        std::thread::spawn(move || {
+            std::thread::sleep(grace);
+            if let Some(channel) = channel.upgrade() {
+                on_timer.sent(&channel);
+            }
+        });
+        ack
+    }
+
+    /// The acknowledgement has gone out (or is taken as gone): report the
+    /// channel open and pass on a close that was held back. Only the first
+    /// call does anything.
+    fn sent(&self, channel: &gst_webrtc::WebRTCDataChannel) {
+        let (on_sent, close) = {
+            let mut state = self.state.lock().unwrap();
+            if state.sent {
+                return;
+            }
+            state.sent = true;
+            (state.on_sent.take(), state.close_wanted)
+        };
+        if let Some(on_sent) = on_sent {
+            on_sent();
+        }
+        if close {
+            self.pass_close(channel);
+        }
+    }
+
+    /// Runs `f` once the acknowledgement has gone out, or now if it has.
+    fn on_sent(&self, f: impl FnOnce() + Send + 'static) {
+        let mut state = self.state.lock().unwrap();
+        if state.sent {
+            drop(state);
+            f();
+        } else {
+            state.on_sent = Some(Box::new(f));
+        }
+    }
+
+    fn is_sent(&self) -> bool {
+        self.state.lock().unwrap().sent
+    }
+
+    /// Closes `channel` now if the acknowledgement has gone out, or else as
+    /// soon as it has.
+    fn close(&self, channel: &gst_webrtc::WebRTCDataChannel) {
+        let sent = {
+            let mut state = self.state.lock().unwrap();
+            state.close_wanted = true;
+            state.sent
+        };
+        if sent {
+            self.pass_close(channel);
+        }
+    }
+
+    fn pass_close(&self, channel: &gst_webrtc::WebRTCDataChannel) {
+        #[cfg(test)]
+        self.closes.fetch_add(1, Ordering::SeqCst);
+        channel.close();
+    }
 }
 
 /// A data channel together with the stream of what happens on it.
@@ -328,7 +474,7 @@ pub fn create_data_channel(webrtcbin: &gst::Element, label: &str) -> Result<Open
         ));
     };
     debug!(label, "Opening data channel");
-    Ok(wire(channel, label.to_string(), state, number))
+    Ok(wire(channel, label.to_string(), state, number, None))
 }
 
 /// Key of the per-connection state kept on a `webrtcbin`. Private to this
@@ -445,6 +591,7 @@ pub fn accept_data_channels<F>(
             return None;
         };
         let label = channel.label().map(|l| l.to_string()).unwrap_or_default();
+        let ack = Acknowledgement::watch(&channel);
 
         let held = (valid_label(&label) && allow(&label))
             .then(|| hold(&state, &channel, &label))
@@ -462,12 +609,12 @@ pub fn accept_data_channels<F>(
                     "Closing a data channel that was not allowed"
                 );
             }
-            channel.close();
+            ack.close(&channel);
             return None;
         };
 
         debug!(label_bytes = label.len(), "Peer opened a data channel");
-        let _ = incoming.send(wire(channel, label, Arc::clone(&state), number));
+        let _ = incoming.send(wire(channel, label, Arc::clone(&state), number, Some(ack)));
         None
     });
 }
@@ -493,25 +640,32 @@ fn wire(
     label: String,
     connection: Arc<Connection>,
     number: u64,
+    ack: Option<Arc<Acknowledgement>>,
 ) -> OpenedChannel {
     let label_owner = Arc::clone(&connection);
     let (events, stream) = mpsc::unbounded_channel();
     let queued_bytes = Arc::new(AtomicUsize::new(0));
 
-    // A channel made by the peer can be open already when it is handed over,
-    // and `on-open` may or may not still fire for it. Report `Open` once.
+    // Report `Open` once. A channel the peer made is reported open when our
+    // acknowledgement of it has gone out, since until then it refuses to send
+    // (see `Acknowledgement`). Our own channel is reported on `on-open`, or at
+    // once if it is open already.
     let opened = Arc::new(AtomicBool::new(false));
     let tx = events.clone();
-    let flag = Arc::clone(&opened);
-    channel.connect_on_open(move |_| {
-        if !flag.swap(true, Ordering::SeqCst) {
+    let report_open = move || {
+        if !opened.swap(true, Ordering::SeqCst) {
             let _ = tx.send(DataChannelEvent::Open);
         }
-    });
-    if channel.ready_state() == gst_webrtc::WebRTCDataChannelState::Open
-        && !opened.swap(true, Ordering::SeqCst)
-    {
-        let _ = events.send(DataChannelEvent::Open);
+    };
+    match &ack {
+        Some(ack) => ack.on_sent(report_open),
+        None => {
+            let on_signal = report_open.clone();
+            channel.connect_on_open(move |_| on_signal());
+            if channel.ready_state() == gst_webrtc::WebRTCDataChannelState::Open {
+                report_open();
+            }
+        }
     }
 
     // Set once the channel is closed for breaking a limit. Closing takes a
@@ -545,6 +699,7 @@ fn wire(
             label,
             connection: label_owner,
             number,
+            ack,
         },
         DataChannelEvents {
             stream,
@@ -631,6 +786,55 @@ fn reserve(queued_bytes: &AtomicUsize, len: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// If `webrtcbin` never says the acknowledgement went out, the channel is
+    /// still reported open, may send, and a held close still goes through,
+    /// once the grace time has passed. A channel on a connection with no peer
+    /// never sends anything, so the signal is never raised for it.
+    #[test]
+    fn a_missed_acknowledgement_is_taken_as_sent_after_the_grace_time() {
+        gst::init().expect("GStreamer init");
+        let webrtcbin = gst::ElementFactory::make("webrtcbin")
+            .build()
+            .expect("webrtcbin");
+        webrtcbin
+            .set_state(gst::State::Ready)
+            .expect("webrtcbin to READY");
+        let channel = webrtcbin
+            .emit_by_name::<Option<gst_webrtc::WebRTCDataChannel>>(
+                "create-data-channel",
+                &[&"files", &None::<gst::Structure>],
+            )
+            .expect("a channel");
+        let grace = std::time::Duration::from_millis(300);
+        let ack = Acknowledgement::watch_for(&channel, grace);
+        let (files, mut events) = wire(
+            channel,
+            "files".to_string(),
+            connection_of(&webrtcbin),
+            0,
+            Some(Arc::clone(&ack)),
+        );
+
+        files.close();
+        assert!(!ack.is_sent(), "sends are held until the acknowledgement");
+        assert_eq!(
+            events.try_recv(),
+            None,
+            "not open before the acknowledgement"
+        );
+        assert_eq!(ack.closes.load(Ordering::SeqCst), 0, "the close is held");
+
+        std::thread::sleep(grace + std::time::Duration::from_millis(700));
+        assert!(ack.is_sent(), "sends are let through after the grace time");
+        assert_eq!(events.try_recv(), Some(DataChannelEvent::Open));
+        assert_eq!(
+            ack.closes.load(Ordering::SeqCst),
+            1,
+            "the held close went through"
+        );
+        let _ = webrtcbin.set_state(gst::State::Null);
+    }
 
     #[test]
     fn labels_follow_the_ability_name_rule() {

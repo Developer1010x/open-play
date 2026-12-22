@@ -16,6 +16,7 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 `docs/releasing.md`).
 
 ### Fixed
+- **Data channels (Quick Send, Clipboard)**: a channel the other device opened and that was closed at once (refused, or "Stop files from this device" pressed as it arrived) could stay half-closed for the rest of the connection, so the next channel of that kind never arrived; OpenPlay now waits for GStreamer's acknowledgement of the channel before closing it. Tested on one computer only.
 - **Quick Send** (#96): a transfer of several files no longer fails with "the
   sender went quiet" when the disk is slow to save one file (the time spent
   saving is not the sender's silence); "Stop files from this device" now stays
