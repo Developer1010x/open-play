@@ -135,7 +135,9 @@ class NoticeRelay(
  */
 fun restoreAllowList(saved: Collection<String>): AppAllowList {
     val list = AppAllowList()
-    for (app in saved.toSortedSet()) {
+    // distinct().sorted() gives a List: iterating a SortedSet compiles to
+    // SortedSet.iterator(), which android-api-check reports as API 35.
+    for (app in saved.distinct().sorted()) {
         try {
             list.allow(app)
         } catch (e: AllowException) {
