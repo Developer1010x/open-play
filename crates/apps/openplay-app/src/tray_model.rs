@@ -48,7 +48,7 @@ fn quoted(name: &str) -> String {
 
 /// Turns red, green, blue, alpha into the alpha, red, green, blue of the tray.
 pub fn argb(mut rgba: Vec<u8>) -> Vec<u8> {
-    for pixel in rgba.chunks_exact_mut(4) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
         pixel.rotate_right(1);
     }
     rgba
