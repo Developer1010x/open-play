@@ -1,6 +1,7 @@
 # OpenPlay's own AirPlay receiver, in Rust
 
-**Status: being built, never tried with an Apple device.** This is the plan for
+**Status: being built. One real Apple device has paired and mirrored through it, on
+Android (25 December 2026, below); never on the desktop receiver.** This is the plan for
 the crate `openplay-airplay-rx` and the record of what is done. Decision:
 [crypto.md](crypto.md), "Revised 22 December 2026". Protocol notes:
 [airplay-receiver-design.md](airplay-receiver-design.md). How UxPlay is wired
@@ -313,6 +314,33 @@ Done and tested without an Apple device: slices 1 to 6, and the mirror half of
   into `Gate`. And an iPhone that closes the pairing connection before it
   pair-verifies on a new one is asked for the code again; whether real
   iPhones do that is unknown.
+
+### First cast from a real Apple device (25 Dec 2026)
+
+Through the Android app (`openplay-airplay-rx-jni`, the board build on a Lenovo
+TB-X304L, Android 8.1). Log and notes: `docs/evidence/android-airplay/`.
+
+- **A bug only a real device could show.** The device sends `GET /info`,
+  `POST /pair-pin-start`, and closes that connection within milliseconds; the
+  typed code arrives on a new connection. The gate tied the prompt and the code
+  to the asking connection, so both were taken down at once. Now a new device's
+  attempt belongs to the device (`gate.rs`, `Attempt`): it waits while the
+  person decides and reads the code, the next connection from the same address
+  takes it over, and it ends on Deny, on a wrong code (still one guess per
+  Allow), when the device asks again, or after `ATTEMPT_LIFE` (120 s) unanswered
+  or unused. A timer only ever takes a prompt down. Six tests replay the
+  device's pattern (`conn_tests.rs`, "What a real Apple device does").
+  This answers the open question below ("whether real iPhones do that").
+- **Worked:** pair-setup-pin, pair-verify, FairPlay, SETUP, and 2,359 frames in
+  47 seconds, none unreadable, none dropped.
+- **Pacing** (`playout.rs`, new): frames carry the sender's timestamp to the
+  sink, and `ReleaseClock` gives each a time to be shown, holding back only by
+  a percentile of the recent lateness, up to a limit. The method is the Android
+  AirPlay receiver by jqssun (`android-airplay-server`, GPL-3.0). In the first
+  run the limit (40 ms) was too low: 16% of frames were late. Now 150 ms and
+  the 97th percentile; not measured yet.
+- **Not reviewed yet:** the gate change has had no consent review
+  (`/op-review`); it must have one before it is merged.
 
 ### Trying it with an iPhone
 

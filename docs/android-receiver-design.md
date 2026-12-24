@@ -100,7 +100,9 @@ Non-goals:
   Android.
 - Sharing Android audio in v1 (decision 13), and casting to more than one receiver
   at once (decision 15).
-- AirPlay or Miracast receiving. Camera Link and Notice Sync (they need the app, but
+- Miracast receiving. (AirPlay receiving was a non-goal until the maintainer asked
+  for it on 24 December 2026: "Receive from Apple devices", `android/README.md`.)
+  Camera Link and Notice Sync (they need the app, but
   are separate abilities, `docs/features-map.md:171`, `:270`).
 - Keyboard-back and key events (touch and scroll only in v1; keys are the most
   dangerous part, threat model rows 12 and 17).

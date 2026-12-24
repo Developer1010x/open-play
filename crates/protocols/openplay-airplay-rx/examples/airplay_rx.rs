@@ -108,7 +108,7 @@ impl VideoSink for FileSink {
     fn format(&self, w: f32, h: f32) {
         println!(">>> Video {w}x{h}");
     }
-    fn frame(&self, d: Vec<u8>, _keyframe: bool) {
+    fn frame(&self, d: Vec<u8>, _keyframe: bool, _sender_ns: u64) {
         let _ = self.out.lock().unwrap().write_all(&d);
         // Counts since the last report, every 5 seconds.
         self.frames.fetch_add(1, Ordering::Relaxed);
@@ -162,6 +162,7 @@ async fn main() -> std::io::Result<()> {
         identity: Arc::new(identity),
         info: Arc::new(info),
         display: Display::default(),
+        trace: None,
         sink: Arc::new(FileSink {
             out: Mutex::new(std::fs::File::create(&path)?),
             frames: AtomicU64::new(0),

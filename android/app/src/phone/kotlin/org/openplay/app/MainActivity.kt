@@ -2,6 +2,7 @@ package org.openplay.app
 
 import android.app.Activity
 import android.os.Bundle
+import org.openplay.app.airplay.AirPlayActivity
 import org.openplay.app.receive.ReceiverActivityHelper
 import org.openplay.app.notices.NoticeMenu
 import org.openplay.R
@@ -15,7 +16,10 @@ class MainActivity : Activity() {
     private val receiver = ReceiverActivityHelper(
         this,
         "phone",
-        listOf(R.string.notices_title to { NoticeMenu.open(this) }),
+        listOf(
+            R.string.airplay_title to { AirPlayActivity.open(this) },
+            R.string.notices_title to { NoticeMenu.open(this) },
+        ),
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {

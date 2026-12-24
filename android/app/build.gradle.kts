@@ -86,6 +86,8 @@ dependencies {
     // the Gate) and core-crypto (the JNI pairing and paired-senders.json).
     implementation(project(":core-net"))
     implementation(project(":core-crypto"))
+    // "Receive from Apple devices": the Rust AirPlay receiver's Kotlin face.
+    implementation(project(":core-airplay"))
     // Notice Sync (#198) is phone only: the board never reads notifications.
     "phoneImplementation"(project(":core-notices"))
 

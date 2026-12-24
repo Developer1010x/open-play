@@ -1,12 +1,13 @@
 //! The receiver's sockets: the control port (7000 by default), and per cast
 //! the mirror stream port, a timing port and two audio ports.
 //!
-//! Frames go to the app's [`VideoSink`] as soon as they are decrypted, with
-//! no jitter buffer and no clock sync: UxPlay schedules frames against the
-//! sender's NTP clock (`sync=true` on its video sink), which adds delay for
-//! smoothness. Showing each frame on arrival is the lower-latency choice for
-//! screen mirroring on a LAN. Audio is not played: its ports take the
-//! packets and drop them.
+//! Frames go to the app's [`VideoSink`] as soon as they are decrypted, each
+//! with the time the sender stamped on it. Nothing is buffered here: UxPlay
+//! schedules frames against the sender's NTP clock (`sync=true` on its video
+//! sink), and every late frame then adds delay. When to show a frame is the
+//! sink's choice: at once, or evenly with a bounded hold
+//! ([`crate::playout::ReleaseClock`]). Audio is not played: its ports take
+//! the packets and drop them.
 //!
 //! Connection limits (patch 0003): at most [`MAX_CONNECTIONS`] at once; when
 //! full, the oldest unverified one is closed. An unverified connection that
@@ -23,7 +24,7 @@ use tokio::sync::oneshot;
 use tokio::task::{AbortHandle, JoinHandle};
 
 use crate::conn::{Conn, Display, Outcome, Ports};
-use crate::gate::Gate;
+use crate::gate::{Gate, ATTEMPT_LIFE};
 use crate::mirror::{Event, Header, MirrorCipher, MirrorStream, HEADER_LEN};
 use crate::pairing::Identity;
 use crate::rtsp::{self, Response};
@@ -42,12 +43,28 @@ pub trait VideoSink: Send + Sync + 'static {
     /// New SPS and PPS; the picture size the sender reports.
     fn format(&self, width: f32, height: f32);
     /// An H.264 access unit in Annex B form. `keyframe`: SPS and PPS come
-    /// first, a decoder can start here.
-    fn frame(&self, annex_b: Vec<u8>, keyframe: bool);
+    /// first, a decoder can start here. `sender_ns`: the sender's clock when
+    /// it made the frame, in nanoseconds (`Header::ntp_nanos`); 0 if its
+    /// clock is not set. Chosen by the sender: treat it as untrusted.
+    fn frame(&self, annex_b: Vec<u8>, keyframe: bool, sender_ns: u64);
     fn paused(&self);
     fn resumed(&self);
     /// The mirror stream ended.
     fn ended(&self);
+}
+
+/// Where a line per request goes, for finding out where a real device stops.
+/// A line holds a connection number, the method, the path (cut to 40 safe
+/// characters), the body length and the reply's status: never a body, a
+/// header, a code, a key, a name or an address.
+pub type Trace = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// The path of a request, safe to put in a log line.
+fn safe_path(uri: &str) -> String {
+    uri.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.'))
+        .take(40)
+        .collect()
 }
 
 /// Everything a server needs.
@@ -58,6 +75,8 @@ pub struct Receiver {
     pub info: Arc<ServiceInfo>,
     pub display: Display,
     pub sink: Arc<dyn VideoSink>,
+    /// `None`: nothing is reported.
+    pub trace: Option<Trace>,
 }
 
 struct Slot {
@@ -119,6 +138,9 @@ pub async fn serve(listener: TcpListener, rx: Receiver) -> std::io::Result<()> {
             );
             let _ = connection(stream, peer, &mut conn, &rx2, &v2).await;
             conn.closed();
+            if let Some(t) = &rx2.trace {
+                t(&format!("conn {id} closed"));
+            }
             slots2.remove(id);
         });
         list.push(Slot {
@@ -226,7 +248,6 @@ async fn connection(
         drains: Vec::new(),
     };
     let mut buf: Vec<u8> = Vec::new();
-    let mut pending: Option<oneshot::Receiver<bool>> = None;
     let mut mirror_task: Option<MirrorTask> = None;
     let mut chunk = vec![0u8; 16 * 1024];
     let result = async {
@@ -240,13 +261,49 @@ async fn connection(
                 let cseq = cseq.as_deref();
                 let outcome = conn.handle(&req, &mut ports);
                 verified.store(conn.is_verified(), Ordering::Relaxed);
+                if let Some(t) = &rx.trace {
+                    let what = match &outcome {
+                        Outcome::Reply(r) => format!("{}", r.status),
+                        Outcome::ReplyThenAsk(r, _) => format!("{}, asking", r.status),
+                        Outcome::AskThenReply(_) => "asking first".into(),
+                        Outcome::Mirror { reply, .. } => {
+                            format!("{}, mirror port open", reply.status)
+                        }
+                        Outcome::StopMirror(r) => format!("{}, mirror stopped", r.status),
+                    };
+                    t(&format!(
+                        "conn {} {} {} body {} -> {what}",
+                        conn.id(),
+                        safe_path(&req.method),
+                        safe_path(&req.uri),
+                        req.body.len()
+                    ));
+                }
                 let reply = match outcome {
                     Outcome::Reply(r) => r,
                     Outcome::ReplyThenAsk(r, ask) => {
-                        let (tx, rx_) = oneshot::channel();
+                        let (tx, decision) = oneshot::channel();
+                        let ticket = ask.ticket;
+                        let serial = rx.gate.attempt_undecided(ticket);
                         send(&mut stream, &r, &req.protocol, cseq).await?;
                         rx.gate.admission().ask(ask, tx);
-                        pending = Some(rx_);
+                        // The answer goes to the gate, not to this
+                        // connection: an Apple device closes it at once and
+                        // sends the code on a new one.
+                        if let Some(serial) = serial {
+                            let gate = rx.gate.clone();
+                            tokio::spawn(async move {
+                                // No answer in time, or a dropped reply, is Deny.
+                                let allowed = matches!(
+                                    tokio::time::timeout(ATTEMPT_LIFE, decision).await,
+                                    Ok(Ok(true))
+                                );
+                                if gate.attempt_decided(ticket, serial, allowed) && allowed {
+                                    tokio::time::sleep(ATTEMPT_LIFE).await;
+                                    gate.expire_attempt(ticket, serial);
+                                }
+                            });
+                        }
                         continue;
                     }
                     Outcome::AskThenReply(ask) => {
@@ -291,6 +348,7 @@ async fn connection(
                                 peer.ip(),
                                 cipher,
                                 sink,
+                                rx.trace.clone(),
                             ))));
                         }
                         reply
@@ -312,20 +370,14 @@ async fn connection(
             } else {
                 UNVERIFIED_IDLE
             };
-            tokio::select! {
-                d = async { pending.as_mut().expect("guarded").await }, if pending.is_some() => {
-                    pending = None;
-                    let _ = conn.decided(d.unwrap_or(false));
-                }
-                n = tokio::time::timeout(idle, stream.read(&mut chunk)) => {
-                    let Ok(n) = n else { return Ok(()) };
-                    let n = n?;
-                    if n == 0 {
-                        return Ok(());
-                    }
-                    buf.extend_from_slice(&chunk[..n]);
-                }
+            let Ok(n) = tokio::time::timeout(idle, stream.read(&mut chunk)).await else {
+                return Ok(());
+            };
+            let n = n?;
+            if n == 0 {
+                return Ok(());
             }
+            buf.extend_from_slice(&chunk[..n]);
         }
     }
     .await;
@@ -342,15 +394,28 @@ async fn run_mirror(
     peer: IpAddr,
     cipher: MirrorCipher,
     sink: Arc<dyn VideoSink>,
+    trace: Option<Trace>,
 ) {
+    let say = |line: &str| {
+        if let Some(t) = &trace {
+            t(line);
+        }
+    };
     let deadline = tokio::time::Instant::now() + MIRROR_ACCEPT;
     let mut stream = loop {
         match tokio::time::timeout_at(deadline, listener.accept()).await {
             Ok(Ok((s, a))) if a.ip() == peer => break s,
             Ok(Ok(_)) => continue, // someone else: ignore
-            _ => return,
+            _ => {
+                say("mirror: the device never connected");
+                return;
+            }
         }
     };
+    say("mirror: connected");
+    let mut packets = 0u64;
+    let mut frames = 0u64;
+    let mut unreadable = 0u64;
     drop(listener);
     let _ = stream.set_nodelay(true);
     let mut ms = MirrorStream::new(cipher);
@@ -360,24 +425,43 @@ async fn run_mirror(
         if stream.read_exact(&mut header).await.is_err() {
             break;
         }
-        let Ok(h) = Header::parse(&header) else { break };
+        let Ok(h) = Header::parse(&header) else {
+            say("mirror: a header that does not parse");
+            break;
+        };
+        packets += 1;
         payload.resize(h.payload_len, 0);
         if stream.read_exact(&mut payload).await.is_err() {
             break;
         }
         let Ok(events) = ms.packet(&h, &mut payload) else {
+            say("mirror: a codec we do not take, or a bad packet");
             break;
         };
         for e in events {
             match e {
-                Event::Frame { data, keyframe, .. } => sink.frame(data, keyframe),
+                Event::Frame { data, keyframe, .. } => {
+                    frames += 1;
+                    if frames == 1 {
+                        say("mirror: first frame");
+                    }
+                    sink.frame(data, keyframe, h.ntp_nanos())
+                }
                 Event::Format { width, height } => sink.format(width, height),
                 Event::Paused => sink.paused(),
                 Event::Resumed => sink.resumed(),
-                Event::Dropped => {}
+                Event::Dropped => {
+                    unreadable += 1;
+                    if unreadable == 1 {
+                        say("mirror: a frame that does not parse after decryption");
+                    }
+                }
             }
         }
     }
+    say(&format!(
+        "mirror: ended after {packets} packets, {frames} frames, {unreadable} unreadable"
+    ));
     sink.ended();
 }
 

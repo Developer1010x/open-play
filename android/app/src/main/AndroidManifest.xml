@@ -15,6 +15,16 @@
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:label="@string/app_name"
-        android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+
+        <!-- "Receive from Apple devices": OpenPlay's Rust AirPlay receiver, running
+             only while this page is open. Receives and decodes; captures nothing.
+             Not exported: only this app opens it. It keeps running through a
+             rotation, so that turning the tablet does not end a cast. -->
+        <activity
+            android:name="org.openplay.app.airplay.AirPlayActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
+            android:exported="false" />
+    </application>
 
 </manifest>

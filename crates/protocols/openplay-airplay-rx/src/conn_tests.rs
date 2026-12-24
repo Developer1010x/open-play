@@ -93,9 +93,12 @@ impl World {
         }
     }
     fn conn(&self, id: u64) -> Conn {
+        self.conn_from(id, "192.0.2.7")
+    }
+    fn conn_from(&self, id: u64, peer: &str) -> Conn {
         Conn::new(
             id,
-            "192.0.2.7".into(),
+            peer.into(),
             self.gate.clone(),
             self.identity.clone(),
             self.info.clone(),
@@ -718,4 +721,178 @@ fn names_lose_hidden_and_reordering_characters() {
         "Apple device"
     );
     assert_eq!(crate::conn::sanitize_name(&"x".repeat(50)).len(), 40);
+}
+
+// ── What a real Apple device does (seen 25 December 2026): it asks for a
+// code and closes that connection 5 ms later, then sends the typed code on a
+// new connection. ──
+
+const PIN_START: (&str, &str) = ("POST", "/pair-pin-start");
+
+/// Connection 1 asks and closes, as the device does. Returns the serial.
+fn ask_and_close(w: &World, id: u64, peer: &str) -> u64 {
+    let mut c = w.conn_from(id, peer);
+    let o = c.handle(&req(PIN_START.0, PIN_START.1, None, b""), &mut NoPorts);
+    assert!(matches!(o, Outcome::ReplyThenAsk(..)));
+    let serial = w.gate.attempt_undecided(id).expect("awaiting Allow");
+    c.closed();
+    serial
+}
+
+#[test]
+fn the_prompt_and_code_survive_the_asking_connection_closing() {
+    let w = World::new();
+    let dev = Device::new(21);
+    let pk = w.identity.public();
+    let serial = ask_and_close(&w, 1, "192.0.2.7");
+    // The prompt is still up: nothing was taken down. (The server, not the
+    // connection, calls `ask`, so the fake has seen nothing yet.)
+    assert!(w.events().is_empty());
+    assert!(w.gate.attempt_decided(1, serial, true));
+    let code = w.code();
+    assert_eq!(w.events(), vec!["code"]);
+
+    // The typed code arrives on a new connection from the same address.
+    let mut c2 = w.conn_from(2, "192.0.2.7");
+    dev.pair(&mut c2, &code, &pk).expect("the code shown pairs");
+    assert!(c2.is_verified());
+    assert!(w.gate.owns(2));
+    // The code left the screen once, by the ticket it was shown under.
+    assert_eq!(*w.fake.cleared.lock().unwrap(), vec![1]);
+}
+
+#[test]
+fn only_the_address_that_asked_may_use_the_code_and_others_are_busy() {
+    let w = World::new();
+    let dev = Device::new(22);
+    let pk = w.identity.public();
+    let serial = ask_and_close(&w, 1, "192.0.2.7");
+    assert!(w.gate.attempt_decided(1, serial, true));
+    let code = w.code();
+
+    // Another address knows the code (it saw the screen): still refused,
+    // and it cannot take the gate or the prompt.
+    let mut other = w.conn_from(2, "192.0.2.99");
+    assert_eq!(dev.pair(&mut other, &code, &pk), Err(470));
+    let r = reply(other.handle(&req(PIN_START.0, PIN_START.1, None, b""), &mut NoPorts));
+    assert_eq!((r.status, r.close), (409, true));
+    other.closed();
+    assert!(
+        w.fake.cleared.lock().unwrap().is_empty(),
+        "the code was taken down"
+    );
+
+    // The device that asked still pairs.
+    let mut c3 = w.conn_from(3, "192.0.2.7");
+    dev.pair(&mut c3, &code, &pk).expect("the code shown pairs");
+}
+
+#[test]
+fn still_one_guess_per_allow_across_connections() {
+    let w = World::new();
+    let dev = Device::new(23);
+    let pk = w.identity.public();
+    let serial = ask_and_close(&w, 1, "192.0.2.7");
+    assert!(w.gate.attempt_decided(1, serial, true));
+    let code = w.code();
+    let wrong = if code == "0000" { "0001" } else { "0000" };
+
+    let mut c2 = w.conn_from(2, "192.0.2.7");
+    assert_eq!(dev.pair(&mut c2, wrong, &pk), Err(470));
+    c2.closed();
+    assert_eq!(*w.fake.cleared.lock().unwrap(), vec![1]);
+    // The attempt is over: the right code on a third connection is too late.
+    let mut c3 = w.conn_from(3, "192.0.2.7");
+    assert_eq!(dev.pair(&mut c3, &code, &pk), Err(470));
+    // A connection that took the attempt over and closed without finishing
+    // ends it too.
+    let serial = ask_and_close(&w, 4, "192.0.2.7");
+    assert!(w.gate.attempt_decided(4, serial, true));
+    let mut c5 = w.conn_from(5, "192.0.2.7");
+    let r = reply(c5.handle(
+        &bp(vec![
+            ("method", Value::String("pin".into())),
+            ("user", Value::String("someone".into())),
+        ]),
+        &mut NoPorts,
+    ));
+    assert_eq!(r.status, 200);
+    c5.closed();
+    let mut c6 = w.conn_from(6, "192.0.2.7");
+    assert_eq!(dev.pair(&mut c6, &w.code(), &pk), Err(470));
+}
+
+#[test]
+fn no_code_before_allow_and_deny_ends_it_after_the_connection_closed() {
+    let w = World::new();
+    let dev = Device::new(24);
+    let pk = w.identity.public();
+    let serial = ask_and_close(&w, 1, "192.0.2.7");
+    // Not answered yet: a guess from the same address gets nothing.
+    let mut c2 = w.conn_from(2, "192.0.2.7");
+    assert_eq!(dev.pair(&mut c2, "0000", &pk), Err(470));
+    assert!(w.fake.code.lock().unwrap().is_none());
+    c2.closed();
+
+    // Deny: the prompt comes down, no code is ever shown, the gate is free.
+    assert!(w.gate.attempt_decided(1, serial, false));
+    assert!(w.fake.code.lock().unwrap().is_none());
+    assert_eq!(*w.fake.cleared.lock().unwrap(), vec![1]);
+    assert!(w.gate.claim(9));
+    // A second answer goes nowhere.
+    assert!(!w.gate.attempt_decided(1, serial, true));
+    assert!(w.fake.code.lock().unwrap().is_none());
+}
+
+#[test]
+fn an_unused_attempt_is_taken_down_and_a_timer_never_lets_anyone_in() {
+    let w = World::new();
+    let dev = Device::new(25);
+    let pk = w.identity.public();
+    let serial = ask_and_close(&w, 1, "192.0.2.7");
+    assert!(w.gate.attempt_decided(1, serial, true));
+    let code = w.code();
+    w.gate.expire_attempt(1, serial);
+    assert_eq!(*w.fake.cleared.lock().unwrap(), vec![1]);
+    let mut c2 = w.conn_from(2, "192.0.2.7");
+    assert_eq!(dev.pair(&mut c2, &code, &pk), Err(470));
+    assert!(!c2.is_verified());
+
+    // While a connection carries the attempt, the timer leaves it alone.
+    let serial = ask_and_close(&w, 3, "192.0.2.7");
+    assert!(w.gate.attempt_decided(3, serial, true));
+    let mut c4 = w.conn_from(4, "192.0.2.7");
+    let r = reply(c4.handle(
+        &bp(vec![
+            ("method", Value::String("pin".into())),
+            ("user", Value::String("someone".into())),
+        ]),
+        &mut NoPorts,
+    ));
+    assert_eq!(r.status, 200);
+    w.gate.expire_attempt(3, serial);
+    assert!(w.gate.owns(4));
+}
+
+#[test]
+fn asking_again_replaces_the_devices_own_attempt_and_voids_the_old_answer() {
+    let w = World::new();
+    let dev = Device::new(26);
+    let pk = w.identity.public();
+    let first = ask_and_close(&w, 1, "192.0.2.7");
+    assert!(w.gate.attempt_decided(1, first, true));
+    let old_code = w.code();
+    // The person cancelled on the device and picked the receiver again.
+    let second = ask_and_close(&w, 2, "192.0.2.7");
+    assert_ne!(first, second);
+    assert_eq!(*w.fake.cleared.lock().unwrap(), vec![1]);
+    // The old prompt's answer does nothing now, and a guess made before the
+    // new Allow gets no code to match.
+    assert!(!w.gate.attempt_decided(1, first, true));
+    assert!(w.gate.attempt_undecided(2).is_some());
+    let mut c3 = w.conn_from(3, "192.0.2.7");
+    assert_eq!(dev.pair(&mut c3, &old_code, &pk), Err(470));
+    assert!(!c3.is_verified());
+    // The new prompt is still the person's to answer.
+    assert!(w.gate.attempt_decided(2, second, true));
 }

@@ -15,7 +15,18 @@ Everything below is on `master` and is **not in any release yet**. When the
 version is chosen, move these lines under `## [x.y.z] - date` (see
 `docs/releasing.md`).
 
+### Added
+- **Android: "Receive from Apple devices"** (both builds, off until the page is
+  opened): an iPhone, iPad or Mac mirrors its screen to the phone, tablet or
+  board with OpenPlay's own AirPlay receiver (Rust), behind Allow and a 4-digit
+  code. Picture only, no sound. Tried once, on one tablet with one Apple device
+  (25 December 2026): it connected and the picture was "a bit smooth".
+
 ### Fixed
+- **Receiving from Apple devices (the Rust receiver):** the Allow prompt and the
+  code no longer vanish the moment they appear. A real Apple device closes its
+  first connection as soon as it has asked for a code; the receiver took that
+  as the end of the attempt.
 - **Quick Send** (#96): a transfer of several files no longer fails with "the
   sender went quiet" when the disk is slow to save one file (the time spent
   saving is not the sender's silence); "Stop files from this device" now stays

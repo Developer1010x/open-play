@@ -3312,6 +3312,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "openplay-airplay-rx-jni"
+version = "0.2.0"
+dependencies = [
+ "jni",
+ "openplay-airplay-rx",
+ "tokio",
+]
+
+[[package]]
 name = "openplay-app"
 version = "0.2.0"
 dependencies = [

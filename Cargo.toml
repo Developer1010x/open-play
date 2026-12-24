@@ -12,6 +12,7 @@ members = [
     "crates/net/openplay-reach",
     "crates/protocols/openplay-airplay",
     "crates/protocols/openplay-airplay-rx",
+    "crates/protocols/openplay-airplay-rx-jni",
     "crates/protocols/openplay-miracast",
     "crates/protocols/openplay-dlna",
     "crates/protocols/openplay-vnc",
