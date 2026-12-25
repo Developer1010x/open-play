@@ -45,7 +45,8 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
   back.** On Wi-Fi that always loses a few packets the receiver asked for less
   and less, from 5100 to 854 kbit/s in two and a half minutes in one cast. Loss
   that cutting does not cure is now repaired instead, and the Android sender
-  starts at a good quality and not near 300 kbit/s.
+  starts at a good quality and not near 300 kbit/s. Two bursts of loss while the
+  screen is still no longer take the picture to a tenth of its quality.
 - **"Use as webcam" lets you pick the front or the back camera**, also while it
   is on.
 - **"Use as webcam" never appeared in camera apps on GNOME, and needed a kernel

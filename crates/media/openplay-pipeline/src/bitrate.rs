@@ -28,9 +28,12 @@
 //!   - the same with the sender well below the target is doubted: a still
 //!     desktop sends little, and one burst of loss says nothing about the
 //!     link. The step is the mild one below, with no cooldown (it changes
-//!     nothing the sender does). A second such sample right after is believed:
+//!     nothing the sender does). Each further one right after steps down to
+//!     what got through, but to 2000 kbps first, then by halves, with the quick way back:
 //!     a sender held below the target by its own Quality preset is followed
-//!     down to the link that way;
+//!     down to the link in a few samples, and a still screen that met two
+//!     bursts does not end up with next to nothing. (A tablet, 26 December
+//!     2026: from 4335 to 586 kbps in one step, and it stayed there);
 //!   - for loss alone, most likely radio noise, to 85 %, and the quick way back
 //!     may go to 90 % of the rate before;
 //! - **clean** = loss < [`LOSS_BAD`] and jitter < [`JITTER_CLEAN_MS`]. Lost
@@ -98,6 +101,10 @@ const BUSY: f64 = 0.7;
 const STEP_DOWN_MILD: f64 = 0.85;
 /// Step down for a full link: the share of what got through that is kept.
 const BELOW_CAPACITY: f64 = 0.9;
+/// While the sender is far below the target, one step goes no lower than this
+/// (text is still sharp at it), or than half the target once below twice that.
+const STILL_SHARP_KBPS: f64 = 2000.0;
+const HALF: f64 = 0.5;
 /// Step up towards the rate before a loss-only step down, and beyond it.
 const STEP_BACK: f64 = 1.25;
 const STEP_PROBE: f64 = 1.15;
@@ -302,7 +309,17 @@ impl BitrateController {
                 AdaptReason::HighJitter
             };
             let busy = sent >= target * BUSY;
-            if (severe || delayed) && delivered > 0.0 && (busy || doubted) {
+            if (severe || delayed) && delivered > 0.0 && !busy && doubted {
+                // Again, and the sender still far below the target. It may be
+                // a slow link under a sender with a low preset, so go down to
+                // what got through, but not in one step: a still desktop sends
+                // a trickle, which says nothing about what the link carries.
+                self.doubted = true;
+                let wanted = (delivered * BELOW_CAPACITY)
+                    .max((target * HALF).min(STILL_SHARP_KBPS))
+                    .min(target * STEP_DOWN_MILD);
+                (wanted, target * BACK_TO, reason)
+            } else if (severe || delayed) && delivered > 0.0 && busy {
                 // The link is full: what got through is what it carries,
                 // whatever the target says (the sender may be well below it).
                 let wanted = (delivered * BELOW_CAPACITY).min(target * STEP_DOWN_MILD);
@@ -310,8 +327,7 @@ impl BitrateController {
             } else if (severe || delayed) && delivered > 0.0 {
                 // The sender was far below the target: a still desktop sends
                 // little, and one burst of loss then says nothing about the
-                // link. Step down mildly, keeping the quick way back. A second
-                // full-link sample right after this one is believed.
+                // link. Step down mildly, keeping the quick way back.
                 self.doubted = true;
                 (target * STEP_DOWN_MILD, target * BACK_TO, reason)
             } else {
@@ -929,6 +945,27 @@ mod tests {
         }
         assert!(lowest >= 5000, "fell to {lowest}");
         assert!(back.is_some_and(|s| s <= 20), "back after {back:?} s");
+    }
+
+    /// The tablet of 26 December: its screen still, two bursts one after another.
+    #[test]
+    fn two_bursts_on_a_still_screen_do_not_take_the_picture_to_nothing() {
+        let mut controller = BitrateController::new(6000);
+        let (mut received, mut lost) = (0u64, 0i64);
+        let mut step = |packets: u64, gone: u64| {
+            received += packets - gone;
+            lost += gone as i64;
+            controller.update(sample(received, lost, 3.0));
+            controller.target_kbps()
+        };
+        step(0, 0);
+        step(140, 20);
+        assert!(step(140, 20) >= 2000);
+        let mut now = 0;
+        for _ in 0..12 {
+            now = step(140, 0);
+        }
+        assert!(now >= 4500, "back at {now} after 24 s");
     }
 
     /// A stats reply that times out leaves a 4 s gap: counted over 2 s, what

@@ -122,7 +122,13 @@ class BitrateController(maxKbps: UInt) {
         } else if (severe || badStreak >= BAD_TO_STEP_DOWN) {
             reason = if (loss >= LOSS_BAD) BitrateHintReason.PACKET_LOSS else BitrateHintReason.HIGH_RTT
             val full = (severe || delayed) && delivered > 0
-            if (full && (sent >= now * BUSY || wasDoubted)) {
+            val busy = sent >= now * BUSY
+            if (full && !busy && wasDoubted) {
+                // A trickle from a still screen says little about the link: not in one step.
+                doubted = true
+                wanted = min(max(delivered * BELOW_CAPACITY, min(now * HALF, STILL_SHARP_KBPS)), now * STEP_DOWN_MILD)
+                back = now * BACK_TO
+            } else if (full && busy) {
                 wanted = min(delivered * BELOW_CAPACITY, now * STEP_DOWN_MILD)
                 back = wanted
             } else {
@@ -175,6 +181,8 @@ class BitrateController(maxKbps: UInt) {
         private const val BUSY = 0.7
         private const val STEP_DOWN_MILD = 0.85
         private const val BELOW_CAPACITY = 0.9
+        private const val HALF = 0.5
+        private const val STILL_SHARP_KBPS = 2000.0
         private const val STEP_BACK = 1.25
         private const val STEP_PROBE = 1.15
         private const val BACK_TO = 0.9
