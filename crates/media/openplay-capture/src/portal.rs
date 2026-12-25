@@ -207,7 +207,7 @@ impl CaptureSession {
         };
         let mut types = within(CALL_TIMEOUT, proxy.available_source_types())
             .await
-            .map_or_else(|_| wanted, |available| available & wanted);
+            .map_or(wanted, |available| available & wanted);
         if types.is_empty() {
             if second_screen {
                 return Err(Attempt::Portal(ashpd::Error::Portal(
