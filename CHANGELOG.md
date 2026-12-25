@@ -34,6 +34,9 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
   the network is clean again.
 
 ### Fixed
+- **Android, receiving from Apple devices:** the last picture of the iPhone, iPad
+  or Mac no longer stays on screen after mirroring ends, and the picture gets the
+  whole screen, without Android's bars.
 - **Casts from Linux to an Android device lagged when little moved on the
   screen.** GNOME sends a frame only when something changes, so about 6 frames a
   second went out, in bursts, and the device showed most of them late or not at

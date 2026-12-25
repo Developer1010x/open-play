@@ -205,12 +205,31 @@ class AirPlayActivity : Activity(), AirPlayReceiver.Listener, SurfaceHolder.Call
         }
     }
 
+    /** The bars go, and their space goes to the picture, while a cast is up. */
+    private fun fullScreen(on: Boolean) {
+        @Suppress("DEPRECATION")
+        root.systemUiVisibility = if (on) {
+            View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        } else {
+            View.SYSTEM_UI_FLAG_VISIBLE
+        }
+    }
+
     // ── The panel ──
 
     private fun render() {
         main.removeCallbacks(rearm)
         panel.removeAllViews()
         panel.visibility = View.VISIBLE
+        val casting = state is AirPlayReceiver.State.Casting
+        // Without a view there is no surface, so the last picture of someone's phone
+        // cannot stay on screen after the cast. It comes back, empty, with the code
+        // (or with the cast, for a remembered device), before the first frame.
+        video.visibility = if (casting || state is AirPlayReceiver.State.ShowingCode) View.VISIBLE else View.GONE
+        if (!casting) numbers.visibility = View.GONE
+        fullScreen(casting)
         when (val s = state) {
             AirPlayReceiver.State.Starting -> title("Starting…")
             is AirPlayReceiver.State.Failed -> {
