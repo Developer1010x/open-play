@@ -71,7 +71,7 @@ pub struct CaptureConfig {
     pub max_height: Option<u32>,
     /// Size to ask the source for, for a Second Screen. A virtual monitor
     /// takes the size its PipeWire consumer negotiates, so this sets the size
-    /// of the new screen. `None` leaves it to the desktop.
+    /// of the new screen. `None` asks for 1280x720 and takes what comes.
     pub virtual_size: Option<(u32, u32)>,
     /// PipeWire file descriptor from XDG Desktop Portal (Linux only).
     #[cfg(target_os = "linux")]

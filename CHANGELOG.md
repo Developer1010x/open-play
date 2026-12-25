@@ -23,6 +23,9 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
   (25 December 2026): it connected and the picture was "a bit smooth".
 
 ### Fixed
+- **Second Screen with "Desktop's choice" (the default size) made a screen of
+  2 x 2 pixels on GNOME**, so the receiver stayed on "Connecting" and never
+  showed a picture. OpenPlay now asks for 1280 x 720 when no size is picked.
 - **Receiving from Apple devices (the Rust receiver):** the Allow prompt and the
   code no longer vanish the moment they appear. A real Apple device closes its
   first connection as soon as it has asked for a code; the receiver took that
