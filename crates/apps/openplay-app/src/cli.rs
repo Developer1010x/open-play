@@ -81,6 +81,11 @@ pub struct CastArgs {
     /// Stop by itself after this many minutes of casting.
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=1440))]
     pub minutes: Option<u32>,
+
+    /// Scale the picture down to this height, for a receiver with a small
+    /// screen or a slow decoder (720 suits most phones and tablets).
+    #[arg(long, value_parser = clap::value_parser!(u32).range(144..=4320))]
+    pub max_height: Option<u32>,
 }
 
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -434,7 +439,7 @@ fn cast(rt: &tokio::runtime::Runtime, config: &AppConfig, args: CastArgs) -> any
         // Off, as in the window, since sound can carry private things.
         share_audio: false,
         crop: Crop::default(),
-        max_height: None,
+        max_height: args.max_height,
         second_screen: false,
         second_screen_size: None,
         sound_only: false,
@@ -620,6 +625,7 @@ mod tests {
                 to: "Living Room".to_string(),
                 protocol: Some(ProtocolArg::Airplay),
                 minutes: Some(30),
+                max_height: None,
             }))
         );
         assert_eq!(
@@ -628,8 +634,20 @@ mod tests {
                 to: "tv".to_string(),
                 protocol: None,
                 minutes: None,
+                max_height: None,
             }))
         );
+        assert_eq!(
+            parse(&["cast", "--to", "tablet", "--max-height", "720"]).unwrap(),
+            Some(Command::Cast(CastArgs {
+                to: "tablet".to_string(),
+                protocol: None,
+                minutes: None,
+                max_height: Some(720),
+            }))
+        );
+        // Too small to be a picture.
+        assert!(parse(&["cast", "--to", "tablet", "--max-height", "0"]).is_err());
     }
 
     #[test]

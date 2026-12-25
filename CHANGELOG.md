@@ -21,8 +21,18 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
   board with OpenPlay's own AirPlay receiver (Rust), behind Allow and a 4-digit
   code. Picture only, no sound. Tried once, on one tablet with one Apple device
   (25 December 2026): it connected and the picture was "a bit smooth".
+- **`openplay cast --max-height <n>`**: scales the picture down to that height
+  from the command line, as the "Light" quality does in the window (720).
 
 ### Fixed
+- **Android receiver, a cast from a Mac:** the cast ended a second after the
+  code was accepted. The Mac's encoder names its H.264 as plain Baseline, which
+  the Android video library does not list, so it refused the picture; the app
+  now reads plain Baseline as Constrained Baseline. Tried on 25 December 2026
+  from one Mac to one tablet (Lenovo TB-X304L, Android 8.1): a picture at 14 to
+  20 frames a second with the size limited to 720 lines, 2 Mbit/s and 20 frames
+  a second. At the Mac's full screen size the tablet shows almost nothing, and
+  at 6 Mbit/s it flickers: use the "Light" quality, or `--max-height 720`.
 - **Receiving from Apple devices (the Rust receiver):** the Allow prompt and the
   code no longer vanish the moment they appear. A real Apple device closes its
   first connection as soon as it has asked for a code; the receiver took that
