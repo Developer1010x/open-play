@@ -9,6 +9,24 @@ class SdpCodecsTest {
     private fun answer(video: String, audio: String = OPUS_AUDIO) = HEADER + video + audio + DATA
 
     @Test
+    fun `an offer of plain Baseline H264 is read as Constrained Baseline, level kept`() {
+        // What Apple's encoder writes for a 3420x2224 screen (a real offer, 25 Dec 2026).
+        val fmtp = "a=fmtp:96 packetization-mode=1;profile-level-id=420033;level-asymmetry-allowed=1\r\n"
+        val out = SdpCodecs.offerForLibwebrtc(HEADER + H264_VIDEO + fmtp)
+        assertEquals(HEADER + H264_VIDEO + fmtp.replace("420033", "42e033"), out)
+        // constraint_set0 alone is still plain Baseline.
+        assertEquals("a=fmtp:96 profile-level-id=42e01f", SdpCodecs.offerForLibwebrtc("a=fmtp:96 profile-level-id=42801f"))
+    }
+
+    @Test
+    fun `other H264 profiles in an offer are left as they are`() {
+        for (id in listOf("42e01f", "42c01f", "4d0028", "640032", "420133")) {
+            val sdp = HEADER + H264_VIDEO + "a=fmtp:96 profile-level-id=$id;packetization-mode=1\r\n"
+            assertEquals(sdp, SdpCodecs.offerForLibwebrtc(sdp), id)
+        }
+    }
+
+    @Test
     fun `an H264 and Opus answer with a data channel passes`() {
         assertNull(SdpCodecs.answerProblem(answer(H264_VIDEO)))
     }

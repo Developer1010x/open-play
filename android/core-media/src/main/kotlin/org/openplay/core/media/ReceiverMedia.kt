@@ -199,7 +199,7 @@ class ReceiverMedia(
                 limitCodecs(pc)
                 pc.createAnswer(sdpObserver("create answer", ::onAnswer), MediaConstraints())
             },
-            SessionDescription(SessionDescription.Type.OFFER, sdp),
+            SessionDescription(SessionDescription.Type.OFFER, SdpCodecs.offerForLibwebrtc(sdp)),
         )
     }
 

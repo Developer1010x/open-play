@@ -54,6 +54,23 @@ object SdpCodecs {
         return null
     }
 
+    private val BASELINE = Regex("profile-level-id=42([0-9a-fA-F]{2})([0-9a-fA-F]{2})")
+
+    /**
+     * [sdp], an offer, with plain Baseline H.264 named as Constrained Baseline,
+     * for libwebrtc. libwebrtc answers H.264 only when the profile is one its
+     * decoders list, and they list Constrained Baseline (`42e0..`), never plain
+     * Baseline (`4200..`), which is what Apple's encoder writes for the same
+     * stream. With no match it rejects the video section, and the cast has no
+     * picture. The two profiles differ only in tools (FMO, ASO, redundant
+     * slices) that no encoder OpenPlay uses produces. The level is kept.
+     */
+    fun offerForLibwebrtc(sdp: String): String = BASELINE.replace(sdp) { match ->
+        val flags = match.groupValues[1].toInt(16)
+        // Plain Baseline is constraint_set1 clear and the reserved bits zero.
+        if (flags and 0x4f == 0) "profile-level-id=42e0${match.groupValues[2]}" else match.value
+    }
+
     private class Section(val media: String, val port: Int, val payloadTypes: List<String>) {
         /** Payload type to lower-case codec name, from `a=rtpmap`. */
         val codecs = HashMap<String, String>()
