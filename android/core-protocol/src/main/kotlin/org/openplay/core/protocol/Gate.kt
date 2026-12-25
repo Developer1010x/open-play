@@ -145,6 +145,8 @@ class Gate(
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     /** Told about every failure the gate handled by refusing or carrying on, for the log. */
     private val onFailure: (Throwable) -> Unit = {},
+    /** This device's screen, read as a sender is let in; told to that sender only. */
+    private val screen: () -> Resolution? = { null },
     /**
      * Where an ability message from an admitted sender goes (the app's Quick
      * Send, Shared Clipboard and Pick Up), on the gate thread. Never called for
@@ -576,6 +578,7 @@ class Gate(
 
     /** Starts the session once the sender has crossed both gates. Throws if the accept cannot be sent. */
     private fun admit(connection: ConnectionId, p: Pending) {
+        val mine = screen()
         send(
             connection,
             SignalingMessage.SessionAccept(
@@ -583,8 +586,9 @@ class Gate(
                 negotiated = NegotiatedParams(
                     videoCodec = "h264",
                     audioCodec = if (p.audio) "opus" else null,
-                    maxBitrateKbps = config.maxBitrateKbps,
+                    maxBitrateKbps = mine?.maxKbps() ?: config.maxBitrateKbps,
                     framerate = p.framerate,
+                    screen = mine,
                 ),
                 dataChannels = config.dataChannels,
             ),

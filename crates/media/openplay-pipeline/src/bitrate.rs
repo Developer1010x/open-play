@@ -363,6 +363,84 @@ mod tests {
         }
     }
 
+    /// Writes (or checks) `fixtures/bitrate/trace.csv`, which the Kotlin port
+    /// replays. After a wanted change:
+    /// `OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-pipeline --lib bitrate`
+    #[test]
+    fn the_shared_trace_is_what_this_controller_answers() {
+        use std::fmt::Write;
+        let mut out = String::from(
+            "# trace,max_kbps,at_ms,packets_received,packets_lost,jitter_ms,bytes_received,answer\n",
+        );
+        let mut seed: u32 = 1;
+        let mut random = |below: u32| {
+            // xorshift32: the same numbers on every machine.
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed % below
+        };
+        let start = Instant::now();
+        for (trace, max) in [6000u32, 4096, 15000, 700, 300].into_iter().enumerate() {
+            let mut controller = BitrateController::new(max);
+            let (mut at, mut received, mut lost, mut bytes) = (0u64, 0u64, 0i64, 0u64);
+            for step in 0..80 {
+                at += if random(15) == 0 {
+                    5000
+                } else {
+                    1900 + u64::from(random(200))
+                };
+                // Calm stretches between bad ones, so it steps both ways.
+                let calm = (step / 10) % 2 == 0;
+                let most = if random(8) == 0 { 40 } else { 1200 };
+                let packets = u64::from(random(most));
+                let gone = if calm {
+                    0
+                } else {
+                    packets * u64::from(random(25)) / 100
+                };
+                received += packets - gone;
+                lost += gone as i64 - i64::from(random(20) == 0);
+                bytes += (packets - gone) * u64::from(700 + random(500));
+                let jitter = random(if calm { 12 } else { 45 });
+                let answer = controller
+                    .update(NetworkSample {
+                        packets_received: received,
+                        packets_lost: lost,
+                        jitter_ms: f64::from(jitter),
+                        bytes_received: bytes,
+                        at: start + Duration::from_millis(at),
+                    })
+                    .map_or("-".to_string(), |t| {
+                        let reason = match t.reason {
+                            AdaptReason::PacketLoss => "packet_loss",
+                            AdaptReason::HighJitter => "high_rtt",
+                            AdaptReason::Recovery => "recovery",
+                        };
+                        format!("{} {reason}", t.kbps)
+                    });
+                writeln!(
+                    out,
+                    "{trace},{max},{at},{received},{lost},{jitter},{bytes},{answer}"
+                )
+                .unwrap();
+            }
+        }
+        for reason in ["packet_loss", "high_rtt", "recovery"] {
+            assert!(out.contains(reason), "the trace never shows {reason}");
+        }
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../fixtures/bitrate/trace.csv"
+        );
+        if std::env::var_os("OPENPLAY_WRITE_FIXTURES").is_some() {
+            std::fs::create_dir_all(std::path::Path::new(path).parent().unwrap()).unwrap();
+            std::fs::write(path, &out).unwrap();
+        }
+        let saved = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
+        assert!(saved == out, "fixtures/bitrate/trace.csv is out of date");
+    }
+
     #[test]
     fn clean_network_at_max_sends_nothing() {
         let mut feed = Feed::new(6000);

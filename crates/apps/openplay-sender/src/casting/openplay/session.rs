@@ -86,10 +86,14 @@ pub(super) async fn run_openplay_pipeline(
             screen,
         } => (data_channels, screen),
     };
-    if let Some(screen) = screen {
+    // Start at what the receiver can use: a first burst above it is lost on Wi-Fi.
+    let mut bitrate_kbps = settings.bitrate_kbps;
+    if let Some((screen, most_kbps)) = screen {
         capture_config.fit_screen(screen, settings.second_screen);
+        bitrate_kbps = bitrate_kbps.min(most_kbps.max(openplay_common::MIN_BITRATE_KBPS));
         info!(
             ?screen,
+            bitrate_kbps,
             max_height = ?capture_config.max_height,
             preferred_size = ?capture_config.preferred_size,
             "Picture fitted to the receiver's screen"
@@ -105,7 +109,7 @@ pub(super) async fn run_openplay_pipeline(
             encoder = encoder_type.factory_name(),
             "Using encoder for OpenPlay"
         );
-        let screen = SenderPipeline::new(&capture_config, encoder_type, settings.bitrate_kbps)?;
+        let screen = SenderPipeline::new(&capture_config, encoder_type, bitrate_kbps)?;
         if settings.share_audio {
             screen.add_audio(system_audio_source()?)?;
         }
@@ -135,7 +139,7 @@ pub(super) async fn run_openplay_pipeline(
     let outcome = drive_session(
         &pipeline,
         &peer,
-        settings.bitrate_kbps,
+        bitrate_kbps,
         &mut connection,
         &mut webrtc_rx,
         &mut meter,

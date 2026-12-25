@@ -353,7 +353,7 @@ class ReceiverScreen(
         text("A computer on this network can find this device in its OpenPlay list.")
         val (w, h) = realSize()
         val (sw, sh) = CastStatus.secondScreenSize(w, h)
-        text("Screen: ${maxOf(w, h)} x ${minOf(w, h)}. For Second Screen, pick $sw x $sh on the computer and hold this device sideways.")
+        text("Screen: ${maxOf(w, h)} x ${minOf(w, h)}. For Second Screen, leave the size on Automatic on the computer (an older OpenPlay there: pick $sw x $sh) and hold this device sideways.")
         note?.let { text(it) }
         button("Forget remembered devices", enabled = true) {
             ReceiverController.forgetRemembered { ok ->
@@ -472,7 +472,11 @@ class ReceiverScreen(
         } else {
             @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility = if (on) {
+                // The LAYOUT flags give the cast the bars' space too. With LAYOUT_STABLE alone the
+                // bars hide but their space stays kept, and the picture is scaled to what is left
+                // (1280x728 of a 1280x800 tablet), which blurs every pixel.
                 View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
                     View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
             } else {
                 0

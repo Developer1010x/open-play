@@ -24,6 +24,15 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 - **`openplay cast --max-height <n>`**: scales the picture down to that height
   from the command line, as the "Light" quality does in the window (720).
 
+- **The picture fits the receiver's screen.** An Android receiver now tells the
+  computer how many pixels its screen has. A cast is scaled down to fit it (never
+  up), and a Second Screen with the size on "Automatic" (it was "Desktop's
+  choice") is made exactly that big, so one pixel sent is one pixel shown.
+  Screens taller than 1200 lines get half their size, to keep up.
+- **Android receiver: the bitrate follows the network**, as the desktop receiver
+  already did: the app asks for less when packets are lost and for more when
+  the network is clean again.
+
 ### Fixed
 - **Second Screen with "Desktop's choice" (the default size) made a screen of
   2 x 2 pixels on GNOME**, so the receiver stayed on "Connecting" and never
