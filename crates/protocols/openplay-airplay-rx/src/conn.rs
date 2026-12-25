@@ -14,7 +14,6 @@
 use std::sync::Arc;
 
 use plist::{Dictionary, Value};
-use rand::Rng;
 
 use crate::bplist;
 use crate::fairplay::{FairPlay, EKEY_LEN, HANDSHAKE_REQUEST_LEN, SETUP_REQUEST_LEN};
@@ -76,9 +75,8 @@ pub enum Outcome {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pending {
-    /// Allow for a new device; the code follows.
-    Code,
-    /// Allow for a remembered device that has just proved its key.
+    /// Allow for a remembered device that has just proved its key. (A new
+    /// device's Allow and code are the gate's: `Gate::begin_attempt`.)
     Verify,
 }
 
@@ -106,8 +104,6 @@ pub struct Conn {
     info: Arc<ServiceInfo>,
     display: Display,
     verified: bool,
-    /// Allow given for this attempt (new device), and the code it showed.
-    code: Option<String>,
     pending: Option<Pending>,
     pin: PinSetup,
     /// Paired with the code on this connection; remembered at SETUP.
@@ -173,7 +169,6 @@ impl Conn {
             info,
             display,
             verified: false,
-            code: None,
             pending: None,
             pin: PinSetup::new(),
             paired_key: None,
@@ -194,9 +189,13 @@ impl Conn {
         self.verified
     }
 
+    /// The connection's number (also its ticket at the gate).
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
     /// End the attempt: forget the code, take the prompt down, refuse.
     fn fail(&mut self) -> Outcome {
-        self.code = None;
         self.pending = None;
         self.verifying = None;
         self.gate.release(self.id);
@@ -215,7 +214,8 @@ impl Conn {
                     "/pair-pin-start" | "/pair-setup-pin" | "/pair-verify"
                 )
         );
-        if self.pending.is_some() && !(m == "GET" && u == "/info") {
+        let awaiting = self.pending.is_some() || self.gate.attempt_undecided(self.id).is_some();
+        if awaiting && !(m == "GET" && u == "/info") {
             // Nothing else while a decision is awaited on this connection.
             return self.fail();
         }
@@ -256,20 +256,20 @@ impl Conn {
     /// The human answered an [`Outcome::ReplyThenAsk`] or
     /// [`Outcome::AskThenReply`]. Returns the reply to send, for the latter.
     pub fn decided(&mut self, allowed: bool) -> Option<Response> {
-        let pending = self.pending.take()?;
+        let Some(pending) = self.pending.take() else {
+            // A new device's prompt: the gate shows the code or ends the attempt.
+            if let Some(serial) = self.gate.attempt_undecided(self.id) {
+                self.gate.attempt_decided(self.id, serial, allowed);
+            }
+            return None;
+        };
         if !allowed || !self.gate.owns(self.id) {
             let Outcome::Reply(r) = self.fail() else {
                 unreachable!()
             };
-            return (pending == Pending::Verify).then_some(r);
+            return Some(r);
         }
         match pending {
-            Pending::Code => {
-                let code = format!("{:04}", rand::rngs::OsRng.gen_range(0..10_000u32));
-                self.gate.admission().show_code(self.id, &code);
-                self.code = Some(code);
-                None
-            }
             Pending::Verify => {
                 self.verified = true;
                 self.gate.admission().clear(self.id);
@@ -284,7 +284,7 @@ impl Conn {
             self.casting = false;
             self.gate.admission().cast_ended(self.id);
         }
-        self.gate.release(self.id);
+        self.gate.conn_closed(self.id);
     }
 
     fn info(&self, req: &Request) -> Response {
@@ -372,13 +372,11 @@ impl Conn {
     }
 
     fn pin_start(&mut self) -> Outcome {
-        if !self.gate.claim(self.id) {
+        // A new attempt: any earlier code is void.
+        if self.gate.begin_attempt(self.id, &self.peer).is_none() {
             return Outcome::Reply(busy());
         }
-        // A new attempt: any earlier code is void.
-        self.code = None;
         self.pin = PinSetup::new();
-        self.pending = Some(Pending::Code);
         Outcome::ReplyThenAsk(
             Response::ok(),
             Ask {
@@ -390,7 +388,7 @@ impl Conn {
     }
 
     fn pair_setup_pin(&mut self, req: &Request) -> Outcome {
-        let Some(code) = self.code.clone().filter(|_| self.gate.owns(self.id)) else {
+        let Some(code) = self.gate.attempt_code(self.id, &self.peer) else {
             // No Allow, or the guess is used up.
             return self.fail();
         };
@@ -429,11 +427,10 @@ impl Conn {
         if let (Some(epk), Some(tag)) = (data("epk"), data("authTag")) {
             return match self.pin.step3(&self.identity, epk, tag) {
                 Ok(r) => {
-                    self.code = None;
                     self.verified = true;
                     self.paired_key = Some(r.device_key);
                     self.gate.note_fresh(r.device_key, self.id);
-                    self.gate.admission().clear(self.id);
+                    self.gate.finish_attempt(self.id);
                     Outcome::Reply(Response::ok().bplist(&dict(vec![
                         ("epk", Value::Data(r.epk.to_vec())),
                         ("authTag", Value::Data(r.auth_tag.to_vec())),

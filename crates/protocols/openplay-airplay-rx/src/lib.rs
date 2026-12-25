@@ -21,6 +21,7 @@ pub mod fairplay;
 pub mod gate;
 pub mod mirror;
 pub mod pairing;
+pub mod playout;
 pub mod rtsp;
 pub mod server;
 #[cfg(test)]

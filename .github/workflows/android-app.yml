@@ -36,12 +36,18 @@ on:
       - ".github/workflows/android-app.yml"
       - "scripts/android-api-check"
       - "scripts/android-jni-build"
+      - "crates/core/openplay-crypto-jni/**"
+      - "crates/protocols/openplay-airplay-rx/**"
+      - "crates/protocols/openplay-airplay-rx-jni/**"
   pull_request:
     paths:
       - "android/**"
       - ".github/workflows/android-app.yml"
       - "scripts/android-api-check"
       - "scripts/android-jni-build"
+      - "crates/core/openplay-crypto-jni/**"
+      - "crates/protocols/openplay-airplay-rx/**"
+      - "crates/protocols/openplay-airplay-rx-jni/**"
 
 permissions:
   contents: read
@@ -68,15 +74,16 @@ jobs:
           java-version: "17"
           cache: gradle
 
-      # The pairing library (crates/core/openplay-crypto-jni) for both ABIs, into
-      # android/app/src/main/jniLibs, so the uploaded APKs can pair. Uses the
-      # NDK the runner has (ANDROID_NDK_HOME).
+      # The Rust libraries (pairing: crates/core/openplay-crypto-jni; the AirPlay
+      # receiver: crates/protocols/openplay-airplay-rx-jni) for both ABIs, into
+      # android/app/src/main/jniLibs, so the uploaded APKs can pair and receive
+      # from Apple devices. Uses the NDK the runner has (ANDROID_NDK_HOME).
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,x86_64-linux-android
       - uses: Swatinem/rust-cache@v2
 
-      - name: Build the JNI pairing library (arm64-v8a, x86_64)
+      - name: Build the JNI libraries (arm64-v8a, x86_64)
         run: scripts/android-jni-build
 
       - name: Build both APKs and check the board one cannot capture

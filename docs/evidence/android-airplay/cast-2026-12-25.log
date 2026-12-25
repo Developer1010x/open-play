@@ -1,0 +1,98 @@
+--------- beginning of main
+--------- beginning of system
+12-25 00:17:38.811 I/OpenPlayAirPlay(19012): AirPlay receiver listening on port 7000, offering 1280x720 at 60
+12-25 00:17:39.203 I/OpenPlayAirPlay(19012): decoder OMX.qcom.video.decoder.avc, low-latency level 0, 1280x720 at 60
+12-25 00:17:49.136 I/OpenPlayAirPlay(19012): trace: conn 1 GET /info body 70 -> 200
+12-25 00:17:49.142 I/OpenPlayAirPlay(19012): trace: conn 1 POST /pair-pin-start body 0 -> 200, asking
+12-25 00:17:49.143 I/OpenPlayAirPlay(19012): prompt 1 up
+12-25 00:17:49.146 I/OpenPlayAirPlay(19012): trace: conn 1 closed
+12-25 00:17:53.865 I/OpenPlayAirPlay(19012): code for 1 on screen
+12-25 00:18:04.415 I/OpenPlayAirPlay(19012): trace: conn 2 POST /pair-setup-pin body 86 -> 200
+12-25 00:18:04.518 I/OpenPlayAirPlay(19012): trace: conn 2 POST /pair-setup-pin body 347 -> 200
+12-25 00:18:04.540 I/OpenPlayAirPlay(19012): prompt or code 1 taken down
+12-25 00:18:04.541 I/OpenPlayAirPlay(19012): trace: conn 2 POST /pair-setup-pin body 116 -> 200
+12-25 00:18:04.569 I/OpenPlayAirPlay(19012): trace: conn 2 POST /pair-verify body 68 -> 200
+12-25 00:18:04.589 I/OpenPlayAirPlay(19012): trace: conn 2 POST /pair-verify body 68 -> 200
+12-25 00:18:04.596 I/OpenPlayAirPlay(19012): trace: conn 2 POST /fp-setup body 16 -> 200
+12-25 00:18:04.602 I/OpenPlayAirPlay(19012): trace: conn 2 POST /fp-setup body 164 -> 200
+12-25 00:18:04.621 I/OpenPlayAirPlay(19012): trace: conn 2 SETUP rtsp//<tablet>/<session> body 780 ->
+12-25 00:18:04.626 I/OpenPlayAirPlay(19012): cast on screen
+12-25 00:18:04.632 I/OpenPlayAirPlay(19012): trace: conn 2 GET /info body 0 -> 200
+12-25 00:18:04.641 I/OpenPlayAirPlay(19012): trace: conn 2 RECORD rtsp//<tablet>/<session> body 0 -> 2
+12-25 00:18:04.651 I/OpenPlayAirPlay(19012): trace: conn 2 SETUP rtsp//<tablet>/<session> body 204 ->
+12-25 00:18:04.663 I/OpenPlayAirPlay(19012): trace: mirror: connected
+12-25 00:18:04.852 I/OpenPlayAirPlay(19012): trace: mirror: first frame
+12-25 00:18:04.930 I/OpenPlayAirPlay(19012): pacing: 0 fps  0 kbit/s  jitter 0.0 ms  hold 0.0 ms  late 0  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:05.932 I/OpenPlayAirPlay(19012): pacing: 0 fps  0 kbit/s  jitter 0.0 ms  hold 14.105 ms  late 17  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:06.674 I/OpenPlayAirPlay(19012): trace: conn 2 POST /feedback body 0 -> 200
+12-25 00:18:06.934 I/OpenPlayAirPlay(19012): pacing: 74 fps  651 kbit/s  jitter 11.112 ms  hold 21.935 ms  late 33  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:07.935 I/OpenPlayAirPlay(19012): pacing: 58 fps  885 kbit/s  jitter 8.799 ms  hold 34.094 ms  late 41  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:08.686 I/OpenPlayAirPlay(19012): trace: conn 2 POST /feedback body 0 -> 200
+12-25 00:18:08.937 I/OpenPlayAirPlay(19012): pacing: 50 fps  831 kbit/s  jitter 12.796 ms  hold 38.739 ms  late 51  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:09.939 I/OpenPlayAirPlay(19012): pacing: 53 fps  660 kbit/s  jitter 10.997 ms  hold 37.558 ms  late 53  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:10.703 I/OpenPlayAirPlay(19012): trace: conn 2 POST /feedback body 0 -> 200
+12-25 00:18:10.941 I/OpenPlayAirPlay(19012): pacing: 36 fps  25 kbit/s  jitter 12.278 ms  hold 40.0 ms  late 62  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:11.942 I/OpenPlayAirPlay(19012): pacing: 26 fps  14 kbit/s  jitter 9.317 ms  hold 40.0 ms  late 66  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:12.744 I/OpenPlayAirPlay(19012): trace: conn 2 POST /feedback body 0 -> 200
+12-25 00:18:12.944 I/OpenPlayAirPlay(19012): pacing: 29 fps  15 kbit/s  jitter 14.932 ms  hold 40.0 ms  late 67  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:13.946 I/OpenPlayAirPlay(19012): pacing: 29 fps  14 kbit/s  jitter 10.814 ms  hold 40.0 ms  late 69  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:14.740 I/OpenPlayAirPlay(19012): trace: conn 2 POST /feedback body 0 -> 200
+12-25 00:18:14.948 I/OpenPlayAirPlay(19012): pacing: 30 fps  15 kbit/s  jitter 4.123 ms  hold 37.811 ms  late 69  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:15.950 I/OpenPlayAirPlay(19012): pacing: 31 fps  1634 kbit/s  jitter 0.223 ms  hold 35.527 ms  late 69  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:16.765 I/OpenPlayAirPlay(19012): trace: conn 2 POST /feedback body 0 -> 200
+12-25 00:18:16.953 I/OpenPlayAirPlay(19012): pacing: 31 fps  15 kbit/s  jitter 0.222 ms  hold 33.042 ms  late 69  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:17.955 I/OpenPlayAirPlay(19012): pacing: 31 fps  1058 kbit/s  jitter 0.161 ms  hold 20.263 ms  late 75  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:18.774 I/OpenPlayAirPlay(19012): trace: conn 2 POST /feedback body 0 -> 200
+12-25 00:18:18.956 I/OpenPlayAirPlay(19012): pacing: 31 fps  844 kbit/s  jitter 1.996 ms  hold 19.335 ms  late 78  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:19.958 I/OpenPlayAirPlay(19012): pacing: 45 fps  1060 kbit/s  jitter 8.142 ms  hold 20.263 ms  late 83  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:20.795 I/OpenPlayAirPlay(19012): trace: conn 2 POST /feedback body 0 -> 200
+12-25 00:18:20.961 I/OpenPlayAirPlay(19012): pacing: 61 fps  221 kbit/s  jitter 1.137 ms  hold 17.138 ms  late 86  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:21.962 I/OpenPlayAirPlay(19012): pacing: 61 fps  677 kbit/s  jitter 3.666 ms  hold 14.74 ms  late 92  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:22.806 I/OpenPlayAirPlay(19012): trace: conn 2 POST /feedback body 0 -> 200
+12-25 00:18:22.965 I/OpenPlayAirPlay(19012): pacing: 61 fps  288 kbit/s  jitter 0.346 ms  hold 12.633 ms  late 93  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:23.966 I/OpenPlayAirPlay(19012): pacing: 61 fps  157 kbit/s  jitter 2.291 ms  hold 40.0 ms  late 107  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:24.837 I/OpenPlayAirPlay(19012): trace: conn 2 POST /feedback body 0 -> 200
+12-25 00:18:24.968 I/OpenPlayAirPlay(19012): pacing: 57 fps  178 kbit/s  jitter 31.098 ms  hold 40.0 ms  late 129  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:25.970 I/OpenPlayAirPlay(19012): pacing: 52 fps  64 kbit/s  jitter 11.586 ms  hold 40.0 ms  late 138  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:26.852 I/OpenPlayAirPlay(19012): trace: conn 2 POST /feedback body 0 -> 200
+12-25 00:18:26.972 I/OpenPlayAirPlay(19012): pacing: 45 fps  60 kbit/s  jitter 10.719 ms  hold 39.723 ms  late 140  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:27.975 I/OpenPlayAirPlay(19012): pacing: 59 fps  46 kbit/s  jitter 2.151 ms  hold 17.743 ms  late 142  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:28.859 I/OpenPlayAirPlay(19012): trace: conn 2 POST /feedback body 0 -> 200
+12-25 00:18:28.977 I/OpenPlayAirPlay(19012): pacing: 62 fps  60 kbit/s  jitter 3.907 ms  hold 13.729 ms  late 149  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:29.979 I/OpenPlayAirPlay(19012): pacing: 60 fps  62 kbit/s  jitter 3.062 ms  hold 13.643 ms  late 155  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:30.873 I/OpenPlayAirPlay(19012): trace: conn 2 POST /feedback body 0 -> 200
+12-25 00:18:30.981 I/OpenPlayAirPlay(19012): pacing: 60 fps  122 kbit/s  jitter 1.498 ms  hold 12.337 ms  late 158  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:31.983 I/OpenPlayAirPlay(19012): pacing: 60 fps  99 kbit/s  jitter 0.81 ms  hold 11.1 ms  late 161  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:32.895 I/OpenPlayAirPlay(19012): trace: conn 2 POST /feedback body 0 -> 200
+12-25 00:18:32.985 I/OpenPlayAirPlay(19012): pacing: 61 fps  195 kbit/s  jitter 0.279 ms  hold 9.239 ms  late 167  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:33.987 I/OpenPlayAirPlay(19012): pacing: 60 fps  96 kbit/s  jitter 3.195 ms  hold 10.812 ms  late 176  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:34.914 I/OpenPlayAirPlay(19012): trace: conn 2 POST /feedback body 0 -> 200
+12-25 00:18:34.990 I/OpenPlayAirPlay(19012): pacing: 55 fps  73 kbit/s  jitter 6.317 ms  hold 37.087 ms  late 197  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:35.991 I/OpenPlayAirPlay(19012): pacing: 40 fps  138 kbit/s  jitter 12.586 ms  hold 39.621 ms  late 201  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:36.939 I/OpenPlayAirPlay(19012): trace: conn 2 POST /feedback body 0 -> 200
+12-25 00:18:36.993 I/OpenPlayAirPlay(19012): pacing: 49 fps  159 kbit/s  jitter 7.983 ms  hold 39.621 ms  late 203  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:37.995 I/OpenPlayAirPlay(19012): pacing: 53 fps  864 kbit/s  jitter 6.657 ms  hold 34.413 ms  late 203  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:38.940 I/OpenPlayAirPlay(19012): trace: conn 2 POST /feedback body 0 -> 200
+12-25 00:18:38.998 I/OpenPlayAirPlay(19012): pacing: 42 fps  113 kbit/s  jitter 9.258 ms  hold 35.955 ms  late 212  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:40.000 I/OpenPlayAirPlay(19012): pacing: 46 fps  1652 kbit/s  jitter 9.679 ms  hold 34.977 ms  late 212  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:40.955 I/OpenPlayAirPlay(19012): trace: conn 2 POST /feedback body 0 -> 200
+12-25 00:18:41.002 I/OpenPlayAirPlay(19012): pacing: 55 fps  753 kbit/s  jitter 17.748 ms  hold 40.0 ms  late 238  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:42.004 I/OpenPlayAirPlay(19012): pacing: 61 fps  123 kbit/s  jitter 21.447 ms  hold 40.0 ms  late 256  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:42.969 I/OpenPlayAirPlay(19012): trace: conn 2 POST /feedback body 0 -> 200
+12-25 00:18:43.006 I/OpenPlayAirPlay(19012): pacing: 48 fps  22 kbit/s  jitter 34.142 ms  hold 40.0 ms  late 276  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:44.009 I/OpenPlayAirPlay(19012): pacing: 58 fps  1765 kbit/s  jitter 23.465 ms  hold 40.0 ms  late 298  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:45.011 I/OpenPlayAirPlay(19012): pacing: 61 fps  4725 kbit/s  jitter 19.361 ms  hold 40.0 ms  late 321  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:45.017 I/OpenPlayAirPlay(19012): trace: conn 2 POST /feedback body 0 -> 200
+12-25 00:18:46.012 I/OpenPlayAirPlay(19012): pacing: 58 fps  4555 kbit/s  jitter 25.972 ms  hold 40.0 ms  late 340  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:47.010 I/OpenPlayAirPlay(19012): trace: conn 2 POST /feedback body 0 -> 200
+12-25 00:18:47.014 I/OpenPlayAirPlay(19012): pacing: 67 fps  1630 kbit/s  jitter 15.466 ms  hold 40.0 ms  late 347  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:48.017 I/OpenPlayAirPlay(19012): pacing: 59 fps  2163 kbit/s  jitter 5.032 ms  hold 40.0 ms  late 353  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:49.018 I/OpenPlayAirPlay(19012): pacing: 63 fps  4437 kbit/s  jitter 8.2 ms  hold 40.0 ms  late 362  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:49.041 I/OpenPlayAirPlay(19012): trace: conn 2 POST /feedback body 0 -> 200
+12-25 00:18:50.020 I/OpenPlayAirPlay(19012): pacing: 63 fps  4437 kbit/s  jitter 8.2 ms  hold 38.542 ms  late 362  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:51.022 I/OpenPlayAirPlay(19012): pacing: 63 fps  715 kbit/s  jitter 8.229 ms  hold 40.0 ms  late 376  dropped 0  OMX.qcom.video.decoder.avc
+12-25 00:18:51.075 I/OpenPlayAirPlay(19012): trace: conn 2 POST /feedback body 0 -> 200
+12-25 00:18:51.694 I/OpenPlayAirPlay(19012): trace: mirror: ended after 2407 packets, 2359 frames, 0 unreadable
+12-25 00:18:51.724 I/OpenPlayAirPlay(19012): trace: conn 2 TEARDOWN rtsp//<tablet>/<session> body 42 -
+12-25 00:18:51.726 I/OpenPlayAirPlay(19012): trace: conn 2 closed
+12-25 00:18:51.799 I/OpenPlayAirPlay(19012): prompt or code 2 taken down

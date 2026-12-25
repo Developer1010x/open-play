@@ -1,7 +1,7 @@
 # openplay-airplay-rx
 
 OpenPlay's own AirPlay receiver: lets an iPhone, iPad or Mac mirror to OpenPlay,
-through OpenPlay's Allow screen and code. **Never tried with an Apple device.**
+through OpenPlay's Allow screen and code. **One real Apple device has mirrored through it, on Android (25 December 2026, `docs/evidence/android-airplay/`); never on the desktop receiver.**
 Plan and record: [`docs/airplay-rust-receiver.md`](../../../docs/airplay-rust-receiver.md).
 
 UxPlay was working but wasn't compatible with OpenPlay: it is a separate program

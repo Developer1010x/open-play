@@ -3,6 +3,7 @@ package org.openplay.app
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import org.openplay.app.airplay.AirPlayActivity
 import org.openplay.app.receive.ReceiverActivityHelper
 import org.openplay.app.notices.NoticeMenu
 import org.openplay.app.share.ShareActivity
@@ -18,6 +19,7 @@ class MainActivity : Activity() {
         this,
         "phone",
         listOf(
+            R.string.airplay_title to { AirPlayActivity.open(this) },
             R.string.share_title to { startActivity(Intent(this, ShareActivity::class.java)) },
             R.string.notices_title to { NoticeMenu.open(this) },
         ),

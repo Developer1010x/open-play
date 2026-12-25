@@ -62,7 +62,7 @@ impl VideoSink for Sink {
     fn format(&self, w: f32, h: f32) {
         self.log.lock().unwrap().push(format!("format {w}x{h}"));
     }
-    fn frame(&self, d: Vec<u8>, k: bool) {
+    fn frame(&self, d: Vec<u8>, k: bool, _sender_ns: u64) {
         self.frames.lock().unwrap().push((d, k));
     }
     fn paused(&self) {}
@@ -96,6 +96,7 @@ async fn start() -> (
             pk: identity.public(),
         }),
         display: Display::default(),
+        trace: None,
         sink: sink.clone(),
     };
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();

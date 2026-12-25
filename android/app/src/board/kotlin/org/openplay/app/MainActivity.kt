@@ -2,6 +2,8 @@ package org.openplay.app
 
 import android.app.Activity
 import android.os.Bundle
+import org.openplay.R
+import org.openplay.app.airplay.AirPlayActivity
 import org.openplay.app.receive.ReceiverActivityHelper
 
 /**
@@ -9,7 +11,11 @@ import org.openplay.app.receive.ReceiverActivityHelper
  * foreground service, MediaProjection or Share code (verifyBoard*NoCapture).
  */
 class MainActivity : Activity() {
-    private val receiver = ReceiverActivityHelper(this, "board")
+    private val receiver = ReceiverActivityHelper(
+        this,
+        "board",
+        listOf(R.string.airplay_title to { AirPlayActivity.open(this) }),
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

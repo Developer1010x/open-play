@@ -42,6 +42,7 @@ include(":core-camera")
 include(":core-drawing")
 include(":core-reach")
 include(":core-captions")
+include(":core-airplay")
 include(":core-sender")
 
 // The app needs the Android SDK; the pure modules above do not, and must keep

@@ -394,7 +394,9 @@ impl VideoSink for AppleVideo {
     fn format(&self, _width: f32, _height: f32) {
         self.with_pipeline(|_| {});
     }
-    fn frame(&self, annex_b: Vec<u8>, keyframe: bool) {
+    // `_sender_ns`: the window shows each frame as it arrives; pacing by the
+    // sender's time (`openplay_airplay_rx::playout`) is not used here yet.
+    fn frame(&self, annex_b: Vec<u8>, keyframe: bool, _sender_ns: u64) {
         self.with_pipeline(|p| {
             if let Err(e) = p.push(annex_b, keyframe) {
                 warn!("Dropped an AirPlay video frame: {e:#}");
@@ -520,6 +522,7 @@ impl AppleReceiver {
                 screen: screen.clone(),
                 epoch,
             }),
+            trace: None,
         };
         runtime.spawn(async move {
             if let Err(e) = serve(listener, rx).await {

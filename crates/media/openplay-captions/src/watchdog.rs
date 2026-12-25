@@ -70,7 +70,7 @@ impl RtfWatchdog {
             .samples
             .iter()
             .fold((0.0, 0.0), |(d, a), (sd, sa)| (d + sd, a + sa));
-        (a > 0.0).then(|| d / a)
+        (a > 0.0).then_some(d / a)
     }
 }
 

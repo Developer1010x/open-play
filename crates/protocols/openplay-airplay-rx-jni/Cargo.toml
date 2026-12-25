@@ -1,0 +1,16 @@
+[package]
+name = "openplay-airplay-rx-jni"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "JNI bridge to OpenPlay's Rust AirPlay receiver, for the Android app"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jni = { workspace = true }
+openplay-airplay-rx = { workspace = true }
+tokio = { workspace = true }

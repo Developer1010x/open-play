@@ -1,8 +1,11 @@
 #!/bin/sh
-# Cross-builds crates/core/openplay-crypto-jni (the real pairing.rs behind
-# android/core-crypto's Pairing) for the Android app, into
-# android/app/src/main/jniLibs/<abi>/libopenplay_crypto_jni.so, which the APK
-# packs and Pairing.load reads from applicationInfo.nativeLibraryDir. That
+# Cross-builds the Rust the Android app loads, into
+# android/app/src/main/jniLibs/<abi>/, which the APK packs and the app reads
+# from applicationInfo.nativeLibraryDir:
+#   libopenplay_crypto_jni.so      crates/core/openplay-crypto-jni (the real
+#                                  pairing.rs behind core-crypto's Pairing)
+#   libopenplay_airplay_rx_jni.so  crates/protocols/openplay-airplay-rx-jni
+#                                  (the AirPlay receiver behind core-airplay). That
 # folder is build output and gitignored; run this before assembling an APK
 # that should pair (without it the app says the library is missing).
 #
@@ -41,11 +44,17 @@ for abi in $abis; do
   linker="$bin/$triple$api-clang"
   [ -x "$linker" ] || { echo "no linker $linker" >&2; exit 1; }
   env_triple=$(echo "$triple" | tr 'a-z-' 'A-Z_')
-  env "CARGO_TARGET_${env_triple}_LINKER=$linker" \
-    cargo build --locked --release -p openplay-crypto-jni --target "$triple"
   out="android/app/src/main/jniLibs/$abi"
   mkdir -p "$out"
-  "$bin/llvm-strip" --strip-unneeded -o "$out/libopenplay_crypto_jni.so" \
-    "$target_dir/$triple/release/libopenplay_crypto_jni.so"
-  echo "$out/libopenplay_crypto_jni.so: $("$bin/llvm-nm" -D --defined-only "$out/libopenplay_crypto_jni.so" | grep -c ' T Java_org_openplay_core_crypto_Pairing_') JNI functions"
+  # Crate, then the prefix of its JNI functions.
+  for lib in "openplay-crypto-jni Java_org_openplay_core_crypto_Pairing_" \
+             "openplay-airplay-rx-jni Java_org_openplay_core_airplay_AirPlayNative_"; do
+    crate=${lib% *}
+    prefix=${lib#* }
+    so="lib$(echo "$crate" | tr - _).so"
+    env "CARGO_TARGET_${env_triple}_LINKER=$linker" \
+      cargo build --locked --release -p "$crate" --target "$triple"
+    "$bin/llvm-strip" --strip-unneeded -o "$out/$so" "$target_dir/$triple/release/$so"
+    echo "$out/$so: $("$bin/llvm-nm" -D --defined-only "$out/$so" | grep -c " T $prefix") JNI functions"
+  done
 done
