@@ -15,6 +15,8 @@ Everything below is on `master` and is **not in any release yet**. When the
 version is chosen, move these lines under `## [x.y.z] - date` (see
 `docs/releasing.md`).
 
+## [0.3.0-beta] - 2026-12-25
+
 ### Added
 - **Android: "Receive from Apple devices"** (both builds, off until the page is
   opened): an iPhone, iPad or Mac mirrors its screen to the phone, tablet or
