@@ -714,13 +714,18 @@ mod tests {
     fn a_still_screen_is_encoded_at_the_full_rate() {
         gst::init().unwrap();
         let src = gst::parse::bin_from_description(
-            "videotestsrc is-live=true ! video/x-raw,format=BGRx,width=1280,height=800,framerate=2/1",
+            "videotestsrc is-live=true ! capsfilter caps=video/x-raw,format=BGRx,width=1280,height=800,framerate=2/1",
             true,
         )
         .unwrap();
         let capture = config(1280, 800, None, true);
         let sender =
             SenderPipeline::build(src.upcast(), &capture, EncoderType::X264, 2000, true).unwrap();
+        // Nobody takes the packets here: a full queue would stop the encoder.
+        let packets = sender.pipeline.by_name("rtp_queue").unwrap();
+        packets.set_property("max-size-buffers", 0u32);
+        packets.set_property("max-size-bytes", 0u32);
+        packets.set_property("max-size-time", 0u64);
         let encoded = Arc::new(AtomicU32::new(0));
         let seen = Arc::clone(&encoded);
         sender.encoder.static_pad("src").unwrap().add_probe(
