@@ -22,8 +22,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use openplay_abilities::input::{
-    Epoch, InputConfig, InputError, InputHost, InputMessage, InputReader, Millis, SessionState,
-    SessionToken, INPUT_CHANNEL_LABEL,
+    Epoch, InputConfig, InputError, InputHost, InputMessage, InputReader, Millis, Outcome,
+    SessionState, SessionToken, INPUT_CHANNEL_LABEL,
 };
 use openplay_abilities::platform::{InputEvent, InputInjector, ServiceError};
 use openplay_abilities::{Abilities, Ability, PromptId, Scope};
@@ -158,9 +158,14 @@ async fn play<J: InputInjector>(
     injector: &J,
     mut events: mpsc::UnboundedReceiver<InputEvent>,
 ) -> bool {
+    let mut first = true;
     while let Some(event) = events.recv().await {
         if injector.inject(event).await.is_err() {
             return false;
+        }
+        // Once, and not what it was: enough to tell where control stops short.
+        if std::mem::take(&mut first) {
+            info!("The desktop took the first event of touch control");
         }
     }
     true
@@ -268,7 +273,7 @@ impl InputShared {
                     answer(&owner.reply, INPUT_CHANNEL_LABEL, action);
                 }
                 let note = state.host.last_end().map(|(_, why)| {
-                    debug!(?why, "Touch control ended");
+                    info!(?why, "Touch control ended");
                     if state.host.release_failed() {
                         "Touch control ended. A key may still be held: press and release it."
                     } else {
@@ -604,6 +609,10 @@ impl InputTask {
         let mut reader = InputReader::new(self.shared.now());
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        info!("Touch control channel open");
+        // The last reason an event was not played, logged when it changes.
+        let mut dropped = None;
+        let mut refused = false;
         let ended = loop {
             tokio::select! {
                 // A stop is seen before frames that already wait.
@@ -616,7 +625,18 @@ impl InputTask {
                     };
                     self.shared.with(|state, abilities, now| match message {
                         InputMessage::Event(event) => {
-                            now_or_never(state.host.handle_event(abilities, token, epoch, event, now));
+                            let outcome = now_or_never(
+                                state.host.handle_event(abilities, token, epoch, event, now),
+                            );
+                            if let Some(Outcome::Dropped(why)) = outcome {
+                                if dropped.replace(why) != Some(why) {
+                                    info!(?why, "Touch control event not played");
+                                }
+                            }
+                            if matches!(outcome, Some(Outcome::Rejected(_))) && !refused {
+                                refused = true;
+                                info!("Touch control event refused by the limits");
+                            }
                         }
                         InputMessage::Heartbeat => state.host.heartbeat(token, epoch, now),
                         InputMessage::ReleaseAll => {

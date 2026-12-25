@@ -10,6 +10,7 @@ use tracing::{debug, error, info};
 
 use crate::capture_config::{scaled_size, CaptureConfig, Crop};
 use crate::encoder::{build_capture_element, configure_encoder, set_encoder_bitrate, EncoderType};
+use crate::pace::pace;
 use crate::stats::StreamCounters;
 use crate::steady::steady_rate;
 use crate::PipelineError;
@@ -289,6 +290,7 @@ impl SenderPipeline {
         let rtp_queue_src = rtp_queue
             .static_pad("src")
             .context("No src pad on rtp_queue")?;
+        pace(&rtp_queue_src);
         let webrtc_sink = webrtcbin.request_pad_simple("sink_%u").context(
             "webrtcbin refused a sink pad. This is what a missing libnice plugin \
              looks like — install gstreamer1.0-nice and check `gst-inspect-1.0 nicesrc`",

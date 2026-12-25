@@ -42,6 +42,11 @@
 //!   `max_bitrate_kbps` and the floor [`DEFAULT_FLOOR_KBPS`]. A floor relative
 //!   to `max` would keep a slow link, or a sender far below `max`, over the
 //!   link for good;
+//! - on a full link a step down or two cures the jitter. If it is as bad after
+//!   [`DELAY_STEPS_IN_VAIN`] of them with nothing lost, it is the Wi-Fi's own: the
+//!   target goes back to 85 % of where it was before them, and jitter is ignored
+//!   until packets are lost. (A tablet, 25 December 2026: 40 to 90 ms at any
+//!   rate; cutting for it took the picture to 500 kbps within two minutes);
 //! - after a step down, [`COOLDOWN_SAMPLES`] samples pass, ignored, before the
 //!   next decision (the step must take effect first); none after a step up. A
 //!   change smaller than [`MIN_CHANGE_FRACTION`] of the target is not sent.
@@ -89,6 +94,9 @@ const BELOW_CAPACITY: f64 = 0.9;
 /// Step up towards the rate before a loss-only step down, and beyond it.
 const STEP_BACK: f64 = 1.25;
 const STEP_PROBE: f64 = 1.15;
+/// Steps down for delay alone, one after another, that cured nothing: then the
+/// delay is not of our making.
+const DELAY_STEPS_IN_VAIN: u32 = 3;
 /// Share of the rate before a loss-only step down that the quick way back reaches.
 const BACK_TO: f64 = 0.9;
 
@@ -143,6 +151,12 @@ pub struct BitrateController {
     /// The previous sample stepped down for a full link while the sender was
     /// far below the target, so only mildly (see `update`).
     doubted: bool,
+    /// Steps down for delay alone since the last clean or lossy sample, and the
+    /// target before the first of them.
+    delay_steps: u32,
+    before_delay_kbps: u32,
+    /// Those steps cured nothing: jitter says nothing about this link.
+    ignore_delay: bool,
 }
 
 impl BitrateController {
@@ -159,6 +173,9 @@ impl BitrateController {
             clean_streak: 0,
             cooldown: 0,
             doubted: false,
+            delay_steps: 0,
+            before_delay_kbps: max_kbps,
+            ignore_delay: false,
         }
     }
 
@@ -214,7 +231,7 @@ impl BitrateController {
         let sent = delivered / (1.0 - loss).max(f64::EPSILON);
 
         let severe = loss >= LOSS_SEVERE;
-        let delayed = sample.jitter_ms >= JITTER_BAD_MS;
+        let delayed = sample.jitter_ms >= JITTER_BAD_MS && !self.ignore_delay;
         let congested = loss >= LOSS_BAD || delayed;
         let clean = loss < LOSS_BAD && sample.jitter_ms < JITTER_CLEAN_MS;
 
@@ -229,8 +246,27 @@ impl BitrateController {
             self.clean_streak = 0;
         }
 
+        if loss >= LOSS_BAD {
+            self.ignore_delay = false;
+        }
+        // In between is not cured.
+        if loss >= LOSS_BAD || clean {
+            self.delay_steps = 0;
+        }
+
         let target = f64::from(self.target_kbps);
-        let (wanted, back_to, reason) = if severe || self.bad_streak >= BAD_TO_STEP_DOWN {
+        let in_vain =
+            self.delay_steps >= DELAY_STEPS_IN_VAIN && self.bad_streak >= BAD_TO_STEP_DOWN;
+        let (wanted, back_to, reason) = if in_vain {
+            self.ignore_delay = true;
+            self.delay_steps = 0;
+            let wanted = f64::from(self.before_delay_kbps) * STEP_DOWN_MILD;
+            (
+                wanted.max(target),
+                wanted.max(target),
+                AdaptReason::Recovery,
+            )
+        } else if severe || self.bad_streak >= BAD_TO_STEP_DOWN {
             let reason = if loss >= LOSS_BAD {
                 AdaptReason::PacketLoss
             } else {
@@ -272,6 +308,12 @@ impl BitrateController {
             return None;
         }
 
+        if reason == AdaptReason::HighJitter {
+            if self.delay_steps == 0 {
+                self.before_delay_kbps = self.target_kbps;
+            }
+            self.delay_steps += 1;
+        }
         self.back_to_kbps = (back_to.round() as u32).clamp(self.floor_kbps, self.max_kbps);
         self.target_kbps = next;
         self.bad_streak = 0;
@@ -363,6 +405,26 @@ mod tests {
         }
     }
 
+    /// Wi-Fi that is uneven whatever is sent, as a cheap tablet's: the picture
+    /// must not be cut to nothing for it.
+    #[test]
+    fn delay_that_stepping_down_does_not_cure_is_ignored_until_there_is_loss() {
+        let mut feed = Feed::new(4096);
+        let mut lowest = 4096;
+        for _ in 0..200 {
+            feed.interval(500, 0, 60.0);
+            lowest = lowest.min(feed.controller.target_kbps());
+        }
+        assert!(lowest > 2400, "went down to {lowest}");
+        assert_eq!(feed.controller.target_kbps(), 3482);
+        // Real loss is still followed.
+        for _ in 0..10 {
+            feed.interval(500, 60, 60.0);
+        }
+        let after_loss = feed.controller.target_kbps();
+        assert!(after_loss < 2400, "{after_loss}");
+    }
+
     /// Writes (or checks) `fixtures/bitrate/trace.csv`, which the Kotlin port
     /// replays. After a wanted change:
     /// `OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-pipeline --lib bitrate`
@@ -394,7 +456,7 @@ mod tests {
                 let calm = (step / 10) % 2 == 0;
                 let most = if random(8) == 0 { 40 } else { 1200 };
                 let packets = u64::from(random(most));
-                let gone = if calm {
+                let gone = if calm || (step / 10) % 4 == 3 {
                     0
                 } else {
                     packets * u64::from(random(25)) / 100

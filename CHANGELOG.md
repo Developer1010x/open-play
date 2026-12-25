@@ -37,6 +37,11 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 - **Android, receiving from Apple devices:** the last picture of the iPhone, iPad
   or Mac no longer stays on screen after mirroring ends, and the picture gets the
   whole screen, without Android's bars.
+- **Casts to a device on uneven Wi-Fi lost their sharpness for nothing.** The
+  quality was cut again and again for delay that cutting did not cure, down to
+  500 kbit/s in two minutes. After three cuts that change nothing it now goes
+  back up, and only lost packets lower it. Large pictures are also sent spread
+  over some milliseconds, not in one burst that weak Wi-Fi drops part of.
 - **Casts from Linux to an Android device lagged when little moved on the
   screen.** GNOME sends a frame only when something changes, so about 6 frames a
   second went out, in bursts, and the device showed most of them late or not at

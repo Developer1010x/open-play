@@ -22,6 +22,7 @@ mod capture_config;
 mod data_channel;
 mod encoder;
 mod miracast_sender_pipeline;
+mod pace;
 mod quick_send_channel;
 mod receiver_pipeline;
 mod sender_pipeline;
