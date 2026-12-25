@@ -261,7 +261,7 @@ For a smart board, a TV box or development:
 ```
 openplay [--config <path>] [--name <name>] [--pick-screen]
 openplay list [--wait <seconds>]
-openplay cast --to <name or address> [--protocol openplay|airplay|miracast] [--minutes <n>]
+openplay cast --to <name or address> [--protocol openplay|airplay|miracast] [--minutes <n>] [--max-height <n>]
 
 openplay-sender
   --config <path>   Use a custom config file
