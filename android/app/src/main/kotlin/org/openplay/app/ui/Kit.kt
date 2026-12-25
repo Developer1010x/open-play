@@ -8,6 +8,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.Build
 import android.view.Gravity
 import android.view.View
@@ -17,6 +18,8 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
@@ -127,6 +130,30 @@ class Kit(private val context: Context) {
         textSize = 16f
         setTextColor(Palette.TEXT)
         minHeight = dp(48)
+    }
+
+    /** One of a few, side by side; [onPick] gets the place of the one the person tapped. */
+    fun choice(labels: List<String>, picked: Int, onPick: (Int) -> Unit) = RadioGroup(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        background = rounded(Palette.BACKGROUND, 12, Palette.BORDER)
+        // The page keeps what was picked: made-up view ids must not restore another.
+        isSaveFromParentEnabled = false
+        labels.forEachIndexed { i, label ->
+            val option = RadioButton(context).apply {
+                text = label
+                textSize = 16f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                minHeight = dp(52)
+                buttonDrawable = null
+                val checked = intArrayOf(android.R.attr.state_checked)
+                setTextColor(ColorStateList(arrayOf(checked, intArrayOf()), intArrayOf(Color.WHITE, Palette.MUTED)))
+                background = StateListDrawable().apply { addState(checked, rounded(Palette.ACCENT_FILL, 12)) }
+                setOnClickListener { onPick(i) }
+            }
+            addView(option, RadioGroup.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            if (i == picked) check(option.id)
+        }
     }
 
     /** A page's title with a way back: the theme has no action bar. */

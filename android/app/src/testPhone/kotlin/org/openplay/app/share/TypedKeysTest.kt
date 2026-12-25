@@ -41,4 +41,22 @@ class TypedKeysTest {
         assertEquals(640 to 480, CameraEncoder.choose(sizes, 600, 400))
         assertEquals(null, CameraEncoder.choose(listOf(4000 to 3000, 100 to 100), 1280, 720))
     }
+
+    @Test
+    fun `every camera can be picked, also when a device calls both of them back`() {
+        fun names(vararg facing: Int?) = CameraEncoder.name(facing.mapIndexed { i, f -> "$i" to f }).map { it.label }
+        // LENS_FACING_FRONT is 0, LENS_FACING_BACK 1, LENS_FACING_EXTERNAL 2.
+        assertEquals(listOf("Back", "Front"), names(1, 0))
+        assertEquals(listOf("Back 1", "Back 2"), names(1, 1))
+        assertEquals(listOf("Back 1", "Front", "Back 2", "Camera"), names(1, 0, 1, 2))
+    }
+
+    @Test
+    fun `all cameras use a size they share, so the camera can change while it streams`() {
+        val back = listOf(1920 to 1080, 1280 to 720, 1024 to 768)
+        val front = listOf(1024 to 768, 640 to 480)
+        assertEquals(1024 to 768, CameraEncoder.choose(CameraEncoder.common(listOf(back, front)), 1280, 720))
+        assertEquals(back, CameraEncoder.common(listOf(back)))
+        assertEquals(emptyList<Pair<Int, Int>>(), CameraEncoder.common(emptyList()))
+    }
 }
