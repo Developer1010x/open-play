@@ -127,6 +127,7 @@ impl Receiver {
                 audio_codec: None,
                 max_bitrate_kbps: 1000,
                 framerate: 30,
+                screen: None,
             },
             data_channels: false,
         });

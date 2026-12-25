@@ -17,6 +17,7 @@ fn session_accept_roundtrip() {
             audio_codec: Some("opus".to_string()),
             max_bitrate_kbps: 6000,
             framerate: 30,
+            screen: None,
         },
         data_channels: true,
     };
@@ -308,6 +309,7 @@ fn sender_event_from_session_accept() {
             audio_codec: None,
             max_bitrate_kbps: 4000,
             framerate: 30,
+            screen: None,
         },
         data_channels: false,
     };

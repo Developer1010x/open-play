@@ -436,7 +436,7 @@ const UNPICKED_SIZE: (u32, u32) = (1280, 720);
 /// `None` when the size is known.
 ///
 /// * `capture.virtual_size` picked: that size and no other.
-/// * Not picked: [`UNPICKED_SIZE`] first, then any size, for a source that has
+/// * Not picked: the receiver's screen, or [`UNPICKED_SIZE`], first, then any size, for a source that has
 ///   a size but did not tell us. Without the first choice we would only say
 ///   "any even size from 2x2", and GNOME takes the smallest: a Second Screen of
 ///   2x2 pixels, which no receiver could show (25 Dec 2026).
@@ -444,7 +444,10 @@ fn source_size_filter(capture: &CaptureConfig) -> Result<Option<gst::Element>> {
     if capture.virtual_size.is_none() && capture.size_known {
         return Ok(None);
     }
-    let (width, height) = capture.virtual_size.unwrap_or(UNPICKED_SIZE);
+    let (width, height) = capture
+        .virtual_size
+        .or(capture.preferred_size)
+        .unwrap_or(UNPICKED_SIZE);
     let sized = gst::Structure::builder("video/x-raw")
         .field("width", width as i32)
         .field("height", height as i32)

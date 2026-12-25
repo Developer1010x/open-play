@@ -245,6 +245,7 @@ async fn full_session_exchange_over_loopback_tls() {
                 audio_codec: None,
                 max_bitrate_kbps: 8000,
                 framerate: 60,
+                screen: None,
             },
             data_channels: true,
         }),

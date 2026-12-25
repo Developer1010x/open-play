@@ -11,7 +11,7 @@ use super::reach::{no_way_found, DIRECT_LIMIT, NO_DIRECT};
 
 pub(super) async fn run_openplay_pipeline(
     target: CastRoute,
-    capture_config: CaptureConfig,
+    mut capture_config: CaptureConfig,
     settings: CastSettings,
     control: CastControl,
     status: mpsc::UnboundedSender<&'static str>,
@@ -79,10 +79,22 @@ pub(super) async fn run_openplay_pipeline(
     let admission =
         wait_for_session_accept(&connection.outgoing, &mut connection.incoming, handshake).await;
     control.clear_code();
-    let receiver_takes_data = match admission? {
+    let (receiver_takes_data, screen) = match admission? {
         Admission::NotNow(reason) => return Ok(SessionOutcome::NotStarted(reason)),
-        Admission::Accepted { data_channels } => data_channels,
+        Admission::Accepted {
+            data_channels,
+            screen,
+        } => (data_channels, screen),
     };
+    if let Some(screen) = screen {
+        capture_config.fit_screen(screen, settings.second_screen);
+        info!(
+            ?screen,
+            max_height = ?capture_config.max_height,
+            preferred_size = ?capture_config.preferred_size,
+            "Picture fitted to the receiver's screen"
+        );
+    }
 
     // Use the GPU only now, after we are let in. Sound Only never does.
     let pipeline = if settings.sound_only {
