@@ -17,7 +17,7 @@
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:label="@string/app_name"
-        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        android:theme="@style/OpenPlay">
 
         <!-- "Receive from Apple devices": OpenPlay's Rust AirPlay receiver, running
              only while this page is open. Receives and decodes; captures nothing.

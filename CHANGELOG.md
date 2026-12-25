@@ -37,6 +37,14 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 - **Android, receiving from Apple devices:** the last picture of the iPhone, iPad
   or Mac no longer stays on screen after mirroring ends, and the picture gets the
   whole screen, without Android's bars.
+- **The Android app on 32-bit ARM tablets and boards could not pair:** its APK
+  had no pairing library for them. It has one now (built, not yet tried on such
+  a device), and the APK no longer installs on x86-only devices, where it never
+  could pair.
+- **The Android pages were slow and plain.** They share one dark look now, use
+  the width of a tablet, change only what changed instead of being rebuilt on
+  every update, and the notification app list loads in the background. During a
+  cast the bars go away by themselves after 5 seconds; a tap brings them back.
 - **Casts to a device on uneven Wi-Fi lost their sharpness for nothing.** The
   quality was cut again and again for delay that cutting did not cure, down to
   500 kbit/s in two minutes. After three cuts that change nothing it now goes

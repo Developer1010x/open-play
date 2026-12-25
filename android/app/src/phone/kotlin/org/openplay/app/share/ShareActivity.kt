@@ -14,10 +14,12 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import org.openplay.BuildConfig
+import org.openplay.app.ui.ButtonStyle
+import org.openplay.app.ui.Kit
+import org.openplay.app.ui.TextStyle
 import org.openplay.core.sender.ReceiverTarget
 
 /**
@@ -28,6 +30,7 @@ import org.openplay.core.sender.ReceiverTarget
  * the receiver shows a code, a field takes it; Stop ends the share.
  */
 class ShareActivity : Activity() {
+    private lateinit var kit: Kit
     private lateinit var status: TextView
     private lateinit var receivers: LinearLayout
     private lateinit var address: EditText
@@ -51,50 +54,36 @@ class ShareActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setTitle("Share screen")
-        val pad = (16 * resources.displayMetrics.density).toInt()
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
-        }
-        status = TextView(this).apply { textSize = 18f }
-        column.addView(status)
+        kit = Kit(this)
+        val column = kit.column()
+        column.addView(kit.header(this, "Share screen"))
+        val now = kit.card()
+        status = kit.label(TextStyle.BODY)
+        now.addView(status)
 
-        codeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        code = EditText(this).apply {
-            hint = "6-digit code"
+        codeRow = kit.row()
+        code = kit.field("6-digit code").apply {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
             imeOptions = EditorInfo.IME_ACTION_DONE
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnEditorActionListener { _, _, _ ->
                 sendCode()
                 true
             }
         }
-        codeRow.addView(code)
-        codeRow.addView(Button(this).apply {
-            text = "Send code"
-            setOnClickListener { sendCode() }
-        })
-        column.addView(codeRow)
-        stop = Button(this).apply {
-            text = "Stop sharing"
-            setOnClickListener { ShareService.stop(this@ShareActivity) }
-        }
-        column.addView(stop)
+        kit.share(codeRow, code)
+        kit.share(codeRow, kit.button("Send code", ButtonStyle.PRIMARY) { sendCode() })
+        kit.put(now, codeRow)
+        stop = kit.button("Stop sharing", ButtonStyle.DANGER) { ShareService.stop(this) }
+        kit.put(now, stop)
+        kit.put(column, now, 16)
 
         // While sharing: the phone abilities, each asked of the computer only
         // when the person chooses it (#199, #191, #198).
-        extras = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        extras.addView(Button(this).apply {
-            text = "Control the computer"
-            setOnClickListener { startActivity(Intent(this@ShareActivity, ControlActivity::class.java)) }
-        })
-        extras.addView(Button(this).apply {
-            text = "Use as webcam"
-            setOnClickListener { startActivity(Intent(this@ShareActivity, org.openplay.app.webcam.WebcamActivity::class.java)) }
-        })
-        notices = Switch(this).apply {
-            text = "Send notifications to the computer"
+        extras = kit.card()
+        extras.addView(kit.label(TextStyle.SECTION, "While sharing"))
+        kit.put(extras, kit.button("Control the computer", ButtonStyle.PRIMARY) { startActivity(Intent(this, ControlActivity::class.java)) })
+        kit.put(extras, kit.button("Use as webcam") { startActivity(Intent(this, org.openplay.app.webcam.WebcamActivity::class.java)) })
+        notices = kit.switch("Send notifications to the computer").apply {
             isChecked = false
             setOnCheckedChangeListener { _, on ->
                 if (showingNotices) return@setOnCheckedChangeListener
@@ -102,64 +91,67 @@ class ShareActivity : Activity() {
                 if (on) a?.askNotices() else a?.stopNotices()
             }
         }
-        extras.addView(notices)
-        extras.addView(TextView(this).apply {
-            text = "Only apps you chose in Notice Sync are sent (none at first), and only while this switch is on. " +
-                "Private notifications go as their short public version; secret ones never."
-        })
-        abilityStatus = TextView(this)
-        extras.addView(abilityStatus)
-        column.addView(extras)
+        kit.put(extras, notices)
+        kit.put(
+            extras,
+            kit.label(
+                TextStyle.MUTED,
+                "Only apps you chose in Notice Sync are sent (none at first), and only while this switch is on. " +
+                    "Private notifications go as their short public version; secret ones never.",
+            ),
+            0,
+        )
+        abilityStatus = kit.label(TextStyle.BODY)
+        kit.put(extras, abilityStatus)
+        kit.put(column, extras, 16)
 
-        choose = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        choose.addView(TextView(this).apply {
-            text = "Receivers on this network"
-            setPadding(0, pad, 0, 0)
-        })
-        receivers = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        choose.addView(receivers)
-        choose.addView(TextView(this).apply {
-            text = "Or type its address. A receiver added by address is not checked by its certificate: the code shown on it is the check."
-            setPadding(0, pad, 0, 0)
-        })
-        address = EditText(this).apply {
-            hint = "Address, for example 192.168.1.20"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            if (BuildConfig.DEBUG) intent.getStringExtra(EXTRA_ADDRESS)?.let { setText(it) }
-        }
-        choose.addView(address)
-        choose.addView(Button(this).apply {
-            text = "Share to this address"
-            setOnClickListener {
-                val target = ReceiverTarget.Manual.parse(address.text.toString())
-                if (target == null) status.text = "That is not an address" else share(target)
-            }
-        })
-        sound = Switch(this).apply {
-            text = "Share phone sound"
+        choose = kit.stack()
+        val found = kit.card()
+        found.addView(kit.label(TextStyle.SECTION, "Receivers on this network"))
+        receivers = kit.stack()
+        found.addView(receivers)
+        choose.addView(found)
+
+        val options = kit.card()
+        options.addView(kit.label(TextStyle.SECTION, "Options"))
+        sound = kit.switch("Share phone sound").apply {
             isChecked = false
             isEnabled = PlaybackAudio.supported
             if (BuildConfig.DEBUG && intent.getBooleanExtra(EXTRA_SOUND, false) && PlaybackAudio.supported) isChecked = true
         }
-        choose.addView(sound)
-        choose.addView(TextView(this).apply {
-            text = if (PlaybackAudio.supported) {
-                "Only what apps play, never the microphone. Apps that do not allow capture, and calls, stay silent."
-            } else {
-                "Sharing sound needs Android 10 or later."
-            }
-        })
-        stopAfter = EditText(this).apply {
-            hint = "Stop after (minutes, empty for no limit)"
-            inputType = InputType.TYPE_CLASS_NUMBER
-        }
-        choose.addView(stopAfter)
-        column.addView(choose)
+        kit.put(options, sound, 4)
+        kit.put(
+            options,
+            kit.label(
+                TextStyle.MUTED,
+                if (PlaybackAudio.supported) {
+                    "Only what apps play, never the microphone. Apps that do not allow capture, and calls, stay silent."
+                } else {
+                    "Sharing sound needs Android 10 or later."
+                },
+            ),
+            0,
+        )
+        stopAfter = kit.field("Stop after (minutes, empty for no limit)").apply { inputType = InputType.TYPE_CLASS_NUMBER }
+        kit.put(options, stopAfter)
+        kit.put(choose, options, 16)
 
-        setContentView(ScrollView(this).apply {
-            fitsSystemWindows = true
-            addView(column)
+        val typed = kit.card()
+        typed.addView(kit.label(TextStyle.SECTION, "Or type its address"))
+        address = kit.field("Address, for example 192.168.1.20").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            if (BuildConfig.DEBUG) intent.getStringExtra(EXTRA_ADDRESS)?.let { setText(it) }
+        }
+        kit.put(typed, address)
+        kit.put(typed, kit.button("Share to this address") {
+            val target = ReceiverTarget.Manual.parse(address.text.toString())
+            if (target == null) status.text = "That is not an address" else share(target)
         })
+        kit.put(typed, kit.label(TextStyle.MUTED, "A receiver added by address is not checked by its certificate: the code shown on it is the check."))
+        kit.put(choose, typed, 16)
+        kit.put(column, choose, 16)
+
+        setContentView(kit.page(column))
         browser = NsdBrowser(this, ::showReceivers)
         if (BuildConfig.DEBUG) TestTone.fromIntent(intent)?.let { tone = it.also(TestTone::start) }
     }
@@ -202,22 +194,24 @@ class ShareActivity : Activity() {
         notices.isEnabled = v.available
         notices.isChecked = v.notices != AbilitiesState.Phase.OFF
         showingNotices = false
-        abilityStatus.text = listOfNotNull(
+        val text = listOfNotNull(
             v.noticesText.takeIf { it.isNotEmpty() },
             "Notification access is off in Android's settings, so nothing can be read."
                 .takeIf { v.notices == AbilitiesState.Phase.ON && !org.openplay.app.notices.Notices.hasAccess(this) },
         ).joinToString("\n")
+        abilityStatus.text = text
+        abilityStatus.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
     }
 
+    /** The discovery reports often; the buttons change only when the list does. */
+    private var listed: List<ReceiverTarget.Discovered>? = null
+
     private fun showReceivers(list: List<ReceiverTarget.Discovered>) {
+        if (list == listed) return
+        listed = list
         receivers.removeAllViews()
-        if (list.isEmpty()) receivers.addView(TextView(this).apply { text = "None found yet." })
-        for (target in list) {
-            receivers.addView(Button(this).apply {
-                text = target.name
-                setOnClickListener { share(target) }
-            })
-        }
+        if (list.isEmpty()) kit.put(receivers, kit.label(TextStyle.BODY, "None found yet."))
+        for (target in list) kit.put(receivers, kit.button(target.name, ButtonStyle.PRIMARY) { share(target) })
     }
 
     private fun share(target: ReceiverTarget) {

@@ -624,7 +624,7 @@ The JNI library is build output, not in git (`android/.gitignore`). Build it
 before an APK that should pair, else the app says the library is missing:
 
 ```sh
-rustup target add aarch64-linux-android x86_64-linux-android
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 ANDROID_HOME=... scripts/android-jni-build      # or: scripts/android-jni-build x86_64
 ```
 

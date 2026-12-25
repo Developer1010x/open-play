@@ -19,11 +19,14 @@ import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.Button
-import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import org.openplay.app.ui.ButtonStyle
+import org.openplay.app.ui.Kit
+import org.openplay.app.ui.Node
+import org.openplay.app.ui.TextStyle
+import org.openplay.app.ui.show
 import org.openplay.core.airplay.AirPlayEvent
 import org.openplay.core.airplay.AirPlayNative
 
@@ -43,7 +46,10 @@ class AirPlayActivity : Activity(), AirPlayReceiver.Listener, SurfaceHolder.Call
     private val main = Handler(Looper.getMainLooper())
     private lateinit var root: FrameLayout
     private lateinit var video: SurfaceView
+    private lateinit var kit: Kit
     private lateinit var panel: LinearLayout
+    private lateinit var page: View
+    private var pageKey: Any? = null
     private lateinit var numbers: TextView
     private lateinit var receiver: AirPlayReceiver
     private var decoder: AirPlayDecoder? = null
@@ -70,13 +76,10 @@ class AirPlayActivity : Activity(), AirPlayReceiver.Listener, SurfaceHolder.Call
         video = SurfaceView(this)
         video.holder.addCallback(this)
         root.addView(video, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER))
-        panel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setBackgroundColor(Color.argb(0xe6, 0x12, 0x14, 0x18))
-            setPadding(dp(24), dp(24), dp(24), dp(24))
-        }
-        root.addView(panel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        kit = Kit(this)
+        panel = kit.column().apply { gravity = Gravity.CENTER_VERTICAL }
+        page = kit.page(panel)
+        root.addView(page, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         numbers = TextView(this).apply {
             textSize = 12f
             typeface = Typeface.MONOSPACE
@@ -221,8 +224,6 @@ class AirPlayActivity : Activity(), AirPlayReceiver.Listener, SurfaceHolder.Call
 
     private fun render() {
         main.removeCallbacks(rearm)
-        panel.removeAllViews()
-        panel.visibility = View.VISIBLE
         val casting = state is AirPlayReceiver.State.Casting
         // Without a view there is no surface, so the last picture of someone's phone
         // cannot stay on screen after the cast. It comes back, empty, with the code
@@ -230,70 +231,70 @@ class AirPlayActivity : Activity(), AirPlayReceiver.Listener, SurfaceHolder.Call
         video.visibility = if (casting || state is AirPlayReceiver.State.ShowingCode) View.VISIBLE else View.GONE
         if (!casting) numbers.visibility = View.GONE
         fullScreen(casting)
+        // The picture has the screen; the numbers line shows on a tap.
+        page.visibility = if (casting) View.GONE else View.VISIBLE
         when (val s = state) {
-            AirPlayReceiver.State.Starting -> title("Starting…")
-            is AirPlayReceiver.State.Failed -> {
-                title("Cannot receive from Apple devices")
-                text(s.reason)
-            }
-            is AirPlayReceiver.State.Waiting -> {
-                title("Ready for an iPhone, iPad or Mac")
-                big(deviceName())
-                text("On the Apple device: Control Centre, Screen Mirroring, then this name.")
-                text("Both must be on the same Wi-Fi. Port ${s.port}.")
-                note?.let { text(it) }
-                button("Forget remembered Apple devices", true) {
+            AirPlayReceiver.State.Starting -> show("starting", title("Starting…"))
+            is AirPlayReceiver.State.Failed -> show(
+                "failed",
+                title("Cannot receive from Apple devices"),
+                text(s.reason),
+                Node.Action("Close") { finish() },
+            )
+            is AirPlayReceiver.State.Waiting -> show(
+                "waiting",
+                Node.Text(TextStyle.GOOD, "● Ready for an iPhone, iPad or Mac"),
+                Node.Text(TextStyle.NAME, deviceName()),
+                text("On the Apple device: Control Centre, Screen Mirroring, then this name."),
+                Node.Text(TextStyle.MUTED, "Both must be on the same Wi-Fi. Port ${s.port}."),
+                Node.Action("Forget remembered Apple devices") {
                     val ok = receiver.forgetRemembered()
                     note = if (ok) "Forgotten. Open this page again and each device needs the code once more." else "Could not forget."
                     render()
-                }
-                button("Close", true) { finish() }
-            }
+                },
+                Node.Action("Close") { finish() },
+                note?.let { text(it) },
+            )
             is AirPlayReceiver.State.Asking -> {
                 val armed = SystemClock.elapsedRealtime() - promptSince >= ARM_AFTER_MS
-                title("Allow this device to mirror its screen?")
-                if (s.remembered.isNotEmpty()) {
-                    big(s.remembered, accent = true)
-                    text("A device you remembered, at ${s.peer}. The name was chosen by the device.")
-                } else {
-                    big("A new device", accent = true)
-                    text("At ${s.peer}. After Allow it must type a code shown here. Allow only a device you know.")
-                    panel.addView(
-                        CheckBox(this).apply {
-                            text = "Remember this device (no code next time)"
-                            setTextColor(Color.WHITE)
-                            isChecked = remember
-                            setOnCheckedChangeListener { _, checked -> remember = checked }
+                val known = s.remembered.isNotEmpty()
+                show(
+                    "asking" to s.ticket,
+                    title("Allow this device to mirror its screen?"),
+                    Node.Text(TextStyle.ACCENT_NAME, if (known) s.remembered else "A new device"),
+                    text(
+                        if (known) {
+                            "A device you remembered, at ${s.peer}. The name was chosen by the device."
+                        } else {
+                            "At ${s.peer}. After Allow it must type a code shown here. Allow only a device you know."
                         },
-                    )
-                }
-                val row = LinearLayout(this).apply { gravity = Gravity.CENTER }
-                row.addView(makeButton("Allow", armed) { answer(s.ticket, true) })
-                row.addView(makeButton("Deny", armed) { answer(s.ticket, false) })
-                panel.addView(row)
+                    ),
+                    if (known) null else Node.Check("Remember this device (no code next time)", remember, s.ticket) { remember = it },
+                    Node.Group(
+                        Node.Kind.ROW,
+                        Node.Action("Allow", ButtonStyle.PRIMARY, armed) { answer(s.ticket, true) },
+                        Node.Action("Deny", enabled = armed) { answer(s.ticket, false) },
+                    ),
+                )
                 if (!armed) main.postDelayed(rearm, ARM_AFTER_MS - (SystemClock.elapsedRealtime() - promptSince) + 20)
             }
-            is AirPlayReceiver.State.ShowingCode -> {
-                title("Type this code on the Apple device")
-                panel.addView(
-                    TextView(this).apply {
-                        text = s.code.toCharArray().joinToString(" ")
-                        textSize = 56f
-                        typeface = Typeface.MONOSPACE
-                        setTypeface(typeface, Typeface.BOLD)
-                        setTextColor(Color.WHITE)
-                        gravity = Gravity.CENTER
-                        setPadding(0, dp(24), 0, dp(24))
-                    },
-                )
-                text("One try. A wrong code ends this attempt.")
-            }
-            is AirPlayReceiver.State.Casting -> {
-                // The picture has the screen; the numbers line shows on a tap.
-                panel.visibility = View.GONE
-                Log.i(TAG, "cast on screen")
-            }
+            is AirPlayReceiver.State.ShowingCode -> show(
+                "code" to s.ticket,
+                title("Type this code on the Apple device"),
+                Node.Text(TextStyle.CODE, s.code.toCharArray().joinToString(" ")),
+                text("One try. A wrong code ends this attempt."),
+            )
+            is AirPlayReceiver.State.Casting -> Log.i(TAG, "cast on screen")
         }
+    }
+
+    /** One card. Another [key] is another page, built afresh: a press begun on one never counts on the next. */
+    private fun show(key: Any, vararg nodes: Node?) {
+        if (key != pageKey) {
+            pageKey = key
+            panel.removeAllViews()
+        }
+        kit.show(panel, listOf(Node.Group(Node.Kind.CARD, nodes.filterNotNull())))
     }
 
     private fun answer(ticket: Long, allow: Boolean) {
@@ -323,31 +324,9 @@ class AirPlayActivity : Activity(), AirPlayReceiver.Listener, SurfaceHolder.Call
         return if (clean.isEmpty()) "OpenPlay" else "$clean (OpenPlay)"
     }
 
-    private fun title(s: String) = panel.addView(label(s, 22f, bold = true))
+    private fun title(s: String) = Node.Text(TextStyle.TITLE, s)
 
-    private fun big(s: String, accent: Boolean = false) =
-        panel.addView(label(s, 26f, bold = true).apply { if (accent) setTextColor(Color.rgb(0x3d, 0x8b, 0xfd)) })
-
-    private fun text(s: String) = panel.addView(label(s, 16f, bold = false))
-
-    private fun label(s: String, size: Float, bold: Boolean) = TextView(this).apply {
-        text = s
-        textSize = size
-        setTextColor(Color.WHITE)
-        if (bold) setTypeface(typeface, Typeface.BOLD)
-        gravity = Gravity.CENTER
-        setPadding(0, dp(6), 0, dp(6))
-    }
-
-    private fun button(label: String, enabled: Boolean, onClick: () -> Unit) = panel.addView(makeButton(label, enabled, onClick))
-
-    private fun makeButton(label: String, enabled: Boolean, onClick: () -> Unit) = Button(this).apply {
-        text = label
-        isEnabled = enabled
-        minimumWidth = dp(140)
-        minimumHeight = dp(48)
-        setOnClickListener { onClick() }
-    }
+    private fun text(s: String) = Node.Text(TextStyle.BODY, s)
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 

@@ -8,10 +8,12 @@ import android.os.Bundle
 import android.util.Log
 import android.view.View
 import android.widget.Button
-import android.widget.LinearLayout
 import android.widget.TextView
 import org.openplay.app.share.AbilitiesState
 import org.openplay.app.share.ShareAbilities
+import org.openplay.app.ui.ButtonStyle
+import org.openplay.app.ui.Kit
+import org.openplay.app.ui.TextStyle
 import org.openplay.core.camera.ParamException
 import org.openplay.core.camera.StreamParams
 
@@ -33,38 +35,36 @@ class WebcamActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setTitle("Use as webcam")
-        val p = (16 * resources.displayMetrics.density).toInt()
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(p, p, p, p)
-            fitsSystemWindows = true
-        }
-        indicator = TextView(this).apply {
-            text = "Camera on: the computer sees what this camera sees"
-            textSize = 18f
+        val kit = Kit(this)
+        val column = kit.column()
+        column.addView(kit.header(this, "Use as webcam"))
+        indicator = kit.label(TextStyle.BODY, "Camera on: the computer sees what this camera sees").apply {
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.rgb(0xC6, 0x28, 0x28))
+            val p = kit.dp(16)
             setPadding(p, p, p, p)
             visibility = View.GONE
         }
-        column.addView(indicator)
-        status = TextView(this).apply { textSize = 18f }
-        column.addView(status)
-        column.addView(TextView(this).apply {
-            text = "The phone's back camera becomes the computer's webcam while this page is open. " +
-                "The person at the computer is asked first."
-        })
-        start = Button(this).apply {
-            text = "Start"
-            setOnClickListener { begin() }
-        }
-        stop = Button(this).apply {
-            text = "Stop"
-            setOnClickListener { ShareAbilities.current?.stopCamera() }
-        }
-        column.addView(start)
-        column.addView(stop)
-        setContentView(column)
+        kit.put(column, indicator, 16)
+        val card = kit.card()
+        status = kit.label(TextStyle.BODY)
+        card.addView(status)
+        kit.put(
+            card,
+            kit.label(
+                TextStyle.MUTED,
+                "The phone's back camera becomes the computer's webcam while this page is open. " +
+                    "The person at the computer is asked first.",
+            ),
+        )
+        start = kit.button("Start", ButtonStyle.PRIMARY) { begin() }
+        stop = kit.button("Stop", ButtonStyle.DANGER) { ShareAbilities.current?.stopCamera() }
+        val buttons = kit.row()
+        kit.share(buttons, start)
+        kit.share(buttons, stop)
+        kit.put(card, buttons)
+        kit.put(column, card, 16)
+        setContentView(kit.page(column))
     }
 
     override fun onStart() {

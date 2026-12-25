@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One dark look on every device: DeviceDefault differs per maker, and a light
+     window flashes behind a cast. The colours are the desktop app's (openplay-ui);
+     org.openplay.app.ui.Palette holds the same values for code. -->
+<resources>
+    <color name="background">#0F1117</color>
+    <color name="accent">#3D84FF</color>
+    <color name="text">#E8EAF0</color>
+
+    <style name="OpenPlay" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/background</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:textColorPrimary">@color/text</item>
+        <item name="android:statusBarColor">@color/background</item>
+        <item name="android:navigationBarColor">@color/background</item>
+    </style>
+</resources>
