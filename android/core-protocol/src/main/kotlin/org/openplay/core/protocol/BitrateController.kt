@@ -51,6 +51,11 @@ class BitrateController(maxKbps: UInt) {
     /** Those steps cured nothing: jitter says nothing about this link. */
     private var ignoreDelay = false
 
+    /** The same for loss that is not severe: steps since the last step up, and the target before them. */
+    private var lossSteps = 0
+    private var beforeLoss = this.maxKbps
+    private var ignoreMildLoss = false
+
     /** Takes one sample. A target only when it should be sent. */
     fun update(sample: NetworkSample): BitrateTarget? {
         val before = previous
@@ -79,8 +84,13 @@ class BitrateController(maxKbps: UInt) {
 
         val severe = loss >= LOSS_SEVERE
         val delayed = sample.jitterMs >= JITTER_BAD_MS && !ignoreDelay
-        val clean = loss < LOSS_BAD && sample.jitterMs < JITTER_CLEAN_MS
-        if (loss >= LOSS_BAD || delayed) {
+        if (severe || delayed) {
+            // The link itself is in trouble: its losses count again.
+            ignoreMildLoss = false
+            lossSteps = 0
+        }
+        val clean = loss < LOSS_BAD && (sample.jitterMs < JITTER_CLEAN_MS || ignoreMildLoss)
+        if (delayed || (loss >= LOSS_BAD && !ignoreMildLoss)) {
             badStreak++
             cleanStreak = 0
         } else if (clean) {
@@ -102,6 +112,12 @@ class BitrateController(maxKbps: UInt) {
             delaySteps = 0
             reason = BitrateHintReason.RECOVERY
             wanted = max(beforeDelay * STEP_DOWN_MILD, now)
+            back = wanted
+        } else if (lossSteps >= LOSS_STEPS_IN_VAIN && badStreak >= BAD_TO_STEP_DOWN) {
+            ignoreMildLoss = true
+            lossSteps = 0
+            reason = BitrateHintReason.RECOVERY
+            wanted = max(beforeLoss * STEP_DOWN_MILD, now)
             back = wanted
         } else if (severe || badStreak >= BAD_TO_STEP_DOWN) {
             reason = if (loss >= LOSS_BAD) BitrateHintReason.PACKET_LOSS else BitrateHintReason.HIGH_RTT
@@ -128,6 +144,12 @@ class BitrateController(maxKbps: UInt) {
         if (reason == BitrateHintReason.HIGH_RTT) {
             if (delaySteps == 0) beforeDelay = target
             delaySteps++
+        }
+        if (reason == BitrateHintReason.PACKET_LOSS && !severe && !delayed) {
+            if (lossSteps == 0) beforeLoss = target
+            lossSteps++
+        } else {
+            lossSteps = 0
         }
         backTo = back.roundToLong().coerceIn(floorKbps, maxKbps)
         target = next
@@ -157,5 +179,6 @@ class BitrateController(maxKbps: UInt) {
         private const val STEP_PROBE = 1.15
         private const val BACK_TO = 0.9
         private const val DELAY_STEPS_IN_VAIN = 3
+        private const val LOSS_STEPS_IN_VAIN = 2
     }
 }

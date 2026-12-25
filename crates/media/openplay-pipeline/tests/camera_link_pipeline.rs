@@ -93,3 +93,61 @@ fn without_v4l2sink_or_a_device_nothing_is_built() {
     // device made.
     assert!(CameraLinkPipeline::v4l2loopback("/dev/video255", 320, 240, 15).is_err());
 }
+
+/// On a Linux desktop with PipeWire: an app sees the camera, gets pictures of
+/// the announced size, and the camera is gone when the stream ends. Needs a
+/// user session with a session manager, so not in CI:
+/// `cargo test -p openplay-pipeline --test camera_link_pipeline -- --ignored`
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs a desktop session with PipeWire"]
+fn an_app_sees_the_desktop_camera_only_while_it_streams() {
+    fn listed() -> bool {
+        let out = std::process::Command::new("pw-dump").output().unwrap();
+        String::from_utf8_lossy(&out.stdout).contains("\"openplay-camera\"")
+    }
+    gst::init().unwrap();
+    assert!(CameraLinkPipeline::desktop_available());
+    assert!(!listed(), "another OpenPlay camera is up");
+    let units = access_units(150);
+    let camera = CameraLinkPipeline::desktop("OpenPlay Camera", 640, 360, 15).unwrap();
+    let app = std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(3));
+        assert!(listed(), "the camera is not listed");
+        let reader = gst::parse::launch(
+            "pipewiresrc target-object=openplay-camera ! video/x-raw ! videoconvert \
+             ! appsink name=out sync=false",
+        )
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+        let out = reader.by_name("out").unwrap();
+        let out = out.downcast::<gst_app::AppSink>().unwrap();
+        reader.set_state(gst::State::Playing).unwrap();
+        let mut sizes = Vec::new();
+        for _ in 0..20 {
+            let sample = out
+                .try_pull_sample(gst::ClockTime::from_seconds(3))
+                .expect("a picture");
+            let caps = sample.caps().unwrap().structure(0).unwrap().to_owned();
+            sizes.push((
+                caps.get::<i32>("width").unwrap(),
+                caps.get::<i32>("height").unwrap(),
+            ));
+        }
+        reader.set_state(gst::State::Null).unwrap();
+        sizes
+    });
+    for unit in &units {
+        camera.push(unit).unwrap();
+        assert!(!camera.failed());
+        std::thread::sleep(Duration::from_millis(66));
+        if app.is_finished() {
+            break;
+        }
+    }
+    assert!(app.join().unwrap().iter().all(|s| *s == (640, 360)));
+    drop(camera);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!listed(), "the camera outlived the stream");
+}

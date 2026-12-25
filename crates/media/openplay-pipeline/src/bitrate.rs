@@ -47,6 +47,13 @@
 //!   target goes back to 85 % of where it was before them, and jitter is ignored
 //!   until packets are lost. (A tablet, 25 December 2026: 40 to 90 ms at any
 //!   rate; cutting for it took the picture to 500 kbps within two minutes);
+//! - loss below [`LOSS_SEVERE`] with no jitter that outlives
+//!   [`LOSS_STEPS_IN_VAIN`] steps down is radio noise too: the target goes back
+//!   to 85 % of where it was before them, and such loss is ignored, as it is
+//!   repaired, until loss is severe or packets queue up. Meanwhile a sample
+//!   without loss counts as clean whatever its jitter. (The same tablet sending,
+//!   26 December 2026: 2 % loss at any rate; it went from 5100 to 854 kbps in
+//!   two and a half minutes);
 //! - after a step down, [`COOLDOWN_SAMPLES`] samples pass, ignored, before the
 //!   next decision (the step must take effect first); none after a step up. A
 //!   change smaller than [`MIN_CHANGE_FRACTION`] of the target is not sent.
@@ -97,6 +104,9 @@ const STEP_PROBE: f64 = 1.15;
 /// Steps down for delay alone, one after another, that cured nothing: then the
 /// delay is not of our making.
 const DELAY_STEPS_IN_VAIN: u32 = 3;
+/// Steps down for mild loss alone, with no step up between them, that cured
+/// nothing: then the loss is not of our making.
+const LOSS_STEPS_IN_VAIN: u32 = 2;
 /// Share of the rate before a loss-only step down that the quick way back reaches.
 const BACK_TO: f64 = 0.9;
 
@@ -157,6 +167,11 @@ pub struct BitrateController {
     before_delay_kbps: u32,
     /// Those steps cured nothing: jitter says nothing about this link.
     ignore_delay: bool,
+    /// The same for loss that is not severe: steps since the last step up, the
+    /// target before them, and whether it says nothing about this link.
+    loss_steps: u32,
+    before_loss_kbps: u32,
+    ignore_mild_loss: bool,
 }
 
 impl BitrateController {
@@ -176,6 +191,9 @@ impl BitrateController {
             delay_steps: 0,
             before_delay_kbps: max_kbps,
             ignore_delay: false,
+            loss_steps: 0,
+            before_loss_kbps: max_kbps,
+            ignore_mild_loss: false,
         }
     }
 
@@ -232,8 +250,14 @@ impl BitrateController {
 
         let severe = loss >= LOSS_SEVERE;
         let delayed = sample.jitter_ms >= JITTER_BAD_MS && !self.ignore_delay;
-        let congested = loss >= LOSS_BAD || delayed;
-        let clean = loss < LOSS_BAD && sample.jitter_ms < JITTER_CLEAN_MS;
+        if severe || delayed {
+            // The link itself is in trouble: its losses count again.
+            self.ignore_mild_loss = false;
+            self.loss_steps = 0;
+        }
+        let congested = delayed || (loss >= LOSS_BAD && !self.ignore_mild_loss);
+        let clean =
+            loss < LOSS_BAD && (sample.jitter_ms < JITTER_CLEAN_MS || self.ignore_mild_loss);
 
         if congested {
             self.bad_streak += 1;
@@ -266,6 +290,11 @@ impl BitrateController {
                 wanted.max(target),
                 AdaptReason::Recovery,
             )
+        } else if self.loss_steps >= LOSS_STEPS_IN_VAIN && self.bad_streak >= BAD_TO_STEP_DOWN {
+            self.ignore_mild_loss = true;
+            self.loss_steps = 0;
+            let wanted = (f64::from(self.before_loss_kbps) * STEP_DOWN_MILD).max(target);
+            (wanted, wanted, AdaptReason::Recovery)
         } else if severe || self.bad_streak >= BAD_TO_STEP_DOWN {
             let reason = if loss >= LOSS_BAD {
                 AdaptReason::PacketLoss
@@ -313,6 +342,15 @@ impl BitrateController {
                 self.before_delay_kbps = self.target_kbps;
             }
             self.delay_steps += 1;
+        }
+        match reason {
+            AdaptReason::PacketLoss if !severe && !delayed => {
+                if self.loss_steps == 0 {
+                    self.before_loss_kbps = self.target_kbps;
+                }
+                self.loss_steps += 1;
+            }
+            _ => self.loss_steps = 0,
         }
         self.back_to_kbps = (back_to.round() as u32).clamp(self.floor_kbps, self.max_kbps);
         self.target_kbps = next;
@@ -425,6 +463,28 @@ mod tests {
         assert!(after_loss < 2400, "{after_loss}");
     }
 
+    /// A little loss at any rate, never a calm moment: the tablet of 26 December.
+    #[test]
+    fn mild_loss_that_stepping_down_does_not_cure_is_ignored_until_it_is_severe() {
+        let mut feed = Feed::new(6000);
+        let mut lowest = 6000;
+        for i in 0..200 {
+            // Two samples in three lose 3 %; the jitter is never low enough to be calm.
+            feed.interval(500, if i % 3 == 0 { 0 } else { 15 }, 20.0);
+            lowest = lowest.min(feed.controller.target_kbps());
+        }
+        assert!(lowest > 4000, "went down to {lowest}");
+        assert!(feed.controller.target_kbps() >= 5100);
+        // A link that really fails is still followed, at once.
+        // (No byte counts in this feed, so only by 15 % a step.)
+        assert!(feed.interval(200, 60, 60.0).is_some());
+        for _ in 0..30 {
+            feed.interval(200, 60, 60.0);
+        }
+        let after = feed.controller.target_kbps();
+        assert!(after < 2000, "{after}");
+    }
+
     /// Writes (or checks) `fixtures/bitrate/trace.csv`, which the Kotlin port
     /// replays. After a wanted change:
     /// `OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-pipeline --lib bitrate`
@@ -456,7 +516,11 @@ mod tests {
                 let calm = (step / 10) % 2 == 0;
                 let most = if random(8) == 0 { 40 } else { 1200 };
                 let packets = u64::from(random(most));
-                let gone = if calm || (step / 10) % 4 == 3 {
+                // The second trace: a little loss and some jitter, never calm.
+                let uneven = trace == 1;
+                let gone = if uneven {
+                    packets * u64::from(random(7)) / 100
+                } else if calm || (step / 10) % 4 == 3 {
                     0
                 } else {
                     packets * u64::from(random(25)) / 100
@@ -464,7 +528,11 @@ mod tests {
                 received += packets - gone;
                 lost += gone as i64 - i64::from(random(20) == 0);
                 bytes += (packets - gone) * u64::from(700 + random(500));
-                let jitter = random(if calm { 12 } else { 45 });
+                let jitter = if uneven {
+                    16 + random(12)
+                } else {
+                    random(if calm { 12 } else { 45 })
+                };
                 let answer = controller
                     .update(NetworkSample {
                         packets_received: received,

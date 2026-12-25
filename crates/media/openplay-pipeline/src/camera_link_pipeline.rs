@@ -48,6 +48,56 @@ impl CameraLinkPipeline {
         Self::new(width, height, fps, sink)
     }
 
+    /// Whether [`CameraLinkPipeline::desktop`] can work here.
+    pub fn desktop_available() -> bool {
+        cfg!(target_os = "linux")
+            && crate::init().is_ok()
+            && gst::ElementFactory::find("pipewiresink").is_some()
+    }
+
+    /// A pipeline that offers the picture to the desktop as a PipeWire camera
+    /// called `name`. No kernel driver, no root, and no `/dev/video` node any
+    /// program could open later: the camera exists only while this pipeline
+    /// does, and sandboxed apps reach it only through the camera portal, which
+    /// asks the person.
+    pub fn desktop(name: &str, width: u32, height: u32, fps: u32) -> Result<Self> {
+        crate::init()?;
+        let properties = gst::Structure::builder("props")
+            .field("media.class", "Video/Source")
+            .field("media.role", "Camera")
+            .field("node.name", "openplay-camera")
+            .field("node.description", name)
+            .build();
+        let sink = gst::ElementFactory::make("pipewiresink")
+            .property_from_str("mode", "provide")
+            .property("client-name", "OpenPlay")
+            .property("stream-properties", properties)
+            .property("sync", false)
+            .build()
+            .map_err(|e| PipelineError::MissingElement(format!("pipewiresink: {e}")))?;
+        // The sink blocks while no app looks at the camera. Then the oldest
+        // picture goes, so an app that opens it sees now and not a minute ago.
+        let newest = gst::ElementFactory::make("queue")
+            .property("max-size-buffers", 1u32)
+            .property("max-size-bytes", 0u32)
+            .property("max-size-time", 0u64)
+            .property_from_str("leaky", "downstream")
+            .build()
+            .map_err(|e| PipelineError::MissingElement(format!("queue: {e}")))?;
+        let bin = gst::Bin::new();
+        bin.add_many([&newest, &sink])
+            .map_err(|e| PipelineError::Gstreamer(format!("camera sink: {e}")))?;
+        newest
+            .link(&sink)
+            .map_err(|e| PipelineError::Gstreamer(format!("camera sink link: {e}")))?;
+        let pad = newest.static_pad("sink").context("queue has no sink pad")?;
+        let ghost = gst::GhostPad::with_target(&pad)
+            .map_err(|e| PipelineError::Gstreamer(format!("camera sink pad: {e}")))?;
+        bin.add_pad(&ghost)
+            .map_err(|e| PipelineError::Gstreamer(format!("camera sink pad: {e}")))?;
+        Self::new(width, height, fps, bin.upcast())
+    }
+
     /// A pipeline that gives `sink` raw [`CAMERA_LINK_FORMAT`] video at
     /// `width`×`height`. Built and set playing.
     pub fn new(width: u32, height: u32, fps: u32, sink: gst::Element) -> Result<Self> {

@@ -9,6 +9,9 @@ use super::params::StreamParams;
 /// Highest `/dev/video<N>` number accepted.
 pub const MAX_DEVICE_NUMBER: u16 = 255;
 
+/// The name apps list the PipeWire camera under.
+pub const DESKTOP_CAMERA: &str = "OpenPlay Camera";
+
 /// A device path of exactly the form `/dev/video<N>`: ASCII digits, no leading
 /// zero, `N <= MAX_DEVICE_NUMBER`. The check is on the text only. It says
 /// nothing about what the node is: the real [`VirtualCamera`] must open it
@@ -34,6 +37,12 @@ impl DevicePath {
             _ => Err(DeviceError::BadPath),
         }
     }
+    /// The camera OpenPlay offers through the desktop's own camera service
+    /// (PipeWire), with no device node. [`DevicePath::parse`] never gives this,
+    /// so no text from outside can name it.
+    pub fn desktop() -> Self {
+        Self(DESKTOP_CAMERA.to_string())
+    }
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -58,8 +67,9 @@ pub enum DeviceError {
 /// The sink frames are written to. The real one wraps a v4l2loopback node.
 pub trait VirtualCamera {
     fn path(&self) -> &DevicePath;
-    /// Whether the node really is a loopback device (not a real webcam or
-    /// anything else). Asked before `open`, never assumed from the name.
+    /// Whether this really is a virtual camera: a loopback node, not a real
+    /// webcam or anything else, or one that OpenPlay makes itself. Asked before
+    /// `open`, never assumed from the name.
     fn is_loopback(&self) -> bool;
     fn is_open(&self) -> bool;
     fn open(&mut self, params: &StreamParams) -> Result<(), DeviceError>;
@@ -212,6 +222,11 @@ mod tests {
         ] {
             assert_eq!(DevicePath::parse(s), Err(DeviceError::BadPath), "{s:?}");
         }
+    }
+
+    #[test]
+    fn the_desktop_camera_cannot_be_named_from_outside() {
+        assert!(DevicePath::parse(DevicePath::desktop().as_str()).is_err());
     }
 
     #[test]

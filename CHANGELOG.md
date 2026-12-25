@@ -41,6 +41,16 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
   had no pairing library for them. It has one now (built, not yet tried on such
   a device), and the APK no longer installs on x86-only devices, where it never
   could pair.
+- **A phone or tablet sharing its screen lost its sharpness and never got it
+  back.** On Wi-Fi that always loses a few packets the receiver asked for less
+  and less, from 5100 to 854 kbit/s in two and a half minutes in one cast. Loss
+  that cutting does not cure is now repaired instead, and the Android sender
+  starts at a good quality and not near 300 kbit/s.
+- **"Use as webcam" never appeared in camera apps on GNOME, and needed a kernel
+  driver loaded as root.** OpenPlay now offers the camera to the desktop itself
+  (PipeWire), only while the phone streams: no driver, no password, and nothing
+  left behind for other programs to open. An app that reads only `/dev/video`
+  devices does not see it.
 - **Android devices never found a receiver on a Mac.** A Mac's name ends in
   ".local", and a dot in the name broke its announcement on the network; the
   desktop apps coped, Android and macOS ignored it. Any name with a dot had this.
