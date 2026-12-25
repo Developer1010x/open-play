@@ -657,7 +657,7 @@ impl ReceiverPipeline {
     /// Returns `None` if the sample has no caps or no buffer, or the caps are
     /// not raw video. All of these mean the chain is wrongly configured, not that
     /// the stream has ended.
-    fn frame_from_sample(sample: &gst::Sample) -> Option<VideoFrame> {
+    pub(crate) fn frame_from_sample(sample: &gst::Sample) -> Option<VideoFrame> {
         let caps = sample.caps()?;
         let info = gst_video::VideoInfo::from_caps(caps).ok()?;
         let buffer = sample.buffer()?;

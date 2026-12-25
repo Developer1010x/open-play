@@ -471,3 +471,106 @@ async fn a_files_channel_can_be_opened_again_after_both_ends_closed_it() {
     sender.stop().ok();
     receiver.stop().ok();
 }
+
+/// A receiver that closes `files` the moment the channel reaches it ("Stop
+/// files from this device" pressed as a transfer starts) still sees it
+/// close, and gets the next `files` channel.
+///
+/// `webrtcbin` reports a channel the peer opened as open, and only then, on
+/// another thread, sends the peer its acknowledgement. A close that lands in
+/// between ended the channel's stream before the acknowledgement, and in
+/// GStreamer 1.28 that channel then stays closing for the rest of the
+/// connection: no `Closed`, and the next channel on its SCTP stream is fed
+/// into it and never reported. Each round closes as early as the application
+/// can, so the race is run many times.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_files_channel_closed_the_moment_it_arrives_still_closes_and_opens_again() {
+    let Cast {
+        sender_files,
+        sender_events,
+        receiver_files,
+        receiver_events,
+        sender,
+        receiver,
+        mut incoming,
+        _peers,
+        _held,
+    } = connect().await;
+    // Free the label: close the channel `connect` opened, from the sender.
+    let mut sender_events = sender_events;
+    let mut receiver_events = receiver_events;
+    sender_files.close();
+    closed(
+        &mut sender_events,
+        "the first `files` to close at the sender",
+    )
+    .await;
+    closed(
+        &mut receiver_events,
+        "the first `files` to close at the receiver",
+    )
+    .await;
+    drop(receiver_files);
+
+    for round in 0..20u32 {
+        let (_ours, mut ours_events) = create_data_channel(sender.webrtcbin(), FILES_CHANNEL_LABEL)
+            .unwrap_or_else(|e| panic!("round {round}: the label is not free: {e}"));
+        let (theirs, mut theirs_events) = timeout(DEADLINE, incoming.recv())
+            .await
+            .unwrap_or_else(|_| panic!("round {round}: the receiver never saw `files`"))
+            .expect("incoming stream ended");
+        theirs.close();
+        closed(
+            &mut theirs_events,
+            &format!("round {round}: `files` to close at the receiver"),
+        )
+        .await;
+        closed(
+            &mut ours_events,
+            &format!("round {round}: `files` to close at the sender"),
+        )
+        .await;
+    }
+    sender.stop().ok();
+    receiver.stop().ok();
+}
+
+/// A channel the receiver refuses is closed inside `on-data-channel`, the
+/// moment it arrives, and must still finish closing at the receiver, round
+/// after round; otherwise it holds its SCTP stream for the rest of the
+/// connection (see the test above). The test watches the receiver's end
+/// through `webrtcbin` directly, since a refused channel is never handed over.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_refused_channel_finishes_closing_at_the_receiver() {
+    let cast = connect().await;
+    let (closed_tx, mut closed_rx) = mpsc::unbounded_channel::<()>();
+    cast.receiver
+        .webrtcbin()
+        .connect("on-data-channel", false, move |values| {
+            let channel = values[1]
+                .get::<gstreamer_webrtc::WebRTCDataChannel>()
+                .expect("a channel");
+            if channel.label().as_deref() == Some("input") {
+                let tx = closed_tx.clone();
+                channel.connect_on_close(move |_| {
+                    let _ = tx.send(());
+                });
+            }
+            None
+        });
+    for round in 0..20u32 {
+        let (_refused, mut refused_events) = create_data_channel(cast.sender.webrtcbin(), "input")
+            .unwrap_or_else(|e| panic!("round {round}: `input` is not free: {e}"));
+        closed(
+            &mut refused_events,
+            &format!("round {round}: `input` to close at the sender"),
+        )
+        .await;
+        timeout(DEADLINE, closed_rx.recv())
+            .await
+            .unwrap_or_else(|_| panic!("round {round}: `input` never closed at the receiver"))
+            .expect("closed stream ended");
+    }
+    cast.sender.stop().ok();
+    cast.receiver.stop().ok();
+}

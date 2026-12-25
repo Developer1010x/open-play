@@ -18,6 +18,13 @@ interface NotificationView {
     fun text(): CharSequence?
 
     fun appLabel(): String
+
+    /**
+     * The title and text of `Notification.publicVersion`, the form the app
+     * made for a locked screen, or null when it has none. Read only for a
+     * private notification of an allowed app.
+     */
+    fun publicVersion(): PostedNotification.PublicVersion? = null
 }
 
 /**
@@ -26,6 +33,8 @@ interface NotificationView {
  * name alone: the title, text and label of an app that is not allowed (or of
  * any app while no computer is connected) are never read. A secret notice is
  * passed on without its text, so `NoticeSource` counts it and sends nothing.
+ * A private one carries its public version, the only part `NoticeSource`
+ * sends (none, and it sends nothing).
  */
 fun readNotification(view: NotificationView, mayRead: (String) -> Boolean): PostedNotification? {
     val pkg = view.packageName
@@ -41,5 +50,6 @@ fun readNotification(view: NotificationView, mayRead: (String) -> Boolean): Post
         text = view.text()?.toString(),
         postTimeMs = view.postTimeMs,
         visibility = view.visibility,
+        publicVersion = if (view.visibility == PostedNotification.Visibility.PRIVATE) view.publicVersion() else null,
     )
 }

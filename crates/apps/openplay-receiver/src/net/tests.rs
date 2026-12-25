@@ -811,8 +811,10 @@ fn send_as_owner(session: &mut SessionLoop, message: SignalingMessage) {
     );
 }
 
-/// Quick Send (`files`) and Shared Clipboard (`clipboard`) are wired. An
-/// approved sender asking for any other ability is told so at once. Without an answer it would wait for a prompt
+/// Quick Send, Shared Clipboard, touch control, Camera Link and Notice Sync
+/// are wired (the last three are refused as unsupported where the system has
+/// no backend). An approved sender asking for any other ability is told so at
+/// once. Without an answer it would wait for a prompt
 /// that never comes.
 #[test]
 fn an_approved_sender_asking_for_an_ability_is_told_it_is_unsupported() {
@@ -820,7 +822,11 @@ fn an_approved_sender_asking_for_an_ability_is_told_it_is_unsupported() {
     let mut rx = join(&mut session, 1);
     drain(&mut rx);
 
-    for kind in ["input", "notices", "something_from_a_newer_version"] {
+    for kind in [
+        "remote_view",
+        "second_screen",
+        "something_from_a_newer_version",
+    ] {
         send_as_owner(&mut session, ability(kind, AbilityAction::Request));
         assert_eq!(
             rx.try_recv().ok(),
@@ -3113,3 +3119,53 @@ fn reach_gate_fixtures() {
         "the gate's rules for a relayed sender changed: OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-receiver fixtures, then change android/core-protocol's Gate to match"
     );
 }
+
+/// An Apple device's prompt, code or cast has the screen: an OpenPlay sender
+/// gets `Busy` and no prompt (`crate::airplay_rx`).
+#[test]
+fn an_apple_device_on_screen_makes_a_sender_busy() {
+    let mut session = loop_under_test();
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    session.apple.set_casting_for_test(Some("Phone"));
+
+    let id = ConnectionId::for_test(1);
+    let (reply, mut rx) = ConnectionHandle::for_test(id, 8);
+    session.handle_message(incoming(request("Alice"), &reply, id), &webrtc_tx);
+    assert_eq!(status_of(&session), Status::Waiting);
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(SignalingMessage::SessionReject {
+            reason: RejectReason::Busy
+        })
+    ));
+    assert!(!session.pending.contains_key(&id));
+
+    // Once it is gone, the same sender is asked about as usual.
+    session.apple.set_casting_for_test(None);
+    let id = ConnectionId::for_test(2);
+    let (reply, _rx) = ConnectionHandle::for_test(id, 8);
+    session.handle_message(incoming(request("Alice"), &reply, id), &webrtc_tx);
+    assert!(matches!(status_of(&session), Status::PendingConsent { .. }));
+}
+
+/// Consent review 1: a remembered sender after Allow shows nothing (status
+/// `Waiting`, no tile) while it proves its secret, but it is on its way in:
+/// the Apple side is told it is pending.
+#[test]
+fn a_remembered_sender_waiting_for_its_proof_counts_as_pending() {
+    let mut session = loop_under_test();
+    session
+        .security
+        .paired
+        .remember("sender-1", "secret")
+        .unwrap();
+    let (_reply, _rx) = request_from(&mut session, CONNECTION, remembered_request());
+    allow(&mut session, false);
+    assert_eq!(status_of(&session), Status::Waiting);
+    assert!(session.tiles.lock().unwrap().is_empty());
+    assert!(session
+        .has_pending
+        .load(std::sync::atomic::Ordering::SeqCst));
+}
+
+mod phone;

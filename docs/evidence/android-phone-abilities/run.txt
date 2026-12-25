@@ -1,0 +1,119 @@
+Success
+Starting: Intent { cmp=org.openplay/.app.share.ShareActivity (has extras) }
+Broadcast completed: result=0
+TAP Share to this address||Button
+TAP Share one app||TextView
+TAP Share entire screen||TextView
+TAP Share screen||Button
+TAP 6-digit code||EditText
+CODE_TYPED
+UI[sharing]: Sharing to 10.0.2.2:7300|true|false;Stop sharing|true|false;Control the computer|true|false;Use as webcam|true|false;Send notifications to the computer|true|false;Only apps you chose in Notice Sync are sent (none at first), and only while this switch is on. Private notifications go as their short public version; secret ones never.|true|false;
+SHOT 1-share-page
+=== Notice Sync
+TAP Send notifications to the computer||Switch
+UI[notices]: Sharing to 10.0.2.2:7300|true|false;Stop sharing|true|false;Control the computer|true|false;Use as webcam|true|false;Send notifications to the computer|true|true;Only apps you chose in Notice Sync are sent (none at first), and only while this switch is on. Private notifications go as their short public version; secret ones never.|true|false;Sending notifications of the apps you chose|true|false;
+SHOT 2-notices-on
+Broadcast completed: result=0
+Broadcast completed: result=0
+TAP Send notifications to the computer||Switch
+UI[notices-off]: Sharing to 10.0.2.2:7300|true|false;Stop sharing|true|false;Control the computer|true|false;Use as webcam|true|false;Send notifications to the computer|true|false;Only apps you chose in Notice Sync are sent (none at first), and only while this switch is on. Private notifications go as their short public version; secret ones never.|true|false;
+=== Touch control
+TAP Control the computer||Button
+TAP Ask to control||Button
+UI[control]: Controlling the computer|true|false;Ask to control|false|false;Stop|true|false;One finger moves the pointer, a tap clicks, hold to drag, two fingers scroll.|true|false;Type here to type on the computer|true|false;Backspace|true|false;Enter|true|false;
+SHOT 3-control-on
+TAP Type here to type on the computer||EditText
+UI[after-control]: Sharing to 10.0.2.2:7300|true|false;Stop sharing|true|false;Control the computer|true|false;Use as webcam|true|false;Send notifications to the computer|true|false;Only apps you chose in Notice Sync are sent (none at first), and only while this switch is on. Private notifications go as their short public version; secret ones never.|true|false;
+=== Camera Link
+TAP Use as webcam||Button
+TAP Start||Button
+TAP While using the app||Button
+SHOT 4-webcam-on
+UI[webcam]: Camera on: the computer sees what this camera sees|true|false;The camera is on: the computer sees it|true|false;The phone's back camera becomes the computer's webcam while this page is open. The person at the computer is asked first.|true|false;Start|false|false;Stop|true|false;
+UI[webcam-after-computer-stop]: Stopped by the computer|true|false;The phone's back camera becomes the computer's webcam while this page is open. The person at the computer is asked first.|true|false;Start|true|false;Stop|false|false;
+SHOT 5-webcam-stopped-by-computer
+TAP Stop sharing||Button
+UI[ended]: Sharing stopped|true|false;Receivers on this network|true|false;Or type its address. A receiver added by address is not checked by its certificate: the code shown on it is the check.|true|false;10.0.2.2:7300|true|false;Share to this address|true|false;Share phone sound|true|false;Only what apps play, never the microphone. Apps that do not allow capture, and calls, stay silent.|true|false;Stop after (minutes, empty for no limit)|true|false;
+--- probe
+INPUT events=33 keys=0 buttons=0 motion=33 motion_x_sum=398 scroll=0 scroll_y_sum=0 held_now=0 keys_match=false
+CAMERA opens=0 open=false closes=0 size=0x0 frames=0 bytes=0 idr=0 sps_profile=0 constrained=false
+NOTICES shown=2 withdrawn=2 markers_seen=[PLAINNOTE,PUBVER]
+INPUT events=35 keys=0 buttons=2 motion=33 motion_x_sum=398 scroll=0 scroll_y_sum=0 held_now=0 keys_match=false
+CAMERA opens=0 open=false closes=0 size=0x0 frames=0 bytes=0 idr=0 sps_profile=0 constrained=false
+NOTICES shown=2 withdrawn=2 markers_seen=[PLAINNOTE,PUBVER]
+INPUT events=39 keys=4 buttons=2 motion=33 motion_x_sum=398 scroll=0 scroll_y_sum=0 held_now=0 keys_match=true
+CAMERA opens=0 open=false closes=0 size=0x0 frames=0 bytes=0 idr=0 sps_profile=0 constrained=false
+NOTICES shown=2 withdrawn=2 markers_seen=[PLAINNOTE,PUBVER]
+ABILITY_ASKED camera
+ABILITY_ALLOWED camera
+INPUT events=39 keys=4 buttons=2 motion=33 motion_x_sum=398 scroll=0 scroll_y_sum=0 held_now=0 keys_match=true
+CAMERA opens=1 open=true closes=0 size=1280x720 frames=0 bytes=0 idr=0 sps_profile=0 constrained=false
+NOTICES shown=2 withdrawn=2 markers_seen=[PLAINNOTE,PUBVER]
+INPUT events=39 keys=4 buttons=2 motion=33 motion_x_sum=398 scroll=0 scroll_y_sum=0 held_now=0 keys_match=true
+CAMERA opens=1 open=true closes=0 size=1280x720 frames=10 bytes=66722 idr=1 sps_profile=66 constrained=true
+NOTICES shown=2 withdrawn=2 markers_seen=[PLAINNOTE,PUBVER]
+INPUT events=39 keys=4 buttons=2 motion=33 motion_x_sum=398 scroll=0 scroll_y_sum=0 held_now=0 keys_match=true
+CAMERA opens=1 open=true closes=0 size=1280x720 frames=24 bytes=123364 idr=1 sps_profile=66 constrained=true
+NOTICES shown=2 withdrawn=2 markers_seen=[PLAINNOTE,PUBVER]
+INPUT events=39 keys=4 buttons=2 motion=33 motion_x_sum=398 scroll=0 scroll_y_sum=0 held_now=0 keys_match=true
+CAMERA opens=1 open=true closes=0 size=1280x720 frames=40 bytes=145551 idr=2 sps_profile=66 constrained=true
+NOTICES shown=2 withdrawn=2 markers_seen=[PLAINNOTE,PUBVER]
+INPUT events=39 keys=4 buttons=2 motion=33 motion_x_sum=398 scroll=0 scroll_y_sum=0 held_now=0 keys_match=true
+CAMERA opens=1 open=true closes=0 size=1280x720 frames=53 bytes=156382 idr=2 sps_profile=66 constrained=true
+NOTICES shown=2 withdrawn=2 markers_seen=[PLAINNOTE,PUBVER]
+INPUT events=39 keys=4 buttons=2 motion=33 motion_x_sum=398 scroll=0 scroll_y_sum=0 held_now=0 keys_match=true
+CAMERA opens=1 open=true closes=0 size=1280x720 frames=65 bytes=175238 idr=3 sps_profile=66 constrained=true
+NOTICES shown=2 withdrawn=2 markers_seen=[PLAINNOTE,PUBVER]
+INPUT events=39 keys=4 buttons=2 motion=33 motion_x_sum=398 scroll=0 scroll_y_sum=0 held_now=0 keys_match=true
+CAMERA opens=1 open=true closes=0 size=1280x720 frames=78 bytes=186946 idr=3 sps_profile=66 constrained=true
+NOTICES shown=2 withdrawn=2 markers_seen=[PLAINNOTE,PUBVER]
+INPUT events=39 keys=4 buttons=2 motion=33 motion_x_sum=398 scroll=0 scroll_y_sum=0 held_now=0 keys_match=true
+CAMERA opens=1 open=true closes=0 size=1280x720 frames=89 bytes=193327 idr=3 sps_profile=66 constrained=true
+NOTICES shown=2 withdrawn=2 markers_seen=[PLAINNOTE,PUBVER]
+INPUT events=39 keys=4 buttons=2 motion=33 motion_x_sum=398 scroll=0 scroll_y_sum=0 held_now=0 keys_match=true
+CAMERA opens=1 open=true closes=0 size=1280x720 frames=104 bytes=213905 idr=4 sps_profile=66 constrained=true
+NOTICES shown=2 withdrawn=2 markers_seen=[PLAINNOTE,PUBVER]
+INPUT events=39 keys=4 buttons=2 motion=33 motion_x_sum=398 scroll=0 scroll_y_sum=0 held_now=0 keys_match=true
+CAMERA opens=1 open=true closes=0 size=1280x720 frames=117 bytes=221716 idr=4 sps_profile=66 constrained=true
+NOTICES shown=2 withdrawn=2 markers_seen=[PLAINNOTE,PUBVER]
+INPUT events=39 keys=4 buttons=2 motion=33 motion_x_sum=398 scroll=0 scroll_y_sum=0 held_now=0 keys_match=true
+CAMERA opens=1 open=true closes=0 size=1280x720 frames=131 bytes=254161 idr=5 sps_profile=66 constrained=true
+NOTICES shown=2 withdrawn=2 markers_seen=[PLAINNOTE,PUBVER]
+INPUT events=39 keys=4 buttons=2 motion=33 motion_x_sum=398 scroll=0 scroll_y_sum=0 held_now=0 keys_match=true
+CAMERA opens=1 open=true closes=0 size=1280x720 frames=144 bytes=265198 idr=5 sps_profile=66 constrained=true
+NOTICES shown=2 withdrawn=2 markers_seen=[PLAINNOTE,PUBVER]
+INPUT events=39 keys=4 buttons=2 motion=33 motion_x_sum=398 scroll=0 scroll_y_sum=0 held_now=0 keys_match=true
+CAMERA opens=1 open=true closes=0 size=1280x720 frames=161 bytes=284063 idr=6 sps_profile=66 constrained=true
+NOTICES shown=2 withdrawn=2 markers_seen=[PLAINNOTE,PUBVER]
+INPUT events=39 keys=4 buttons=2 motion=33 motion_x_sum=398 scroll=0 scroll_y_sum=0 held_now=0 keys_match=true
+CAMERA opens=1 open=true closes=0 size=1280x720 frames=176 bytes=295232 idr=6 sps_profile=66 constrained=true
+NOTICES shown=2 withdrawn=2 markers_seen=[PLAINNOTE,PUBVER]
+INPUT events=39 keys=4 buttons=2 motion=33 motion_x_sum=398 scroll=0 scroll_y_sum=0 held_now=0 keys_match=true
+CAMERA opens=1 open=true closes=0 size=1280x720 frames=192 bytes=318798 idr=7 sps_profile=66 constrained=true
+NOTICES shown=2 withdrawn=2 markers_seen=[PLAINNOTE,PUBVER]
+ABILITY_STOPPED_HERE camera
+INPUT events=39 keys=4 buttons=2 motion=33 motion_x_sum=398 scroll=0 scroll_y_sum=0 held_now=0 keys_match=true
+CAMERA opens=1 open=false closes=1 size=1280x720 frames=195 bytes=323074 idr=7 sps_profile=66 constrained=true
+NOTICES shown=2 withdrawn=2 markers_seen=[PLAINNOTE,PUBVER]
+--- errors
+12-23 03:17:49.873 25429 25429 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-23 03:17:49.879 25429 25429 I AndroidRuntime: Using default boot image
+12-23 03:17:49.880 25429 25429 I AndroidRuntime: Leaving lock profiling enabled
+12-23 03:17:50.037 25429 25429 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-23 03:17:51.101 25429 25429 D AndroidRuntime: Shutting down VM
+12-23 03:17:55.425 25463 25463 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-23 03:17:55.432 25463 25463 I AndroidRuntime: Using default boot image
+12-23 03:17:55.432 25463 25463 I AndroidRuntime: Leaving lock profiling enabled
+12-23 03:17:55.614 25463 25463 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-23 03:17:56.782 25463 25463 D AndroidRuntime: Shutting down VM
+12-23 03:17:57.946 25485 25485 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-23 03:17:57.952 25485 25485 I AndroidRuntime: Using default boot image
+12-23 03:17:57.952 25485 25485 I AndroidRuntime: Leaving lock profiling enabled
+12-23 03:17:58.168 25485 25485 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-23 03:17:59.247 25485 25485 D AndroidRuntime: Shutting down VM
+12-23 03:18:08.745 25632 25632 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-23 03:18:08.838 25632 25632 I AndroidRuntime: Using default boot image
+12-23 03:18:08.838 25632 25632 I AndroidRuntime: Leaving lock profiling enabled
+12-23 03:18:09.894 25632 25632 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-23 03:18:11.587 25632 25632 D AndroidRuntime: Shutting down VM
+OUT=/home/hacker69i/w-apk-phone-abilities/run-031525

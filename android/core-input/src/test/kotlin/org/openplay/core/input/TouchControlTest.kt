@@ -228,6 +228,45 @@ class TouchControlTest {
         assertEquals(false, down)
     }
 
+    // ── The keyboard field ────────────────────────────────────────────────────
+
+    @Test
+    fun `a typed key goes as press and release only while capturing`() {
+        val idle = Rig(rect)
+        idle.control.onKey(30, true, 0)
+        idle.control.onKey(30, false, 1)
+        assertTrue(idle.take().isEmpty())
+
+        val r = rig()
+        r.control.onKey(30, true, 10)
+        r.control.onKey(30, false, 11)
+        assertEquals(listOf(InputEvent.Key(30, true), InputEvent.Key(30, false)), r.take())
+
+        // A release of a key that was never sent as down is not sent.
+        r.control.onKey(31, false, 12)
+        assertTrue(r.take().isEmpty())
+
+        // Stop releases a key still down; afterwards nothing goes.
+        r.control.onKey(42, true, 13)
+        r.take()
+        r.control.stop()
+        assertEquals(listOf(InputEvent.Key(42, false)), r.take())
+        r.control.onKey(30, true, 14)
+        assertTrue(r.take().isEmpty())
+    }
+
+    @Test
+    fun `typed keys stay under the phone's half of the host's key budget`() {
+        val r = rig()
+        repeat(InputLimits.KEY_BUDGET) { i ->
+            r.control.onKey(30, true, 100L + i)
+            r.control.onKey(30, false, 100L + i)
+        }
+        val keys = r.take()
+        assertEquals(InputLimits.KEY_BUDGET / 2, keys.size)
+        assertEquals(keys.count { (it as InputEvent.Key).pressed }, keys.count { !(it as InputEvent.Key).pressed })
+    }
+
     @Test
     fun `nothing prints an event or a position`() {
         assertEquals("TouchControl { .. }", rig().control.toString())

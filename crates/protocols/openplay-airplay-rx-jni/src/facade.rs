@@ -306,12 +306,12 @@ impl Admission for Shared {
             name,
         });
     }
-    fn cast_started(&self, name: &str) {
+    fn cast_started(&self, _ticket: u64, name: &str) {
         self.push(Event::CastStarted {
             name: clean_name(name),
         });
     }
-    fn cast_ended(&self) {
+    fn cast_ended(&self, _ticket: u64) {
         self.push(Event::CastEnded);
     }
 }
@@ -825,7 +825,7 @@ mod tests {
         let r = Registry::new();
         let h = r.start(config()).unwrap();
         let s = shared(&r, h);
-        s.cast_started("Evil\tname\nask\t1\t\t");
+        s.cast_started(1, "Evil\tname\nask\t1\t\t");
         let line = r.next_event(h, NOW).unwrap().unwrap().line();
         assert_eq!(line, "cast_started\tEvilnameask1");
         s.remember(&[0xab; 32], "Phone\n");

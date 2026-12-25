@@ -132,6 +132,18 @@ impl ReceiverWindow {
                     net.decide_clipboard(connection, prompt, false);
                 }
             }
+            Question::PhoneAsk(connection, prompt) => {
+                if let Some(net) = &self.net {
+                    let ask = net
+                        .phone()
+                        .ask
+                        .filter(|a| a.connection == connection && a.prompt == prompt);
+                    if let Some(ask) = ask {
+                        net.decide_phone(&ask, false);
+                    }
+                }
+            }
+            Question::AppleCast(id) | Question::AppleCode(id) => self.refuse_apple(id),
         }
     }
 

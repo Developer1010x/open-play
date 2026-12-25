@@ -1,14 +1,26 @@
 package org.openplay.app.receive
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.util.Log
+import org.openplay.app.receive.links.AndroidLinks
+import org.openplay.app.receive.links.LinksHub
+import org.openplay.app.receive.links.LinksView
+import org.openplay.app.receive.links.ReceivedFiles
+import org.openplay.core.abilities.Ability
 import org.openplay.core.crypto.JniPairingEngine
 import org.openplay.core.crypto.PairedSendersFile
 import org.openplay.core.crypto.Pairing
+import org.openplay.core.media.MediaEngine
+import org.openplay.core.media.ReceiverMedia
+import org.openplay.core.media.WebRtcDataChannel
+import org.openplay.core.links.pickup.LinkPromptId
 import org.openplay.core.net.ReceiverIdentity
 import org.openplay.core.net.ReceiverSession
 import org.openplay.core.net.ReceiverTxt
@@ -20,12 +32,21 @@ import org.openplay.core.protocol.Gate
 import org.openplay.core.protocol.GateConfig
 import org.openplay.core.protocol.GateStatus
 import org.openplay.core.protocol.PromptId
+import org.openplay.core.protocol.SignalingMessage
 import org.openplay.core.protocol.ValidationException
 import org.openplay.core.protocol.checkName
 import java.io.File
 import java.io.IOException
 import java.net.BindException
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+import org.webrtc.EglBase
+import org.webrtc.VideoFrame
+import org.webrtc.VideoSink
 
 /**
  * The OpenPlay receiver of the app, one per process: the identity in app-private
@@ -38,8 +59,18 @@ import java.util.concurrent.ArrayBlockingQueue
  * service: the board build may not have one (verifyBoard*NoCapture), and
  * receiving needs none while the screen is on.
  *
- * No media yet: a sender let in is shown as connected; its SDP and ICE are
- * dropped (#188).
+ * Media (#188): a sender let in gets a `ReceiverMedia` ([CastSessions] decides
+ * when it is made and freed); its SDP and ICE go there, the answer and the
+ * receiver's candidates go back through the server, and decoded frames go to
+ * [VideoOut], which the screen points at its view. libwebrtc's engine lives only
+ * while a cast does. Numbers (fps, decode time, bitrate) are logged once a
+ * second while a cast is up; never SDP, candidates, addresses or frames.
+ *
+ * Quick Send, Shared Clipboard and Pick Up (#195-#197): the gate says
+ * `data_channels: true` and hands ability messages of admitted senders to a
+ * [LinksHub] on a thread of its own, which owns core-abilities' prompt and
+ * core-links' drivers; each `ReceiverMedia` keeps a sender's channel only while
+ * the hub says its grant stands.
  */
 object ReceiverController {
     private const val TAG = "OpenPlay"
@@ -57,6 +88,11 @@ object ReceiverController {
             val fingerprint: String,
             val status: GateStatus,
             val admitted: List<Admitted>,
+            /** Casts with media, and the GL context their video is decoded in (one per engine). */
+            val casts: List<CastSessions.Cast> = emptyList(),
+            val egl: EglBase? = null,
+            /** Quick Send, Shared Clipboard and Pick Up. */
+            val links: LinksView = LinksView(),
         ) : State
     }
 
@@ -67,10 +103,36 @@ object ReceiverController {
     var state: State = State.Starting
         private set
 
+    @Volatile
     private var session: ReceiverSession? = null
     private var advertiser: NsdReceiverAdvertiser? = null
     private var paired: PairedSendersFile? = null
     private var started = false
+    private var casts: CastSessions<MediaEngine>? = null
+    private var appContext: Context? = null
+    private var focus: AudioFocusRequest? = null
+
+    /** The links thread: every [LinksHub] call runs here, and its 200 ms tick. */
+    private var linksThread: ScheduledExecutorService? = null
+    private var filesWorker: ExecutorService? = null
+    private var links: LinksHub? = null
+
+    @Volatile
+    private var linksView = LinksView()
+    private var refresh: () -> Unit = {}
+
+    /**
+     * Where decoded frames go: the screen sets [target] to its video view while
+     * one is shown. Frames with no view are dropped.
+     */
+    object VideoOut : VideoSink {
+        @Volatile
+        var target: VideoSink? = null
+
+        override fun onFrame(frame: VideoFrame) {
+            target?.onFrame(frame)
+        }
+    }
 
     private fun log(line: String) = Log.i(TAG, line)
 
@@ -116,28 +178,70 @@ object ReceiverController {
                 SignalingServer.bind(identity.sslContext(), 0, events, log = ::log)
             }
             val store = PairedSendersFile(dir.resolve(PairedSendersFile.FILE_NAME))
+            val hub = startLinks(context, server)
             val gate = Gate(
-                config = GateConfig(receiverName = name),
+                config = GateConfig(receiverName = name, dataChannels = true),
                 engine = JniPairingEngine(),
                 remembered = store,
                 fingerprint = identity.fingerprint,
                 transport = server.transport,
                 onFailure = ReceiverSession.failureLog(::log),
+                onAbility = { connection, message -> onLinks { hub.onAbility(connection, message) } },
             )
             val port = server.port
-            fun running(status: GateStatus, admitted: List<Admitted>) =
-                publish(State.Running(name, port, identity.fingerprint, status, admitted))
+            lateinit var cs: CastSessions<MediaEngine>
+            fun running(status: GateStatus, admitted: List<Admitted>) {
+                val engine = cs.currentEngine
+                publish(State.Running(name, port, identity.fingerprint, status, admitted, cs.casts, engine?.eglBase, linksView))
+            }
+            cs = CastSessions(
+                openEngine = {
+                    log("cast engine made")
+                    MediaEngine.create(context)
+                },
+                // On the main thread after publish(), so the screen lets go of its view first.
+                closeEngine = { engine ->
+                    main.post {
+                        engine.close()
+                        log("cast engine closed")
+                    }
+                },
+                openMedia = { engine, connection, events -> openMedia(engine, connection, events, server, hub) },
+                endSession = { connection -> session?.endSession(connection) },
+                schedule = { ms, action ->
+                    val r = Runnable(action)
+                    main.postDelayed(r, ms)
+                    CastSessions.Cancellable { main.removeCallbacks(r) }
+                },
+                // From the media thread or a timer: the session's own status and senders (any thread).
+                onChange = {
+                    session?.let { running(it.status, it.admitted) }
+                    castsChanged()
+                },
+                log = ::log,
+            )
+            casts = cs
+            appContext = context
             val s = ReceiverSession(
                 server = server,
                 events = events,
                 gate = gate,
-                onChange = ::running,
-                // No media layer yet (#188): SDP, ICE and pings from a sender let in are dropped.
-                onSessionMessage = { _, _ -> },
+                onChange = { status, admitted ->
+                    // Media before the screen hears of the sender, and before its offer (same thread).
+                    cs.admittedChanged(admitted)
+                    onLinks { hub.admittedChanged(admitted) }
+                    running(status, admitted)
+                },
+                onSessionMessage = cs::onMessage,
+                onSessionEnded = { connection ->
+                    cs.onSessionEnded(connection)
+                    onLinks { hub.endSession(connection) }
+                },
                 log = ::log,
             ).start()
-            server.start()
             session = s
+            refresh = { session?.let { running(it.status, it.admitted) } }
+            server.start()
             paired = store
             running(GateStatus.Waiting, emptyList())
             log("receiver listening on port $port")
@@ -158,6 +262,143 @@ object ReceiverController {
         }
     }
 
+    /** The links hub, its thread and its files; [refresh] redraws when its view changes. */
+    private fun startLinks(context: Context, server: SignalingServer): LinksHub {
+        val thread = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "openplay-links").apply { isDaemon = true } }
+        val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "openplay-files").apply { isDaemon = true } }
+        val files = ReceivedFiles(
+            root = context.noBackupFilesDir.toPath().resolve("quick-send"),
+            exporter = AndroidLinks.exporter(context),
+            worker = worker,
+            log = ::log,
+        )
+        val hub = LinksHub(
+            reply = { connection, message -> server.transport.send(connection, message) },
+            clock = { android.os.SystemClock.elapsedRealtime() },
+            files = files,
+            platform = AndroidLinks.platform(context, ::log),
+            post = { action -> onLinks(action) },
+            onChange = { view ->
+                linksView = view
+                refresh()
+            },
+            log = ::log,
+        )
+        linksThread = thread
+        filesWorker = worker
+        links = hub
+        // Files verified before the app was closed are saved now; say so, not silently.
+        files.cleanUp { count, where -> onLinks { hub.notice("$count file(s) received before OpenPlay was closed were saved in $where.") } }
+        thread.scheduleWithFixedDelay({ step { hub.tick() } }, TICK_MS, TICK_MS, TimeUnit.MILLISECONDS)
+        return hub
+    }
+
+    private const val TICK_MS = 200L
+
+    /** Runs [action] on the links thread; an exception is logged by class, never thrown into the thread. */
+    private fun onLinks(action: () -> Unit) {
+        try {
+            linksThread?.execute { step(action) }
+        } catch (_: RejectedExecutionException) {
+            // Stopped.
+        }
+    }
+
+    private fun step(action: () -> Unit) {
+        try {
+            action()
+        } catch (e: Exception) {
+            log("links step failed: ${e.javaClass.simpleName}")
+        }
+    }
+
+    private fun openMedia(
+        engine: MediaEngine,
+        connection: ConnectionId,
+        events: CastSessions.MediaEvents,
+        server: SignalingServer,
+        hub: LinksHub,
+    ): CastSessions.CastMedia {
+        val media = ReceiverMedia(
+            engine = engine,
+            signaling = { message -> server.transport.send(connection, message) },
+            video = VideoOut,
+            listener = object : ReceiverMedia.Listener {
+                override fun onConnected() = events.onConnected()
+
+                override fun onFirstFrame(msSinceOffer: Long, width: Int, height: Int) {
+                    log("cast first frame ${width}x$height, $msSinceOffer ms after the offer")
+                    events.onFirstFrame()
+                }
+
+                override fun onFailed(reason: String) = events.onFailed()
+
+                override fun onDisconnected() = events.onDisconnected()
+
+                override fun onDataChannel(channel: WebRtcDataChannel) = onLinks {
+                    channel.setOnClosed { step { hub.channelClosed(connection, channel) } }
+                    hub.onChannel(connection, channel)
+                }
+            },
+            log = ::log,
+            acceptChannel = { label -> hub.accepts(connection, label) },
+            channelThread = { r -> onLinks { r.run() } },
+        )
+        return object : CastSessions.CastMedia {
+            override fun onMessage(message: SignalingMessage) = media.onSessionMessage(message)
+
+            override fun close() = media.close()
+
+            override fun toString() = "media"
+        }.also { medias[connection] = media }
+    }
+
+    private val medias = java.util.concurrent.ConcurrentHashMap<ConnectionId, ReceiverMedia>()
+
+    /** Audio focus and the stats tick follow whether any cast is up. */
+    private fun castsChanged() = main.post {
+        val live = casts?.casts.orEmpty()
+        medias.keys.retainAll(live.map { it.connection }.toSet())
+        val audio = appContext?.getSystemService(AudioManager::class.java)
+        if (live.isNotEmpty() && focus == null && audio != null) {
+            val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                        .build(),
+                )
+                .build()
+            audio.requestAudioFocus(request)
+            focus = request
+            main.removeCallbacks(statsTick)
+            main.postDelayed(statsTick, STATS_MS)
+        } else if (live.isEmpty()) {
+            focus?.let { audio?.abandonAudioFocusRequest(it) }
+            focus = null
+            main.removeCallbacks(statsTick)
+        }
+    }
+
+    private const val STATS_MS = 1000L
+
+    /** Numbers only: what A0 and #188 ask to be measured. */
+    private val statsTick: Runnable = object : Runnable {
+        override fun run() {
+            for (media in medias.values) {
+                media.stats { s ->
+                    log(
+                        "cast stats fps=%.1f decode_ms=%.1f kbps=%.0f frames=%d dropped=%d lost=%d size=%dx%d decoder=%s".format(
+                            java.util.Locale.ROOT, s.framesPerSecond, s.decodeMsPerFrame, s.bitrateKbps,
+                            s.framesDecoded, s.framesDropped, s.packetsLost, s.width, s.height, s.decoder ?: "-",
+                        ),
+                    )
+                }
+            }
+            if (medias.isNotEmpty()) main.postDelayed(this, STATS_MS)
+        }
+    }
+
     /** The person's answer to the prompt or code on screen. */
     fun decide(connection: ConnectionId, prompt: PromptId, accept: Boolean, remember: Boolean) {
         session?.decide(connection, prompt, accept, remember)
@@ -166,6 +407,28 @@ object ReceiverController {
     fun endSession(connection: ConnectionId) {
         session?.endSession(connection)
     }
+
+    /** The person answered "<device> wants to …" (an ability). */
+    fun decideAbility(connection: ConnectionId, prompt: org.openplay.core.abilities.PromptId, allow: Boolean) =
+        onLinks { links?.decideAbility(connection, prompt, allow) }
+
+    /** Accept or Decline on the files offered. */
+    fun decideTransfer(connection: ConnectionId, offer: Long, allow: Boolean) =
+        onLinks { links?.decideTransfer(connection, offer, allow) }
+
+    fun cancelTransfer(connection: ConnectionId) = onLinks { links?.cancelTransfer(connection) }
+
+    fun dismissTransfer() = onLinks { links?.dismissTransfer() }
+
+    /** "Send clipboard": [clip] was read on the main thread just now, on the press. */
+    fun sendClipboard(connection: ConnectionId, clip: AndroidLinks.LocalClip) =
+        onLinks { links?.sendClipboard(connection, clip.text, clip.sensitive) }
+
+    /** Open or Dismiss on a link. */
+    fun decideLink(id: LinkPromptId, open: Boolean) = onLinks { links?.decideLink(id, open) }
+
+    /** Stop for one ability of one sender. */
+    fun stopAbility(connection: ConnectionId, ability: Ability) = onLinks { links?.stopByUser(connection, ability) }
 
     /** "Forget remembered devices". [done] gets how many are left (0), on the main thread. */
     fun forgetRemembered(done: (Boolean) -> Unit) {
@@ -193,7 +456,31 @@ object ReceiverController {
         session = null
         paired = null
         started = false
-        if (s != null) Thread({ s.close() }, "openplay-stop").start()
+        val c = casts
+        casts = null
+        val lt = linksThread
+        val fw = filesWorker
+        // Queued before the thread is forgotten, so every sender's channels close and a
+        // transfer in progress is cancelled; onLinks would drop it once linksThread is null.
+        links?.let { hub -> lt?.execute { step { hub.endAll() } } }
+        linksThread = null
+        filesWorker = null
+        links = null
+        linksView = LinksView()
+        refresh = {}
+        // Closing the session tells CastSessions every sender ended; closeAll covers what is left.
+        if (s != null || c != null) {
+            Thread({
+                s?.close()
+                c?.closeAll()
+                // After the media: its channels are freed by then. Pending exports finish first.
+                lt?.shutdown()
+                fw?.shutdown()
+            }, "openplay-stop").start()
+        } else {
+            lt?.shutdown()
+            fw?.shutdown()
+        }
         state = State.Starting
     }
 

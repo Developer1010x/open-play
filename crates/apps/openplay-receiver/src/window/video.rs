@@ -548,7 +548,7 @@ fn refresh_texture(ctx: &egui::Context, tile: &Tile, view: &mut TileView) {
 /// and egui has let go of the previous upload; otherwise a new one is made.
 /// This avoids a full-frame allocation for every frame (hundreds of MB/s at
 /// 1080p).
-fn fill_image(
+pub(super) fn fill_image(
     slot: &mut Option<Arc<egui::ColorImage>>,
     size: [usize; 2],
     rgba: &[u8],

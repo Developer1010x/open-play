@@ -13,6 +13,9 @@
                 <action android:name="org.openplay.debug.NOTICES_ATTACH" />
                 <action android:name="org.openplay.debug.NOTICES_DETACH" />
                 <action android:name="org.openplay.debug.NOTICES_REPORT" />
+                <action android:name="org.openplay.debug.NOTICES_ALLOW" />
+                <action android:name="org.openplay.debug.NOTICES_POST_TEST" />
+                <action android:name="org.openplay.debug.NOTICES_CANCEL_TEST" />
             </intent-filter>
         </receiver>
     </application>

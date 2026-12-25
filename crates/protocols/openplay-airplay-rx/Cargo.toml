@@ -7,6 +7,11 @@ rust-version.workspace = true
 repository.workspace = true
 description = "OpenPlay's own AirPlay receiver: a Rust port of UxPlay 1.73.7"
 
+[features]
+# `test_client`: a test AirPlay device (pairing, FairPlay, SETUP, an encrypted
+# mirror stream) for loopback tests in other crates. Never in a release build.
+test-client = []
+
 [dependencies]
 thiserror = { workspace = true }
 rand = { workspace = true }

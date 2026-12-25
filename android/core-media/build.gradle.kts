@@ -30,6 +30,8 @@ android {
 dependencies {
     // SdpOffer, SdpAnswer and IceCandidate, and the answer's codec check.
     api(project(":core-protocol"))
+    // WebRtcDataChannel implements core-links' DataChannel (#195-#197).
+    api(project(":core-links"))
     // The one WebRTC dependency (libs.versions.toml says why this build).
     api(libs.webrtc.android)
 }

@@ -252,7 +252,7 @@ pub(crate) fn ct_eq(a: &[u8], b: &[u8]) -> bool {
 /// The client's side, for tests: an independent computation from the
 /// password (`S = (B - k*g^x)^(a + u*x)`), so a mistake shared by
 /// [`verify`] and [`server_public`] cannot pass unnoticed.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-client"))]
 pub(crate) mod client {
     use super::*;
 

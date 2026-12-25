@@ -1,0 +1,34 @@
+full: CONNECTED
+full: CODE_WANTED
+full: CODE_SENT
+full: RECEIVER_PROVED_CODE
+full: ACCEPTED
+full: PONG rtt_ms=224
+full: OFFER_SENT bytes=1669 ms=418
+full: ANSWER bytes=1149 ms=2676 h264=true opus=true nack=true
+full: MEDIA_CONNECTED ms=4822
+full: PONG rtt_ms=54
+full: PONG rtt_ms=995
+full: PONG rtt_ms=185
+full: PONG rtt_ms=131
+full: PONG rtt_ms=407
+full: PONG rtt_ms=1075
+full: RESULT ok media_seconds=30 frames_sent=949 video_bytes_sent=9636500 audio_bytes_sent=5250 remote_candidates=2 pongs=7
+full: exit 0
+endtap: CONNECTED
+endtap: CODE_WANTED
+endtap: CODE_SENT
+endtap: RECEIVER_PROVED_CODE
+endtap: ACCEPTED
+endtap: OFFER_SENT bytes=1664 ms=393
+endtap: PONG rtt_ms=505
+endtap: ANSWER bytes=1149 ms=1153 h264=true opus=true nack=true
+endtap: MEDIA_CONNECTED ms=3297
+endtap: PONG rtt_ms=1224
+endtap: PONG rtt_ms=26
+endtap: PONG rtt_ms=146
+endtap: PONG rtt_ms=156
+endtap: PONG rtt_ms=244
+endtap: RESULT stopped media_seconds=22 frames_sent=741 video_bytes_sent=8489564 audio_bytes_sent=3813 remote_candidates=2 pongs=6
+endtap: RESULT failed receiver sent session_end UserStopped
+endtap: exit 1

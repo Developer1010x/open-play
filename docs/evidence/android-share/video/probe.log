@@ -1,0 +1,70 @@
+FINGERPRINT D7:AF:18:8E:48:EE:82:10:7B:78:19:1B:AE:85:3E:A5:93:50:0C:1A:46:9F:83:6C:8F:F6:D7:24:36:F4:74:EF
+LISTENING 7300
+PENDING
+ALLOWED
+CODE_SHOWN
+MEDIA connected=false frames=0 decoded=0 size=0x0 video_bytes=0 audio_bytes=0
+MEDIA connected=false frames=0 decoded=0 size=0x0 video_bytes=0 audio_bytes=0
+MEDIA connected=true frames=0 decoded=0 size=0x0 video_bytes=0 audio_bytes=0
+MEDIA connected=true frames=3 decoded=2 size=576x1280 video_bytes=8084 audio_bytes=0
+MEDIA connected=true frames=4 decoded=3 size=576x1280 video_bytes=8766 audio_bytes=0
+MEDIA connected=true frames=4 decoded=3 size=576x1280 video_bytes=8766 audio_bytes=0
+MEDIA connected=true frames=5 decoded=4 size=576x1280 video_bytes=11473 audio_bytes=0
+MEDIA connected=true frames=6 decoded=5 size=576x1280 video_bytes=15030 audio_bytes=0
+MEDIA connected=true frames=7 decoded=6 size=576x1280 video_bytes=19703 audio_bytes=0
+MEDIA connected=true frames=11 decoded=10 size=576x1280 video_bytes=28805 audio_bytes=0
+MEDIA connected=true frames=14 decoded=13 size=576x1280 video_bytes=33703 audio_bytes=0
+MEDIA connected=true frames=20 decoded=19 size=576x1280 video_bytes=57922 audio_bytes=0
+MEDIA connected=true frames=20 decoded=19 size=576x1280 video_bytes=57922 audio_bytes=0
+MEDIA connected=true frames=21 decoded=20 size=576x1280 video_bytes=58883 audio_bytes=0
+MEDIA connected=true frames=26 decoded=25 size=576x1280 video_bytes=88685 audio_bytes=0
+MEDIA connected=true frames=29 decoded=28 size=576x1280 video_bytes=105992 audio_bytes=0
+MEDIA connected=true frames=29 decoded=28 size=576x1280 video_bytes=105992 audio_bytes=0
+MEDIA connected=true frames=38 decoded=37 size=576x1280 video_bytes=134029 audio_bytes=0
+SNAPSHOT <run>/frame.ppm
+MEDIA connected=true frames=47 decoded=46 size=576x1280 video_bytes=151397 audio_bytes=0
+MEDIA connected=true frames=54 decoded=53 size=576x1280 video_bytes=167495 audio_bytes=0
+MEDIA connected=true frames=62 decoded=61 size=576x1280 video_bytes=184883 audio_bytes=0
+MEDIA connected=true frames=71 decoded=70 size=576x1280 video_bytes=205222 audio_bytes=0
+MEDIA connected=true frames=75 decoded=74 size=576x1280 video_bytes=216616 audio_bytes=0
+MEDIA connected=true frames=83 decoded=81 size=576x1280 video_bytes=254233 audio_bytes=0
+MEDIA connected=true frames=91 decoded=90 size=576x1280 video_bytes=276592 audio_bytes=0
+MEDIA connected=true frames=98 decoded=96 size=576x1280 video_bytes=298168 audio_bytes=0
+MEDIA connected=true frames=104 decoded=103 size=576x1280 video_bytes=321060 audio_bytes=0
+MEDIA connected=true frames=110 decoded=109 size=576x1280 video_bytes=347397 audio_bytes=0
+MEDIA connected=true frames=120 decoded=119 size=576x1280 video_bytes=388027 audio_bytes=0
+MEDIA connected=true frames=127 decoded=126 size=576x1280 video_bytes=414493 audio_bytes=0
+MEDIA connected=true frames=135 decoded=134 size=576x1280 video_bytes=463665 audio_bytes=0
+MEDIA connected=true frames=138 decoded=137 size=576x1280 video_bytes=482175 audio_bytes=0
+MEDIA connected=true frames=143 decoded=142 size=576x1280 video_bytes=505321 audio_bytes=0
+MEDIA connected=true frames=153 decoded=152 size=576x1280 video_bytes=561850 audio_bytes=0
+MEDIA connected=true frames=158 decoded=157 size=576x1280 video_bytes=581247 audio_bytes=0
+MEDIA connected=true frames=165 decoded=164 size=576x1280 video_bytes=611977 audio_bytes=0
+MEDIA connected=true frames=174 decoded=173 size=576x1280 video_bytes=670035 audio_bytes=0
+MEDIA connected=true frames=180 decoded=179 size=576x1280 video_bytes=702530 audio_bytes=0
+MEDIA connected=true frames=185 decoded=184 size=576x1280 video_bytes=737633 audio_bytes=0
+MEDIA connected=true frames=190 decoded=189 size=576x1280 video_bytes=771094 audio_bytes=0
+MEDIA connected=true frames=194 decoded=193 size=576x1280 video_bytes=797890 audio_bytes=0
+MEDIA connected=true frames=199 decoded=198 size=576x1280 video_bytes=843652 audio_bytes=0
+MEDIA connected=true frames=205 decoded=204 size=576x1280 video_bytes=889014 audio_bytes=0
+MEDIA connected=true frames=208 decoded=207 size=576x1280 video_bytes=912965 audio_bytes=0
+MEDIA connected=true frames=213 decoded=212 size=576x1280 video_bytes=964602 audio_bytes=0
+MEDIA connected=true frames=214 decoded=213 size=576x1280 video_bytes=968570 audio_bytes=0
+MEDIA connected=true frames=219 decoded=218 size=576x1280 video_bytes=1044199 audio_bytes=0
+MEDIA connected=true frames=221 decoded=220 size=576x1280 video_bytes=1085344 audio_bytes=0
+MEDIA connected=true frames=223 decoded=222 size=576x1280 video_bytes=1119074 audio_bytes=0
+MEDIA connected=true frames=225 decoded=224 size=576x1280 video_bytes=1147231 audio_bytes=0
+MEDIA connected=true frames=227 decoded=226 size=576x1280 video_bytes=1171433 audio_bytes=0
+MEDIA connected=true frames=229 decoded=228 size=576x1280 video_bytes=1196452 audio_bytes=0
+MEDIA connected=true frames=230 decoded=229 size=576x1280 video_bytes=1206307 audio_bytes=0
+MEDIA connected=true frames=232 decoded=231 size=576x1280 video_bytes=1225244 audio_bytes=0
+MEDIA connected=true frames=234 decoded=233 size=576x1280 video_bytes=1238116 audio_bytes=0
+MEDIA connected=true frames=235 decoded=234 size=576x1280 video_bytes=1244628 audio_bytes=0
+MEDIA connected=true frames=235 decoded=234 size=576x1280 video_bytes=1244628 audio_bytes=0
+MEDIA connected=true frames=239 decoded=238 size=576x1280 video_bytes=1267385 audio_bytes=0
+MEDIA connected=true frames=240 decoded=239 size=576x1280 video_bytes=1267696 audio_bytes=0
+MEDIA connected=true frames=243 decoded=242 size=576x1280 video_bytes=1275862 audio_bytes=0
+MEDIA connected=true frames=244 decoded=243 size=576x1280 video_bytes=1283654 audio_bytes=0
+MEDIA connected=true frames=246 decoded=245 size=576x1280 video_bytes=1284812 audio_bytes=0
+MEDIA connected=true frames=246 decoded=245 size=576x1280 video_bytes=1284812 audio_bytes=0
+SUMMARY decoded=245 size=576x1280 audio_bytes=0 prompts=1 codes=1

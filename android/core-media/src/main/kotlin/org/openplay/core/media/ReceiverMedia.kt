@@ -2,6 +2,8 @@ package org.openplay.core.media
 
 import android.os.SystemClock
 import java.io.Closeable
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -43,8 +45,17 @@ import org.webrtc.VideoTrack
  * No STUN or TURN server: host candidates only, as on the computer (LAN casts
  * must not tell a third party a cast is happening).
  *
+ * Data channels (#195-#197): the sender's base channel (`openplay`) is kept and
+ * carries nothing; any other channel is kept only if [acceptChannel] says yes
+ * for its label at the moment it opens (the app answers from the live grant),
+ * only one per label at a time, and only with a valid label; every other one is
+ * closed, as `accept_data_channels` in openplay-pipeline does. A kept channel
+ * goes to [Listener.onDataChannel] as a [WebRtcDataChannel] whose messages are
+ * handed to [channelThread]. [close] frees every channel before the connection.
+ *
  * Everything runs on one thread of its own, so callers may call from any thread.
- * Logs ([log]) carry states and sizes, never SDP, candidates or addresses.
+ * Logs ([log]) carry states and sizes, never SDP, candidates, addresses, labels
+ * of refused channels or message contents.
  */
 class ReceiverMedia(
     private val engine: MediaEngine,
@@ -52,6 +63,10 @@ class ReceiverMedia(
     private val video: VideoSink,
     private val listener: Listener = object : Listener {},
     private val log: (String) -> Unit = {},
+    /** Whether to keep a channel the sender opens with this (valid) label. Any thread; answer quickly. */
+    private val acceptChannel: (String) -> Boolean = { false },
+    /** Where a kept channel's messages and close are delivered: the thread that owns its driver. */
+    private val channelThread: Executor? = null,
 ) : Closeable {
     /** What the screen may want to know. Called on the media thread. */
     interface Listener {
@@ -64,6 +79,9 @@ class ReceiverMedia(
         fun onFailed(reason: String) {}
 
         fun onDisconnected() {}
+
+        /** The sender opened a channel and [acceptChannel] kept it. Called on the media thread. */
+        fun onDataChannel(channel: WebRtcDataChannel) {}
     }
 
     private val thread = Executors.newSingleThreadExecutor { r -> Thread(r, "openplay-media").apply { isDaemon = true } }
@@ -78,6 +96,12 @@ class ReceiverMedia(
     private var lastStats: MediaStats? = null
     private var lastStatsAt = 0L
     private var localCandidates = 0
+
+    /** Every channel kept, by label, while it is open; freed in [close]. */
+    private val channels = ConcurrentHashMap<String, WebRtcDataChannel>()
+
+    /** Channels refused or no longer open, kept only to be freed in [close]. */
+    private val spent = java.util.Collections.synchronizedList(ArrayList<org.webrtc.DataChannel>())
 
     /** Frames handed to [video] so far. Any thread. */
     val framesRendered: Long get() = frames.get()
@@ -123,6 +147,13 @@ class ReceiverMedia(
         if (!closed.compareAndSet(false, true)) return
         try {
             thread.submit {
+                // Channels first: libwebrtc's objects must go before their connection.
+                channels.values.toList().forEach { it.dispose() }
+                channels.clear()
+                synchronized(spent) {
+                    spent.forEach { runCatching { it.dispose() } }
+                    spent.clear()
+                }
                 videoTrack?.removeSink(countingSink)
                 videoTrack = null
                 connection?.dispose()
@@ -300,8 +331,36 @@ class ReceiverMedia(
 
         override fun onRemoveStream(stream: MediaStream) {}
 
-        // The sender's channels are core-links' business; the app takes them from here later.
-        override fun onDataChannel(channel: DataChannel) {}
+        // On libwebrtc's signaling thread. The label is the sender's text: never logged.
+        override fun onDataChannel(channel: DataChannel) {
+            if (closed.get()) {
+                channel.close()
+                spent += channel
+                return
+            }
+            val label = channel.label()
+            val kept = WebRtcDataChannel.validLabel(label) && !channels.containsKey(label) &&
+                (label == WebRtcDataChannel.BASE_CHANNEL_LABEL || runCatching { acceptChannel(label) }.getOrDefault(false))
+            if (!kept) {
+                log("data channel refused, label ${label.length} bytes")
+                channel.close()
+                spent += channel
+                return
+            }
+            val deliver = channelThread ?: Executor { r -> post { r.run() } }
+            val wrapped = WebRtcDataChannel(channel, label, deliver, log) { gone ->
+                channels.remove(label, gone)
+            }
+            channels[label] = wrapped
+            channel.registerObserver(wrapped.observer)
+            if (label == WebRtcDataChannel.BASE_CHANNEL_LABEL) {
+                // Carries nothing; held so the connection keeps its data section.
+                wrapped.setOnMessageDiscarding()
+                return
+            }
+            log("data channel kept")
+            post { listener.onDataChannel(wrapped) }
+        }
 
         override fun onRenegotiationNeeded() {}
 

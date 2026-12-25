@@ -44,10 +44,10 @@ impl Admission for Fake {
     fn remember(&self, _: &[u8; 32], name: &str) {
         self.log.lock().unwrap().push(format!("remember {name}"));
     }
-    fn cast_started(&self, _: &str) {
+    fn cast_started(&self, _: u64, _: &str) {
         self.log.lock().unwrap().push("started".into());
     }
-    fn cast_ended(&self) {
+    fn cast_ended(&self, _: u64) {
         self.log.lock().unwrap().push("cast ended".into());
     }
 }
@@ -439,4 +439,41 @@ async fn garbage_closes_only_its_own_connection() {
         .unwrap_or(0);
     assert_eq!(n, 0);
     assert_eq!(rtsp(&mut good, "OPTIONS", "*", None, b"").await.0, 200);
+}
+
+/// Consent review: a device that is casting asks `/pair-pin-start` again and
+/// the answer is Deny (or the prompt is refused). Its attempt released the
+/// gate, so it must not go on casting without it: the connection is closed
+/// and the cast ends, and another device then finds the gate free.
+#[tokio::test]
+async fn deny_for_a_casting_connection_ends_its_cast() {
+    use crate::test_client::TestDevice;
+    let (addr, fake, sink, mut asks, identity) = start().await;
+    let mut dev = TestDevice::connect(addr, 1).await.unwrap();
+    assert_eq!(dev.pin_start().await.unwrap(), 200);
+    asks.recv().await.unwrap().send(true).unwrap();
+    let code = loop {
+        if let Some(c) = fake.code.lock().unwrap().clone() {
+            break c;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    assert!(dev.pair(&code).await.unwrap());
+    let secret = dev.verify(&identity.public()).await.unwrap().unwrap();
+    let _mirror = dev.start_mirror(&secret, "Phone").await.unwrap();
+    assert!(fake.log.lock().unwrap().contains(&"started".to_string()));
+
+    assert_eq!(dev.pin_start().await.unwrap(), 200);
+    asks.recv().await.unwrap().send(false).unwrap();
+    for _ in 0..200 {
+        if fake.log.lock().unwrap().contains(&"cast ended".to_string()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        fake.log.lock().unwrap().contains(&"cast ended".to_string()),
+        "the cast went on after Deny released the gate"
+    );
+    let _ = sink;
 }

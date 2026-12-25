@@ -90,6 +90,7 @@ impl ReceiverWindow {
         ctx: &egui::Context,
         view: &ClipboardView,
         question: Option<Question>,
+        controlled: bool,
     ) {
         self.take_arrived_clipboard(ctx);
         let Some(net) = &self.net else {
@@ -98,6 +99,11 @@ impl ReceiverWindow {
 
         // The clipboard's text, handed over because "Send clipboard" was
         // pressed. A paste nobody asked for is not ours to send.
+        // A device with touch control could have pressed "Send clipboard"
+        // itself: nothing is sent while one has it.
+        if controlled {
+            self.clipboard.waiting = None;
+        }
         if let Some((connection, asked)) = self.clipboard.waiting {
             let pasted = ctx.input(|input| {
                 input.events.iter().find_map(|event| match event {
@@ -153,7 +159,7 @@ impl ReceiverWindow {
             .show(ctx, |ui| {
                 ui.set_width(340.0);
                 for peer in &view.shared {
-                    self.clipboard_peer(ui, ctx, peer);
+                    self.clipboard_peer(ui, ctx, peer, controlled);
                 }
                 if let Some(notice) = &mut self.clipboard.arrived {
                     notice.show(ui, now);
@@ -210,7 +216,13 @@ impl ReceiverWindow {
         }
     }
 
-    fn clipboard_peer(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, peer: &ClipboardPeer) {
+    fn clipboard_peer(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        peer: &ClipboardPeer,
+        controlled: bool,
+    ) {
         if !peer.connected {
             // Allow was pressed; the sender has not opened its channel yet.
             ui.label(
@@ -231,7 +243,7 @@ impl ReceiverWindow {
         ui.horizontal(|ui| {
             let waiting = self.clipboard.waiting.is_some();
             if ui
-                .add_enabled(!waiting, egui::Button::new("Send clipboard"))
+                .add_enabled(!waiting && !controlled, egui::Button::new("Send clipboard"))
                 .clicked()
             {
                 // The same request as Ctrl+V: the text comes back as a paste
@@ -280,7 +292,7 @@ mod tests {
         };
         let output = ctx.run(input, |ctx| {
             let view = window.clipboard_view();
-            window.clipboard_overlay(ctx, &view, question);
+            window.clipboard_overlay(ctx, &view, question, false);
         });
         let mut texts = String::new();
         for clipped in &output.shapes {
@@ -400,6 +412,61 @@ mod tests {
         let texts = frame(&mut window, &ctx, vec![], question);
         assert!(texts.contains("including passwords"), "{texts}");
         assert!(texts.contains("stays there after the cast"), "{texts}");
+    }
+
+    /// A device with touch control must not take this computer's clipboard
+    /// by clicking "Send clipboard" itself: the button does nothing then.
+    #[test]
+    fn send_clipboard_is_locked_while_a_device_controls() {
+        fn click_send(controlled: bool) -> bool {
+            let ctx = egui::Context::default();
+            let view = SharedClipboardView::default();
+            view.lock().unwrap().shared = vec![peer()];
+            let (net, _sent) = NetHandle::for_test(view);
+            let mut window = ReceiverWindow::new(&ctx, AppConfig::default(), Some(net), false);
+            let screen = Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 800.0),
+            ));
+            let run = |window: &mut ReceiverWindow, events: Vec<egui::Event>| {
+                let input = egui::RawInput {
+                    screen_rect: screen,
+                    events,
+                    ..Default::default()
+                };
+                let out = ctx.run(input, |ctx| {
+                    let view = window.clipboard_view();
+                    window.clipboard_overlay(ctx, &view, None, controlled);
+                });
+                out.shapes.iter().find_map(|c| match &c.shape {
+                    egui::Shape::Text(t) if t.galley.text() == "Send clipboard" => {
+                        Some(t.pos + egui::vec2(4.0, 4.0))
+                    }
+                    _ => None,
+                })
+            };
+            // A new egui window is laid out before it is drawn.
+            let at = (0..3)
+                .find_map(|_| run(&mut window, vec![]))
+                .expect("the button is drawn");
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            run(
+                &mut window,
+                vec![egui::Event::PointerMoved(at), button(true)],
+            );
+            run(&mut window, vec![button(false)]);
+            window.clipboard.waiting.is_some()
+        }
+        assert!(
+            click_send(false),
+            "without control the click asks for the clipboard"
+        );
+        assert!(!click_send(true), "with control the click does nothing");
     }
 
     /// Allow was pressed but the channel is not open: Stop is there, and

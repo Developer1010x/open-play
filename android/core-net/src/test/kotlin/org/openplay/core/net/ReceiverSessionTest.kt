@@ -32,6 +32,7 @@ class ReceiverSessionTest {
     private val logs = Collections.synchronizedList(mutableListOf<String>())
     private val media = LinkedBlockingQueue<Pair<Long, SignalingMessage>>()
     private val changes = LinkedBlockingQueue<Pair<GateStatus, List<Admitted>>>()
+    private val ended = LinkedBlockingQueue<Long>()
 
     /** One code, "123456"; a proof of "right" passes, once per handle. */
     private class StandInEngine : PairingEngine {
@@ -75,6 +76,8 @@ class ReceiverSessionTest {
             server, events, gate,
             onChange = { s, a -> changes += s to a },
             onSessionMessage = { c, m -> media += c to m },
+            onSessionEnded = { ended += it },
+            clock = { RECEIVER_CLOCK },
             log = { logs += it },
         ).start()
     }
@@ -133,6 +136,77 @@ class ReceiverSessionTest {
         assertEquals(prompt.connection to SignalingMessage.SdpOffer("v=0 after"), media.poll(5, TimeUnit.SECONDS))
         assertTrue(changes.any { it.second.isNotEmpty() }, "the listener heard about the admitted sender")
         assertTrue(engine.live.isEmpty())
+    }
+
+    /** Allow and the right proof; returns the sender's connection id. */
+    private fun admit(c: TestClient, id: String = "a"): Long {
+        c.send(request(id))
+        val prompt = awaitStatus<GateStatus.PendingConsent>()
+        session.decide(prompt.connection, prompt.prompt, accept = true, remember = false)
+        c.receive()
+        awaitStatus<GateStatus.ShowingCode>()
+        c.send(SignalingMessage.PairingResponse("dd", "right"))
+        c.receive()
+        assertTrue(c.receive() is SignalingMessage.SessionAccept)
+        return prompt.connection
+    }
+
+    @Test
+    fun `a ping from a sender let in gets a pong with this device's clock, and media never sees it`() {
+        start()
+        val c = client()
+        // Before Allow a ping is nobody's business: the next thing the sender hears is the challenge.
+        c.send(request("a"))
+        c.send(SignalingMessage.Ping(7u))
+        val prompt = awaitStatus<GateStatus.PendingConsent>()
+        session.decide(prompt.connection, prompt.prompt, accept = true, remember = false)
+        assertEquals(SignalingMessage.PairingChallenge("aa"), c.receive())
+        c.send(SignalingMessage.PairingResponse("dd", "right"))
+        c.receive()
+        c.receive()
+        c.send(SignalingMessage.Ping(1234u))
+        assertEquals(SignalingMessage.Pong(1234u, RECEIVER_CLOCK.toULong()), c.receive())
+        c.send(SignalingMessage.SdpOffer("v=0"))
+        assertEquals(SignalingMessage.SdpOffer("v=0"), media.poll(5, TimeUnit.SECONDS)?.second)
+        assertTrue(media.isEmpty(), "no ping reached media")
+    }
+
+    @Test
+    fun `the media layer hears once when the sender ends its session`() {
+        start()
+        val c = client()
+        val id = admit(c)
+        c.send(SignalingMessage.SessionEnd(org.openplay.core.protocol.SessionEndReason.USER_STOPPED))
+        assertEquals(id, ended.poll(5, TimeUnit.SECONDS))
+        Thread.sleep(100)
+        assertTrue(ended.isEmpty(), "told once")
+    }
+
+    @Test
+    fun `the media layer hears when the sender's connection is lost`() {
+        start()
+        val c = client()
+        val id = admit(c)
+        c.close()
+        assertEquals(id, ended.poll(5, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun `the media layer hears when the person taps End, and when the session closes`() {
+        start()
+        val first = client()
+        val id = admit(first)
+        session.endSession(id)
+        assertEquals(id, ended.poll(5, TimeUnit.SECONDS))
+        awaitStatus<GateStatus.Waiting>()
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (session.admitted.isNotEmpty() && System.nanoTime() < deadline) Thread.sleep(10)
+
+        val second = client()
+        val id2 = admit(second, "b")
+        session.close()
+        assertEquals(id2, ended.poll(5, TimeUnit.SECONDS))
+        assertTrue(ended.isEmpty(), "told once")
     }
 
     @Test
@@ -195,6 +269,10 @@ class ReceiverSessionTest {
         assertEquals(GateStatus.Waiting, session.status, "no code left on screen for a server that is gone")
         assertTrue(engine.live.isEmpty(), "the handle is freed")
         assertTrue(session.admitted.isEmpty())
+    }
+
+    private companion object {
+        const val RECEIVER_CLOCK = 987_654_321L
     }
 
     @Test

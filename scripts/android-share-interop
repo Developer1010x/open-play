@@ -1,0 +1,38 @@
+#!/bin/sh
+# Runs the Android sender's approval handshake (android/core-sender: ShareSender,
+# SenderHandshake, the TLS pin, JniSenderPairing over the real pairing.rs)
+# against the real Rust receiver, on this machine, over loopback TLS:
+#
+#   - RustReceiverInteropTest: `receiver_probe` (crates/apps/openplay-receiver/
+#     examples/, `openplay_receiver::start` with the probe pressing Allow) and
+#     the Kotlin sender: a discovered receiver (pinned) and one added by address
+#     (unpinned) let in after Allow and the code, the receiver's proof checked;
+#     a wrong pin (no prompt at all), Decline, a wrong code (refused, nothing
+#     remembered), and a remembered receiver (no code, Allow still asked).
+#
+# The reverse direction (a Rust sender against the Kotlin receiver) is
+# scripts/android-pairing-interop. Needs cargo, GStreamer (the receiver links
+# it) and Java 17 (JAVA_HOME). Prints the totals; skipped tests count as failed.
+#
+#   scripts/android-share-interop
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+
+cargo build --locked -p openplay-crypto-jni --lib
+cargo build --locked -p openplay-receiver --example receiver_probe
+target=${CARGO_TARGET_DIR:-$root/target}
+case $target in /*) ;; *) target="$root/$target" ;; esac
+probe="$target/debug/examples/receiver_probe"
+case $(uname -s) in Darwin) lib="$target/debug/libopenplay_crypto_jni.dylib" ;; *) lib="$target/debug/libopenplay_crypto_jni.so" ;; esac
+[ -x "$probe" ] || { echo "no probe at $probe" >&2; exit 1; }
+[ -f "$lib" ] || { echo "no JNI library at $lib" >&2; exit 1; }
+
+./android/gradlew -p android :core-sender:test --console=plain \
+    --tests org.openplay.core.sender.RustReceiverInteropTest \
+    -Popenplay.jniLib="$lib" -Popenplay.rustReceiver="$probe" --rerun-tasks
+
+xml="android/core-sender/build/test-results/test/TEST-org.openplay.core.sender.RustReceiverInteropTest.xml"
+grep -o '<testcase name="[^"]*"' "$xml" | sed 's/<testcase name=/  ran: /'
+grep -o '<testsuite [^>]*>' "$xml" | sed -E 's/.*tests="([0-9]+)" skipped="([0-9]+)" failures="([0-9]+)" errors="([0-9]+)".*/RustReceiverInteropTest tests=\1 skipped=\2 failures=\3 errors=\4/'
+grep -q 'skipped="0" failures="0" errors="0"' "$xml"

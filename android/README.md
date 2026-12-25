@@ -3,9 +3,11 @@
 The Android app (design: [`docs/android-receiver-design.md`](../docs/android-receiver-design.md);
 issues #184 A1, #185 A2, #186 A3, #187 A4).
 
-> **Status: the plain-Kotlin core and a receiver app without media.** The core is
+> **Status: the plain-Kotlin core and a receiver app that shows a cast.** The core is
 > unit-tested on a desktop JVM. Both APKs run the OpenPlay receiver (#186, #187):
-> mDNS, the TLS signaling server, Allow and the code, no video yet. It has run on
+> mDNS, the TLS signaling server, Allow and the code, and since #188 the cast's
+> video full screen (`docs/evidence/android-video/`: a Rust sender's real offer
+> through the app's TLS server and gate, on the emulator). It has run on
 > an emulator only (`docs/evidence/android-a3/`), never on a phone, and mDNS has
 > not been seen by a Linux `openplay list` (an emulator's NAT carries no
 > multicast). The
@@ -30,6 +32,8 @@ issues #184 A1, #185 A2, #186 A3, #187 A4).
 | `core-drawing` | Pure Kotlin/JVM, no library beyond the JDK (issue #193). Presenter drawing over the video, ported from the receiver window (`crates/apps/openplay-receiver/src/window/annotate.rs`, `annotate/tidy.rs`, `layout.rs`): `Board` (strokes per sender, the five pens, undo on any tile, clear, the stroke and point limits, the 1-pixel step), `Tidy` (a finished stroke snapped to a line, arrow, box or ellipse), `Mapping` (where the picture goes in a view, letterboxed on whole pixels, and a touch to 0..1 across the picture and back) and `Presenter` (two fingers make no ink, Draw needs a sender, the spotlight order). Local only: nothing is sent or saved. Section "Drawing (core-drawing)" below. |
 | `core-reach` | Pure Kotlin/JVM, no library beyond the JDK (issue #200, EXPERIMENTAL). The client side of Reach, ported from `crates/net/openplay-reach`: `ReachId` (generate, parse with the same forgiving typing, the same check character), `RelayAddress` (`wss://`, `ws://` only for a loopback IP), the relay's control messages (`RelayMessage`, `ConnectRequest`, read by its own copy of `StrictJson`), and `ReachClient`: `park()` as a receiver (then `Parked.paired()`), `connect(id)` as a sender, each giving a `RelayPipe` (binary WebSocket frames as a byte stream) over JDK TLS and its own WebSocket client. `ReachTarget.typed` is the only way to make a sender's target, and connects once. See "Reach (core-reach)" below. |
 | `core-airplay` | Pure Kotlin/JVM, no library beyond the JDK. `AirPlayNative`: the native methods of `crates/protocols/openplay-airplay-rx-jni` (OpenPlay's Rust AirPlay receiver; no AirPlay, pairing or FairPlay code is written in Kotlin), and `AirPlayEvent`, the lines it reports. The app's `airplay/` package (both builds) is the "Receive from Apple devices" page: `AirPlayReceiver` (Allow, the code, remembered devices only when ticked, files 0600), `AirPlayDecoder` (`MediaCodec` hardware H.264 onto a surface, low-latency options tried from most to least, each frame released at the time Rust gives) and `AirPlayActivity`. Runs only while the page is open. One real Apple device mirrored to a Lenovo TB-X304L (Android 8.1) on 25 Dec 2026 (`docs/evidence/android-airplay/`); no sound. `./gradlew :core-airplay:test -Popenplay.airplayJniLib=<path>` calls the real Rust library. |
+| `core-media` | Android library (needs the SDK, built only where one is found, like `app`), issue #183/#188. The one WebRTC dependency, `io.github.webrtc-sdk:android` (libwebrtc m150, BSD-3; checks in the design note, section 17). `ReceiverMedia` answers the sender's offer for one admitted sender, held to H.264 and Opus (and the answer checked by core-protocol's `SdpCodecs`), trickle ICE both ways as `SignalingMessage`s, video to a `VideoSink`, and `stats()`. Instrumented tests only (`am instrument`, JUnit 3, no AndroidX); `InteropTest` answers the real Rust sender pipeline (`openplay-pipeline` example `offer_to_android`) and decoded 1280x720 H.264 at 30 fps on the emulator. Used by `app` in both flavours (#188); the board build is shrunk by R8 so libwebrtc's `ScreenCapturerAndroid` is not in it (see "The board cannot capture"). Never run on a phone. |
+| `core-sender` | Pure Kotlin/JVM (issues #190, #192). The phone as a **sender**: `ReceiverTarget` with two types, `Discovered` (from `_openplay._tcp`, TLS pinned to its `fp`, no fallback) and `Manual` (typed address, unpinned, the code binds the certificate this connection saw); the TLS pin; a WebSocket client; and `SenderHandshake`, the port of `handshake.rs`: a `session_accept` before the receiver proved the code or the remembered secret is refused, no timeout that accepts, Stop checked every 200 ms. `ShareSender` connects, sends `SessionRequest` (H.264, Opus only with sound on, the name sanitised) and runs the handshake; pairing is `JniSenderPairing` over core-crypto's JNI. See "Share screen (core-sender and the phone app)" below. |
 | `core-media` | Android library (needs the SDK, built only where one is found, like `app`), issue #183/#188. The one WebRTC dependency, `io.github.webrtc-sdk:android` (libwebrtc m150, BSD-3; checks in the design note, section 17). `ReceiverMedia` answers the sender's offer for one admitted sender, held to H.264 and Opus (and the answer checked by core-protocol's `SdpCodecs`), trickle ICE both ways as `SignalingMessage`s, video to a `VideoSink`, and `stats()`. Instrumented tests only (`am instrument`, JUnit 3, no AndroidX); `InteropTest` answers the real Rust sender pipeline (`openplay-pipeline` example `offer_to_android`) and decoded 1280x720 H.264 at 30 fps on the emulator. Not used by `app` yet; on the board it would trip `verifyBoard*NoCapture` (libwebrtc ships `ScreenCapturerAndroid`). Never run on a phone. |
 
 The Rust originals: `crates/core/openplay-protocol/src/message.rs` (wire format and
@@ -95,6 +99,20 @@ no permission, only the dialog, so the manifest alone cannot show it) or to
 `org.openplay.app.share`. A library that brings one of these in fails it too,
 because the merged manifest and the final dex are what is read.
 
+The board receives video through libwebrtc (`core-media`), whose AAR contains
+`org.webrtc.ScreenCapturerAndroid`, a MediaProjection user. So every board
+variant, debug included, is minified by R8 with `app/board-r8.pro`: it keeps
+every class of ours and of libwebrtc (their native code finds them by name over
+JNI) except `ScreenCapturerAndroid` and its inner classes, with no obfuscation
+or optimisation. The check reads the shrunk dex, so it is as strict as before:
+take the exclusion out of `board-r8.pro`, or turn minify off, and
+`verifyBoardDebugNoCapture` fails on `Landroid/media/projection/`. The phone
+build is not shrunk. libwebrtc also needs `org.jni_zero.**`, which its native
+code looks up while loading: without it the board app aborted on the first
+cast (emulator, #188). The same check therefore also fails if the shrunk dex
+lacks `org.jni_zero.JniZero`, `org.webrtc.PeerConnectionFactory` or
+`org.openplay.core.crypto.Pairing`.
+
 ### Fixtures
 
 The tests read the shared vectors from `../fixtures` directly; they are never
@@ -145,7 +163,15 @@ What runs:
 - `ReceiverSessionTest` (core-net): the session loop over the real server with a
   stand-in engine: Allow then the right proof, media messages only after that, a
   wrong proof and a second guess, `busy` for a second sender, a sender that leaves
-  takes its code with it, nothing logged holds the code.
+  takes its code with it, nothing logged holds the code; a `ping` from a sender
+  let in is answered with a `pong` holding this device's clock and never reaches
+  media; the media layer is told once when a sender leaves by `session_end`, by
+  End, by its connection closing, or by the session closing.
+- `CastSessionsTest`, `CastStatusTest` (app, JVM unit tests, both flavours): media
+  only for a sender let in, one engine shared and freed after the last cast,
+  every way out frees the media, a failed media path ends the session, an
+  interrupted one after 10 s unless it comes back; no live status says "ended",
+  "failed", "stopped" or "error"; the Second Screen size to pick for a screen.
 - `PairedSendersFileTest` (core-crypto): the file as serde_json writes it, read
   back from a Rust-written one, modes, a damaged file kept aside, forget all.
 - `JniPairingEngineTest` (core-crypto): **skipped** unless
@@ -569,9 +595,27 @@ that wraps it; whether Conscrypt does the same on Android is not known yet.
   remembered devices"), the prompt (the sender's name, "The name is chosen by
   the sender", "Remember this device" unticked each time, Allow and Deny off for
   800 ms by `core-net`'s `QuestionSlot`, a port of `window/question.rs`), the code
-  page (Cancel always works, as on the desktop) and "Connected — video comes in
-  a later release". The display name is the device name, else the model, if it
-  passes `checkName`.
+  page (Cancel always works, as on the desktop) and the cast. The display name
+  is the device name, else the model, if it passes `checkName`. The waiting page
+  also gives the screen's size and the Second Screen size to pick on the computer
+  for it (#189; the wire has no field for the receiver's size, so the person
+  picks it).
+- The cast (#188): `ReceiverSession` answers pings itself and hands SDP and ICE
+  of a sender let in to `CastSessions`, which makes one `core-media`
+  `ReceiverMedia` per sender when the gate lets it in, and one libwebrtc
+  `MediaEngine` while any cast exists. The answer and the receiver's candidates
+  go back through the server. Frames go to a `SurfaceViewRenderer`, full screen,
+  system bars hidden, centred at the video's own aspect ratio (letterboxed, never
+  cropped or stretched), with a bar holding the status ("Connecting to …",
+  "Casting from …", "Connection interrupted, waiting for …") and End; a tap on
+  the video shows or hides the bar. Turning the device does not restart the cast
+  (the activity handles the configuration change). Sound plays through
+  libwebrtc's audio module, with audio focus held while a cast is up; nothing
+  records. Every way out frees the media, then the view, then the engine: the
+  sender's `session_end`, End, the connection closing, libwebrtc reporting the
+  connection failed, or the path staying interrupted for 10 s. While a cast is
+  up the app logs once a second `cast stats fps=… decode_ms=… kbps=… frames=…
+  dropped=… lost=… size=… decoder=…` (numbers only).
 - Backups and device-to-device transfer exclude every file
   (`res/xml/data_extraction_rules.xml`), so the key and remembered secrets stay
   on the device.
@@ -586,13 +630,188 @@ ANDROID_HOME=... scripts/android-jni-build      # or: scripts/android-jni-build 
 
 CI's `android-app.yml` runs it before assembling, so its APKs can pair.
 
+## Share screen (core-sender and the phone app)
+
+The phone shares its screen, and optionally its sound, to a computer running
+`openplay-receiver` (#190, #192). Phone build only: `src/phone/.../share/`, the
+`mediaProjection` foreground service and its permissions are in the phone
+manifest, and `verifyBoard*NoCapture` refuses `org/openplay/app/share/`,
+`org/openplay/core/sender/`, any foreground service and `RECORD_AUDIO` in a
+board build.
+
+- **Who to share to.** "Share screen" (from the main page) lists receivers found
+  with `NsdManager` (multicast lock held while browsing; entries without an
+  address or a valid `fp` are dropped, names cleaned, at most 64), or takes an
+  address. A typed address connects unpinned and the page says the code is the
+  check; nothing from the network can make a `Manual` target.
+- **Handshake.** `core-sender`'s `ShareSender`: Allow is pressed on the
+  computer, then the code shown there is typed on the phone, then the
+  receiver's proof is checked; only then is the screen captured (Android's
+  dialog comes first, when Share is pressed). Every share asks
+  for the code: remembered receivers wait for an Android Keystore store
+  (design note, decision 7). A lost session reconnects (up to 3 times) only through a new
+  Allow, on the same capture.
+- **Capture.** Android's own dialog every time (`createScreenCaptureIntent`, the
+  result used once and never stored), then libwebrtc's `ScreenCapturerAndroid`
+  in the foreground service, scaled to at most 1280 on the long side, 30 fps.
+  The notification names the receiver and has Stop; Stop on the page, Stop in
+  the notification, the projection ending (revoked, or ended by the system),
+  "Stop after N min" and a refusal each end the share and send `session_end`.
+- **Encoder.** `ShareEncoderFactory`: H.264 Constrained Baseline 3.1,
+  packetization-mode 1, only. libwebrtc's hardware factory first; otherwise the
+  platform's `MediaCodec` H.264 encoder through `MediaCodecH264Encoder` (I420 or
+  NV12 in byte buffers, as the codec lists; bitrate from libwebrtc's congestion
+  control through `PARAMETER_KEY_VIDEO_BITRATE`; key frames on request and every
+  2 s with SPS/PPS in front). That is the emulator's path
+  (`c2.android.avc.encoder`).
+- **Sound** ("Share phone sound", off by default, Android 10+). libwebrtc's own
+  recording is switched off (`setAudioRecordEnabled(false)`), so it never opens
+  the microphone; `PlaybackAudio` fills its buffers from an `AudioRecord` built
+  with an `AudioPlaybackCaptureConfiguration` on the share's projection (media,
+  game and unknown usages). Android asks for `RECORD_AUDIO` for that, and only
+  when the switch is on. Apps that opt out of capture, and calls, are silent,
+  and the page says so. Opus is offered only with the switch on.
+- **Offer.** `SenderPeer`: the offerer, codec preferences H.264 (+ rtx) and Opus,
+  offer checked under 16 KiB, trickle ICE both ways, no STUN or TURN.
+
+Tests: `./gradlew :core-sender:test` (handshake states with a fake pairing that
+keeps the JNI handle rules, the pin against core-net's Kotlin server, targets,
+names, the fingerprint fixture); `scripts/android-share-interop` runs the
+Kotlin sender against the **real Rust receiver** (`receiver_probe`, below) over
+loopback: pinned, by address, wrong pin (no prompt), Decline, wrong code,
+remembered. The emulator cast is in `docs/evidence/android-share/`.
+
+`crates/apps/openplay-receiver/examples/receiver_probe.rs` is
+`openplay_receiver::start` with no window, pressing Allow and handing the code
+to the test through a 0600 file; it logs decoded frames and can save one.
+
+## Touch control, Camera Link and Notice Sync from the phone
+
+During a share, the phone can ask the computer for three abilities (#199,
+#191, #198). Phone build only; all three ride on the share's own session and
+peer connection, and nothing happens without a share.
+
+- **Asking.** `core-sender`'s `AbilityClient`: after `SessionAccept` the phone
+  sends the v3 `ability` request only when the person chooses it, and opens
+  that ability's data channel (`input`, `camera`, `notices`) only after the
+  computer's `grant`. A grant that was not asked for opens nothing; a deny, the
+  computer's stop, the phone's stop, the channel closing and the share ending
+  each close it; there is no timeout that turns waiting into a yes. A request
+  from the computer is answered `unsupported`. The offer carries the base
+  channel `openplay` only when the receiver said `data_channels`.
+  `ShareDataChannel` (share package) is core-links' `DataChannel` over
+  libwebrtc's, with the computer's 1 MiB send limit; `ShareAbilities` drives
+  everything on one thread with a 16 ms timer.
+- **Control the computer.** A touchpad (one finger moves, a tap clicks, hold to
+  drag, two fingers scroll, as `TouchTrackpad`) and a keyboard field (US layout,
+  `TypedKeys`; no suggestions, `IME_FLAG_NO_PERSONALIZED_LEARNING`), sent by
+  core-input's `TouchControl` and `InputChannel` with heartbeats. Every exit
+  sends the releases and a release-all; leaving the page stops control.
+  `TouchControl.onKey` is the one new hook in core-input.
+- **Use as webcam.** `CameraEncoder`: Camera2 straight into the platform's
+  MediaCodec H.264 encoder (Constrained Baseline where known, else Baseline;
+  Annex B with SPS/PPS before each key frame, key frame every second),
+  1280x720 or the nearest size the camera offers, 30 fps, sent by core-camera's
+  `CameraChannel` in 16383-byte pieces. The CAMERA permission is asked only when
+  Start is tapped; the camera opens only after the computer answers `started`;
+  a red bar shows while it is open, with Stop; leaving the page stops it. The
+  board build has no camera: `verifyBoard*NoCapture` refuses camera2, Camera,
+  `org/openplay/app/webcam/` and `org/openplay/core/camera/`, and
+  `board-r8.pro` removes libwebrtc's `Camera1*`/`Camera2*` capturers.
+- **Send notifications.** A switch on the share page. `NoticeRelay.attachChannel`
+  puts `NoticeChannel` under the listener; only apps on the phone's own allow
+  list (empty by default) are read. A private notification is sent only as
+  `Notification.publicVersion`, a secret one never; the person's lock-screen
+  setting for the channel can only make that stricter. Removed notifications
+  are withdrawn.
+
+Proof on the emulator against the real Rust receiver:
+`docs/evidence/android-phone-abilities/` (`receiver_probe` built with
+`--features probe`, which puts fakes in place of the input portal,
+v4l2loopback and D-Bus behind the receiver's real hubs). Never tried on a real
+phone or with a real desktop's portal, camera device or notification server.
+## Quick Send, Shared Clipboard and Pick Up in the app (#195-#197)
+
+`app/src/main/kotlin/org/openplay/app/receive/links/`, both flavours. The phone or
+board is the receiver of a computer's cast; the Rust originals are the receiver's
+`net/files.rs` and `net/clipboard.rs`.
+
+- The gate now says `data_channels: true` and hands ability messages of an
+  admitted sender to `LinksHub` (`GateConfig.dataChannels`, `Gate(onAbility = …)`;
+  without a handler a request is still `unsupported`, and a stranger gets nothing).
+  The hub runs on its own thread with core-abilities' `Abilities` and one prompt.
+- **One question at a time.** The screen shows the gate's Allow or code page
+  first, then an ability question ("… wants to send you files / share your
+  clipboard / open links here"), then a transfer's Accept page, then a link's
+  Open page, never two at once; the cast steps aside while one is up. Every
+  button is off for 800 ms after its page appears. Grants are for the cast only
+  (the wire has no "always"); a no, or Stop pressed here, stands for the cast; a
+  question taken back three times is not asked again. Grants are keyed by the
+  connection, not the id the sender states.
+- **Data channels** (core-media `WebRtcDataChannel`, core-links' `DataChannel` over
+  libwebrtc): the sender's base channel `openplay` is kept; `files`, `clipboard`
+  and `link` only while that grant stands (`LinksHub.accepts`, read when the
+  channel opens), checked again on the links thread, one per label, valid labels
+  only. Stop, the sender's stop and the session's end close them. Rust's limits:
+  16 KiB a message (a bigger one closes the channel), 1 MiB of unread messages,
+  and `send` is busy past 1 MiB waiting to go out.
+- **Quick Send**: the offer shows the sanitised names (8, then "and N more") with
+  Accept and Decline; progress with Cancel; files arrive as `.openplay-…part`
+  (0600) in a folder of their own under `noBackupFilesDir/quick-send` and get
+  their names only once size and SHA-256 match. `StagingSink` is core-links'
+  `DirectorySink` with one change: install is a rename to a free name, because
+  an app may not make hard links in its own data on Android (the emulator
+  refused `DirectorySink`'s with "disk"). Then the verified files are copied out,
+  never over a file: to `Download/OpenPlay` through MediaStore on API 29+, to the
+  app's folder (`Android/data/<package>/files/Download`) on 26–28, with no
+  storage permission. Nothing is opened. Half files of a run that was killed are
+  removed at the next start, and files verified but not copied out are copied then.
+- **Shared Clipboard**, on demand: text from the computer goes on the clipboard
+  marked `EXTRA_IS_SENSITIVE` (API 33+, so the system shows no preview). "Send
+  clipboard" reads the clipboard on the press only: Android 10 and later let an
+  app read it only while it is on screen, and the question page says so. A copy
+  marked sensitive is refused (`SourceHints.concealed`), as is anything over
+  64 KiB, not plain text, or with control characters; 5 items per 10 s.
+  Rust's 60 s "waited too long" rule is not needed: text is written as it comes.
+- **Pick Up**: Rust has no transport for it yet. This app reads a `link` channel
+  (the ability's name, as protocol 3 says), one link per message as UTF-8 text;
+  that framing is this app's and the `cast_to_android` example's only, and the
+  desktop receiver answers `link` with `unsupported`. Each link goes through
+  core-links' `LinkPrompt` (a hostile one is refused before any prompt; three
+  refused in a row close the channel and stop the grant) and is shown with the
+  host and the full link, Open and Dismiss. Open starts an `ACTION_VIEW` Intent;
+  nothing opens by itself. Sending a link from the phone is not built.
+- Logs carry counts, steps and exception classes only: never clipboard text, a
+  file name, a link, or a message's content.
+
+Tested: `LinksHubTest`, `ReceivedFilesTest`, `StagingSinkTest` (JVM), and on the
+emulator with the real Rust sender (`docs/evidence/android-links/`).
+
 ## What is missing
 
 - **Reach in the app (#200).** TLS over a pipe on Android (Conscrypt; only the
   JDK was used), STUN, the Reach screens (the app shows neither `ReachText` nor
   an ID yet), and phone media. Never tried between two networks, nor on a device.
-- **libwebrtc and Share.** After `SessionAccept` the app shows the sender as
-  connected and drops its SDP, ICE and pings (#188).
+- **The cast on a real phone or tablet (#188, #189).** Video has been shown on
+  the emulator only, from a Rust sender on the same laptop through `adb forward`
+  (`docs/evidence/android-video/`). Not done: a 10-minute cast from a Linux
+  computer to a phone over Wi-Fi with a photo, hardware `MediaCodec` numbers,
+  sound heard (the emulator run sends silence), reconnecting after a lost
+  connection (a reconnect asks Allow again, as on the computer), and #189's
+  window dragged to a tablet on GNOME with its delay measured. The receiver's
+  size is not sent to the computer (no wire field; `PROTOCOL_VERSION` stays 3),
+  so the waiting page names the Second Screen size to pick. Data channels
+  (Quick Send, Clipboard) are not offered by the app's gate yet.
+- **Share on a real phone (#190, #192).** Shown on the emulator only, to a Rust
+  receiver on the laptop through a typed address: no real phone, no mDNS
+  discovery, no hardware encoder, no cast longer than a minute, and no
+  remembered receivers (every share asks for the code).
+  so the waiting page names the Second Screen size to pick.
+- **Quick Send, Shared Clipboard and Pick Up on a phone (#195-#197).** Run on the
+  emulator only, from a Rust sender on the same laptop. Not done: a 1 GB folder
+  both ways, the phone as the sender of files, clipboard text or links, a
+  password manager's copy on a real phone, and Pick Up from the desktop apps
+  (they have no Pick Up transport).
 - **mDNS seen from a computer.** `NsdReceiverAdvertiser` registers (the log says
   so on the emulator), but a Linux `openplay list` finding a phone needs a real
   phone on the same Wi-Fi: issue #186's "done when" is **not** met yet.
@@ -607,11 +826,9 @@ CI's `android-app.yml` runs it before assembling, so its APKs can pair.
   closing the raw TCP socket and never closes the `SSLSocket` on top (closing it
   can block); whether Conscrypt then frees its native TLS state promptly, or only
   at garbage collection, has to be checked on a device.
-- `core-media`, from the design note's layout.
 - Replaying `fixtures/crypto` on the JVM. The vectors use fixed randomness, and
   the JNI handles make their own code and nonces, so they cannot be fed through
   `Pairing`; they stay checked by `cargo test -p openplay-crypto-jni`.
 - The JNI library has been loaded by ART on the emulator (x86_64) only, never
   on an arm64 phone.
-- Ping/pong, SDP and ICE handling. The gate leaves them to the media layer, which
-  takes them only for a connection where `Gate.isAdmitted` is true.
+- Bitrate hints from the receiver to the sender: the app sends none.

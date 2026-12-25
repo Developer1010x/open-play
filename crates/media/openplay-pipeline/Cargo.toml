@@ -29,3 +29,6 @@ openplay-crypto = { workspace = true }
 # The data channel loopback test sends real protocol messages.
 openplay-protocol = { workspace = true }
 serde_json = { workspace = true }
+# examples/cast_to_android.rs: the sender's handshake over real TLS signaling.
+openplay-signaling = { workspace = true }
+url = { workspace = true }

@@ -248,6 +248,8 @@ async fn connection(
         drains: Vec::new(),
     };
     let mut buf: Vec<u8> = Vec::new();
+    // Told what the person answered to this connection's `/pair-pin-start`.
+    let mut pending: Option<oneshot::Receiver<bool>> = None;
     let mut mirror_task: Option<MirrorTask> = None;
     let mut chunk = vec![0u8; 16 * 1024];
     let result = async {
@@ -282,28 +284,37 @@ async fn connection(
                 let reply = match outcome {
                     Outcome::Reply(r) => r,
                     Outcome::ReplyThenAsk(r, ask) => {
-                        let (tx, decision) = oneshot::channel();
-                        let ticket = ask.ticket;
-                        let serial = rx.gate.attempt_undecided(ticket);
                         send(&mut stream, &r, &req.protocol, cseq).await?;
+                        let ticket = ask.ticket;
+                        // The gate may have moved while the reply was sent
+                        // (another connection of the same device verified),
+                        // and the attempt with it: then there is nothing to
+                        // ask about.
+                        let Some(serial) = rx.gate.attempt_undecided(ticket) else {
+                            continue;
+                        };
+                        let (tx, decision) = oneshot::channel();
                         rx.gate.admission().ask(ask, tx);
                         // The answer goes to the gate, not to this
                         // connection: an Apple device closes it at once and
-                        // sends the code on a new one.
-                        if let Some(serial) = serial {
-                            let gate = rx.gate.clone();
-                            tokio::spawn(async move {
-                                // No answer in time, or a dropped reply, is Deny.
-                                let allowed = matches!(
-                                    tokio::time::timeout(ATTEMPT_LIFE, decision).await,
-                                    Ok(Ok(true))
-                                );
-                                if gate.attempt_decided(ticket, serial, allowed) && allowed {
-                                    tokio::time::sleep(ATTEMPT_LIFE).await;
-                                    gate.expire_attempt(ticket, serial);
-                                }
-                            });
-                        }
+                        // sends the code on a new one. This connection, if it
+                        // is still here, is only told what the answer was.
+                        let (told_tx, told_rx) = oneshot::channel();
+                        pending = Some(told_rx);
+                        let gate = rx.gate.clone();
+                        tokio::spawn(async move {
+                            // No answer in time, or a dropped reply, is Deny.
+                            let allowed = matches!(
+                                tokio::time::timeout(ATTEMPT_LIFE, decision).await,
+                                Ok(Ok(true))
+                            );
+                            let applied = gate.attempt_decided(ticket, serial, allowed);
+                            let _ = told_tx.send(allowed);
+                            if applied && allowed {
+                                tokio::time::sleep(ATTEMPT_LIFE).await;
+                                gate.expire_attempt(ticket, serial);
+                            }
+                        });
                         continue;
                     }
                     Outcome::AskThenReply(ask) => {
@@ -370,14 +381,26 @@ async fn connection(
             } else {
                 UNVERIFIED_IDLE
             };
-            let Ok(n) = tokio::time::timeout(idle, stream.read(&mut chunk)).await else {
-                return Ok(());
-            };
-            let n = n?;
-            if n == 0 {
-                return Ok(());
+            tokio::select! {
+                d = async { pending.as_mut().expect("guarded").await }, if pending.is_some() => {
+                    pending = None;
+                    // Deny (or no answer) for a connection that had paired
+                    // or was casting: the gate has ended its attempt and
+                    // freed itself, so it must not carry on casting without
+                    // it. Close it, which ends its cast.
+                    if !d.unwrap_or(false) && conn.is_verified() {
+                        return Ok(());
+                    }
+                }
+                n = tokio::time::timeout(idle, stream.read(&mut chunk)) => {
+                    let Ok(n) = n else { return Ok(()) };
+                    let n = n?;
+                    if n == 0 {
+                        return Ok(());
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                }
             }
-            buf.extend_from_slice(&chunk[..n]);
         }
     }
     .await;

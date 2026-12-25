@@ -96,6 +96,12 @@ Exit status 0 after SIGTERM, and no `uxplay` process was left. Under `timeout 5`
 
 ## What was built
 
+**Beside it (23 Dec 2026):** OpenPlay's own Rust receiver is a second switch
+on the same page, off at every start, behind OpenPlay's Allow and a 4-digit
+code (`docs/airplay-rust-receiver.md`, slice 8). Only one of the two switches
+can be on. UxPlay stays the default until an iPhone has been tried with the
+Rust receiver; nothing below changed.
+
 `crates/apps/openplay-receiver/src/uxplay.rs` (Linux only) and the switch in `src/window/apple.rs` on the waiting page. Off at every start; the switch is drawn only if a binary is found (`$OPENPLAY_UXPLAY` as an absolute path, then next to the executable, then, in a debug build only, `target/uxplay/uxplay` of the source checkout; a relative path is never run). It starts UxPlay with `-fs` (its own fullscreen window).
 
 ### The code (22 Dec 2026)

@@ -1,6 +1,7 @@
 //! The receiving side of OpenPlay: network sessions and the screen which shows
 //! them. The `openplay-receiver` binary (smart boards) and the PC app use it.
 
+mod airplay_rx;
 #[cfg(feature = "captions")]
 mod captions;
 #[cfg(feature = "captions-download")]
@@ -26,6 +27,8 @@ pub use captions_download::PinnedModelInstaller;
 pub use captions_model::ModelInstaller;
 #[cfg(feature = "captions-whisper")]
 pub use captions_whisper::WhisperProvider;
+#[cfg(feature = "probe")]
+pub use net::probe;
 pub use net::{start, NetHandle, ReachSettings, ReachView};
 pub use openplay_signaling::ConnectionId;
 pub use window::ReceiverWindow;

@@ -144,6 +144,19 @@ enum Command {
     ClipboardSend(ConnectionId, ClipboardText),
     /// Stop sharing clipboards with this device. Its cast carries on.
     ClipboardStop(ConnectionId),
+    /// The answer to a touch control, camera or notices question.
+    PhoneDecide {
+        connection: ConnectionId,
+        prompt: PromptId,
+        ability: openplay_abilities::Ability,
+        allow: bool,
+    },
+    /// Stop one of those for this device. Its cast carries on.
+    PhoneStop(ConnectionId, openplay_abilities::Ability),
+    /// The window drew the "being controlled" indicator.
+    InputDrawn(ConnectionId),
+    /// "Show this phone's notices" was switched.
+    NoticesShow(ConnectionId, bool),
 }
 
 /// Clipboard text on its way from the window to the session loop. Its
@@ -172,6 +185,9 @@ pub struct NetHandle {
     files: SharedFiles,
     reach: reach::ReachControl,
     clipboard: SharedClipboardView,
+    phone: SharedPhoneView,
+    apple: crate::airplay_rx::AppleScreen,
+    has_pending: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[cfg(test)]
@@ -198,12 +214,18 @@ impl NetHandle {
                 SharedTiles::default(),
             ),
             clipboard,
+            phone: SharedPhoneView::default(),
+            apple: Default::default(),
+            has_pending: Default::default(),
         };
         let next = move || match sent.try_recv() {
             Ok(Command::ClipboardSend(connection, text)) => Some((connection, text.0)),
             Ok(Command::ClipboardDecide {
                 connection, allow, ..
             }) => Some((connection, format!("decide {allow}"))),
+            Ok(Command::NoticesShow(connection, show)) => {
+                Some((connection, format!("notices {show}")))
+            }
             _ => None,
         };
         (net, next)
@@ -353,9 +375,70 @@ impl NetHandle {
         self.send(Command::ClipboardStop(connection));
     }
 
+    /// What to show about touch control, Camera Link and Notice Sync.
+    pub fn phone(&self) -> PhoneView {
+        self.phone.lock().map(|v| v.clone()).unwrap_or_default()
+    }
+
+    /// Answers the touch control, camera or notices question on screen.
+    pub fn decide_phone(&self, ask: &PhoneAsk, allow: bool) {
+        self.send(Command::PhoneDecide {
+            connection: ask.connection,
+            prompt: ask.prompt,
+            ability: ask.ability,
+            allow,
+        });
+    }
+
+    /// Stops `ability` for `connection`: control comes back, the camera
+    /// goes off, or its notices come down. The cast carries on.
+    pub fn stop_phone(&self, connection: ConnectionId, ability: openplay_abilities::Ability) {
+        self.send(Command::PhoneStop(connection, ability));
+    }
+
+    /// Tells the session the "being controlled" indicator is on screen.
+    pub fn input_indicator_drawn(&self, connection: ConnectionId) {
+        self.send(Command::InputDrawn(connection));
+    }
+
+    /// Switches "Show this phone's notices" for `connection`.
+    pub fn show_notices(&self, connection: ConnectionId, show: bool) {
+        self.send(Command::NoticesShow(connection, show));
+    }
+
+    /// Tells the session whether a question is on screen; touch control is
+    /// paused while one is. Called by the window on every frame.
+    pub fn set_question_on_screen(&self, on_screen: bool) {
+        if let Ok(mut view) = self.phone.lock() {
+            view.question_on_screen = on_screen;
+        }
+    }
+
+    /// Takes the phone abilities' note off the screen.
+    pub fn dismiss_phone_note(&self) {
+        if let Ok(mut view) = self.phone.lock() {
+            view.note = None;
+        }
+    }
+
     /// Senders which can skip the code.
     pub fn paired(&self) -> &PairedStore {
         &self.paired
+    }
+
+    /// The Apple receiver's prompt, code and cast, which this side checks
+    /// before it raises a prompt of its own.
+    pub(crate) fn apple_screen(&self) -> crate::airplay_rx::AppleScreen {
+        self.apple.clone()
+    }
+
+    /// What an Apple device must not interrupt.
+    pub(crate) fn openplay_side(&self) -> crate::airplay_rx::OpenPlaySide {
+        crate::airplay_rx::OpenPlaySide {
+            status: Arc::clone(&self.status),
+            tiles: Arc::clone(&self.tiles),
+            pending: Arc::clone(&self.has_pending),
+        }
     }
 
     /// Answers a pending consent prompt. Refusing also cancels a code which is
@@ -380,6 +463,15 @@ impl NetHandle {
 /// address by hand can still connect. So both parts report errors separately
 /// and the app is not aborted.
 pub fn start(config: &AppConfig) -> Result<NetHandle> {
+    start_inner(config, |_| {})
+}
+
+/// [`start`], with `install` run on the session loop before its first
+/// message: the `probe` feature puts fakes in place of the system services.
+fn start_inner(
+    config: &AppConfig,
+    install: impl FnOnce(&mut SessionLoop) + Send + 'static,
+) -> Result<NetHandle> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -484,12 +576,22 @@ pub fn start(config: &AppConfig) -> Result<NetHandle> {
     let loop_reach = reach.shared();
     let clipboard = SharedClipboardView::default();
     let loop_clipboard = Arc::clone(&clipboard);
+    let phone = SharedPhoneView::default();
+    let loop_phone = Arc::clone(&phone);
+    let apple = crate::airplay_rx::AppleScreen::default();
+    let loop_apple = apple.clone();
+    let has_pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let loop_has_pending = Arc::clone(&has_pending);
     runtime.spawn(async move {
         let mut session = SessionLoop::new(loop_config, loop_status, undiscoverable, security);
+        session.apple = loop_apple;
+        session.has_pending = loop_has_pending;
         session.tiles = loop_tiles;
         session.files.view = loop_files;
         session.reach = loop_reach;
         session.clipboard.view = loop_clipboard;
+        session.phone.set_view(loop_phone);
+        install(&mut session);
         session.run(incoming_rx, commands_rx).await;
     });
 
@@ -505,6 +607,9 @@ pub fn start(config: &AppConfig) -> Result<NetHandle> {
         files,
         reach,
         clipboard,
+        phone,
+        apple,
+        has_pending,
     })
 }
 
@@ -617,10 +722,17 @@ struct SessionLoop {
     reach: reach::SharedReach,
     /// Shared Clipboard: who clipboards are shared with. See `clipboard.rs`.
     clipboard: clipboard::ClipboardHub,
+    /// Touch control, Camera Link and Notice Sync. See `abilities.rs`.
+    phone: abilities::PhoneHub,
     /// Data channels the accept rule let through, tagged with their session.
     /// The sending end is cloned into each session's forwarding task.
     channels_tx: mpsc::UnboundedSender<(ConnectionId, OpenedChannel)>,
     channels_rx: Option<mpsc::UnboundedReceiver<(ConnectionId, OpenedChannel)>>,
+    /// An Apple device's prompt, code or cast: while one is up, a sender gets
+    /// `Busy`. See `gate.rs` and `crate::airplay_rx`.
+    apple: crate::airplay_rx::AppleScreen,
+    /// `pending` is not empty, for the Apple side (`sync_pending`).
+    has_pending: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// A source which was turned down by the user or failed the code. Its requests
@@ -633,12 +745,56 @@ struct Cooldown {
     last: std::time::Instant,
 }
 
+/// Test hooks for `examples/receiver_probe` only (feature `probe`, in no
+/// release build): the real receiver, its gate and its hubs, with fakes in
+/// place of the RemoteDesktop portal, the v4l2loopback device and the
+/// desktop's notifications, so a test can see what a phone sent through the
+/// receiver's own rules. Nothing here lets a device in: Allow, the code and
+/// each ability's question are the receiver's own.
+#[cfg(feature = "probe")]
+pub mod probe {
+    use super::*;
+
+    pub use super::notices::DesktopCall;
+    pub use super::PhoneAsk;
+    pub use openplay_abilities::platform::fake::FakeInputInjector;
+
+    /// The virtual camera the probe supplies in place of a v4l2loopback device.
+    pub type ProbeCamera = Box<dyn openplay_abilities::camera_link::VirtualCamera + Send>;
+
+    /// What stands in for the system services.
+    pub struct Fakes {
+        /// Gets every input event the host plays.
+        pub input: Arc<FakeInputInjector>,
+        /// Every notice shown and taken down.
+        pub desktop: Arc<Mutex<Vec<DesktopCall>>>,
+        /// Called when Camera Link looks for a device.
+        pub camera: Arc<dyn Fn() -> Option<ProbeCamera> + Send + Sync>,
+    }
+
+    /// [`start`](super::start) with [`Fakes`].
+    pub fn start_with_fakes(config: &AppConfig, fakes: Fakes) -> Result<NetHandle> {
+        super::start_inner(config, move |session| {
+            session.phone.input.backend = input::Backend::Fake(fakes.input, true);
+            session.phone.notices.desktop = notices::Desktop::Fake(fakes.desktop);
+            let find = fakes.camera;
+            session.phone.camera.find = Arc::new(move || find().map(camera::AnyCamera));
+        })
+    }
+}
+
+mod abilities;
+mod camera;
 mod clipboard;
 mod files;
 mod gate;
+mod input;
+mod notices;
 mod reach;
 mod session;
 
+#[allow(unused_imports)] // The window reads them through `PhoneView`.
+pub use abilities::{CameraShown, InputShown, NoticesPeer, PhoneAsk, PhoneView, SharedPhoneView};
 pub use clipboard::{ArrivedText, ClipboardAsk, ClipboardPeer, ClipboardView, SharedClipboardView};
 pub use files::{FilesAsk, FilesView, SharedFiles, TransferStage, TransferView};
 use openplay_pipeline::OpenedChannel;

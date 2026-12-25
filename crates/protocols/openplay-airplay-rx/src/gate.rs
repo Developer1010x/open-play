@@ -57,9 +57,10 @@ pub trait Admission: Send + Sync + 'static {
     fn remembered(&self, device_key: &[u8; 32]) -> Option<String>;
     /// A device paired with the code and started a cast: remember its key.
     fn remember(&self, device_key: &[u8; 32], name: &str);
-    /// A cast started (video may follow) or ended.
-    fn cast_started(&self, name: &str);
-    fn cast_ended(&self);
+    /// The cast of request `ticket` started (video may follow) or ended.
+    /// `cast_ended` names the ticket, so it ends only that device's cast.
+    fn cast_started(&self, ticket: u64, name: &str);
+    fn cast_ended(&self, ticket: u64);
 }
 
 /// How long a key that has just paired with the code may skip a second
@@ -130,6 +131,12 @@ impl Gate {
                 true
             }
         }
+    }
+
+    /// Some connection holds the gate: a prompt, a code, a pairing on its
+    /// way to SETUP, or a cast.
+    pub fn held(&self) -> bool {
+        self.lock().owner.is_some()
     }
 
     pub fn owns(&self, conn: u64) -> bool {
@@ -289,7 +296,9 @@ impl Gate {
     }
 
     /// Hand the gate from one connection to another (pairing on one,
-    /// verifying on the next).
+    /// verifying on the next). Anything `from` still shows (it may have asked
+    /// again with `/pair-pin-start`) comes down: once `from` no longer owns
+    /// the gate, its own `release` would never clear it.
     fn transfer(&self, from: u64, to: u64) -> bool {
         let mut s = self.lock();
         match s.owner {
@@ -297,8 +306,23 @@ impl Gate {
                 s.owner = Some(to);
                 true
             }
-            Some(o) if o == from || o == to => {
+            Some(o) if o == to => true,
+            Some(o) if o == from => {
                 s.owner = Some(to);
+                // Under the lock, as in `release`: names `from`'s ticket only.
+                // An attempt `from` asked for or carried goes with it.
+                match s.attempt.take() {
+                    Some(a) if a.ticket == from || a.holder == Some(from) => {
+                        self.admission.clear(a.ticket);
+                        if a.ticket != from {
+                            self.admission.clear(from);
+                        }
+                    }
+                    other => {
+                        s.attempt = other;
+                        self.admission.clear(from);
+                    }
+                }
                 true
             }
             Some(_) => false,

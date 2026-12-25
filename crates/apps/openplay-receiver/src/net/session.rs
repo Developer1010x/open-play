@@ -21,6 +21,8 @@ impl SessionLoop {
     ) -> Self {
         let files_paired = security.paired.clone();
         let (channels_tx, channels_rx) = mpsc::unbounded_channel();
+        let files = files::FilesHub::new(files_paired, openplay_common::downloads_dir());
+        let phone = abilities::PhoneHub::new(Arc::clone(&files.rules), Default::default());
         Self {
             config,
             status,
@@ -31,11 +33,14 @@ impl SessionLoop {
             tiles: SharedTiles::default(),
             cooldowns: HashMap::new(),
             prompted: HashMap::new(),
-            files: files::FilesHub::new(files_paired, openplay_common::downloads_dir()),
+            files,
+            phone,
             reach: Default::default(),
             clipboard: clipboard::ClipboardHub::default(),
             channels_tx,
             channels_rx: Some(channels_rx),
+            apple: Default::default(),
+            has_pending: Default::default(),
         }
     }
 
@@ -62,6 +67,8 @@ impl SessionLoop {
             tokio::select! {
                 Some(incoming) = incoming.recv() => {
                     self.handle_message(incoming, &webrtc_tx);
+                    // A cast question that just came up pauses touch control.
+                    self.sync_phone();
                 }
                 Some(command) = commands.recv() => match command {
                     Command::Decide(decision) => self.handle_decision(decision),
@@ -89,6 +96,19 @@ impl SessionLoop {
                     Command::ClipboardStop(connection) => {
                         self.stop_clipboard_and_tell(connection);
                     }
+                    Command::PhoneDecide {
+                        connection,
+                        prompt,
+                        ability,
+                        allow,
+                    } => self.handle_phone_decision(connection, prompt, ability, allow),
+                    Command::PhoneStop(connection, ability) => {
+                        self.stop_phone_ability(connection, ability);
+                    }
+                    Command::InputDrawn(connection) => self.phone.input.drawn(connection),
+                    Command::NoticesShow(connection, show) => {
+                        self.phone.notices.set_show(connection, show);
+                    }
                 },
                 Some((connection, opened)) = channels.recv() => {
                     self.handle_channel(connection, opened);
@@ -97,11 +117,13 @@ impl SessionLoop {
                     self.handle_webrtc_event(connection, event);
                 }
                 _ = liveness.tick() => {
+                    self.sync_phone();
                     self.drop_dead_connections();
                     self.adapt_bitrate().await;
                 }
                 else => break,
             }
+            self.sync_pending();
         }
 
         debug!("Signaling message loop ended");
@@ -280,6 +302,7 @@ impl SessionLoop {
         // any channel the sender opens open.
         let files_allowed = self.files_allowed_flag(connection);
         let clipboard_allowed = self.clipboard_allowed_flag(connection);
+        let phone_allowed = self.phone_flags(connection);
         let (channels_tx, mut channels_rx) = mpsc::unbounded_channel();
         accept_data_channels(
             pipeline.webrtcbin(),
@@ -288,6 +311,7 @@ impl SessionLoop {
                     || (label == FILES_CHANNEL_LABEL && files_allowed.load(Ordering::SeqCst))
                     || (label == CLIPBOARD_CHANNEL_LABEL
                         && clipboard_allowed.load(Ordering::SeqCst))
+                    || phone_allowed.allows(label)
             },
             channels_tx,
         );
@@ -505,6 +529,7 @@ impl SessionLoop {
         // Its files grant, its question and its transfer end with it.
         self.end_files(connection);
         self.end_clipboard(connection);
+        self.end_phone(connection);
         if let Some(media) = &active.media {
             if let Err(e) = media.pipeline.stop() {
                 warn!("Failed to stop the receiver pipeline: {e:#}");
@@ -562,6 +587,17 @@ impl SessionLoop {
         if let Ok(mut shared) = self.tiles.lock() {
             *shared = tiles;
         }
+    }
+
+    /// Tells the Apple side whether a sender is in `pending`. Set before the
+    /// status goes back to `Waiting` with a sender still pending (a
+    /// remembered one waiting for its proof), and after every message, so
+    /// after `admit` it goes false only once the tile is published.
+    pub(super) fn sync_pending(&self) {
+        self.has_pending.store(
+            !self.pending.is_empty(),
+            std::sync::atomic::Ordering::SeqCst,
+        );
     }
 
     /// Goes back to `Waiting`, but keeps the startup failure if there was one.

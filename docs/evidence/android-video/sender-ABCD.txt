@@ -1,0 +1,66 @@
+full: CONNECTED
+full: CODE_WANTED
+full: CODE_SENT
+full: RECEIVER_PROVED_CODE
+full: ACCEPTED
+full: PONG rtt_ms=18
+full: OFFER_SENT bytes=1669 ms=215
+full: ANSWER bytes=1149 ms=500 h264=true opus=true nack=true
+full: MEDIA_CONNECTED ms=2680
+full: PONG rtt_ms=94
+full: PONG rtt_ms=13
+full: PONG rtt_ms=130
+full: PONG rtt_ms=325
+full: PONG rtt_ms=48
+full: PONG rtt_ms=108
+full: RESULT ok media_seconds=32 frames_sent=991 video_bytes_sent=11325020 audio_bytes_sent=5250 remote_candidates=2 pongs=7
+full: exit 0
+endtap: CONNECTED
+endtap: CODE_WANTED
+endtap: CODE_SENT
+endtap: RECEIVER_PROVED_CODE
+endtap: ACCEPTED
+endtap: OFFER_SENT bytes=1667 ms=194
+endtap: PONG rtt_ms=204
+endtap: ANSWER bytes=1149 ms=304 h264=true opus=true nack=true
+endtap: MEDIA_CONNECTED ms=2990
+endtap: PONG rtt_ms=48
+endtap: PONG rtt_ms=92
+endtap: PONG rtt_ms=15
+endtap: PONG rtt_ms=47
+endtap: PONG rtt_ms=76
+endtap: PONG rtt_ms=36
+endtap: PONG rtt_ms=12
+endtap: PONG rtt_ms=54
+endtap: PONG rtt_ms=8
+endtap: PONG rtt_ms=21
+endtap: PONG rtt_ms=58
+endtap: PONG rtt_ms=9
+endtap: RESULT ok media_seconds=62 frames_sent=1883 video_bytes_sent=18380806 audio_bytes_sent=9750 remote_candidates=2 pongs=13
+endtap: exit 0
+killed: CONNECTED
+killed: CODE_WANTED
+killed: CODE_SENT
+killed: RECEIVER_PROVED_CODE
+killed: ACCEPTED
+killed: PONG rtt_ms=48
+killed: OFFER_SENT bytes=1669 ms=199
+killed: ANSWER bytes=1149 ms=293 h264=true opus=true nack=true
+killed: MEDIA_CONNECTED ms=2413
+killed: PONG rtt_ms=156
+killed: exit 137
+tablet: CONNECTED
+tablet: CODE_WANTED
+tablet: CODE_SENT
+tablet: RECEIVER_PROVED_CODE
+tablet: ACCEPTED
+tablet: PONG rtt_ms=36
+tablet: OFFER_SENT bytes=1667 ms=181
+tablet: ANSWER bytes=1149 ms=495 h264=true opus=true nack=true
+tablet: MEDIA_CONNECTED ms=2716
+tablet: PONG rtt_ms=116
+tablet: PONG rtt_ms=172
+tablet: PONG rtt_ms=57
+tablet: PONG rtt_ms=26
+tablet: RESULT ok media_seconds=22 frames_sent=688 video_bytes_sent=7947364 audio_bytes_sent=3750 remote_candidates=2 pongs=5
+tablet: exit 0

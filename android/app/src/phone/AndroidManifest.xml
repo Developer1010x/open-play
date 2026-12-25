@@ -3,6 +3,23 @@
      in src/main (docs/android-receiver-design.md, 9b). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Share screen (#190) and Share phone sound (#192), phone only: the
+         mediaProjection foreground service, its notification, and RECORD_AUDIO,
+         which Android asks for to capture what other apps play (never the
+         microphone: org.openplay.app.share.PlaybackAudio). verifyBoard*NoCapture
+         fails a board build with any of these. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Camera Link (#191), phone only: the camera as the computer's webcam, asked
+         for only when the person taps Start on "Use as webcam", used only while
+         that page is open. Not required: a phone without a camera still installs.
+         verifyBoard*NoCapture fails a board build with CAMERA. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+
     <!-- Notice Sync's settings list the launcher's apps (issue #198). -->
     <queries>
         <intent>
@@ -14,12 +31,31 @@
     <application>
         <activity
             android:name="org.openplay.app.MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|density"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Exported so adb can open it; a release build ignores every extra. -->
+        <activity
+            android:name="org.openplay.app.share.ShareActivity"
+            android:exported="true"
+            android:launchMode="singleTop" />
+        <!-- During a share: touch control of the computer (#199) and Camera Link (#191). -->
+        <activity
+            android:name="org.openplay.app.share.ControlActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name="org.openplay.app.webcam.WebcamActivity"
+            android:exported="false" />
+        <service
+            android:name="org.openplay.app.share.ShareService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
 
         <!-- Notice Sync (issue #198), phone only: reading notifications must never
              reach the board build (verifyBoard*NoCapture checks its dex). -->

@@ -50,10 +50,10 @@ impl Admission for Fake {
         self.remembered.lock().unwrap().insert(*k, name.to_string());
         self.events.lock().unwrap().push(format!("remember {name}"));
     }
-    fn cast_started(&self, name: &str) {
+    fn cast_started(&self, _ticket: u64, name: &str) {
         self.events.lock().unwrap().push(format!("started {name}"));
     }
-    fn cast_ended(&self) {
+    fn cast_ended(&self, _ticket: u64) {
         self.events.lock().unwrap().push("ended".into());
     }
 }
@@ -895,4 +895,37 @@ fn asking_again_replaces_the_devices_own_attempt_and_voids_the_old_answer() {
     assert!(!c3.is_verified());
     // The new prompt is still the person's to answer.
     assert!(w.gate.attempt_decided(2, second, true));
+}
+
+/// Consent re-review follow-up: the device pairs on A, asks again on A with
+/// `/pair-pin-start` (a prompt for A goes up), then pair-verifies on B with
+/// the fresh key. The gate moves to B, so A's prompt must come down then:
+/// `release(A)` no longer owns the gate and would never clear it.
+#[test]
+fn moving_the_gate_takes_down_what_the_old_connection_showed() {
+    let w = World::new();
+    let dev = Device::new(10);
+    let pk = w.identity.public();
+    let mut a = w.conn(1);
+    a.handle(&req("POST", "/pair-pin-start", None, b""), &mut NoPorts);
+    a.decided(true);
+    dev.pair(&mut a, &w.code(), &pk).unwrap();
+    let o = a.handle(&req("POST", "/pair-pin-start", None, b""), &mut NoPorts);
+    assert!(matches!(o, Outcome::ReplyThenAsk(_, Ask { ticket: 1, .. })));
+    let before = w.fake.cleared.lock().unwrap().len();
+    let mut b = w.conn(2);
+    let (o, _) = dev.verify(&mut b, &pk);
+    assert_eq!(reply(o).status, 200);
+    assert!(w.gate.owns(2));
+    let cleared = w.fake.cleared.lock().unwrap()[before..].to_vec();
+    assert_eq!(
+        cleared,
+        [1],
+        "A's prompt stayed on screen after the gate moved to B"
+    );
+    // A going away later touches nothing of B's.
+    drop(a);
+    let cleared = w.fake.cleared.lock().unwrap()[before..].to_vec();
+    assert_eq!(cleared, [1]);
+    assert!(w.gate.owns(2));
 }

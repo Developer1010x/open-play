@@ -1,7 +1,9 @@
 package org.openplay.app.notices
 
+import org.openplay.core.links.DataChannel
 import org.openplay.core.notices.AllowException
 import org.openplay.core.notices.AppAllowList
+import org.openplay.core.notices.NoticeChannel
 import org.openplay.core.notices.NoticeMessage
 import org.openplay.core.notices.NoticeSource
 import org.openplay.core.notices.Outcome
@@ -12,8 +14,9 @@ import org.openplay.core.notices.Outcome
  * one starts a fresh [NoticeSource] (new ids, empty rate windows) with the
  * allow list copied in and the grant given; detaching revokes it.
  *
- * Who attaches a transport is not decided (it needs the session's ability grant
- * and a data channel); the debug build attaches an [InMemoryNoticeTransport].
+ * During a share, once the computer granted Notices, the share attaches the
+ * `notices` data channel with [attachChannel]; the debug build can attach an
+ * [InMemoryNoticeTransport] instead.
  *
  * Thread safe: every call takes one lock. It logs nothing and keeps no text.
  */
@@ -59,10 +62,33 @@ class NoticeRelay(
         session = Session(source, transport)
     }
 
-    /** End the session. Nothing more is read or sent. */
+    /**
+     * Start a session on the `notices` data channel the computer granted:
+     * [NoticeChannel] carries what the source decides. [onClosed] runs (under
+     * this lock; it must only hand off) if the channel closes under us.
+     */
+    fun attachChannel(channel: DataChannel, onClosed: () -> Unit) = synchronized(lock) {
+        session?.let { end(it) }
+        val source = NoticeSource(clock)
+        allowList.toList().forEach { source.allowApp(it) }
+        source.grant()
+        session = Session(source, ChannelTransport(NoticeChannel(channel, source, onClosed)))
+    }
+
+    /** Sends what waited for a busy channel. Call on a timer while a channel is attached. */
+    fun flushChannel() = synchronized(lock) {
+        (session?.transport as? ChannelTransport)?.channel?.flush()
+    }
+
+    /** End the session. Nothing more is read or sent; an attached channel closes. */
     fun detach() = synchronized(lock) {
-        session?.source?.revoke()
+        session?.let { end(it) }
         session = null
+    }
+
+    private fun end(s: Session) {
+        s.source.revoke()
+        (s.transport as? ChannelTransport)?.channel?.close()
     }
 
     fun allowed(): List<String> = synchronized(lock) { allowList.toList() }
@@ -113,6 +139,13 @@ class NoticeRelay(
         )
     }
 
+    /** A [NoticeTransport] over the `notices` channel. Called under the relay's lock. */
+    private class ChannelTransport(val channel: NoticeChannel) : NoticeTransport {
+        override fun send(messages: List<NoticeMessage>) {
+            channel.deliver(Outcome.Send(messages))
+        }
+    }
+
     private fun deliver(s: Session, outcome: Outcome) {
         if (outcome !is Outcome.Send) return
         outcome.messages.forEach {
@@ -135,7 +168,9 @@ class NoticeRelay(
  */
 fun restoreAllowList(saved: Collection<String>): AppAllowList {
     val list = AppAllowList()
-    for (app in saved.toSortedSet()) {
+    // distinct().sorted() gives a List: iterating a SortedSet compiles to
+    // SortedSet.iterator(), which android-api-check reports as API 35.
+    for (app in saved.distinct().sorted()) {
         try {
             list.allow(app)
         } catch (e: AllowException) {

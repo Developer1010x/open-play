@@ -3471,11 +3471,13 @@ dependencies = [
  "openplay-abilities",
  "openplay-crypto",
  "openplay-protocol",
+ "openplay-signaling",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]
@@ -3518,8 +3520,10 @@ dependencies = [
  "eframe",
  "egui",
  "gstreamer",
+ "gstreamer-app",
  "if-addrs",
  "openplay-abilities",
+ "openplay-airplay-rx",
  "openplay-captions",
  "openplay-common",
  "openplay-crypto",
