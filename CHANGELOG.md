@@ -34,6 +34,10 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
   the network is clean again.
 
 ### Fixed
+- **Casts from Linux to an Android device lagged when little moved on the
+  screen.** GNOME sends a frame only when something changes, so about 6 frames a
+  second went out, in bursts, and the device showed most of them late or not at
+  all. OpenPlay now sends the latest picture at an even rate, changed or not.
 - **Second Screen with "Desktop's choice" (the default size) made a screen of
   2 x 2 pixels on GNOME**, so the receiver stayed on "Connecting" and never
   showed a picture. OpenPlay now asks for 1280 x 720 when no size is picked.

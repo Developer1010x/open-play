@@ -11,6 +11,7 @@ use tracing::{debug, error, info};
 use crate::capture_config::{scaled_size, CaptureConfig, Crop};
 use crate::encoder::{build_capture_element, configure_encoder, set_encoder_bitrate, EncoderType};
 use crate::stats::StreamCounters;
+use crate::steady::steady_rate;
 use crate::PipelineError;
 
 /// Seconds between regular keyframes.
@@ -44,7 +45,14 @@ impl SenderPipeline {
             #[cfg(target_os = "linux")]
             capture.node_id,
         )?;
-        Self::with_source(src, capture, encoder_type, bitrate_kbps)
+        // A Wayland compositor sends only what changes: see `steady`.
+        Self::build(
+            src,
+            capture,
+            encoder_type,
+            bitrate_kbps,
+            cfg!(target_os = "linux"),
+        )
     }
 
     /// The same pipeline fed by `src` instead of the screen. The tests use it to
@@ -55,7 +63,23 @@ impl SenderPipeline {
         encoder_type: EncoderType,
         bitrate_kbps: u32,
     ) -> Result<Self> {
+        Self::build(src, capture, encoder_type, bitrate_kbps, false)
+    }
+
+    /// `steady`: the source sends a frame only when the picture changes.
+    fn build(
+        src: gst::Element,
+        capture: &CaptureConfig,
+        encoder_type: EncoderType,
+        bitrate_kbps: u32,
+        steady: bool,
+    ) -> Result<Self> {
         let pipeline = gst::Pipeline::with_name("openplay-sender");
+        if steady {
+            // `pipewiresrc` offers a clock which follows the stream, so it may
+            // stand still with the screen.
+            pipeline.use_clock(Some(&gst::SystemClock::obtain()));
+        }
 
         // The compositor decides the pixel format of `pipewiresrc`, and a portal
         // stream often gives only a *maximum* framerate, not a fixed one. If we
@@ -74,9 +98,15 @@ impl SenderPipeline {
             .build()
             .map_err(|e| PipelineError::MissingElement(format!("videoconvert: {e}")))?;
 
-        let videorate = gst::ElementFactory::make("videorate")
-            .build()
-            .map_err(|e| PipelineError::MissingElement(format!("videorate: {e}")))?;
+        let (rate_in, rate_out) = if steady {
+            let (into, out) = steady_rate(capture.framerate)?;
+            (into, Some(out))
+        } else {
+            let videorate = gst::ElementFactory::make("videorate")
+                .build()
+                .map_err(|e| PipelineError::MissingElement(format!("videorate: {e}")))?;
+            (videorate, None)
+        };
 
         let capsfilter = gst::ElementFactory::make("capsfilter")
             .property(
@@ -230,9 +260,10 @@ impl SenderPipeline {
         let mut all: Vec<&gst::Element> = vec![&src];
         all.extend(source_size.iter());
         all.extend(size_chain.iter());
+        all.extend([&videoconvert, &rate_in]);
+        let before = all.len();
+        all.extend(rate_out.iter());
         all.extend([
-            &videoconvert,
-            &videorate,
             &capsfilter,
             &video_queue,
             &encoder,
@@ -244,8 +275,16 @@ impl SenderPipeline {
         pipeline
             .add_many(all.iter().copied().chain(std::iter::once(&webrtcbin)))
             .map_err(|e| PipelineError::Gstreamer(format!("Failed to add elements: {e}")))?;
-        gst::Element::link_many(all)
-            .map_err(|e| PipelineError::Gstreamer(format!("Failed to link elements: {e}")))?;
+        // The steady rate is two ends with a thread between them, not a link.
+        let chains = if rate_out.is_some() {
+            vec![&all[..before], &all[before..]]
+        } else {
+            vec![&all[..]]
+        };
+        for chain in chains {
+            gst::Element::link_many(chain)
+                .map_err(|e| PipelineError::Gstreamer(format!("Failed to link elements: {e}")))?;
+        }
 
         let rtp_queue_src = rtp_queue
             .static_pad("src")
@@ -667,6 +706,35 @@ mod tests {
         c.max_height = max_height;
         c.size_known = known;
         c
+    }
+
+    /// A still desktop (two frames a second) must reach the encoder's far side
+    /// at the full rate, or a phone's decoder shows it late.
+    #[test]
+    fn a_still_screen_is_encoded_at_the_full_rate() {
+        gst::init().unwrap();
+        let src = gst::parse::bin_from_description(
+            "videotestsrc is-live=true ! video/x-raw,format=BGRx,width=1280,height=800,framerate=2/1",
+            true,
+        )
+        .unwrap();
+        let capture = config(1280, 800, None, true);
+        let sender =
+            SenderPipeline::build(src.upcast(), &capture, EncoderType::X264, 2000, true).unwrap();
+        let encoded = Arc::new(AtomicU32::new(0));
+        let seen = Arc::clone(&encoded);
+        sender.encoder.static_pad("src").unwrap().add_probe(
+            gst::PadProbeType::BUFFER,
+            move |_, _| {
+                seen.fetch_add(1, Ordering::Relaxed);
+                gst::PadProbeReturn::Ok
+            },
+        );
+        sender.start().unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        sender.stop().unwrap();
+        let frames = encoded.load(Ordering::Relaxed);
+        assert!(frames > 60, "{frames} frames encoded in 3 s");
     }
 
     /// Pushes a `w` x `h` test picture through the size chain, returns the size out.

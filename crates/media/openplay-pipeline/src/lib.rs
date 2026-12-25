@@ -27,6 +27,7 @@ mod receiver_pipeline;
 mod sender_pipeline;
 mod sound_sender_pipeline;
 mod stats;
+mod steady;
 mod webrtc;
 
 pub use airplay_audio_pipeline::{
