@@ -17,6 +17,7 @@ import android.widget.LinearLayout
 import android.widget.Switch
 import android.widget.TextView
 import org.openplay.BuildConfig
+import org.openplay.app.receive.ReceiverController
 import org.openplay.app.ui.ButtonStyle
 import org.openplay.app.ui.Kit
 import org.openplay.app.ui.TextStyle
@@ -204,13 +205,18 @@ class ShareActivity : Activity() {
     }
 
     /** The discovery reports often; the buttons change only when the list does. */
-    private var listed: List<ReceiverTarget.Discovered>? = null
+    private var listed: List<Any>? = null
 
-    private fun showReceivers(list: List<ReceiverTarget.Discovered>) {
-        if (list == listed) return
-        listed = list
+    private fun showReceivers(all: List<ReceiverTarget.Discovered>) {
+        // Never this device itself: it receives too, so it finds its own advert. Sharing to
+        // it only makes it ask itself, and refuse everyone else as busy meanwhile.
+        val own = (ReceiverController.state as? ReceiverController.State.Running)?.fingerprint
+        val list = all.filterNot { it.fingerprint.equals(own, ignoreCase = true) }
+        val shown = list.map { Triple(it.name, it.fingerprint, it.addresses) }
+        if (shown == listed) return
+        listed = shown
         receivers.removeAllViews()
-        if (list.isEmpty()) kit.put(receivers, kit.label(TextStyle.BODY, "None found yet."))
+        if (list.isEmpty()) kit.put(receivers, kit.label(TextStyle.BODY, "None found yet. On the computer, open OpenPlay and turn on receiving."))
         for (target in list) kit.put(receivers, kit.button(target.name, ButtonStyle.PRIMARY) { share(target) })
     }
 

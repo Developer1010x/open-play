@@ -41,6 +41,8 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
   had no pairing library for them. It has one now (built, not yet tried on such
   a device), and the APK no longer installs on x86-only devices, where it never
   could pair.
+- **An Android device offered itself in its own Share screen list.** Sharing to
+  it made it ask itself for permission and refuse every other sender as busy.
 - **The Android pages were slow and plain.** They share one dark look now, use
   the width of a tablet, change only what changed instead of being rebuilt on
   every update, and the notification app list loads in the background. During a
