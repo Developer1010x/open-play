@@ -27,12 +27,15 @@ impl ReceiverAdvertiser {
             }
         }
 
-        let instance_name = format!("{}.{}", txt_record.display_name, SERVICE_TYPE);
-        let host_name = format!(
-            "{}.local.",
-            hostname::get()
+        let instance_name = format!(
+            "{}.{}",
+            instance_label(&txt_record.display_name),
+            SERVICE_TYPE
+        );
+        let host_name = host_name(
+            &hostname::get()
                 .map(|h| h.to_string_lossy().to_string())
-                .unwrap_or_else(|_| "openplay".to_string())
+                .unwrap_or_default(),
         );
 
         let properties = txt_record.to_properties();
@@ -43,7 +46,7 @@ impl ReceiverAdvertiser {
 
         let service = ServiceInfo::new(
             SERVICE_TYPE,
-            &txt_record.display_name,
+            &instance_label(&txt_record.display_name),
             &host_name,
             // We give no address here. `enable_addr_auto` below fills in all interface
             // addresses at registration time.
@@ -101,4 +104,49 @@ fn virtual_interfaces() -> Vec<String> {
         .filter_map(|entry| entry.file_name().into_string().ok())
         .filter(|name| is_virtual_interface(name))
         .collect()
+}
+
+/// The service's instance name for `display_name`: the same, without dots.
+///
+/// The mDNS library does not escape a dot, so "MacBook.local" would become two
+/// labels. Such a record breaks the rules of DNS-SD (RFC 6763, section 4.1),
+/// and Android and macOS drop it: the receiver is then in nobody's list there.
+/// The true name still travels in the `dn` TXT key.
+fn instance_label(display_name: &str) -> String {
+    let name = display_name.strip_suffix(".local").unwrap_or(display_name);
+    let label = name.replace('.', "-");
+    if label.trim().is_empty() {
+        "OpenPlay".to_string()
+    } else {
+        label
+    }
+}
+
+/// `<hostname>.local.`: macOS's own host name already ends in `.local`, and a
+/// name with a domain keeps only its first part.
+fn host_name(hostname: &str) -> String {
+    let first = hostname.split('.').next().unwrap_or_default();
+    let first = if first.is_empty() { "openplay" } else { first };
+    format!("{first}.local.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_instance_name_is_one_label() {
+        assert_eq!(instance_label("Ss-MacBook-Air.local"), "Ss-MacBook-Air");
+        assert_eq!(instance_label("Room 2.14"), "Room 2-14");
+        assert_eq!(instance_label("Living Room"), "Living Room");
+        assert_eq!(instance_label(".local"), "OpenPlay");
+    }
+
+    #[test]
+    fn a_host_name_ends_in_local_once() {
+        assert_eq!(host_name("Ss-MacBook-Air.local"), "Ss-MacBook-Air.local.");
+        assert_eq!(host_name("board"), "board.local.");
+        assert_eq!(host_name("pc.example.org"), "pc.local.");
+        assert_eq!(host_name(""), "openplay.local.");
+    }
 }
