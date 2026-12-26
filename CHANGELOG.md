@@ -15,7 +15,7 @@ Everything below is on `master` and is **not in any release yet**. When the
 version is chosen, move these lines under `## [x.y.z] - date` (see
 `docs/releasing.md`).
 
-## [0.3.0-beta] - 2026-12-25
+## [0.3.0-beta] - 2026-12-27
 
 ### Added
 - **Android: "Receive from Apple devices"** (both builds, off until the page is
@@ -23,8 +23,67 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
   board with OpenPlay's own AirPlay receiver (Rust), behind Allow and a 4-digit
   code. Picture only, no sound. Tried once, on one tablet with one Apple device
   (25 December 2026): it connected and the picture was "a bit smooth".
+- **`openplay cast --max-height <n>`**: scales the picture down to that height
+  from the command line, as the "Light" quality does in the window (720).
+- **The picture fits the receiver's screen.** An Android receiver now tells the
+  computer how many pixels its screen has. A cast is scaled down to fit it (never
+  up), and a Second Screen with the size on "Automatic" (it was "Desktop's
+  choice") is made exactly that big, so one pixel sent is one pixel shown.
+  Screens taller than 1200 lines get half their size, to keep up.
+- **Android receiver: the bitrate follows the network**, as the desktop receiver
+  already did: the app asks for less when packets are lost and for more when
+  the network is clean again.
 
 ### Fixed
+- **Android, receiving from Apple devices:** the last picture of the iPhone, iPad
+  or Mac no longer stays on screen after mirroring ends, and the picture gets the
+  whole screen, without Android's bars.
+- **The Android app on 32-bit ARM tablets and boards could not pair:** its APK
+  had no pairing library for them. It has one now (built, not yet tried on such
+  a device), and the APK no longer installs on x86-only devices, where it never
+  could pair.
+- **A phone or tablet sharing its screen lost its sharpness and never got it
+  back.** On Wi-Fi that always loses a few packets the receiver asked for less
+  and less, from 5100 to 854 kbit/s in two and a half minutes in one cast. Loss
+  that cutting does not cure is now repaired instead, and the Android sender
+  starts at a good quality and not near 300 kbit/s. Two bursts of loss while the
+  screen is still no longer take the picture to a tenth of its quality.
+- **"Use as webcam" lets you pick the front or the back camera**, also while it
+  is on.
+- **"Use as webcam" never appeared in camera apps on GNOME, and needed a kernel
+  driver loaded as root.** OpenPlay now offers the camera to the desktop itself
+  (PipeWire), only while the phone streams: no driver, no password, and nothing
+  left behind for other programs to open. An app that reads only `/dev/video`
+  devices does not see it.
+- **Android devices never found a receiver on a Mac.** A Mac's name ends in
+  ".local", and a dot in the name broke its announcement on the network; the
+  desktop apps coped, Android and macOS ignored it. Any name with a dot had this.
+- **An Android device offered itself in its own Share screen list.** Sharing to
+  it made it ask itself for permission and refuse every other sender as busy.
+- **The Android pages were slow and plain.** They share one dark look now, use
+  the width of a tablet, change only what changed instead of being rebuilt on
+  every update, and the notification app list loads in the background. During a
+  cast the bars go away by themselves after 5 seconds; a tap brings them back.
+- **Casts to a device on uneven Wi-Fi lost their sharpness for nothing.** The
+  quality was cut again and again for delay that cutting did not cure, down to
+  500 kbit/s in two minutes. After three cuts that change nothing it now goes
+  back up, and only lost packets lower it. Large pictures are also sent spread
+  over some milliseconds, not in one burst that weak Wi-Fi drops part of.
+- **Casts from Linux to an Android device lagged when little moved on the
+  screen.** GNOME sends a frame only when something changes, so about 6 frames a
+  second went out, in bursts, and the device showed most of them late or not at
+  all. OpenPlay now sends the latest picture at an even rate, changed or not.
+- **Second Screen with "Desktop's choice" (the default size) made a screen of
+  2 x 2 pixels on GNOME**, so the receiver stayed on "Connecting" and never
+  showed a picture. OpenPlay now asks for 1280 x 720 when no size is picked.
+- **Android receiver, a cast from a Mac:** the cast ended a second after the
+  code was accepted. The Mac's encoder names its H.264 as plain Baseline, which
+  the Android video library does not list, so it refused the picture; the app
+  now reads plain Baseline as Constrained Baseline. Tried on 25 December 2026
+  from one Mac to one tablet (Lenovo TB-X304L, Android 8.1): a picture at 14 to
+  20 frames a second with the size limited to 720 lines, 2 Mbit/s and 20 frames
+  a second. If the picture lags on weak Wi-Fi, use the "Light" quality, or
+  `--max-height 720`.
 - **Receiving from Apple devices (the Rust receiver):** the Allow prompt and the
   code no longer vanish the moment they appear. A real Apple device closes its
   first connection as soon as it has asked for a code; the receiver took that
@@ -39,15 +98,15 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 - **Quick Send** (#96, built and tested on one computer, never between two): the receiver removes half-received files that OpenPlay itself left when it was closed mid-transfer (only its own, only ones older than 10 minutes); the sender's Cancel now stops it reading the files; the sender refuses too many files, too many bytes or too deep a folder before reading any of them; and a file swapped for a link or another file after it was chosen is not sent.
 
 ### Added
-- **Touch control, Camera Link and Notice Sync on the computer** (#199, #191, #198; built, tested in one process only, never with a phone or a real desktop): the receiver asks a person before a phone may control it, be its webcam or show its notifications, for this cast only; touch control goes through the desktop's own remote-control permission and shows a "being controlled" bar with Stop; Camera Link writes to an existing v4l2loopback virtual camera and shows "camera is on"; notices appear only after "Show this phone's notices" is turned on. Linux only.
+- **Touch control, Camera Link and Notice Sync on the computer** (#199, #191, #198; the webcam was tried on GNOME with one tablet, a Lenovo TB-X304L with Android 8.1; touch control only briefly, and notices never, with a real device): the receiver asks a person before a phone may control it, be its webcam or show its notifications, for this cast only; touch control goes through the desktop's own remote-control permission and shows a "being controlled" bar with Stop; Camera Link offers the phone's camera to the desktop as "OpenPlay Camera" and shows "camera is on"; notices appear only after "Show this phone's notices" is turned on. Linux only.
 - **Android app: Quick Send, Shared Clipboard and Pick Up from a computer** (#195, #196, #197; tried on the emulator with OpenPlay's Rust sender, never on a phone or between two machines): after Allow and the code, a computer casting to the phone can ask to send files (saved to Downloads/OpenPlay after Accept, each checked before it gets its name), share clipboards (text sent from the phone only when you press "Send clipboard") and send links (opened only when you press Open). One question at a time; a grant lasts for the cast, and a No stands for the rest of it.
 - **Live captions, Android core and a clearer band (built, not in any release, nothing on a phone):** a new `android/core-captions` module holds the rules for captions on the Android receiver with the phone's own on-device speech recognition (Android 13 or newer, the cast's sound only, never the microphone or a server), checked against the same test vectors as the desktop; the recogniser itself and the screen are not built yet. On the desktop the caption band now empties after 8 seconds without new words. Captions stay out of release builds until someone has seen them work on a real screen (`docs/live-captions-design.md`, "Release decision"). Refs #117 #194
 - **Reach on Android** (#200, EXPERIMENTAL): the phone's receiver can now take a sender through a relay, with the same rules as the computer: Allow and the code every time, nothing remembered, a warning that the request came over the internet, and a growing wait after each refusal. Tested on one Mac against the real relay and the Rust sender; not yet in the app's screens, and never tried on a phone or between two networks.
 - **Touch control, Camera Link and Notice Sync now have their messages on the wire (built and unit tested in Rust and Kotlin on one Mac; no app opens these channels yet, nothing tried between a phone and a computer).** Each runs on its own data channel (`input`, `camera`, `notices`) after the permission is given, with strict size and rate limits, and `fixtures/{input,camera,notices}/wire.json` make the Rust and Kotlin bytes match. A phone notification marked private is now sent only as the short public version the app made for a locked screen, or not at all. No protocol version change. Refs #191 #198 #199
 - **Receiving from iPhone, iPad and Mac with OpenPlay's own receiver (beta; tested over loopback with a test device, never with an Apple device).** A second switch on the receiver's waiting page, off by default, beside UxPlay (which stays the default): the device's request shows OpenPlay's Allow prompt, then a 4-digit code; the picture is decoded in OpenPlay's own window; remembered devices skip the code but never Allow, and can be forgotten. Refs #98
-- **Android: the app shows a cast (shown on the emulator only; never on a phone or tablet).** After Allow and the code, the phone and board apps now answer the computer's video offer and show the picture full screen, at its own shape with black bars rather than cropped, with "Casting from …" and an End button; turning the device keeps the cast going, and the cast is cleaned up when the computer stops, when End is tapped or when the connection is lost. The waiting page says which Second Screen size to pick on the computer for this screen (#189). The board build still cannot capture: it is shrunk so the screen-capture part of the video library is not in it, and the existing check reads the shrunk build. Tried on the Android emulator with a Rust test sender through the app's real secure connection and approval steps (`docs/evidence/android-video/`); the emulator decodes only a few frames a second, so it says nothing about a phone's speed. Refs #188, #189
-- **Android: control the computer, use the phone as its webcam, and send notifications to it, during a screen share (phone build only; tried on an emulator against the Rust receiver with fake input, camera and notification services; never on a real phone).** Each is asked of the person at the computer first, and its connection opens only after they allow it. Leaving the page stops control or the camera. The camera permission is asked only when you tap Start, and a red bar shows while the camera is on. Notifications go only from apps you chose (none at first); a private one goes only as its public version, a secret one never. Evidence in `docs/evidence/android-phone-abilities/`. Refs #199 #191 #198
-- **Android: share the phone's screen, and optionally its sound, to a computer (phone build only; tried on an emulator casting to the Rust receiver on Linux, never on a real phone).** "Share screen" finds receivers on the network or takes an address. After Android's own capture dialog, the person at the computer presses Allow, the code shown there is typed on the phone, and the phone checks the computer's proof before it captures a single frame. The picture goes as H.264 from the phone's own encoder, at most 1280 pixels on the long side. "Share phone sound" is off by default (Android 10 and later): it sends what apps play, never the microphone; apps that refuse capture, and calls, stay silent. Stop is on the page and in the notification. The new `android/core-sender` module holds the sender's handshake and is tested against the real Rust receiver by `scripts/android-share-interop`; evidence in `docs/evidence/android-share/`. Every share asks for the code: remembering a computer is not built yet. Refs #190, #192
+- **Android: the app shows a cast (tried on one tablet, a Lenovo TB-X304L with Android 8.1, from Linux and from a Mac).** After Allow and the code, the phone and board apps now answer the computer's video offer and show the picture full screen, at its own shape with black bars rather than cropped, with "Casting from …" and an End button; turning the device keeps the cast going, and the cast is cleaned up when the computer stops, when End is tapped or when the connection is lost. The waiting page says which Second Screen size to pick on the computer for this screen (#189). The board build still cannot capture: it is shrunk so the screen-capture part of the video library is not in it, and the existing check reads the shrunk build. Tried on the Android emulator with a Rust test sender through the app's real secure connection and approval steps (`docs/evidence/android-video/`); the emulator decodes only a few frames a second, so it says nothing about a phone's speed. Refs #188, #189
+- **Android: control the computer, use the phone as its webcam, and send notifications to it, during a screen share (phone build only; the webcam was tried on one tablet, a Lenovo TB-X304L with Android 8.1, control only briefly, notifications only on an emulator).** Each is asked of the person at the computer first, and its connection opens only after they allow it. Leaving the page stops control or the camera. The camera permission is asked only when you tap Start, and a red bar shows while the camera is on. Notifications go only from apps you chose (none at first); a private one goes only as its public version, a secret one never. Evidence in `docs/evidence/android-phone-abilities/`. Refs #199 #191 #198
+- **Android: share the phone's screen, and optionally its sound, to a computer (phone build only; the screen was tried from one tablet, a Lenovo TB-X304L with Android 8.1, to Linux and to a Mac; the sound only on an emulator).** "Share screen" finds receivers on the network or takes an address. After Android's own capture dialog, the person at the computer presses Allow, the code shown there is typed on the phone, and the phone checks the computer's proof before it captures a single frame. The picture goes as H.264 from the phone's own encoder, at most 1280 pixels on the long side. "Share phone sound" is off by default (Android 10 and later): it sends what apps play, never the microphone; apps that refuse capture, and calls, stay silent. Stop is on the page and in the notification. The new `android/core-sender` module holds the sender's handshake and is tested against the real Rust receiver by `scripts/android-share-interop`; evidence in `docs/evidence/android-share/`. Every share asks for the code: remembering a computer is not built yet. Refs #190, #192
 - **Android: Camera Link rules on the phone (plain Kotlin, unit tested on a desktop JVM; no camera, no app screen, nothing on a device).** The new `android/core-camera` module checks the stream the phone offers (H.264, size, frame rate, bit rate) with the computer's limits, opens the phone's camera only after the person at the computer pressed Allow, drops frames the computer would refuse (empty, too large, faster than it accepts) before sending, keeps only the newest 8 frames when the network is slow, and closes the camera on every way out (Stop on either side, the permission taken away, the session gone, no frames for 3 seconds, the camera failing). A Rust test writes the computer's rules and scripted sessions to `fixtures/camera/`, and the Kotlin test replays every step, so a change on either side fails. How the camera's pictures travel to the computer is not decided yet, and the computer's virtual camera has never received a frame. Refs #191
 - **Android: presenter drawing's rules in Kotlin (built and unit tested on a desktop JVM; no drawing screen, nothing run on a phone or a touch board).** The new `android/core-drawing` module keeps the lines drawn over a cast as the computer's receiver does: five pens, undo of the last line on any sender, clear, the same limits, a finished line snapped to a clean line, arrow, box or ellipse, and lines that stay on the same spot of the picture when the view is resized, letterboxed or turned. Two fingers make no ink, and Draw does nothing without a sender. Drawing stays on the screen it was drawn on; nothing is sent or saved. A new Rust test writes the computer's answers to `fixtures/drawing/` and the Kotlin test replays them, so a change on either side fails. Refs #193
 - **Android: Reach's client side in Kotlin (EXPERIMENTAL; built and tested on a desktop JVM against the real relay; no screen, nothing run on a phone, never between two networks).** The new `android/core-reach` module reads a typed Reach ID exactly as the computer does, parks at a relay as a receiver and uses an ID as a sender, over the relay's TLS with nothing but the JDK. A Rust test writes the ID, message and address rules to `fixtures/reach/`, and the Kotlin test replays them. `scripts/android-reach-interop` runs the real `openplay-relay` on one Mac: a Kotlin receiver parks and a Rust sender's session request reaches it, and a Rust receiver parks and a Kotlin sender's request reaches it, each side seeing the other's own certificate through the relay. An ID works once; Allow and the code are still asked each time, and nothing is remembered. Refs #200
@@ -79,7 +138,6 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 - **Remote View window, view only** (`openplay view [host:port]`, and a "Remote view" tab in the PC app; slice 2 of #113). It shows another computer's VNC screen with a banner "Viewing <host> (view only)" and a Disconnect button on every page while connected. Nothing connects until you press Connect; a VNC password is sent only if you tick "Use a VNC password" (weak, not encrypted), and a server that needs no password is refused unless you tick "Allow a computer with no password". It sends no key, mouse or clipboard: controlling the other computer is not built. Tested against a scripted server only; **never tried against a real VNC server or on a touch screen.** Refs #113
 - **Live captions, core only (built, not wired, no real recognition):** a new `openplay-captions` crate with the engine interface and a test engine, a check that a captions model file is exactly the pinned file (size and SHA-256) before it can be loaded, a cleaner for caption text (hidden and direction-changing characters removed, length caps), a bounded audio queue that drops the oldest sound, and a watchdog for a recogniser that is too slow. No speech engine, no model download, no pipeline tap and no screen text exist yet, and neither app calls it. The model hashes are copied from the design note and were not recomputed from a real download. Refs #117
 - **Touch screens, desktop apps (built, not tried on a touch screen):** the sender now switches to finger sized buttons, checkboxes and sliders from the first touch it sees and shows a number pad for the approval code (the code is still typed and sent as before); "Remove" on a receiver is a full size button; the receiver has a "Fill screen" button as the tap way to what a double tap does, and drawing makes no ink while two fingers are down. The Allow, Deny and code steps are unchanged.
-- **Camera Link, rules only:** the session rules for using a phone as this computer's webcam (explicit Allow each time, one phone at a time, a "camera is on" indicator, stream limits, a stall watchdog, and a policy that only opens the virtual camera device you chose). Nothing has been tried with a real camera. Refs #115
 - **Notice Sync, rules only** (`openplay-abilities::notice_sync`): the checks for showing a phone's notifications on the computer. It needs the Notices permission and a per-app allow list (nothing allowed by default), strips hidden and direction-changing characters, limits length and rate, keeps a bounded queue, and handles replace and dismiss. Refs #116
 
 ### Added

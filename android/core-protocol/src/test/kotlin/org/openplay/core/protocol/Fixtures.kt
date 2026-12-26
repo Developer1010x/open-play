@@ -21,6 +21,8 @@ object Fixtures {
         File(path).also { require(it.isDirectory) { "no fixtures directory at $it" } }
     }
 
+    fun text(relative: String): String = File(dir, relative).readText()
+
     fun load(relative: String): JsonObject = Json.parseToJsonElement(File(dir, relative).readText()).jsonObject
 
     fun cases(file: JsonObject): List<JsonObject> = file.getValue("cases").jsonArray.map { it.jsonObject }

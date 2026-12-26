@@ -4,13 +4,13 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
-import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import org.openplay.R
+import org.openplay.app.ui.ButtonStyle
+import org.openplay.app.ui.Kit
+import org.openplay.app.ui.TextStyle
 import org.openplay.core.notices.AllowException
 
 /**
@@ -19,37 +19,27 @@ import org.openplay.core.notices.AllowException
  * the apps with a notification showing now, and the apps already allowed.
  */
 class NoticeSettingsActivity : Activity() {
+    private lateinit var kit: Kit
     private lateinit var access: TextView
-    private lateinit var accessButton: Button
     private lateinit var apps: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setTitle(R.string.notices_title)
-        val pad = (16 * resources.displayMetrics.density).toInt()
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
-        }
-        column.addView(TextView(this).apply { setText(R.string.notices_explain) })
-        access = TextView(this).apply { setPadding(0, pad, 0, 0) }
-        column.addView(access)
-        accessButton = Button(this).apply {
-            setText(R.string.notices_open_access)
-            setOnClickListener { startActivity(Notices.accessSettingsIntent(this@NoticeSettingsActivity)) }
-        }
-        column.addView(accessButton)
-        column.addView(TextView(this).apply {
-            setText(R.string.notices_apps_heading)
-            setPadding(0, pad, 0, 0)
+        kit = Kit(this)
+        val column = kit.column()
+        column.addView(kit.header(this, getString(R.string.notices_title)))
+        val card = kit.card()
+        card.addView(kit.label(TextStyle.BODY, getString(R.string.notices_explain)))
+        access = kit.label(TextStyle.BODY)
+        kit.put(card, access)
+        kit.put(card, kit.button(getString(R.string.notices_open_access), ButtonStyle.PRIMARY) {
+            startActivity(Notices.accessSettingsIntent(this))
         })
-        apps = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        column.addView(apps)
-        // targetSdk 35+ draws edge to edge: keep the text clear of the status and title bars.
-        setContentView(ScrollView(this).apply {
-            fitsSystemWindows = true
-            addView(column)
-        })
+        kit.put(column, card, 16)
+        apps = kit.card()
+        kit.put(column, apps, 16)
+        setContentView(kit.page(column))
     }
 
     override fun onResume() {
@@ -58,23 +48,37 @@ class NoticeSettingsActivity : Activity() {
         showApps()
     }
 
+    /** The names come from every app's own resources: slow on an old device, so not on the main thread. */
     private fun showApps() {
+        val asked = ++round
+        Thread({
+            val allowed = Notices.relay(this).allowed().toSet()
+            val rows = candidates(allowed).map { it to NoticeListenerService.appLabel(packageManager, it) }.sortedBy { it.second.lowercase() }
+            runOnUiThread { if (asked == round && !isDestroyed) showRows(rows, allowed) }
+        }, "notice-apps").start()
+    }
+
+    private var round = 0
+
+    private fun showRows(rows: List<Pair<String, String>>, allowed: Set<String>) {
         apps.removeAllViews()
-        val allowed = Notices.relay(this).allowed().toSet()
-        val labels = candidates(allowed).associateWith { NoticeListenerService.appLabel(packageManager, it) }
-        for ((pkg, label) in labels.entries.sortedBy { it.value.lowercase() }) {
-            apps.addView(Switch(this).apply {
-                text = if (label == pkg) pkg else getString(R.string.notices_app_row, label, pkg)
-                isChecked = pkg in allowed
-                setOnCheckedChangeListener { button, on ->
-                    try {
-                        Notices.setAllowed(this@NoticeSettingsActivity, pkg, on)
-                    } catch (e: AllowException) {
-                        button.isChecked = false
-                        Toast.makeText(this@NoticeSettingsActivity, R.string.notices_list_full, Toast.LENGTH_LONG).show()
+        apps.addView(kit.label(TextStyle.SECTION, getString(R.string.notices_apps_heading)))
+        for ((pkg, label) in rows) {
+            kit.put(
+                apps,
+                kit.switch(if (label == pkg) pkg else getString(R.string.notices_app_row, label, pkg)).apply {
+                    isChecked = pkg in allowed
+                    setOnCheckedChangeListener { button, on ->
+                        try {
+                            Notices.setAllowed(this@NoticeSettingsActivity, pkg, on)
+                        } catch (e: AllowException) {
+                            button.isChecked = false
+                            Toast.makeText(this@NoticeSettingsActivity, R.string.notices_list_full, Toast.LENGTH_LONG).show()
+                        }
                     }
-                }
-            })
+                },
+                4,
+            )
         }
     }
 

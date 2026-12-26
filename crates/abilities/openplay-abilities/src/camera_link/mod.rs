@@ -34,7 +34,8 @@ mod session;
 mod wire;
 
 pub use device::{
-    DeviceError, DevicePath, DevicePolicy, FakeCamera, VirtualCamera, MAX_DEVICE_NUMBER,
+    DeviceError, DevicePath, DevicePolicy, FakeCamera, VirtualCamera, DESKTOP_CAMERA,
+    MAX_DEVICE_NUMBER,
 };
 pub use params::{
     Codec, ParamError, StreamParams, MAX_BITRATE_KBPS, MAX_FPS, MAX_HEIGHT, MAX_WIDTH,

@@ -23,6 +23,10 @@ data class MediaStats(
     val audioBytes: Long,
     val packetsLost: Long,
     val bitrateKbps: Double,
+    /** Video only, for the bitrate decision (`BitrateController`). */
+    val videoPacketsReceived: Long,
+    val videoPacketsLost: Long,
+    val videoJitterMs: Double,
 ) {
     companion object {
         /** Reads [report]; [previous] (and its time) gives the bitrate. */
@@ -51,6 +55,9 @@ data class MediaStats(
                 audioBytes = audio.long("bytesReceived"),
                 packetsLost = video.long("packetsLost") + audio.long("packetsLost"),
                 bitrateKbps = bitrate,
+                videoPacketsReceived = video.long("packetsReceived"),
+                videoPacketsLost = video.long("packetsLost"),
+                videoJitterMs = video.double("jitter") * 1000,
             )
         }
 

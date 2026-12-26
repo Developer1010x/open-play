@@ -9,13 +9,15 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- A Wi-Fi lock while a cast is up (ReceiverController.holdWifi) needs it. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- No backup: remembered devices and their secrets must never leave the device. -->
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:label="@string/app_name"
-        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        android:theme="@style/OpenPlay">
 
         <!-- "Receive from Apple devices": OpenPlay's Rust AirPlay receiver, running
              only while this page is open. Receives and decodes; captures nothing.

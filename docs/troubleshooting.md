@@ -224,11 +224,19 @@ fixed with keepalive pings; if you see it, check that both ends are new builds.
   `rtpopusdepay` on the receiver.
 - On the receiver, check the default output device and its volume.
 
-### "Receiver is already showing another device"
+### "The receiver cannot take this cast right now"
 
-The screen already has as many senders as `max_screens` allows (4 by default, 5
-at most), or another prompt or code is waiting for an answer. Disconnect one, or wait
-for the receiver's 2-second liveness check to notice a sender which vanished.
+Older builds say "Receiver is already showing another device" for all of these.
+The receiver answers `Busy` and does not say which cause it was:
+
+- **You were refused a moment ago** (a wrong code, a Deny, or a pairing which did
+  not match). The receiver makes that address wait 10 seconds, doubling on each
+  repeat up to 2 minutes. Wait, then cast again.
+- **The screen is full**, with as many senders as `max_screens` allows (4 by
+  default, 5 at most). Disconnect one.
+- **Another prompt or code is waiting for an answer**, or an Apple device has the
+  screen. Answer it, or wait for the receiver's 2-second liveness check to notice a
+  sender which vanished.
 
 ### Connected, but the picture never appears
 

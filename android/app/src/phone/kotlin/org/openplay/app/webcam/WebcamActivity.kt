@@ -8,10 +8,12 @@ import android.os.Bundle
 import android.util.Log
 import android.view.View
 import android.widget.Button
-import android.widget.LinearLayout
 import android.widget.TextView
 import org.openplay.app.share.AbilitiesState
 import org.openplay.app.share.ShareAbilities
+import org.openplay.app.ui.ButtonStyle
+import org.openplay.app.ui.Kit
+import org.openplay.app.ui.TextStyle
 import org.openplay.core.camera.ParamException
 import org.openplay.core.camera.StreamParams
 
@@ -28,43 +30,52 @@ class WebcamActivity : Activity() {
     private lateinit var indicator: TextView
     private lateinit var start: Button
     private lateinit var stop: Button
+    private var picked: PhoneCamera? = null
+
+    /** The camera of the webcam this page started. */
+    private var capture: CameraEncoder? = null
     private val listener: (AbilitiesState.View) -> Unit = ::show
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setTitle("Use as webcam")
-        val p = (16 * resources.displayMetrics.density).toInt()
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(p, p, p, p)
-            fitsSystemWindows = true
-        }
-        indicator = TextView(this).apply {
-            text = "Camera on: the computer sees what this camera sees"
-            textSize = 18f
+        val cameras = CameraEncoder.cameras(this)
+        val saved = savedInstanceState?.getString(CAMERA)
+        picked = cameras.firstOrNull { it.id == saved } ?: cameras.firstOrNull { it.label.startsWith("Back") } ?: cameras.firstOrNull()
+        val kit = Kit(this)
+        val column = kit.column()
+        column.addView(kit.header(this, "Use as webcam"))
+        indicator = kit.label(TextStyle.BODY).apply {
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.rgb(0xC6, 0x28, 0x28))
+            val p = kit.dp(16)
             setPadding(p, p, p, p)
             visibility = View.GONE
         }
-        column.addView(indicator)
-        status = TextView(this).apply { textSize = 18f }
-        column.addView(status)
-        column.addView(TextView(this).apply {
-            text = "The phone's back camera becomes the computer's webcam while this page is open. " +
-                "The person at the computer is asked first."
-        })
-        start = Button(this).apply {
-            text = "Start"
-            setOnClickListener { begin() }
+        kit.put(column, indicator, 16)
+        val card = kit.card()
+        status = kit.label(TextStyle.BODY)
+        card.addView(status)
+        kit.put(
+            card,
+            kit.label(
+                TextStyle.MUTED,
+                "This camera becomes the computer's webcam while this page is open. " +
+                    "The person at the computer is asked first.",
+            ),
+        )
+        if (cameras.size > 1) {
+            kit.put(card, kit.label(TextStyle.SECTION, "Camera"))
+            kit.put(card, kit.choice(cameras.map { it.label }, cameras.indexOf(picked)) { pick(cameras[it]) }, 8)
         }
-        stop = Button(this).apply {
-            text = "Stop"
-            setOnClickListener { ShareAbilities.current?.stopCamera() }
-        }
-        column.addView(start)
-        column.addView(stop)
-        setContentView(column)
+        start = kit.button("Start", ButtonStyle.PRIMARY) { begin() }
+        stop = kit.button("Stop", ButtonStyle.DANGER) { ShareAbilities.current?.stopCamera() }
+        val buttons = kit.row()
+        kit.share(buttons, start)
+        kit.share(buttons, stop)
+        kit.put(card, buttons)
+        kit.put(column, card, 16)
+        setContentView(kit.page(column))
     }
 
     override fun onStart() {
@@ -76,6 +87,17 @@ class WebcamActivity : Activity() {
         AbilitiesState.unobserve(listener)
         ShareAbilities.current?.stopCamera()
         super.onStop()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(CAMERA, picked?.id)
+    }
+
+    private fun pick(camera: PhoneCamera) {
+        picked = camera
+        capture?.use(camera.id)
+        show(AbilitiesState.view)
     }
 
     private fun begin() {
@@ -90,7 +112,8 @@ class WebcamActivity : Activity() {
         }
         val abilities = ShareAbilities.current ?: return
         val size = CameraEncoder.pickSize(this, WANT_WIDTH, WANT_HEIGHT)
-        if (size == null) {
+        val camera = picked
+        if (size == null || camera == null) {
             status.text = "This phone has no camera that can be used."
             return
         }
@@ -102,10 +125,12 @@ class WebcamActivity : Activity() {
         }
         val capture = CameraEncoder(
             this,
+            camera.id,
             onFrame = { abilities.cameraFrame(it) },
             onFailed = { abilities.cameraFailed() },
             log = { Log.i("OpenPlayShare", it) },
         )
+        this.capture = capture
         abilities.askCamera(params, capture)
     }
 
@@ -119,6 +144,7 @@ class WebcamActivity : Activity() {
     }
 
     private fun show(v: AbilitiesState.View) {
+        indicator.text = "Camera on (${picked?.label}): the computer sees what it sees"
         indicator.visibility = if (v.cameraOn) View.VISIBLE else View.GONE
         status.text = when {
             !v.available && ShareAbilities.current == null -> NOT_SHARING
@@ -132,6 +158,7 @@ class WebcamActivity : Activity() {
     }
 
     private companion object {
+        const val CAMERA = "camera"
         const val REQUEST_CAMERA = 3
         const val WANT_WIDTH = 1280
         const val WANT_HEIGHT = 720

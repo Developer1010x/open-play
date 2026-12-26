@@ -207,6 +207,7 @@ fn messages() -> Vec<(&'static str, SignalingMessage)> {
                     audio_codec: Some("opus".into()),
                     max_bitrate_kbps: 8000,
                     framerate: 30,
+                    screen: None,
                 },
                 data_channels: true,
             },
@@ -220,8 +221,26 @@ fn messages() -> Vec<(&'static str, SignalingMessage)> {
                     audio_codec: None,
                     max_bitrate_kbps: 4000,
                     framerate: 60,
+                    screen: None,
                 },
                 data_channels: false,
+            },
+        ),
+        (
+            "session_accept_with_a_screen",
+            M::SessionAccept {
+                receiver_id: "Tablet".into(),
+                negotiated: NegotiatedParams {
+                    video_codec: "h264".into(),
+                    audio_codec: None,
+                    max_bitrate_kbps: 4096,
+                    framerate: 30,
+                    screen: Some(Resolution {
+                        width: 1280,
+                        height: 800,
+                    }),
+                },
+                data_channels: true,
             },
         ),
         (

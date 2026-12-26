@@ -431,6 +431,7 @@ impl SessionLoop {
                 audio_codec: pending.audio.then(|| "opus".to_string()),
                 max_bitrate_kbps: self.config.max_bitrate_kbps,
                 framerate: pending.framerate,
+                screen: None,
             },
             data_channels: openplay_pipeline::data_channels_available(),
         });

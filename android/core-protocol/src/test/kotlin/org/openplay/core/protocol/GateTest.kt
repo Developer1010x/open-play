@@ -100,6 +100,19 @@ class GateTest {
     }
 
     @Test
+    fun `the accept carries this device's screen and the most it has a use for`() {
+        val g = Gate(GateConfig("Tablet"), engine, remembered, fingerprint, transport, { now }, screen = { Resolution(1280u, 800u) })
+        g.onMessage(1, alice, request(), viaRelay = false)
+        allow(g, 1)
+        assertFalse(transport.to(1).any { it is SignalingMessage.SessionAccept }, "nothing about the screen before the code")
+        g.onMessage(1, alice, right(shown(g).code), viaRelay = false)
+        assertEquals(
+            SignalingMessage.SessionAccept("Tablet", NegotiatedParams("h264", null, 4096u, 30u, Resolution(1280u, 800u)), false),
+            transport.to(1).last(),
+        )
+    }
+
+    @Test
     fun `a wrong code is refused, closes, and spends the one guess`() {
         val g = gate()
         g.onMessage(1, alice, request(), viaRelay = false)

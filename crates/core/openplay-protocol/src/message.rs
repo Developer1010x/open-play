@@ -110,6 +110,10 @@ pub const MAX_PROOF_BYTES: usize = 1024;
 /// Highest allowed `sdp_mline_index` of an ICE candidate.
 pub const MAX_MLINE_INDEX: u32 = 8;
 
+/// Smallest and largest side of a receiver's screen, in pixels.
+pub const MIN_SCREEN_SIDE: u32 = 128;
+pub const MAX_SCREEN_SIDE: u32 = 16384;
+
 /// Maximum length of an ability name, in bytes.
 pub const MAX_ABILITY_KIND_BYTES: usize = 32;
 
@@ -145,8 +149,21 @@ impl SignalingMessage {
                 check_codecs("video_codecs", &capabilities.video_codecs)?;
                 check_codecs("audio_codecs", &capabilities.audio_codecs)?;
             }
-            SignalingMessage::SessionAccept { receiver_id, .. } => {
+            SignalingMessage::SessionAccept {
+                receiver_id,
+                negotiated,
+                ..
+            } => {
                 check_name("receiver_id", receiver_id)?;
+                // The sender sizes its picture, and a new monitor, by this.
+                if let Some(screen) = &negotiated.screen {
+                    let ok = |side: u32| (MIN_SCREEN_SIDE..=MAX_SCREEN_SIDE).contains(&side);
+                    if !ok(screen.width) || !ok(screen.height) {
+                        return Err(ValidationError(format!(
+                            "screen sides must be {MIN_SCREEN_SIDE} to {MAX_SCREEN_SIDE} pixels"
+                        )));
+                    }
+                }
             }
             SignalingMessage::SdpOffer { sdp } | SignalingMessage::SdpAnswer { sdp } => {
                 check_len("sdp", sdp.len(), MAX_SDP_BYTES)?;
@@ -467,6 +484,11 @@ pub struct NegotiatedParams {
     pub audio_codec: Option<String>,
     pub max_bitrate_kbps: u32,
     pub framerate: u32,
+    /// The receiver's screen in pixels, held sideways, so that the sender can
+    /// send a picture which fits it exactly. Absent if the receiver does not
+    /// say (older ones, and the desktop receiver, whose window can be any size).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<Resolution>,
 }
 
 /// Why a session was rejected.

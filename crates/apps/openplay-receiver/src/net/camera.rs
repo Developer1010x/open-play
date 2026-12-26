@@ -1,10 +1,13 @@
 //! Camera Link (#191), receiving side: "Use this device's camera as this
 //! computer's webcam?", the `camera` data channel, and the H.264 it carries
-//! decoded into a v4l2loopback device (Linux only).
+//! decoded into a virtual camera (Linux only).
 //!
 //! The rules are `openplay_abilities::camera_link::CameraLink`'s: one phone at
-//! a time, Allow first, and frames only while the grant stands. Nothing here
-//! creates a device or loads a module: an existing `/dev/video<N>` that sysfs
+//! a time, Allow first, and frames only while the grant stands.
+//!
+//! The camera is one OpenPlay offers to the desktop's camera service
+//! (PipeWire) while the phone streams: it needs no root and no kernel module,
+//! and is gone when the stream ends. Only where that is missing, an existing `/dev/video<N>` that sysfs
 //! shows is a v4l2loopback device is used, and the question names it, so
 //! Allow is the person's choice of that device. The "camera is on" indicator
 //! follows `CameraLink::indicator`, which is on whenever the device is open.
@@ -62,10 +65,17 @@ impl VirtualCamera for AnyCamera {
 /// Finds the virtual camera to offer, if this system has one.
 pub(super) type FindCamera = Arc<dyn Fn() -> Option<AnyCamera> + Send + Sync>;
 
-/// The system's: the lowest-numbered v4l2loopback device, on Linux.
+/// The system's, on Linux: a PipeWire camera made for the stream, else the
+/// lowest-numbered v4l2loopback device.
 fn system_camera() -> FindCamera {
     #[cfg(target_os = "linux")]
     return Arc::new(|| {
+        if openplay_pipeline::CameraLinkPipeline::desktop_available() {
+            return Some(AnyCamera(Box::new(DesktopCamera {
+                path: DevicePath::desktop(),
+                pipeline: None,
+            })));
+        }
         let path = openplay_abilities::platform::loopback_devices()
             .into_iter()
             .next()?;
@@ -76,6 +86,64 @@ fn system_camera() -> FindCamera {
     });
     #[cfg(not(target_os = "linux"))]
     Arc::new(|| None)
+}
+
+/// Hands one access unit to an open camera's pipeline.
+#[cfg(target_os = "linux")]
+fn push(
+    pipeline: Option<&openplay_pipeline::CameraLinkPipeline>,
+    frame: &[u8],
+) -> Result<(), DeviceError> {
+    let pipeline = pipeline.ok_or(DeviceError::Io)?;
+    if pipeline.failed() {
+        return Err(DeviceError::Io);
+    }
+    pipeline.push(frame).map_err(|_| DeviceError::Io)
+}
+
+/// A PipeWire camera that exists while it is open.
+#[cfg(target_os = "linux")]
+struct DesktopCamera {
+    path: DevicePath,
+    pipeline: Option<openplay_pipeline::CameraLinkPipeline>,
+}
+
+#[cfg(target_os = "linux")]
+impl VirtualCamera for DesktopCamera {
+    fn path(&self) -> &DevicePath {
+        &self.path
+    }
+    /// OpenPlay makes it: it is never a real webcam.
+    fn is_loopback(&self) -> bool {
+        true
+    }
+    fn is_open(&self) -> bool {
+        self.pipeline.is_some()
+    }
+    fn open(&mut self, params: &StreamParams) -> Result<(), DeviceError> {
+        if self.pipeline.is_some() {
+            return Err(DeviceError::AlreadyOpen);
+        }
+        let pipeline = openplay_pipeline::CameraLinkPipeline::desktop(
+            self.path.as_str(),
+            params.width(),
+            params.height(),
+            params.fps(),
+        )
+        .map_err(|e| {
+            warn!("Could not offer the camera to the desktop: {e:#}");
+            DeviceError::Io
+        })?;
+        self.pipeline = Some(pipeline);
+        Ok(())
+    }
+    fn write(&mut self, frame: &[u8]) -> Result<(), DeviceError> {
+        push(self.pipeline.as_ref(), frame)
+    }
+    fn close(&mut self) {
+        // Dropping it takes the camera away from every app.
+        self.pipeline = None;
+    }
 }
 
 /// A v4l2loopback device, fed by a decode pipeline while open.
@@ -115,11 +183,7 @@ impl VirtualCamera for LoopbackCamera {
         Ok(())
     }
     fn write(&mut self, frame: &[u8]) -> Result<(), DeviceError> {
-        let pipeline = self.pipeline.as_ref().ok_or(DeviceError::Io)?;
-        if pipeline.failed() {
-            return Err(DeviceError::Io);
-        }
-        pipeline.push(frame).map_err(|_| DeviceError::Io)
+        push(self.pipeline.as_ref(), frame)
     }
     fn close(&mut self) {
         // Dropping it stops the pipeline and lets go of the device.
@@ -309,7 +373,7 @@ impl CameraHub {
                         edit_view(&self.shared.view, |view| {
                             view.note = Some(
                                 "A device asked to be the webcam, but this computer has no \
-                                 virtual camera (v4l2loopback)."
+                                 virtual camera (install gstreamer1.0-pipewire)."
                                     .to_string(),
                             );
                         });

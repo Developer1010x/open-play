@@ -81,6 +81,7 @@ object SignalingCodec {
                         audioCodec = n.optStr("audio_codec"),
                         maxBitrateKbps = n.u32("max_bitrate_kbps"),
                         framerate = n.u32("framerate"),
+                        screen = n.optObj("screen")?.let { r -> Resolution(r.u32("width"), r.u32("height")) },
                     )
                 },
                 dataChannels = o.boolOrFalse("data_channels"),
@@ -146,6 +147,12 @@ object SignalingCodec {
                     put("audio_codec", n.audioCodec)
                     put("max_bitrate_kbps", n.maxBitrateKbps.toLong())
                     put("framerate", n.framerate.toLong())
+                    n.screen?.let { r ->
+                        putJsonObject("screen") {
+                            put("width", r.width.toLong())
+                            put("height", r.height.toLong())
+                        }
+                    }
                 }
                 put("data_channels", message.dataChannels)
             }
