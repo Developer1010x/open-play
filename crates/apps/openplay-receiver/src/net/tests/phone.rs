@@ -477,13 +477,18 @@ async fn a_malformed_input_message_closes_the_channel_and_ends_the_grant() {
     channel.send(&[0x01, 0, 31, 2]).unwrap();
     phone.closed(&mut events).await;
     assert_eq!(phone.answer(INPUT_CHANNEL_LABEL).await, AbilityAction::Stop);
-    assert_eq!(
-        phone.injected().last(),
-        Some(&InputEvent::Key {
-            code: 30,
-            pressed: false
+    // The backend plays its queue in a task of its own, so the release may
+    // come after the answer.
+    phone
+        .pump(|p| {
+            (p.injected().last()
+                == Some(&InputEvent::Key {
+                    code: 30,
+                    pressed: false,
+                }))
+            .then_some(())
         })
-    );
+        .await;
 }
 
 fn params() -> StreamParams {
