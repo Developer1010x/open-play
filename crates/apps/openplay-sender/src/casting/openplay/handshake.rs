@@ -199,7 +199,14 @@ pub(super) async fn wait_for_session_accept(
 /// Converts a rejection into a message for the user.
 fn describe_rejection(reason: &RejectReason) -> String {
     match reason {
-        RejectReason::Busy => "Receiver is already showing another device".to_string(),
+        // The receiver answers `Busy` for several causes and does not say which:
+        // another device has the screen or the prompt, or this one was refused a
+        // moment ago and has to wait. So the text names both.
+        RejectReason::Busy => "The receiver cannot take this cast right now. \
+             It may be busy with another device, \
+             or making you wait after a refused try. \
+             Wait a little and cast again"
+            .to_string(),
         RejectReason::VersionMismatch => {
             "Receiver runs a different OpenPlay version — update both ends".to_string()
         }
@@ -260,6 +267,21 @@ mod tests {
                 Ok(Admission::NotNow(_))
             ));
         }
+    }
+
+    /// The receiver also answers `Busy` while it makes a refused sender wait, for
+    /// example after a wrong code. The text must be true in that case too.
+    #[tokio::test]
+    async fn the_busy_text_also_covers_the_wait_after_a_refusal() {
+        let busy = SignalingMessage::SessionReject {
+            reason: RejectReason::Busy,
+        };
+        let Ok(Admission::NotNow(text)) = admission_for(vec![busy]).await else {
+            panic!("Busy is a temporary refusal");
+        };
+        assert!(!text.contains("already showing"), "{text}");
+        assert!(text.contains("another device"), "{text}");
+        assert!(text.contains("wait after a refused try"), "{text}");
     }
 
     /// A fake receiver which skips the code must not get the screen.

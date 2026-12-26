@@ -215,7 +215,9 @@ class SenderHandshake(
 
         /** `describe_rejection` (handshake.rs). */
         fun describe(reason: RejectReason): String = when (reason) {
-            RejectReason.BUSY -> "Receiver is already showing another device"
+            // Also the answer while a refused sender has to wait, and it does not say which.
+            RejectReason.BUSY -> "The receiver cannot take this right now. It may be busy with another device, " +
+                "or making you wait after a refused try. Wait a little and share again"
             RejectReason.VERSION_MISMATCH -> "Receiver runs a different OpenPlay version — update both ends"
             RejectReason.NO_COMPATIBLE_CODECS -> "Receiver does not support H.264"
             RejectReason.NOT_PAIRED -> "The old pairing did not match. Share again and type the new code"

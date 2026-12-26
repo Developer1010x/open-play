@@ -37,6 +37,15 @@ class SenderHandshakeTest {
         assertInstanceOf(Admission.NotNow::class.java, handshake().waitForAccept(dropped))
     }
 
+    /** `busy` is also the answer while a refused sender has to wait, so the text must be true then too. */
+    @Test
+    fun `the busy text also covers the wait after a refusal`() {
+        val text = SenderHandshake.describe(RejectReason.BUSY)
+        assertTrue(!text.contains("already showing"), text)
+        assertTrue(text.contains("another device"), text)
+        assertTrue(text.contains("wait after a refused try"), text)
+    }
+
     /** A fake receiver which skips the code must not get the screen. */
     @Test
     fun `an accept without proof is refused`() {
