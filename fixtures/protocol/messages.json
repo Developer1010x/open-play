@@ -23,6 +23,11 @@
     },
     {
       "family": "session",
+      "name": "session_accept_with_a_screen",
+      "wire": "{\"type\":\"session_accept\",\"receiver_id\":\"Tablet\",\"negotiated\":{\"video_codec\":\"h264\",\"audio_codec\":null,\"max_bitrate_kbps\":4096,\"framerate\":30,\"screen\":{\"width\":1280,\"height\":800}},\"data_channels\":true}"
+    },
+    {
+      "family": "session",
       "name": "pairing_challenge",
       "wire": "{\"type\":\"pairing_challenge\",\"receiver_pub_ecdh\":\"42abababababababababababababababababababababababababababababababab\"}"
     },

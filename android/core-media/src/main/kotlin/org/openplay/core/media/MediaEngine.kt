@@ -35,13 +35,24 @@ class MediaEngine private constructor(
     }
 
     companion object {
+        /**
+         * How long a frame is held before it is shown, at least and at most. libwebrtc
+         * starts at next to nothing and takes about 25 seconds to learn that a tablet's
+         * decoder needs 50 ms a frame and that Wi-Fi delivers unevenly; till then it
+         * throws away every frame that is late, about half of them.
+         */
+        private const val PLAYOUT_MS = 120
+        private const val PLAYOUT_MOST_MS = 2000
+
         private val initialized = AtomicBoolean(false)
 
         fun create(context: Context, withEncoder: Boolean = false): MediaEngine {
             val app = context.applicationContext
             if (initialized.compareAndSet(false, true)) {
                 PeerConnectionFactory.initialize(
-                    PeerConnectionFactory.InitializationOptions.builder(app).createInitializationOptions(),
+                    PeerConnectionFactory.InitializationOptions.builder(app)
+                        .setFieldTrials("WebRTC-ForcePlayoutDelay/min_ms:$PLAYOUT_MS,max_ms:$PLAYOUT_MOST_MS/")
+                        .createInitializationOptions(),
                 )
             }
             val egl = EglBase.create()

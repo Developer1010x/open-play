@@ -624,7 +624,7 @@ The JNI library is build output, not in git (`android/.gitignore`). Build it
 before an APK that should pair, else the app says the library is missing:
 
 ```sh
-rustup target add aarch64-linux-android x86_64-linux-android
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 ANDROID_HOME=... scripts/android-jni-build      # or: scripts/android-jni-build x86_64
 ```
 
@@ -714,7 +714,8 @@ peer connection, and nothing happens without a share.
   1280x720 or the nearest size the camera offers, 30 fps, sent by core-camera's
   `CameraChannel` in 16383-byte pieces. The CAMERA permission is asked only when
   Start is tapped; the camera opens only after the computer answers `started`;
-  a red bar shows while it is open, with Stop; leaving the page stops it. The
+  the camera can be picked before and while it streams (one size they all have;
+  only one is ever open); a red bar shows while it is open, with Stop; leaving the page stops it. The
   board build has no camera: `verifyBoard*NoCapture` refuses camera2, Camera,
   `org/openplay/app/webcam/` and `org/openplay/core/camera/`, and
   `board-r8.pro` removes libwebrtc's `Camera1*`/`Camera2*` capturers.

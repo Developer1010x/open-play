@@ -26,7 +26,17 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+        // The platform's own runner, as in core-media: no test library.
+        testInstrumentationRunner = "android.test.InstrumentationTestRunner"
+        // The ABIs scripts/android-jni-build builds. libwebrtc also brings x86: such
+        // a device would install the app and then have no pairing library.
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+        }
     }
+
+    useLibrary("android.test.runner")
+    useLibrary("android.test.base")
 
     flavorDimensions += "role"
     productFlavors {

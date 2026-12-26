@@ -11,6 +11,9 @@ pub(super) enum Admission {
     Accepted {
         /// The receiver said it can carry data channels.
         data_channels: bool,
+        /// The receiver's screen in pixels, and the most kbps it has a use for,
+        /// if it said its screen (older ones send a fixed number nobody chose).
+        screen: Option<((u32, u32), u32)>,
     },
     /// Not let in for a temporary reason: receiver is busy (it is busy for a short
     /// while with the session we just lost) or the link dropped.
@@ -175,7 +178,12 @@ pub(super) async fn wait_for_session_accept(
                     );
                 }
                 info!(%receiver_id, codec = %negotiated.video_codec, "Session accepted");
-                return Ok(Admission::Accepted { data_channels });
+                return Ok(Admission::Accepted {
+                    data_channels,
+                    screen: negotiated
+                        .screen
+                        .map(|s| ((s.width, s.height), negotiated.max_bitrate_kbps)),
+                });
             }
             SignalingMessage::SessionReject {
                 reason: RejectReason::Busy,
@@ -294,6 +302,7 @@ mod tests {
                 audio_codec: None,
                 max_bitrate_kbps: 1000,
                 framerate: 30,
+                screen: None,
             },
             data_channels: true,
         };
@@ -308,6 +317,7 @@ mod tests {
                 audio_codec: None,
                 max_bitrate_kbps: 1000,
                 framerate: 30,
+                screen: None,
             },
             data_channels: true,
         }

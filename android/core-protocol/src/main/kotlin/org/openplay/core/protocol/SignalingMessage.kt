@@ -98,6 +98,8 @@ data class NegotiatedParams(
     val audioCodec: String?,
     val maxBitrateKbps: UInt,
     val framerate: UInt,
+    /** The receiver's screen in pixels, held sideways. Left off the wire when null, as Rust does. */
+    val screen: Resolution? = null,
 )
 
 /** A closed set of snake_case values on the wire. */

@@ -12,6 +12,7 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Range
@@ -38,10 +39,14 @@ import org.openplay.core.camera.StreamParams
  * and is safe to call at any time. Requires the CAMERA permission, which the
  * page asks for only when the person starts the webcam.
  *
+ * [use] changes the camera, also while streaming: the encoder and its size stay,
+ * and only one camera is ever open.
+ *
  * Logs carry steps and sizes, never picture content.
  */
 class CameraEncoder(
     context: Context,
+    cameraId: String,
     private val onFrame: (ByteArray) -> Unit,
     private val onFailed: () -> Unit,
     private val log: (String) -> Unit,
@@ -57,6 +62,7 @@ class CameraEncoder(
     private var session: CameraCaptureSession? = null
     private var codec: MediaCodec? = null
     private var surface: Surface? = null
+    private var fps = 0
 
     @Volatile
     private var config: ByteArray? = null
@@ -68,6 +74,10 @@ class CameraEncoder(
      */
     private var opening = false
 
+    /** The camera the person picked. */
+    @Volatile
+    private var wanted = cameraId
+
     override val isOpen: Boolean get() = open
 
     override fun open(params: StreamParams): Boolean {
@@ -76,7 +86,6 @@ class CameraEncoder(
             log("camera: no permission")
             return false
         }
-        val id = pickCamera(manager) ?: return false.also { log("camera: none on this phone") }
         val codec = try {
             startEncoder(params)
         } catch (e: Exception) {
@@ -88,22 +97,50 @@ class CameraEncoder(
         thread = t
         handler = h
         this.codec = codec
+        fps = params.fps
         open = true
         codec.setCallback(EncoderCallback(), h)
         val input = codec.createInputSurface()
         surface = input
         codec.start()
-        try {
-            opening = true
-            manager.openCamera(id, DeviceCallback(input, params.fps), h)
-        } catch (e: Exception) {
-            log("camera: did not open (${e.javaClass.simpleName})")
-            opening = false
-            close()
-            return false
-        }
+        opening = true
+        h.post { openDevice(input, params.fps) }
         log("camera: opening, ${params.width}x${params.height} at ${params.fps} fps")
         return true
+    }
+
+    /** Streams from the camera [cameraId] from now on. Safe at any time, from any thread. */
+    fun use(cameraId: String) {
+        if (cameraId == wanted) return
+        wanted = cameraId
+        handler?.post {
+            // One still opening is looked at again when it has opened.
+            val now = device
+            val target = surface
+            if (!open || opening || now == null || target == null) return@post
+            device = null
+            session = null
+            now.close()
+            opening = true
+            openDevice(target, fps)
+        }
+    }
+
+    /** On the camera thread, with [opening] set. */
+    private fun openDevice(target: Surface, fps: Int) {
+        if (!open) {
+            opening = false
+            thread?.quitSafely()
+            return
+        }
+        val id = wanted
+        log("camera: opening number $id")
+        try {
+            manager.openCamera(id, DeviceCallback(target, fps), handler)
+        } catch (e: Exception) {
+            opening = false
+            failed("camera (${e.javaClass.simpleName})")
+        }
     }
 
     private fun startEncoder(p: StreamParams): MediaCodec {
@@ -182,6 +219,13 @@ class CameraEncoder(
                 thread?.quitSafely()
                 return
             }
+            if (camera.id != wanted) {
+                // Another was picked while this one opened.
+                camera.close()
+                opening = true
+                openDevice(target, fps)
+                return
+            }
             device = camera
             try {
                 @Suppress("DEPRECATION") // The SessionConfiguration form needs API 28; minSdk is 26.
@@ -212,7 +256,7 @@ class CameraEncoder(
         private val fps: Int,
     ) : CameraCaptureSession.StateCallback() {
         override fun onConfigured(s: CameraCaptureSession) {
-            if (!open) return s.close()
+            if (!open || camera !== device) return s.close()
             session = s
             try {
                 val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
@@ -220,13 +264,18 @@ class CameraEncoder(
                     fpsRange(camera.id, fps)?.let { set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
                 }
                 s.setRepeatingRequest(request.build(), null, handler)
-                log("camera: streaming")
+                // After a change of camera the next picture should stand alone.
+                codec?.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) })
+                log("camera: streaming, ${fpsRange(camera.id, fps)} fps")
             } catch (e: Exception) {
                 failed("repeating request")
             }
         }
 
-        override fun onConfigureFailed(s: CameraCaptureSession) = failed("session configuration")
+        override fun onConfigureFailed(s: CameraCaptureSession) {
+            // Closing a camera to change it also ends up here.
+            if (camera === device) failed("session configuration")
+        }
     }
 
     /** The camera's frame-rate range closest to [fps] that includes it, if any. */
@@ -265,31 +314,53 @@ class CameraEncoder(
     }
 
     companion object {
-        /** The back camera, else the first one. */
-        fun pickCamera(manager: CameraManager): String? = try {
-            val ids = manager.cameraIdList
-            ids.firstOrNull {
-                manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
-            } ?: ids.firstOrNull()
+        /**
+         * The cameras this phone has, in its own order. All of them, and not one
+         * for each side: some devices call their front camera a back one, and it
+         * must still be possible to pick it.
+         */
+        fun cameras(context: Context): List<PhoneCamera> = try {
+            val manager = context.getSystemService(CameraManager::class.java)
+            name(manager.cameraIdList.map { it to manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) })
         } catch (e: Exception) {
-            null
+            emptyList()
+        }
+
+        /** Pure, for tests: "Front" and "Back", numbered when there are several of a kind. */
+        fun name(cameras: List<Pair<String, Int?>>): List<PhoneCamera> {
+            fun side(facing: Int?) = when (facing) {
+                CameraCharacteristics.LENS_FACING_FRONT -> "Front"
+                CameraCharacteristics.LENS_FACING_BACK -> "Back"
+                else -> "Camera"
+            }
+            val sides = cameras.map { side(it.second) }
+            return cameras.mapIndexed { i, (id, _) ->
+                val several = sides.count { it == sides[i] } > 1
+                PhoneCamera(id, if (several) "${sides[i]} ${sides.take(i + 1).count { it == sides[i] }}" else sides[i])
+            }
         }
 
         /**
-         * The camera's size for an encoder that is closest to [wantW] x [wantH],
-         * held to what the computer accepts ([CameraLimits]), or null with no camera.
+         * The size closest to [wantW] x [wantH] that every one of the phone's
+         * cameras gives an encoder, so that they can be changed while streaming,
+         * held to what the computer accepts ([CameraLimits]). Null if there is none.
          */
         fun pickSize(context: Context, wantW: Int, wantH: Int): Size? {
             val manager = context.getSystemService(CameraManager::class.java)
-            val id = pickCamera(manager) ?: return null
-            val sizes = try {
-                manager.getCameraCharacteristics(id).get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-                    ?.getOutputSizes(MediaCodec::class.java)
-            } catch (e: Exception) {
-                null
-            } ?: return null
-            return choose(sizes.map { it.width to it.height }, wantW, wantH)?.let { Size(it.first, it.second) }
+            val each = cameras(context).mapNotNull { camera ->
+                try {
+                    manager.getCameraCharacteristics(camera.id).get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                        ?.getOutputSizes(MediaCodec::class.java)?.map { it.width to it.height }
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            return choose(common(each), wantW, wantH)?.let { Size(it.first, it.second) }
         }
+
+        /** Pure, for tests: the sizes in every list. */
+        fun common(each: List<List<Pair<Int, Int>>>): List<Pair<Int, Int>> =
+            each.reduceOrNull { a, b -> a.filter { it in b } } ?: emptyList()
 
         /** Pure, for tests: even sizes within the computer's limits, nearest in area to the wanted one. */
         fun choose(sizes: List<Pair<Int, Int>>, wantW: Int, wantH: Int): Pair<Int, Int>? =
@@ -299,3 +370,6 @@ class CameraEncoder(
             }.minByOrNull { (w, h) -> kotlin.math.abs(w.toLong() * h - wantW.toLong() * wantH) }
     }
 }
+
+/** One of the phone's cameras: Android's id for it and what the page calls it. */
+data class PhoneCamera(val id: String, val label: String)

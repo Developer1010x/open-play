@@ -2,7 +2,6 @@ package org.openplay.app.receive
 
 import android.app.Activity
 import android.graphics.Color
-import android.graphics.Typeface
 import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Handler
@@ -12,11 +11,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
-import android.widget.Button
-import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import org.openplay.BuildConfig
 import org.openplay.app.receive.links.AbilityQuestion
@@ -25,6 +21,11 @@ import org.openplay.app.receive.links.LinkView
 import org.openplay.app.receive.links.LinksView
 import org.openplay.app.receive.links.TransferStage
 import org.openplay.app.receive.links.TransferView
+import org.openplay.app.ui.ButtonStyle
+import org.openplay.app.ui.Kit
+import org.openplay.app.ui.Node
+import org.openplay.app.ui.TextStyle
+import org.openplay.app.ui.show
 import org.openplay.core.abilities.Ability
 import org.openplay.R
 import org.openplay.core.net.QuestionSlot
@@ -49,27 +50,12 @@ class ReceiverScreen(
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val slot = QuestionSlot()
-    private val content = LinearLayout(activity).apply {
-        orientation = LinearLayout.VERTICAL
-        gravity = Gravity.CENTER_HORIZONTAL
-        setPadding(dp(24), dp(32), dp(24), dp(32))
-    }
-    private val pages: View = ScrollView(activity).apply {
-        isFillViewport = true
-        addView(content, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        // targetSdk 35+ draws edge to edge: keep the pages clear of the status and navigation bars.
-        setOnApplyWindowInsetsListener { v, insets ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-                v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            } else {
-                @Suppress("DEPRECATION")
-                v.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
-            }
-            insets
-        }
-    }
+    private val kit = Kit(activity)
+    private val content = kit.column().apply { gravity = Gravity.CENTER_VERTICAL }
+    private val pages: View = kit.page(content)
 
+    /** What [content] shows. Another page is built afresh, so a press begun on one never counts on the next. */
+    private var pageKey: Any? = null
 
     /**
      * The cast (#188, #189): black, the video in the middle at its own aspect
@@ -88,7 +74,7 @@ class ReceiverScreen(
         setBackgroundColor(Color.argb(0x99, 0, 0, 0))
         setPadding(dp(8), dp(8), dp(8), dp(8))
         addView(castStatus, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        addView(makeButton("End", true) { castEnd() })
+        addView(kit.button("End", ButtonStyle.DANGER) { castEnd() })
         setOnApplyWindowInsetsListener { v, insets ->
             @Suppress("DEPRECATION")
             v.setPadding(dp(8) + insets.systemWindowInsetLeft, dp(8) + insets.systemWindowInsetTop, dp(8) + insets.systemWindowInsetRight, dp(8))
@@ -109,17 +95,36 @@ class ReceiverScreen(
         addView(videoBox, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         addView(castBar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
         addView(linksBar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
-        setOnClickListener {
-            val shown = castBar.visibility != View.VISIBLE
-            castBar.visibility = if (shown) View.VISIBLE else View.GONE
-            linksBar.visibility = if (shown && linksBar.childCount > 0) View.VISIBLE else View.GONE
-        }
+        setOnClickListener { showBars(castBar.visibility != View.VISIBLE) }
     }
+
+    /**
+     * The bars go by themselves: the picture is then all there is to draw, and
+     * nothing covers it. They stay while the links bar has something in it.
+     */
+    private val hideBars = Runnable { if (linksBar.childCount == 0) showBars(false) }
+
+    private fun showBars(on: Boolean) {
+        main.removeCallbacks(hideBars)
+        castBar.visibility = if (on) View.VISIBLE else View.GONE
+        linksBar.visibility = if (on && linksBar.childCount > 0) View.VISIBLE else View.GONE
+        if (on) main.postDelayed(hideBars, BARS_MS)
+    }
+
     private var renderer: SurfaceViewRenderer? = null
     /** The engine's EglBase the view was made with; a new engine means a new view. */
     private var rendererEgl: EglBase? = null
 
+    private var wasWide = kit.wide
+
     val view: View = FrameLayout(activity).apply {
+        // Turning the device can make room for two columns, or take it away.
+        addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            if (kit.wide != wasWide) {
+                wasWide = kit.wide
+                v.post { render(last) }
+            }
+        }
         addView(pages, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         addView(castLayer, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
@@ -137,7 +142,10 @@ class ReceiverScreen(
     val listener: (ReceiverController.State) -> Unit = { render(it) }
 
     /** The activity stopped: let go of the video view (it is made again on the next state). */
-    fun detach() = hideCast()
+    fun detach() {
+        main.removeCallbacks(rearm)
+        hideCast()
+    }
 
     private fun render(state: ReceiverController.State) {
         last = state
@@ -150,20 +158,29 @@ class ReceiverScreen(
         } else {
             hideCast()
         }
-        content.removeAllViews()
         when (state) {
             ReceiverController.State.Starting -> {
                 slot.show(GateStatus.Waiting)
-                title("Starting…")
+                page("starting", title("Starting…"))
             }
             is ReceiverController.State.Failed -> {
                 slot.show(GateStatus.Waiting)
-                title("OpenPlay cannot receive")
-                text(state.reason)
+                page("failed", title("OpenPlay cannot receive"), text(state.reason))
             }
             is ReceiverController.State.Running -> running(state)
         }
-        footer()
+    }
+
+    /** One card in the middle: a question, a code or a message. */
+    private fun page(key: Any, vararg nodes: Node?) = showPage(key, listOf(Node.Group(Node.Kind.CARD, nodes.filterNotNull())))
+
+    private fun showPage(key: Any, nodes: List<Node>, twoColumns: Boolean = false) {
+        content.twoColumns = twoColumns
+        if (key != pageKey) {
+            pageKey = key
+            content.removeAllViews()
+        }
+        kit.show(content, nodes + muted("${activity.getString(R.string.app_name)} ${BuildConfig.VERSION_NAME} ($role)"))
     }
 
     private fun running(state: ReceiverController.State.Running) {
@@ -215,124 +232,98 @@ class ReceiverScreen(
     }
 
     private fun abilityQuestion(q: AbilityQuestion) {
-        title(
-            when (q.ability) {
-                Ability.FILES -> "Allow files from this device?"
-                Ability.CLIPBOARD -> "Share clipboards with this device?"
-                Ability.LINK -> "Allow this device to send links?"
-                else -> "Allow this?"
-            },
-        )
-        big(q.text, accent = true)
-        text("The name is chosen by the sender. This lasts until the cast ends.")
-        when (q.ability) {
-            Ability.FILES -> text("Each transfer still asks you first. Files go to Downloads and are never opened.")
-            Ability.CLIPBOARD -> text(
-                "Text it sends goes on this device's clipboard. Android lets an app read the clipboard only while it is on " +
-                    "screen, so text from here goes only when you press Send clipboard.",
-            )
-            Ability.LINK -> text("Each link is shown to you first and opens only if you press Open.")
-            else -> {}
-        }
         val armed = linksArmed(q.prompt)
-        val row = LinearLayout(activity).apply { gravity = Gravity.CENTER }
-        row.addView(makeButton("Allow", armed) { linksAnswer(q.prompt) { ReceiverController.decideAbility(q.connection, q.prompt, true) } })
-        row.addView(makeButton("Deny", armed) { linksAnswer(q.prompt) { ReceiverController.decideAbility(q.connection, q.prompt, false) } })
-        content.addView(row)
+        fun decide(allow: Boolean) = linksAnswer(q.prompt) { ReceiverController.decideAbility(q.connection, q.prompt, allow) }
+        page(
+            "ability" to q.prompt,
+            title(
+                when (q.ability) {
+                    Ability.FILES -> "Allow files from this device?"
+                    Ability.CLIPBOARD -> "Share clipboards with this device?"
+                    Ability.LINK -> "Allow this device to send links?"
+                    else -> "Allow this?"
+                },
+            ),
+            name(q.text),
+            text("The name is chosen by the sender. This lasts until the cast ends."),
+            when (q.ability) {
+                Ability.FILES -> text("Each transfer still asks you first. Files go to Downloads and are never opened.")
+                Ability.CLIPBOARD -> text(
+                    "Text it sends goes on this device's clipboard. Android lets an app read the clipboard only while it is on " +
+                        "screen, so text from here goes only when you press Send clipboard.",
+                )
+                Ability.LINK -> text("Each link is shown to you first and opens only if you press Open.")
+                else -> null
+            },
+            yesNo("Allow", "Deny", armed) { decide(it) },
+        )
     }
 
-    private fun offer(t: TransferView, o: TransferStage.Offered) {
-        title("Accept these files?")
-        big(o.text, accent = true)
+    private fun offer(t: TransferView, o: TransferStage.Offered) = page(
+        "offer" to o.offer,
+        title("Accept these files?"),
+        name(o.text),
         // Names were cleaned by the transfer rules (sanitizeFileName) before they reach the screen.
-        for ((name, size) in o.names) text("$name (${bytes(size)})")
-        if (o.count > o.names.size) text("and ${o.count - o.names.size} more")
-        text("Total ${bytes(o.total)}. Files are saved, never opened.")
-        val armed = linksArmed(o.offer)
-        val row = LinearLayout(activity).apply { gravity = Gravity.CENTER }
-        row.addView(makeButton("Accept", armed) { linksAnswer(o.offer) { ReceiverController.decideTransfer(t.connection, o.offer, true) } })
-        row.addView(makeButton("Decline", armed) { linksAnswer(o.offer) { ReceiverController.decideTransfer(t.connection, o.offer, false) } })
-        content.addView(row)
-    }
+        *o.names.map { (name, size) -> text("$name (${bytes(size)})") }.toTypedArray(),
+        if (o.count > o.names.size) text("and ${o.count - o.names.size} more") else null,
+        text("Total ${bytes(o.total)}. Files are saved, never opened."),
+        yesNo("Accept", "Decline", linksArmed(o.offer)) { yes ->
+            linksAnswer(o.offer) { ReceiverController.decideTransfer(t.connection, o.offer, yes) }
+        },
+    )
 
-    private fun linkQuestion(l: LinkView) {
-        title("Open this link?")
-        big(l.text, accent = true)
-        content.addView(
-            TextView(activity).apply {
-                text = l.url
-                textSize = 14f
-                typeface = Typeface.MONOSPACE
-                gravity = Gravity.CENTER
-                setPadding(0, dp(8), 0, dp(8))
-            },
-        )
-        if (l.lookAlike) text("Careful: this address may imitate another one.")
-        if (l.localNetwork) text("This address is on this device or your local network.")
-        text("Nothing opens unless you press Open.")
-        val armed = linksArmed(l.id)
-        val row = LinearLayout(activity).apply { gravity = Gravity.CENTER }
-        row.addView(makeButton("Open", armed) { linksAnswer(l.id) { ReceiverController.decideLink(l.id, true) } })
-        row.addView(makeButton("Dismiss", armed) { linksAnswer(l.id) { ReceiverController.decideLink(l.id, false) } })
-        content.addView(row)
-    }
+    private fun linkQuestion(l: LinkView) = page(
+        "link" to l.id,
+        title("Open this link?"),
+        name(l.text),
+        Node.Text(TextStyle.MONO, l.url),
+        if (l.lookAlike) Node.Text(TextStyle.WARNING, "Careful: this address may imitate another one.") else null,
+        if (l.localNetwork) text("This address is on this device or your local network.") else null,
+        text("Nothing opens unless you press Open."),
+        yesNo("Open", "Dismiss", linksArmed(l.id)) { yes -> linksAnswer(l.id) { ReceiverController.decideLink(l.id, yes) } },
+    )
 
-    /** Progress, results, Send clipboard and Stop, into [into] (the page or the bar over the video). */
-    private fun linksControls(links: LinksView, into: LinearLayout, onVideo: Boolean) {
-        fun line(s: String) = into.addView(
-            TextView(activity).apply {
-                text = s
-                textSize = 14f
-                gravity = Gravity.CENTER
-                if (onVideo) setTextColor(Color.WHITE)
-                setPadding(0, dp(2), 0, dp(2))
-            },
-        )
-        fun buttons(vararg b: Pair<String, () -> Unit>): List<Button> {
-            val row = LinearLayout(activity).apply { gravity = Gravity.CENTER }
-            val made = b.map { (label, action) -> makeButton(label, true, action).also(row::addView) }
-            into.addView(row)
-            return made
-        }
+    /** Progress, results, Send clipboard and Stop, for the page or the bar over the video. */
+    private fun linksControls(links: LinksView): List<Node> {
+        val out = mutableListOf<Node>()
+        fun buttons(vararg b: Node) = out.add(Node.Group(Node.Kind.ROW, *b))
         links.transfer?.let { t ->
+            fun ok() = Node.Action("OK", key = "transfer") { ReceiverController.dismissTransfer() }
             when (val stage = t.stage) {
                 is TransferStage.Offered -> {}
                 is TransferStage.Receiving -> {
-                    line("Receiving files from ${t.sender}: ${bytes(stage.written)} of ${bytes(stage.total)}")
-                    buttons("Cancel" to { ReceiverController.cancelTransfer(t.connection) })
+                    out += text("Receiving files from ${t.sender}: ${bytes(stage.written)} of ${bytes(stage.total)}")
+                    buttons(Node.Action("Cancel", key = t.connection) { ReceiverController.cancelTransfer(t.connection) })
                 }
-                TransferStage.Saving -> line("Saving the files from ${t.sender}…")
+                TransferStage.Saving -> out += text("Saving the files from ${t.sender}…")
                 is TransferStage.Saved -> {
-                    line("${stage.count} file${if (stage.count == 1) "" else "s"} from ${t.sender} saved in ${stage.where}.")
-                    buttons("OK" to { ReceiverController.dismissTransfer() })
+                    out += text("${stage.count} file${if (stage.count == 1) "" else "s"} from ${t.sender} saved in ${stage.where}.")
+                    buttons(ok())
                 }
                 is TransferStage.Ended -> {
-                    line(stage.text)
-                    buttons("OK" to { ReceiverController.dismissTransfer() })
+                    out += text(stage.text)
+                    buttons(ok())
                 }
             }
         }
         for (g in links.grants) {
+            fun stop(label: String) = Node.Action(label, key = g.connection) { ReceiverController.stopAbility(g.connection, g.ability) }
             when (g.ability) {
                 Ability.CLIPBOARD -> {
-                    line(if (g.connected) "Clipboard shared with ${g.sender}" else "Clipboard sharing with ${g.sender} is starting…")
-                    val send = "Send clipboard" to {
+                    out += text(if (g.connected) "Clipboard shared with ${g.sender}" else "Clipboard sharing with ${g.sender} is starting…")
+                    val send = Node.Action("Send clipboard", key = g.connection, viewId = SEND_CLIPBOARD_VIEW_ID) {
                         // Read on the press: Android allows it only while this app is on screen.
                         ReceiverController.sendClipboard(g.connection, AndroidLinks.readClipboard(activity))
                     }
-                    val stop = "Stop clipboard" to { ReceiverController.stopAbility(g.connection, Ability.CLIPBOARD) }
-                    if (g.connected) {
-                        buttons(send, stop).first().id = SEND_CLIPBOARD_VIEW_ID
-                    } else {
-                        buttons(stop)
-                    }
+                    if (g.connected) buttons(send, stop("Stop clipboard")) else buttons(stop("Stop clipboard"))
                 }
-                Ability.FILES -> buttons("Stop files" to { ReceiverController.stopAbility(g.connection, Ability.FILES) })
-                Ability.LINK -> buttons("Stop links" to { ReceiverController.stopAbility(g.connection, Ability.LINK) })
+                Ability.FILES -> buttons(stop("Stop files"))
+                Ability.LINK -> buttons(stop("Stop links"))
                 else -> {}
             }
         }
-        links.note?.let { line(it) }
+        links.note?.let { out += text(it) }
+        return out
     }
 
     private fun bytes(n: ULong): String {
@@ -346,42 +337,57 @@ class ReceiverScreen(
     }
 
     private fun waiting(state: ReceiverController.State.Running) {
-        title("Ready to receive")
-        big(state.name)
-        text("Address: ${addresses().joinToString(", ") { "$it:${state.port}" }.ifEmpty { "no network" }}")
-        text("Fingerprint: ${shortFingerprint(state.fingerprint)}")
-        text("A computer on this network can find this device in its OpenPlay list.")
         val (w, h) = realSize()
         val (sw, sh) = CastStatus.secondScreenSize(w, h)
-        text("Screen: ${maxOf(w, h)} x ${minOf(w, h)}. For Second Screen, pick $sw x $sh on the computer and hold this device sideways.")
-        note?.let { text(it) }
-        button("Forget remembered devices", enabled = true) {
-            ReceiverController.forgetRemembered { ok ->
-                note = if (ok) "Remembered devices forgotten: each one needs the code again." else "Could not forget remembered devices."
-                render(last)
-            }
-        }
-        for ((label, onClick) in extras) button(activity.getString(label), enabled = true, onClick = onClick)
+        val ready = Node.Group(
+            Node.Kind.CARD,
+            Node.Text(TextStyle.GOOD, "● Ready to receive"),
+            Node.Text(TextStyle.NAME, state.name),
+            text("A computer on this network can find this device in its OpenPlay list."),
+            section("Address"),
+            Node.Text(TextStyle.MONO, addresses().joinToString("\n") { "$it:${state.port}" }.ifEmpty { "no network" }),
+        )
+        val actions = Node.Group(
+            Node.Kind.STACK,
+            extras.mapIndexed { i, (label, onClick) ->
+                // One button stands out: the first.
+                Node.Action(activity.getString(label), if (i == 0) ButtonStyle.PRIMARY else ButtonStyle.SECONDARY, onClick = onClick)
+            } +
+                Node.Action("Forget remembered devices") {
+                    ReceiverController.forgetRemembered { ok ->
+                        note = if (ok) "Remembered devices forgotten: each one needs the code again." else "Could not forget remembered devices."
+                        render(last)
+                    }
+                } +
+                listOfNotNull(note?.let { text(it) }),
+        )
+        val details = Node.Group(
+            Node.Kind.CARD,
+            section("Second Screen"),
+            muted("Screen: ${maxOf(w, h)} x ${minOf(w, h)}. Leave the size on Automatic on the computer (an older OpenPlay there: pick $sw x $sh) and hold this device sideways."),
+            section("Fingerprint"),
+            Node.Text(TextStyle.MONO, shortFingerprint(state.fingerprint)),
+        )
+        showPage(
+            "waiting" to kit.wide,
+            if (kit.wide) {
+                listOf(Node.Group(Node.Kind.ROW, ready, Node.Group(Node.Kind.STACK, actions, details)))
+            } else {
+                listOf(ready, actions, details)
+            },
+            twoColumns = kit.wide,
+        )
     }
 
-    private fun prompt(status: GateStatus.PendingConsent, question: QuestionSlot.Question?) {
-        title("Allow this device to cast?")
+    private fun prompt(status: GateStatus.PendingConsent, question: QuestionSlot.Question?) = page(
+        "prompt" to question,
+        title("Allow this device to cast?"),
         // The gate has already refused any name with hidden or misleading characters (checkName).
-        big(status.senderName, accent = true)
-        text("The name is chosen by the sender. Allow only a device you know.")
-        content.addView(
-            CheckBox(activity).apply {
-                text = "Remember this device (no code next time)"
-                isChecked = remember
-                setOnCheckedChangeListener { _, checked -> remember = checked }
-            },
-        )
-        val armed = slot.armed(question)
-        val row = LinearLayout(activity).apply { gravity = Gravity.CENTER }
-        row.addView(makeButton("Allow", armed) { answer(status.connection, status.prompt, question, true) })
-        row.addView(makeButton("Deny", armed) { answer(status.connection, status.prompt, question, false) })
-        content.addView(row)
-    }
+        name(status.senderName),
+        text("The name is chosen by the sender. Allow only a device you know."),
+        Node.Check("Remember this device (no code next time)", remember, question) { remember = it },
+        yesNo("Allow", "Deny", slot.armed(question)) { answer(status.connection, status.prompt, question, it) },
+    )
 
     private fun answer(connection: Long, prompt: org.openplay.core.protocol.PromptId, question: QuestionSlot.Question?, accept: Boolean) {
         // A tap that arrives before the buttons were armed, or for a question no longer shown, does nothing.
@@ -391,33 +397,30 @@ class ReceiverScreen(
     }
 
     private fun code(status: GateStatus.ShowingCode) {
-        title("Type this code on ${status.senderName}")
         val code = status.code
-        content.addView(
-            TextView(activity).apply {
-                text = "${code.substring(0, code.length / 2)} ${code.substring(code.length / 2)}"
-                textSize = 56f
-                typeface = Typeface.MONOSPACE
-                setTypeface(typeface, Typeface.BOLD)
-                gravity = Gravity.CENTER
-                setPadding(0, dp(24), 0, dp(24))
+        page(
+            "code" to status.prompt,
+            title("Type this code on ${status.senderName}"),
+            Node.Text(TextStyle.CODE, "${code.substring(0, code.length / 2)} ${code.substring(code.length / 2)}"),
+            // As the desktop's Cancel: saying no is never held back.
+            Node.Action("Cancel") {
+                ReceiverController.decide(status.connection, status.prompt, accept = false, remember = false)
             },
         )
-        // As the desktop's Cancel: saying no is never held back.
-        button("Cancel", enabled = true) {
-            ReceiverController.decide(status.connection, status.prompt, accept = false, remember = false)
-        }
     }
 
-    private fun connected(state: ReceiverController.State.Running) {
-        title("Connected")
-        for (sender in state.admitted) {
-            big(sender.displayName, accent = true)
-            text(CastStatus.text(CastPhase.CONNECTING, sender.displayName))
-            button("End", enabled = true) { ReceiverController.endSession(sender.connection) }
-        }
-        linksControls(state.links, content, onVideo = false)
-    }
+    private fun connected(state: ReceiverController.State.Running) = page(
+        "connected",
+        title("Connected"),
+        *state.admitted.flatMap { sender ->
+            listOf(
+                name(sender.displayName),
+                text(CastStatus.text(CastPhase.CONNECTING, sender.displayName)),
+                Node.Action("End", ButtonStyle.DANGER, key = sender.connection) { ReceiverController.endSession(sender.connection) },
+            )
+        }.toTypedArray(),
+        *linksControls(state.links).toTypedArray(),
+    )
 
     private fun showCast(cast: CastSessions.Cast, egl: EglBase) {
         // By identity: eglBaseContext is a new wrapper on every call, the EglBase is not.
@@ -432,17 +435,18 @@ class ReceiverScreen(
             rendererEgl = egl
             android.util.Log.i("OpenPlay", "cast view shown")
             ReceiverController.VideoOut.target = r
-            castBar.visibility = View.VISIBLE
+            showBars(true)
         }
         r.contentDescription = "Cast from ${cast.sender}"
         castStatus.text = CastStatus.text(cast.phase, cast.sender)
         (last as? ReceiverController.State.Running)?.let { state ->
-            linksBar.removeAllViews()
-            linksControls(state.links, linksBar, onVideo = true)
+            kit.show(linksBar, linksControls(state.links))
             linksBar.visibility = if (linksBar.childCount > 0 && castBar.visibility == View.VISIBLE) View.VISIBLE else View.GONE
         }
         castEnd = { ReceiverController.endSession(cast.connection) }
         castLayer.visibility = View.VISIBLE
+        // Nothing is drawn behind the video.
+        pages.visibility = View.GONE
         immersive(true)
     }
 
@@ -454,7 +458,9 @@ class ReceiverScreen(
         android.util.Log.i("OpenPlay", "cast view released")
         renderer = null
         rendererEgl = null
+        main.removeCallbacks(hideBars)
         castLayer.visibility = View.GONE
+        pages.visibility = View.VISIBLE
         immersive(false)
     }
 
@@ -472,7 +478,11 @@ class ReceiverScreen(
         } else {
             @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility = if (on) {
+                // The LAYOUT flags give the cast the bars' space too. With LAYOUT_STABLE alone the
+                // bars hide but their space stays kept, and the picture is scaled to what is left
+                // (1280x728 of a 1280x800 tablet), which blurs every pixel.
                 View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
                     View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
             } else {
                 0
@@ -492,10 +502,6 @@ class ReceiverScreen(
         return p.x to p.y
     }
 
-    private fun footer() {
-        text("${activity.getString(R.string.app_name)} ${BuildConfig.VERSION_NAME} ($role)", small = true)
-    }
-
     private fun addresses(): List<String> {
         val cm = activity.getSystemService(ConnectivityManager::class.java) ?: return emptyList()
         val props = cm.getLinkProperties(cm.activeNetwork) ?: return emptyList()
@@ -506,51 +512,28 @@ class ReceiverScreen(
             .filter { it.isNotEmpty() }
     }
 
-    private fun title(s: String) = content.addView(
-        TextView(activity).apply {
-            text = s
-            textSize = 24f
-            setTypeface(typeface, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(16))
-        },
+    private fun title(s: String) = Node.Text(TextStyle.TITLE, s)
+
+    private fun name(s: String) = Node.Text(TextStyle.ACCENT_NAME, s)
+
+    private fun text(s: String) = Node.Text(TextStyle.BODY, s)
+
+    private fun muted(s: String) = Node.Text(TextStyle.MUTED, s)
+
+    private fun section(s: String) = Node.Text(TextStyle.SECTION, s)
+
+    private fun yesNo(yes: String, no: String, armed: Boolean, answer: (Boolean) -> Unit) = Node.Group(
+        Node.Kind.ROW,
+        Node.Action(yes, ButtonStyle.PRIMARY, armed) { answer(true) },
+        Node.Action(no, enabled = armed) { answer(false) },
     )
-
-    private fun big(s: String, accent: Boolean = false) = content.addView(
-        TextView(activity).apply {
-            text = s
-            textSize = 26f
-            setTypeface(typeface, Typeface.BOLD)
-            if (accent) setTextColor(Color.rgb(0x3d, 0x8b, 0xfd))
-            gravity = Gravity.CENTER
-            setPadding(0, dp(8), 0, dp(8))
-        },
-    )
-
-    private fun text(s: String, small: Boolean = false) = content.addView(
-        TextView(activity).apply {
-            text = s
-            textSize = if (small) 12f else 16f
-            gravity = Gravity.CENTER
-            setPadding(0, dp(4), 0, dp(4))
-        },
-    )
-
-    private fun button(label: String, enabled: Boolean, onClick: () -> Unit) =
-        content.addView(makeButton(label, enabled, onClick))
-
-    private fun makeButton(label: String, enabled: Boolean, onClick: () -> Unit) =
-        Button(activity).apply {
-            text = label
-            isEnabled = enabled
-            minimumWidth = dp(140)
-            minimumHeight = dp(48)
-            setOnClickListener { onClick() }
-        }
 
     private fun dp(v: Int) = (v * activity.resources.displayMetrics.density).toInt()
 
     companion object {
+        /** How long the bars stay over the video after a tap. */
+        private const val BARS_MS = 5_000L
+
         /**
          * A fixed id for "Send clipboard", so a test script can find it in
          * `dumpsys activity top` while the video draws (uiautomator cannot dump then).

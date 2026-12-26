@@ -3,7 +3,6 @@ package org.openplay.app.share
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
-import android.graphics.Color
 import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
@@ -14,8 +13,13 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import org.openplay.app.ui.ButtonStyle
+import org.openplay.app.ui.Kit
+import org.openplay.app.ui.Palette
+import org.openplay.app.ui.TextStyle
 import org.openplay.core.input.Touch
 
 /**
@@ -36,41 +40,33 @@ class ControlActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setTitle("Control the computer")
-        val dp = resources.displayMetrics.density
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            val p = (16 * dp).toInt()
+        val kit = Kit(this)
+        val column = kit.stack().apply {
+            val p = kit.dp(16)
             setPadding(p, p, p, p)
-            fitsSystemWindows = true
+            isFocusableInTouchMode = true
         }
-        status = TextView(this).apply { textSize = 18f }
-        column.addView(status)
-        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        ask = Button(this).apply {
-            text = "Ask to control"
-            setOnClickListener {
-                val a = ShareAbilities.current ?: return@setOnClickListener run { status.text = NOT_SHARING }
+        column.addView(kit.header(this, "Control the computer"))
+        status = kit.label(TextStyle.BODY)
+        kit.put(column, status)
+        val buttons = kit.row()
+        ask = kit.button("Ask to control", ButtonStyle.PRIMARY) {
+            val a = ShareAbilities.current
+            if (a == null) {
+                status.text = NOT_SHARING
+            } else {
                 a.padSize(pad.width, pad.height)
                 a.askInput()
             }
         }
-        stop = Button(this).apply {
-            text = "Stop"
-            setOnClickListener { ShareAbilities.current?.stopInput() }
-        }
-        buttons.addView(ask)
-        buttons.addView(stop)
-        column.addView(buttons)
-        column.addView(TextView(this).apply {
-            text = "One finger moves the pointer, a tap clicks, hold to drag, two fingers scroll."
-        })
-        pad = Pad(this).apply {
-            contentDescription = "Touchpad"
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
-        }
-        column.addView(pad)
-        keys = EditText(this).apply {
-            hint = "Type here to type on the computer"
+        stop = kit.button("Stop", ButtonStyle.DANGER) { ShareAbilities.current?.stopInput() }
+        kit.share(buttons, ask)
+        kit.share(buttons, stop)
+        kit.put(column, buttons)
+        kit.put(column, kit.label(TextStyle.MUTED, "One finger moves the pointer, a tap clicks, hold to drag, two fingers scroll."))
+        pad = Pad(this).apply { contentDescription = "Touchpad" }
+        column.addView(pad, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = kit.dp(12) })
+        keys = kit.field("Type here to type on the computer").apply {
             // No suggestions and no learning: what is typed goes to the computer only.
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
                 InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
@@ -86,18 +82,14 @@ class ControlActivity : Activity() {
                 true
             }
         }
-        column.addView(keys)
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row.addView(Button(this).apply {
-            text = "Backspace"
-            setOnClickListener { send(TypedKeys.tap(TypedKeys.KEY_BACKSPACE)) }
-        })
-        row.addView(Button(this).apply {
-            text = "Enter"
-            setOnClickListener { send(TypedKeys.tap(TypedKeys.KEY_ENTER)) }
-        })
-        column.addView(row)
-        setContentView(column)
+        kit.put(column, keys)
+        val row = kit.row()
+        kit.share(row, kit.button("Backspace") { send(TypedKeys.tap(TypedKeys.KEY_BACKSPACE)) })
+        kit.share(row, kit.button("Enter") { send(TypedKeys.tap(TypedKeys.KEY_ENTER)) })
+        kit.put(column, row)
+        val page = FrameLayout(this).apply { addView(column) }
+        kit.clearOfBars(page)
+        setContentView(page)
     }
 
     override fun onStart() {
@@ -123,7 +115,7 @@ class ControlActivity : Activity() {
         ask.isEnabled = v.available && v.input == AbilitiesState.Phase.OFF
         stop.isEnabled = v.input != AbilitiesState.Phase.OFF
         pad.isEnabled = on
-        pad.setBackgroundColor(if (on) Color.rgb(0x30, 0x40, 0x50) else Color.rgb(0x90, 0x90, 0x90))
+        pad.setBackgroundColor(if (on) Palette.RAISED else Palette.SURFACE)
         keys.isEnabled = on
     }
 
@@ -159,7 +151,7 @@ class ControlActivity : Activity() {
     private class Pad(context: Context) : View(context) {
         init {
             isFocusable = true
-            setBackgroundColor(Color.GRAY)
+            setBackgroundColor(Palette.SURFACE)
         }
 
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {

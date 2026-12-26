@@ -75,15 +75,15 @@ jobs:
           cache: gradle
 
       # The Rust libraries (pairing: crates/core/openplay-crypto-jni; the AirPlay
-      # receiver: crates/protocols/openplay-airplay-rx-jni) for both ABIs, into
+      # receiver: crates/protocols/openplay-airplay-rx-jni) for every ABI, into
       # android/app/src/main/jniLibs, so the uploaded APKs can pair and receive
       # from Apple devices. Uses the NDK the runner has (ANDROID_NDK_HOME).
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,x86_64-linux-android
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
       - uses: Swatinem/rust-cache@v2
 
-      - name: Build the JNI libraries (arm64-v8a, x86_64)
+      - name: Build the JNI libraries (arm64-v8a, armeabi-v7a, x86_64)
         run: scripts/android-jni-build
 
       - name: Build both APKs and check the board one cannot capture

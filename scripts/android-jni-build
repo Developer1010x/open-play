@@ -11,9 +11,9 @@
 #
 # Needs the NDK (ANDROID_NDK_HOME or ANDROID_NDK_ROOT, else the newest
 # $ANDROID_HOME/ndk/*) and the Rust targets:
-#   rustup target add aarch64-linux-android x86_64-linux-android
+#   rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 #
-#   scripts/android-jni-build            # arm64-v8a and x86_64
+#   scripts/android-jni-build            # arm64-v8a, armeabi-v7a and x86_64
 #   scripts/android-jni-build x86_64     # one ABI (the emulator)
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -34,14 +34,17 @@ api=$(sed -n 's/.*minSdk = \([0-9]*\).*/\1/p' android/app/build.gradle.kts)
 target_dir=${CARGO_TARGET_DIR:-$root/target}
 case $target_dir in /*) ;; *) target_dir="$root/$target_dir" ;; esac
 
-abis=${*:-"arm64-v8a x86_64"}
+abis=${*:-"arm64-v8a armeabi-v7a x86_64"}
 for abi in $abis; do
   case $abi in
-    arm64-v8a) triple=aarch64-linux-android ;;
-    x86_64) triple=x86_64-linux-android ;;
-    *) echo "unknown ABI $abi (arm64-v8a or x86_64)" >&2; exit 1 ;;
+    arm64-v8a) triple=aarch64-linux-android; clang=$triple ;;
+    # 32-bit ARM: many low-cost tablets and boards run a 32-bit Android. The
+    # NDK names its compiler armv7a, Rust its target armv7.
+    armeabi-v7a) triple=armv7-linux-androideabi; clang=armv7a-linux-androideabi ;;
+    x86_64) triple=x86_64-linux-android; clang=$triple ;;
+    *) echo "unknown ABI $abi (arm64-v8a, armeabi-v7a or x86_64)" >&2; exit 1 ;;
   esac
-  linker="$bin/$triple$api-clang"
+  linker="$bin/$clang$api-clang"
   [ -x "$linker" ] || { echo "no linker $linker" >&2; exit 1; }
   env_triple=$(echo "$triple" | tr 'a-z-' 'A-Z_')
   out="android/app/src/main/jniLibs/$abi"

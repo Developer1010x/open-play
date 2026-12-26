@@ -22,11 +22,13 @@ mod capture_config;
 mod data_channel;
 mod encoder;
 mod miracast_sender_pipeline;
+mod pace;
 mod quick_send_channel;
 mod receiver_pipeline;
 mod sender_pipeline;
 mod sound_sender_pipeline;
 mod stats;
+mod steady;
 mod webrtc;
 
 pub use airplay_audio_pipeline::{

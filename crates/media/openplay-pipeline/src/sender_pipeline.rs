@@ -10,7 +10,9 @@ use tracing::{debug, error, info};
 
 use crate::capture_config::{scaled_size, CaptureConfig, Crop};
 use crate::encoder::{build_capture_element, configure_encoder, set_encoder_bitrate, EncoderType};
+use crate::pace::pace;
 use crate::stats::StreamCounters;
+use crate::steady::steady_rate;
 use crate::PipelineError;
 
 /// Seconds between regular keyframes.
@@ -44,7 +46,14 @@ impl SenderPipeline {
             #[cfg(target_os = "linux")]
             capture.node_id,
         )?;
-        Self::with_source(src, capture, encoder_type, bitrate_kbps)
+        // A Wayland compositor sends only what changes: see `steady`.
+        Self::build(
+            src,
+            capture,
+            encoder_type,
+            bitrate_kbps,
+            cfg!(target_os = "linux"),
+        )
     }
 
     /// The same pipeline fed by `src` instead of the screen. The tests use it to
@@ -55,7 +64,23 @@ impl SenderPipeline {
         encoder_type: EncoderType,
         bitrate_kbps: u32,
     ) -> Result<Self> {
+        Self::build(src, capture, encoder_type, bitrate_kbps, false)
+    }
+
+    /// `steady`: the source sends a frame only when the picture changes.
+    fn build(
+        src: gst::Element,
+        capture: &CaptureConfig,
+        encoder_type: EncoderType,
+        bitrate_kbps: u32,
+        steady: bool,
+    ) -> Result<Self> {
         let pipeline = gst::Pipeline::with_name("openplay-sender");
+        if steady {
+            // `pipewiresrc` offers a clock which follows the stream, so it may
+            // stand still with the screen.
+            pipeline.use_clock(Some(&gst::SystemClock::obtain()));
+        }
 
         // The compositor decides the pixel format of `pipewiresrc`, and a portal
         // stream often gives only a *maximum* framerate, not a fixed one. If we
@@ -74,9 +99,15 @@ impl SenderPipeline {
             .build()
             .map_err(|e| PipelineError::MissingElement(format!("videoconvert: {e}")))?;
 
-        let videorate = gst::ElementFactory::make("videorate")
-            .build()
-            .map_err(|e| PipelineError::MissingElement(format!("videorate: {e}")))?;
+        let (rate_in, rate_out) = if steady {
+            let (into, out) = steady_rate(capture.framerate)?;
+            (into, Some(out))
+        } else {
+            let videorate = gst::ElementFactory::make("videorate")
+                .build()
+                .map_err(|e| PipelineError::MissingElement(format!("videorate: {e}")))?;
+            (videorate, None)
+        };
 
         let capsfilter = gst::ElementFactory::make("capsfilter")
             .property(
@@ -225,14 +256,15 @@ impl SenderPipeline {
         // always ends in an even, fixed (or even-stepped) size: encoders refuse
         // or garble odd sizes, also after a window resize.
         let size_chain = size_chain(capture)?;
-        let virtual_size = virtual_size_filter(capture)?;
+        let source_size = source_size_filter(capture)?;
 
         let mut all: Vec<&gst::Element> = vec![&src];
-        all.extend(virtual_size.iter());
+        all.extend(source_size.iter());
         all.extend(size_chain.iter());
+        all.extend([&videoconvert, &rate_in]);
+        let before = all.len();
+        all.extend(rate_out.iter());
         all.extend([
-            &videoconvert,
-            &videorate,
             &capsfilter,
             &video_queue,
             &encoder,
@@ -244,12 +276,21 @@ impl SenderPipeline {
         pipeline
             .add_many(all.iter().copied().chain(std::iter::once(&webrtcbin)))
             .map_err(|e| PipelineError::Gstreamer(format!("Failed to add elements: {e}")))?;
-        gst::Element::link_many(all)
-            .map_err(|e| PipelineError::Gstreamer(format!("Failed to link elements: {e}")))?;
+        // The steady rate is two ends with a thread between them, not a link.
+        let chains = if rate_out.is_some() {
+            vec![&all[..before], &all[before..]]
+        } else {
+            vec![&all[..]]
+        };
+        for chain in chains {
+            gst::Element::link_many(chain)
+                .map_err(|e| PipelineError::Gstreamer(format!("Failed to link elements: {e}")))?;
+        }
 
         let rtp_queue_src = rtp_queue
             .static_pad("src")
             .context("No src pad on rtp_queue")?;
+        pace(&rtp_queue_src);
         let webrtc_sink = webrtcbin.request_pad_simple("sink_%u").context(
             "webrtcbin refused a sink pad. This is what a missing libnice plugin \
              looks like — install gstreamer1.0-nice and check `gst-inspect-1.0 nicesrc`",
@@ -426,24 +467,42 @@ fn set_keyframe_interval(encoder: &gst::Element, encoder_type: EncoderType, fram
     }
 }
 
-/// For a Second Screen: a filter right after the source that asks it for
-/// `capture.virtual_size`. Nothing may stand between the two, because a
-/// scaler would accept any size upstream and the compositor would then make
-/// the virtual monitor whatever size it likes. `None` when no size is set.
-fn virtual_size_filter(capture: &CaptureConfig) -> Result<Option<gst::Element>> {
-    let Some((width, height)) = capture.virtual_size else {
+/// Size asked of a source that leaves the size to us when nobody picked one.
+/// GNOME offers its virtual monitor with this as the default.
+const UNPICKED_SIZE: (u32, u32) = (1280, 720);
+
+/// For a source with no size of its own (a Second Screen, some windows): a
+/// filter right after the source which says what size we want. Nothing may
+/// stand between the two, because a scaler would accept any size upstream.
+/// `None` when the size is known.
+///
+/// * `capture.virtual_size` picked: that size and no other.
+/// * Not picked: the receiver's screen, or [`UNPICKED_SIZE`], first, then any size, for a source that has
+///   a size but did not tell us. Without the first choice we would only say
+///   "any even size from 2x2", and GNOME takes the smallest: a Second Screen of
+///   2x2 pixels, which no receiver could show (25 Dec 2026).
+fn source_size_filter(capture: &CaptureConfig) -> Result<Option<gst::Element>> {
+    if capture.virtual_size.is_none() && capture.size_known {
         return Ok(None);
-    };
-    let caps = gst::Caps::builder("video/x-raw")
+    }
+    let (width, height) = capture
+        .virtual_size
+        .or(capture.preferred_size)
+        .unwrap_or(UNPICKED_SIZE);
+    let sized = gst::Structure::builder("video/x-raw")
         .field("width", width as i32)
         .field("height", height as i32)
         .build();
+    let mut caps = gst::Caps::builder_full().structure(sized);
+    if capture.virtual_size.is_none() {
+        caps = caps.structure(gst::Structure::new_empty("video/x-raw"));
+    }
     gst::ElementFactory::make("capsfilter")
-        .name("virtual_size")
-        .property("caps", caps)
+        .name("source_size")
+        .property("caps", caps.build())
         .build()
         .map(Some)
-        .map_err(|e| PipelineError::MissingElement(format!("virtual size capsfilter: {e}")).into())
+        .map_err(|e| PipelineError::MissingElement(format!("source size capsfilter: {e}")).into())
 }
 
 /// Crop, then scale, ending in a size an encoder can take. Goes before any
@@ -651,6 +710,40 @@ mod tests {
         c
     }
 
+    /// A still desktop (two frames a second) must reach the encoder's far side
+    /// at the full rate, or a phone's decoder shows it late.
+    #[test]
+    fn a_still_screen_is_encoded_at_the_full_rate() {
+        gst::init().unwrap();
+        let src = gst::parse::bin_from_description(
+            "videotestsrc is-live=true ! capsfilter caps=video/x-raw,format=BGRx,width=1280,height=800,framerate=2/1",
+            true,
+        )
+        .unwrap();
+        let capture = config(1280, 800, None, true);
+        let sender =
+            SenderPipeline::build(src.upcast(), &capture, EncoderType::X264, 2000, true).unwrap();
+        // Nobody takes the packets here: a full queue would stop the encoder.
+        let packets = sender.pipeline.by_name("rtp_queue").unwrap();
+        packets.set_property("max-size-buffers", 0u32);
+        packets.set_property("max-size-bytes", 0u32);
+        packets.set_property("max-size-time", 0u64);
+        let encoded = Arc::new(AtomicU32::new(0));
+        let seen = Arc::clone(&encoded);
+        sender.encoder.static_pad("src").unwrap().add_probe(
+            gst::PadProbeType::BUFFER,
+            move |_, _| {
+                seen.fetch_add(1, Ordering::Relaxed);
+                gst::PadProbeReturn::Ok
+            },
+        );
+        sender.start().unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        sender.stop().unwrap();
+        let frames = encoded.load(Ordering::Relaxed);
+        assert!(frames > 60, "{frames} frames encoded in 3 s");
+    }
+
     /// Pushes a `w` x `h` test picture through the size chain, returns the size out.
     fn size_after(capture: &CaptureConfig, w: i32, h: i32) -> (i32, i32) {
         gst::init().unwrap();
@@ -787,7 +880,7 @@ mod tests {
             .property("num-buffers", 2i32)
             .build()
             .unwrap();
-        let filter = virtual_size_filter(&c).unwrap().expect("a size filter");
+        let filter = source_size_filter(&c).unwrap().expect("a size filter");
         let sink = gst_app::AppSink::builder().build();
         let pipeline = gst::Pipeline::new();
         let all: Vec<&gst::Element> = vec![&src, &filter, sink.upcast_ref()];
@@ -805,9 +898,58 @@ mod tests {
             (1280, 720)
         );
         // An ordinary cast gets no filter.
-        assert!(virtual_size_filter(&config(1920, 1080, None, true))
+        assert!(source_size_filter(&config(1920, 1080, None, true))
             .unwrap()
             .is_none());
+    }
+
+    /// The caps the source sees from the filter and the size chain behind it.
+    fn asked_of_the_source(capture: &CaptureConfig) -> gst::Caps {
+        gst::init().unwrap();
+        let filter = source_size_filter(capture).unwrap().expect("a size filter");
+        let chain = size_chain(capture).unwrap();
+        let sink = gst::ElementFactory::make("fakesink").build().unwrap();
+        let pipeline = gst::Pipeline::new();
+        let mut all: Vec<&gst::Element> = vec![&filter];
+        all.extend(chain.iter());
+        all.push(&sink);
+        pipeline.add_many(all.iter().copied()).unwrap();
+        gst::Element::link_many(all).unwrap();
+        filter.static_pad("sink").unwrap().query_caps(None)
+    }
+
+    /// GNOME makes a virtual monitor of the smallest size in our first choice,
+    /// so that choice must be one real size. It was 2x2 on 25 Dec 2026.
+    #[test]
+    fn a_second_screen_with_no_size_picked_asks_for_a_real_size_first() {
+        for max_height in [None, Some(720)] {
+            let caps = asked_of_the_source(&config(1920, 1080, max_height, false));
+            let first = caps.structure(0).unwrap();
+            assert_eq!(first.get::<i32>("width"), Ok(1280), "{caps}");
+            assert_eq!(first.get::<i32>("height"), Ok(720), "{caps}");
+        }
+    }
+
+    /// A window whose size the portal did not give keeps its own size.
+    #[test]
+    fn a_source_with_its_own_unknown_size_is_still_accepted() {
+        let caps = asked_of_the_source(&config(1920, 1080, None, false));
+        let window = gst::Caps::builder("video/x-raw")
+            .field("width", 1001i32)
+            .field("height", 701i32)
+            .build();
+        assert!(caps.can_intersect(&window), "{caps}");
+    }
+
+    #[test]
+    fn a_picked_second_screen_size_is_the_only_one_asked_for() {
+        let mut c = config(1920, 1080, None, false);
+        c.virtual_size = Some((2560, 1440));
+        let caps = asked_of_the_source(&c);
+        for s in caps.iter() {
+            assert_eq!(s.get::<i32>("width"), Ok(2560), "{caps}");
+            assert_eq!(s.get::<i32>("height"), Ok(1440), "{caps}");
+        }
     }
 
     #[test]

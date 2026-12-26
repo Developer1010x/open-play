@@ -53,13 +53,11 @@ impl Quality {
     }
 }
 /// Size of the new screen a Second Screen makes. It should match the
-/// receiver's screen, which the receiver shows while it is a second screen.
-/// The receiver cannot tell the sender its size yet: that needs a protocol
-/// field.
+/// receiver's screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ScreenSize {
-    /// Whatever the desktop makes.
-    Desktop,
+    /// The receiver's own size if it says one (Android does), else 1280x720.
+    Automatic,
     Hd,
     FullHd,
     Qhd,
@@ -68,22 +66,20 @@ pub(super) enum ScreenSize {
 
 impl ScreenSize {
     const ALL: [ScreenSize; 5] = [
+        ScreenSize::Automatic,
         ScreenSize::Hd,
         ScreenSize::FullHd,
         ScreenSize::Qhd,
         ScreenSize::Uhd,
-        ScreenSize::Desktop,
     ];
 
-    /// Let the desktop pick until a fixed size is confirmed on GNOME: a fixed
-    /// size relies on the compositor sizing the virtual monitor from the
-    /// negotiated caps, and if it does not, the cast fails to negotiate. The
-    /// fixed sizes stay one click away.
-    pub(super) const DEFAULT: ScreenSize = ScreenSize::Desktop;
+    /// Asked for first, but the cast goes on with whatever size the desktop
+    /// makes. A fixed size fails if the desktop does not follow it.
+    pub(super) const DEFAULT: ScreenSize = ScreenSize::Automatic;
 
     fn label(self) -> &'static str {
         match self {
-            ScreenSize::Desktop => "Desktop's choice",
+            ScreenSize::Automatic => "Automatic",
             ScreenSize::Hd => "1280 x 720",
             ScreenSize::FullHd => "1920 x 1080",
             ScreenSize::Qhd => "2560 x 1440",
@@ -91,10 +87,10 @@ impl ScreenSize {
         }
     }
 
-    /// Width and height in pixels, or `None` to leave it to the desktop.
+    /// Width and height in pixels, or `None` for automatic.
     pub(super) fn pixels(self) -> Option<(u32, u32)> {
         match self {
-            ScreenSize::Desktop => None,
+            ScreenSize::Automatic => None,
             ScreenSize::Hd => Some((1280, 720)),
             ScreenSize::FullHd => Some((1920, 1080)),
             ScreenSize::Qhd => Some((2560, 1440)),
@@ -277,6 +273,6 @@ mod tests {
         }
         assert!(ScreenSize::ALL.contains(&ScreenSize::DEFAULT));
         assert_eq!(ScreenSize::DEFAULT.pixels(), None);
-        assert_eq!(ScreenSize::Desktop.pixels(), None);
+        assert_eq!(ScreenSize::Automatic.pixels(), None);
     }
 }

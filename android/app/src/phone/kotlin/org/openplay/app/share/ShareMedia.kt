@@ -143,6 +143,13 @@ class ShareMedia(
         const val MAX_LONG_SIDE = 1280
         const val FPS = 30
 
+        /**
+         * The least to send when the receiver allows [targetKbps]. The receiver
+         * watches the losses and lowers its target when the link is really full,
+         * so half of that is safe; more than 1500 is not needed for sharp text.
+         */
+        fun leastKbps(targetKbps: Int): Int = minOf(1500, targetKbps / 2)
+
         /** Scaled so the long side is at most [MAX_LONG_SIDE], both sides even. */
         fun captureSize(w: Int, h: Int): Pair<Int, Int> {
             val scale = minOf(1.0, MAX_LONG_SIDE.toDouble() / maxOf(w, h, 1))
@@ -215,6 +222,10 @@ class SenderPeer internal constructor(
                 p.encodings.forEach { it.maxBitrateBps = maxBitrateKbps.toInt() * 1000 }
                 if (!v.sender.setParameters(p)) log("video sender parameters not set")
             }
+            // On its own, libwebrtc starts near 300 kbit/s and climbs only while
+            // next to nothing is lost: on uneven Wi-Fi the picture stays coarse.
+            val max = maxBitrateKbps.toInt()
+            connection.setBitrate(ShareMedia.leastKbps(max) * 1000, max * 700, null)
             if (audio != null) {
                 val a = connection.addTransceiver(audio, RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.SEND_ONLY, streams))
                 limit(a, MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO, setOf("opus"))
@@ -272,6 +283,7 @@ class SenderPeer internal constructor(
                 val p = s.parameters
                 p.encodings.forEach { it.maxBitrateBps = message.targetKbps.toInt() * 1000 }
                 s.setParameters(p)
+                connection.setBitrate(ShareMedia.leastKbps(message.targetKbps.toInt()) * 1000, null, null)
                 log("bitrate hint ${message.targetKbps} kbit/s")
             }
             else -> {}

@@ -19,6 +19,10 @@ const val MAX_PROOF_BYTES = 1024
 /** Highest allowed `sdp_mline_index` of an ICE candidate. */
 const val MAX_MLINE_INDEX: UInt = 8u
 
+/** Smallest and largest side of a receiver's screen, in pixels. */
+const val MIN_SCREEN_SIDE: UInt = 128u
+const val MAX_SCREEN_SIDE: UInt = 16384u
+
 /** Maximum length of an ability name, in bytes. */
 const val MAX_ABILITY_KIND_BYTES = 32
 
@@ -48,7 +52,15 @@ fun SignalingMessage.validate() {
             checkCodecs("video_codecs", capabilities.videoCodecs)
             checkCodecs("audio_codecs", capabilities.audioCodecs)
         }
-        is SignalingMessage.SessionAccept -> checkName("receiver_id", receiverId)
+        is SignalingMessage.SessionAccept -> {
+            checkName("receiver_id", receiverId)
+            val sides = MIN_SCREEN_SIDE..MAX_SCREEN_SIDE
+            negotiated.screen?.let {
+                if (it.width !in sides || it.height !in sides) {
+                    throw ValidationException("screen sides must be $MIN_SCREEN_SIDE to $MAX_SCREEN_SIDE pixels")
+                }
+            }
+        }
         is SignalingMessage.SdpOffer -> checkLen("sdp", utf8Len(sdp), MAX_SDP_BYTES)
         is SignalingMessage.SdpAnswer -> checkLen("sdp", utf8Len(sdp), MAX_SDP_BYTES)
         is SignalingMessage.IceCandidate -> {

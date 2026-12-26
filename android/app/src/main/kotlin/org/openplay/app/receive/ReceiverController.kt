@@ -1,40 +1,17 @@
 package org.openplay.app.receive
 
 import android.content.Context
+import android.hardware.display.DisplayManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.util.Log
-import org.openplay.app.receive.links.AndroidLinks
-import org.openplay.app.receive.links.LinksHub
-import org.openplay.app.receive.links.LinksView
-import org.openplay.app.receive.links.ReceivedFiles
-import org.openplay.core.abilities.Ability
-import org.openplay.core.crypto.JniPairingEngine
-import org.openplay.core.crypto.PairedSendersFile
-import org.openplay.core.crypto.Pairing
-import org.openplay.core.media.MediaEngine
-import org.openplay.core.media.ReceiverMedia
-import org.openplay.core.media.WebRtcDataChannel
-import org.openplay.core.links.pickup.LinkPromptId
-import org.openplay.core.net.ReceiverIdentity
-import org.openplay.core.net.ReceiverSession
-import org.openplay.core.net.ReceiverTxt
-import org.openplay.core.net.ServerEvent
-import org.openplay.core.net.SignalingServer
-import org.openplay.core.protocol.Admitted
-import org.openplay.core.protocol.ConnectionId
-import org.openplay.core.protocol.Gate
-import org.openplay.core.protocol.GateConfig
-import org.openplay.core.protocol.GateStatus
-import org.openplay.core.protocol.PromptId
-import org.openplay.core.protocol.SignalingMessage
-import org.openplay.core.protocol.ValidationException
-import org.openplay.core.protocol.checkName
+import android.view.Display
 import java.io.File
 import java.io.IOException
 import java.net.BindException
@@ -44,6 +21,41 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import org.openplay.app.receive.links.AndroidLinks
+import org.openplay.app.receive.links.LinksHub
+import org.openplay.app.receive.links.LinksView
+import org.openplay.app.receive.links.ReceivedFiles
+import org.openplay.core.abilities.Ability
+import org.openplay.core.crypto.JniPairingEngine
+import org.openplay.core.crypto.PairedSendersFile
+import org.openplay.core.crypto.Pairing
+import org.openplay.core.links.pickup.LinkPromptId
+import org.openplay.core.media.MediaEngine
+import org.openplay.core.media.MediaStats
+import org.openplay.core.media.ReceiverMedia
+import org.openplay.core.media.WebRtcDataChannel
+import org.openplay.core.net.ReceiverIdentity
+import org.openplay.core.net.ReceiverSession
+import org.openplay.core.net.ReceiverTxt
+import org.openplay.core.net.ServerEvent
+import org.openplay.core.net.SignalingServer
+import org.openplay.core.protocol.Admitted
+import org.openplay.core.protocol.BitrateController
+import org.openplay.core.protocol.BitrateHintReason
+import org.openplay.core.protocol.ConnectionId
+import org.openplay.core.protocol.Gate
+import org.openplay.core.protocol.GateConfig
+import org.openplay.core.protocol.GateStatus
+import org.openplay.core.protocol.GateTransport
+import org.openplay.core.protocol.MAX_SCREEN_SIDE
+import org.openplay.core.protocol.MIN_SCREEN_SIDE
+import org.openplay.core.protocol.NetworkSample
+import org.openplay.core.protocol.PromptId
+import org.openplay.core.protocol.Resolution
+import org.openplay.core.protocol.SignalingMessage
+import org.openplay.core.protocol.ValidationException
+import org.openplay.core.protocol.checkName
+import org.openplay.core.protocol.maxKbps
 import org.webrtc.EglBase
 import org.webrtc.VideoFrame
 import org.webrtc.VideoSink
@@ -105,6 +117,9 @@ object ReceiverController {
 
     @Volatile
     private var session: ReceiverSession? = null
+
+    @Volatile
+    private var transport: GateTransport? = null
     private var advertiser: NsdReceiverAdvertiser? = null
     private var paired: PairedSendersFile? = null
     private var started = false
@@ -187,7 +202,9 @@ object ReceiverController {
                 transport = server.transport,
                 onFailure = ReceiverSession.failureLog(::log),
                 onAbility = { connection, message -> onLinks { hub.onAbility(connection, message) } },
+                screen = { screenOf(context) },
             )
+            transport = server.transport
             val port = server.port
             lateinit var cs: CastSessions<MediaEngine>
             fun running(status: GateStatus, admitted: List<Admitted>) {
@@ -324,7 +341,14 @@ object ReceiverController {
             signaling = { message -> server.transport.send(connection, message) },
             video = VideoOut,
             listener = object : ReceiverMedia.Listener {
-                override fun onConnected() = events.onConnected()
+                override fun onConnected() {
+                    events.onConnected()
+                    // Said in the accept too, but a sender older than that field starts higher.
+                    val most = screenOf(appContext ?: return)?.maxKbps() ?: return
+                    bitrates[connection] = BitrateController(most)
+                    server.transport.send(connection, SignalingMessage.BitrateHint(most, BitrateHintReason.RECOVERY))
+                    log("asked for at most $most kbps")
+                }
 
                 override fun onFirstFrame(msSinceOffer: Long, width: Int, height: Int) {
                     log("cast first frame ${width}x$height, $msSinceOffer ms after the offer")
@@ -355,10 +379,26 @@ object ReceiverController {
 
     private val medias = java.util.concurrent.ConcurrentHashMap<ConnectionId, ReceiverMedia>()
 
+    /** Decides each sender's bitrate from what the network does to its video. Used on that cast's media thread. */
+    private val bitrates = java.util.concurrent.ConcurrentHashMap<ConnectionId, BitrateController>()
+
+    /** The whole screen in pixels, bars included, as held sideways: what a cast fills. */
+    private fun screenOf(context: Context): Resolution? {
+        val display = context.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY) ?: return null
+        val p = android.graphics.Point()
+        @Suppress("DEPRECATION")
+        display.getRealSize(p)
+        val long = maxOf(p.x, p.y).toUInt()
+        val short = minOf(p.x, p.y).toUInt()
+        // A size the sender would refuse is better not said.
+        return if (short in MIN_SCREEN_SIDE..MAX_SCREEN_SIDE && long <= MAX_SCREEN_SIDE) Resolution(long, short) else null
+    }
+
     /** Audio focus and the stats tick follow whether any cast is up. */
     private fun castsChanged() = main.post {
         val live = casts?.casts.orEmpty()
         medias.keys.retainAll(live.map { it.connection }.toSet())
+        bitrates.keys.retainAll(medias.keys)
         val audio = appContext?.getSystemService(AudioManager::class.java)
         if (live.isNotEmpty() && focus == null && audio != null) {
             val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
@@ -371,22 +411,59 @@ object ReceiverController {
                 .build()
             audio.requestAudioFocus(request)
             focus = request
+            holdWifi(true)
             main.removeCallbacks(statsTick)
             main.postDelayed(statsTick, STATS_MS)
         } else if (live.isEmpty()) {
             focus?.let { audio?.abandonAudioFocusRequest(it) }
             focus = null
+            holdWifi(false)
             main.removeCallbacks(statsTick)
         }
     }
 
+    private var wifi: WifiManager.WifiLock? = null
+
+    /**
+     * Main thread. Keeps the Wi-Fi radio awake while a cast is up. Its power saving
+     * holds packets back and hands them over in bursts (82 ms on average and up to
+     * 718 ms on a Lenovo TB-X304L), which shows as lag and dropped frames.
+     */
+    private fun holdWifi(on: Boolean) {
+        if (!on) {
+            wifi?.release()
+            wifi = null
+            return
+        }
+        if (wifi != null) return
+        @Suppress("DEPRECATION")
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF
+        wifi = appContext?.getSystemService(WifiManager::class.java)?.createWifiLock(mode, "openplay-cast")?.apply {
+            setReferenceCounted(false)
+            acquire()
+        }
+    }
+
     private const val STATS_MS = 1000L
+    private var ticks = 0L
+
+    /** Media thread. Asks the sender for less when the network loses its video, and for more when it does not. */
+    private fun adapt(connection: ConnectionId, s: MediaStats) {
+        val hint = bitrates[connection]?.update(
+            NetworkSample(s.videoPacketsReceived, s.videoPacketsLost, s.videoJitterMs, s.videoBytes, android.os.SystemClock.elapsedRealtime()),
+        ) ?: return
+        log("asking for ${hint.kbps} kbps (${hint.reason.wire})")
+        transport?.send(connection, SignalingMessage.BitrateHint(hint.kbps, hint.reason))
+    }
 
     /** Numbers only: what A0 and #188 ask to be measured. */
     private val statsTick: Runnable = object : Runnable {
         override fun run() {
-            for (media in medias.values) {
+            ticks++
+            val sample = ticks % (BitrateController.SAMPLE_MS / STATS_MS) == 0L
+            for ((connection, media) in medias) {
                 media.stats { s ->
+                    if (sample) adapt(connection, s)
                     log(
                         "cast stats fps=%.1f decode_ms=%.1f kbps=%.0f frames=%d dropped=%d lost=%d size=%dx%d decoder=%s".format(
                             java.util.Locale.ROOT, s.framesPerSecond, s.decodeMsPerFrame, s.bitrateKbps,

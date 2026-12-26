@@ -24,7 +24,57 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 - **`openplay cast --max-height <n>`**: scales the picture down to that height
   from the command line, as the "Light" quality does in the window (720).
 
+- **The picture fits the receiver's screen.** An Android receiver now tells the
+  computer how many pixels its screen has. A cast is scaled down to fit it (never
+  up), and a Second Screen with the size on "Automatic" (it was "Desktop's
+  choice") is made exactly that big, so one pixel sent is one pixel shown.
+  Screens taller than 1200 lines get half their size, to keep up.
+- **Android receiver: the bitrate follows the network**, as the desktop receiver
+  already did: the app asks for less when packets are lost and for more when
+  the network is clean again.
+
 ### Fixed
+- **Android, receiving from Apple devices:** the last picture of the iPhone, iPad
+  or Mac no longer stays on screen after mirroring ends, and the picture gets the
+  whole screen, without Android's bars.
+- **The Android app on 32-bit ARM tablets and boards could not pair:** its APK
+  had no pairing library for them. It has one now (built, not yet tried on such
+  a device), and the APK no longer installs on x86-only devices, where it never
+  could pair.
+- **A phone or tablet sharing its screen lost its sharpness and never got it
+  back.** On Wi-Fi that always loses a few packets the receiver asked for less
+  and less, from 5100 to 854 kbit/s in two and a half minutes in one cast. Loss
+  that cutting does not cure is now repaired instead, and the Android sender
+  starts at a good quality and not near 300 kbit/s. Two bursts of loss while the
+  screen is still no longer take the picture to a tenth of its quality.
+- **"Use as webcam" lets you pick the front or the back camera**, also while it
+  is on.
+- **"Use as webcam" never appeared in camera apps on GNOME, and needed a kernel
+  driver loaded as root.** OpenPlay now offers the camera to the desktop itself
+  (PipeWire), only while the phone streams: no driver, no password, and nothing
+  left behind for other programs to open. An app that reads only `/dev/video`
+  devices does not see it.
+- **Android devices never found a receiver on a Mac.** A Mac's name ends in
+  ".local", and a dot in the name broke its announcement on the network; the
+  desktop apps coped, Android and macOS ignored it. Any name with a dot had this.
+- **An Android device offered itself in its own Share screen list.** Sharing to
+  it made it ask itself for permission and refuse every other sender as busy.
+- **The Android pages were slow and plain.** They share one dark look now, use
+  the width of a tablet, change only what changed instead of being rebuilt on
+  every update, and the notification app list loads in the background. During a
+  cast the bars go away by themselves after 5 seconds; a tap brings them back.
+- **Casts to a device on uneven Wi-Fi lost their sharpness for nothing.** The
+  quality was cut again and again for delay that cutting did not cure, down to
+  500 kbit/s in two minutes. After three cuts that change nothing it now goes
+  back up, and only lost packets lower it. Large pictures are also sent spread
+  over some milliseconds, not in one burst that weak Wi-Fi drops part of.
+- **Casts from Linux to an Android device lagged when little moved on the
+  screen.** GNOME sends a frame only when something changes, so about 6 frames a
+  second went out, in bursts, and the device showed most of them late or not at
+  all. OpenPlay now sends the latest picture at an even rate, changed or not.
+- **Second Screen with "Desktop's choice" (the default size) made a screen of
+  2 x 2 pixels on GNOME**, so the receiver stayed on "Connecting" and never
+  showed a picture. OpenPlay now asks for 1280 x 720 when no size is picked.
 - **Android receiver, a cast from a Mac:** the cast ended a second after the
   code was accepted. The Mac's encoder names its H.264 as plain Baseline, which
   the Android video library does not list, so it refused the picture; the app
