@@ -322,8 +322,8 @@ cat > "$C/Info.plist" <<PEOF
   <key>CFBundleExecutable</key><string>openplay</string>
   <key>CFBundleIconFile</key><string>OpenPlay</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>$version</string>
-  <key>CFBundleVersion</key><string>$version</string>
+  <key>CFBundleShortVersionString</key><string>${version%%-*}</string>
+  <key>CFBundleVersion</key><string>${version%%-*}</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocalNetworkUsageDescription</key><string>OpenPlay finds screens on your network and sends them your picture.</string>

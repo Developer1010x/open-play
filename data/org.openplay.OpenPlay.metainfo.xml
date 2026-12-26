@@ -50,6 +50,11 @@
   </supports>
 
   <releases>
+    <release version="0.3.0~beta" type="development" date="2026-12-27">
+      <description>
+        <p>A beta. See the changelog for what is new in this release.</p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-20">
       <description>
         <p>See the changelog for what is new in this release.</p>

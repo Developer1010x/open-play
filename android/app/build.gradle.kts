@@ -25,7 +25,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = "0.3.0-beta"
         // The platform's own runner, as in core-media: no test library.
         testInstrumentationRunner = "android.test.InstrumentationTestRunner"
         // The ABIs scripts/android-jni-build builds. libwebrtc also brings x86: such
