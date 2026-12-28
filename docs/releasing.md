@@ -82,7 +82,12 @@ a copy outside GitHub.
 2. **Get the go/no-go** from QA on the milestone.
 3. **Bump the version** in a PR: `[workspace.package] version` in `Cargo.toml`,
    refresh `Cargo.lock` (`cargo update -w` or any build), and in `CHANGELOG.md`
-   move the *Unreleased* lines under `## [x.y.z] - date`. Merge it.
+   move the *Unreleased* lines under `## [x.y.z] - date`. In
+   `android/app/build.gradle.kts` set `versionName` to the same version and
+   raise `versionCode` by one (it must go up with every release after the
+   first, or a phone refuses the update). Read the moved changelog section
+   once as the public release notes it becomes, and take out lines that later
+   work made untrue. Merge it.
 4. **Check**: `scripts/release-check v0.2.0`. It must say the automated checks
    pass. Then read the four manual gates it prints.
 5. **Tag**, exactly as the script prints it:
