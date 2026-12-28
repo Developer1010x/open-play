@@ -145,7 +145,7 @@ OpenPlay is under active development. **Wired** means the code path is there. **
 | Hardware H.264 (VA-API, NVENC, VideoToolbox, Media Foundation) with x264 fallback | Probed at run time; only Linux paths exercised |
 | Sound from the computer (OpenPlay, Linux, off by default) | Wired, tested in one process |
 | **Sound Only** from Linux, to an OpenPlay receiver or to AirPlay speakers and TVs (classic RAOP) | Built. OpenPlay: tested in one process, never between two machines. AirPlay: **not tested on real AirPlay hardware** |
-| **Second Screen** (extend the desktop to the receiver; Linux, GNOME, OpenPlay) | Started: capture of a virtual monitor and a sender option exist. Never cast for real |
+| **Second Screen** (extend the desktop to the receiver; Linux, GNOME, OpenPlay) | Started: capture of a virtual monitor and a sender option exist. One hand run to an Android tablet (25 December 2026, [#189](https://github.com/Developer1010x/open-play/issues/189), no photo); never cast to a desktop receiver |
 | **AirPlay sending** | Only to receivers that accept `POST /stream` without authentication. For others, pairing works (reported working against a Mac, [#27](https://github.com/Developer1010x/open-play/issues/27); not independently reproduced) but video over the encrypted channel is not built ([#66](https://github.com/Developer1010x/open-play/issues/66)). The receivers tested need FairPlay, which **will not be implemented** |
 | **Miracast sending** | RTSP M1 to M7, control channel and RTP/MPEG2-TS are connected. **Never verified against a real sink** |
 | Receiver: grid of up to 5 senders, presenter control, drawing, touch, room mode for boards | Unit-tested; not tried on a real board |
@@ -155,7 +155,7 @@ OpenPlay is under active development. **Wired** means the code path is there. **
 | Receiving from iPhones and Macs with OpenPlay's own receiver (Rust; behind Allow and a 4-digit code, off by default) | Tested over loopback. On the desktop **never tried with an Apple device**; in the Android app one Apple device has mirrored to one tablet, picture only ([record](docs/airplay-rust-receiver.md)) |
 | **Quick Send** (files) and **Shared Clipboard** during an OpenPlay cast | Built and tested in one process; not confirmed between two machines |
 | **Remote view** (see another computer over VNC, view only) | Built and tested in one process; never tried against a real VNC server |
-| Android app (`android/`): receive on a phone, tablet or board, and share the phone's screen | Built; tried on an emulator, and AirPlay receiving on one tablet. Not released. See [android/README.md](android/README.md) |
+| Android app (`android/`): receive on a phone, tablet or board, and share the phone's screen | Built; tried on an emulator, and by hand on one tablet: casts to it, the tablet sharing its screen, and AirPlay receiving ([#188](https://github.com/Developer1010x/open-play/issues/188), [#190](https://github.com/Developer1010x/open-play/issues/190); no full log or photo kept). Never on a phone. Not released. See [android/README.md](android/README.md) |
 | Screen capture on macOS and Windows | Written, **not tested** |
 
 The full table, with the files behind each row, is in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md). What comes next is in the [roadmap](docs/roadmap.md).
@@ -468,7 +468,7 @@ There are four tiers, and each is said plainly in [docs/testing.md](docs/testing
 
 ## Contributing
 
-Contributions are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md), or go straight to the [good first issues](https://github.com/Developer1010x/open-play/labels/good%20first%20issue).
+Contributions are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md), or go straight to the [good first issues](https://github.com/Developer1010x/open-play/labels/good%20first%20issue). AI tools are allowed; the rules for them, the issue and PR formats, and the review agents you can run on your own change are all in that file.
 
 **The most useful thing most people can do is run it and tell us what happened.** No test here can replace an Apple TV, a Miracast dongle, or two machines on a real network. A failure report is as valuable as a success.
 

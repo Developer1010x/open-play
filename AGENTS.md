@@ -5,6 +5,10 @@ the single source of the **workflow**. It does not describe what good code is:
 that is [`CLAUDE.md`](CLAUDE.md), and **on any conflict `CLAUDE.md` wins.** The
 long form is in [`docs/`](docs/README.md).
 
+**AI tools are allowed for every kind of contribution.** The rules below are the
+same for a person and for a tool, and the person who opens the pull request
+answers for all of it: see "Using AI tools" in [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
 Read, in order, before you touch anything: `docs/README.md`, `CLAUDE.md`, and the
 `docs/*` page for the area you are changing (`architecture.md`, `crypto.md`,
 `protocols.md`, `features-map.md`).
@@ -46,6 +50,15 @@ success claim without a run) and §"Data and keys" below.
   turn to commit, push or merge.
 - The PR body must stand alone: use `.github/PULL_REQUEST_TEMPLATE.md`. A
   reviewer who never saw the chat understands the change from the body.
+  `scripts/check-pr-body` fails a body with a missing or empty heading.
+- An issue uses the form in `.github/ISSUE_TEMPLATE/` that fits (bug report,
+  feature, test report, question); a blank issue only when none does. One problem per issue; no secret, pairing
+  code or private address in a pasted log.
+- Before a PR, run `/op-review` (or the reviewers in `.claude/agents/` by hand).
+  For a PR it includes `contribution-reviewer`, which compares the body with
+  the diff.
+- A new folder gets a `README.md` and a new Rust file a `//!` header
+  (`scripts/check-docs`).
 
 ## Verify — the exit is a pasted check, not a belief
 

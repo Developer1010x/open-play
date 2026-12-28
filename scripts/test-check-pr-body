@@ -89,5 +89,18 @@ expect reject "the unfilled template is rejected"
 good | sed 's/$/\r/' >"$body"
 expect ok "Windows line endings (CRLF) pass"
 
+# "How it was verified" left as the template gives it: five unticked boxes and
+# nothing else. They are the template's words, not the author's.
+CHECKLIST=$(grep '^- \[ \] ' "$template")
+export CHECKLIST
+[ -n "$CHECKLIST" ] || { echo "FAILED  the template has no '- [ ]' lines to test with"; exit 1; }
+good | awk '$0 == "Ran scripts/test-check-pr-body." { print ENVIRON["CHECKLIST"]; next } { print }' >"$body"
+expect reject "a 'How it was verified' holding only the template's unticked boxes is rejected"
+
+CHECKLIST=$(printf '%s\n' "$CHECKLIST" | sed '1s/^- \[ \]/- [x]/')
+export CHECKLIST
+good | awk '$0 == "Ran scripts/test-check-pr-body." { print ENVIRON["CHECKLIST"]; next } { print }' >"$body"
+expect ok "the same boxes with one ticked pass"
+
 printf '\n%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

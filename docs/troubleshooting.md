@@ -348,6 +348,6 @@ Include:
 - The receiver model, or for OpenPlay, both machines
 - Log output at `RUST_LOG=debug`
 
-For AirPlay and Miracast, whether it works with another sender (UxPlay,
-miraclecast) is very useful — it separates "OpenPlay is wrong" from "this
+For AirPlay and Miracast, whether it works with another sender (an iPhone, iPad
+or Mac for AirPlay; a Windows PC or an Android phone for Miracast) is very useful — it separates "OpenPlay is wrong" from "this
 receiver is unusual".
