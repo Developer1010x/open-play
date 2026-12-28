@@ -15,6 +15,10 @@ Everything below is on `master` and is **not in any release yet**. When the
 version is chosen, move these lines under `## [x.y.z] - date` (see
 `docs/releasing.md`).
 
+### Added
+
+- **An OpenPlay icon in the macOS menu bar and the Windows task bar (built; tried by script on one Mac, never run on Windows).** It has the same menu as the Linux tray icon: the screens found, Stop casting, Receive on or off, Disconnect, Mute, quality, Settings and Quit. Closing the window now hides it while the icon is there; **Quit** in the menu ends the app. The icon never accepts a cast for you: a request only opens the window with the prompt.
+
 ## [0.3.0-beta] - 2026-12-27
 
 ### Added

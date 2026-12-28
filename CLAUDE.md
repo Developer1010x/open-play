@@ -166,7 +166,7 @@ in the root `Cargo.toml`. Planned crates (`openplay-link`, `openplay-platform`, 
 
 | Crate | What it owns |
 |---|---|
-| openplay-app | Binary `openplay`: the PC app with the Share, Receive and Remote view pages, the Linux tray icon, and the command line (`list`, `cast`, `view`) |
+| openplay-app | Binary `openplay`: the PC app with the Share, Receive and Remote view pages, the status icon (Linux tray through `ksni`; macOS menu bar and Windows task bar through `tray-icon`, `tray_native.rs`: tried by script on one Mac, never run on Windows), and the command line (`list`, `cast`, `view`) |
 | openplay-sender | Library and binary: UI (egui, `app/`), receiver list, calls into `casting/` (one file per protocol; `casting/openplay/` split by concern, with the code proof in `handshake.rs`) |
 | openplay-receiver | Library and binary: egui window (waiting page, prompt, code, video, fullscreen, stats), plus `net/` (`gate.rs` holds Allow and the code) — mDNS advertisement, TLS signaling server, the session loop and the ability handlers. Also starts UxPlay (`uxplay.rs`) and OpenPlay's own AirPlay receiver (`airplay_rx.rs`), each behind its own switch |
 | openplay-airplay | AirPlay protocol (sending): HAP pairing, SRP-6a, NTP, mirror stream, TLV8, `raop/` for Sound Only, plus uncalled `fairplay.rs` |
