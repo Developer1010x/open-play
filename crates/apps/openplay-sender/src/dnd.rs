@@ -70,6 +70,11 @@ impl DoNotDisturb {
         }
     }
 
+    /// This desktop has a way to pause notifications.
+    pub(crate) fn is_supported(&self) -> bool {
+        self.silencer.is_some()
+    }
+
     /// Notifications are paused now.
     pub(crate) fn is_paused(&self) -> bool {
         self.paused
@@ -303,6 +308,7 @@ mod tests {
         dnd.set_casting(true);
         assert!(!dnd.is_paused());
         assert!(dnd.could_not_pause());
+        assert!(!dnd.is_supported());
         dnd.set_casting(false);
         assert!(!dnd.could_not_pause());
     }

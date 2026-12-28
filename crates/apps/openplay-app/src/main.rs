@@ -341,6 +341,7 @@ fn main() -> anyhow::Result<()> {
     if args.command.is_some() {
         cli::init_logging();
     } else {
+        openplay_common::close_own_console();
         openplay_common::init_logging();
     }
 

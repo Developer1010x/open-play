@@ -109,11 +109,22 @@ impl SenderApp {
                             theme::badge(ui, BADGE, BADGE_COLOUR);
                         });
                     });
-                    let clicked = header
-                        .response
-                        .interact(egui::Sense::click())
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .clicked();
+                    // Its own id, as for a receiver's row, to keep the focus.
+                    let id = header.response.id.with("toggle");
+                    let header = ui
+                        .interact(header.response.rect, id, egui::Sense::click())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    // Plain labels say nothing to a screen reader.
+                    header.widget_info(|| {
+                        let text = format!("{}, plays a video or music file", renderer.name);
+                        let kind = egui::WidgetType::CollapsingHeader;
+                        egui::WidgetInfo::selected(kind, true, is_open, text)
+                    });
+                    if header.has_focus() {
+                        let stroke = egui::Stroke::new(2.0_f32, theme::TEXT);
+                        ui.painter().rect_stroke(header.rect, 4.0, stroke);
+                    }
+                    let clicked = header.clicked();
                     if is_open {
                         ui.add_space(6.0);
                         controls(

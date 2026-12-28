@@ -249,10 +249,22 @@ fn receiver_row(
             });
         });
 
-    row.response
-        .interact(egui::Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
+    // Its own id: the frame, which cannot be clicked, gives up the keyboard focus
+    // of its id each time it is drawn.
+    let id = row.response.id.with("pick");
+    let row = ui
+        .interact(row.response.rect, id, egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    // A frame says nothing to a screen reader, and shows no keyboard focus.
+    row.widget_info(|| {
+        let text = format!("{label_text}, {}", receiver_subtitle(receiver));
+        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, text)
+    });
+    if row.has_focus() {
+        let stroke = egui::Stroke::new(2.0_f32, theme::TEXT);
+        ui.painter().rect_stroke(row.rect, 10.0, stroke);
+    }
+    row.clicked()
 }
 
 /// Whether the row gets a "via VPN" label: the address the sender dials first is
@@ -309,6 +321,42 @@ fn plain_model(model: &str) -> bool {
 mod tests {
     use super::*;
     use std::net::{IpAddr, SocketAddr};
+
+    #[test]
+    fn a_receiver_row_can_be_picked_by_keyboard_and_says_what_it_is() {
+        let receiver = DiscoveredReceiver::ManualOpenPlay {
+            display_name: "Board".into(),
+            addr: SocketAddr::new("192.168.1.50".parse().unwrap(), 7290),
+        };
+        let ctx = egui::Context::default();
+        let mut picked = false;
+        let mut said = Vec::new();
+        for key in [None, Some(egui::Key::Tab), None, Some(egui::Key::Enter)] {
+            let events = key.map(|key| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            });
+            let input = egui::RawInput {
+                events: events.into_iter().collect(),
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    picked |= receiver_row(ui, &receiver, "Board", false);
+                });
+            });
+            let events = output.platform_output.events;
+            said.extend(events.iter().map(|e| e.widget_info().description()));
+        }
+        assert!(picked, "Tab and Enter pick the row");
+        assert!(
+            said.iter().any(|s| s.contains("Board, Added by hand")),
+            "{said:?}"
+        );
+    }
 
     #[test]
     fn the_receiver_list_never_shows_an_address_or_port() {

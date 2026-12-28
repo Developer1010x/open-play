@@ -34,6 +34,13 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
   the network is clean again.
 
 ### Fixed
+- **Windows: smaller faults found by installing the beta** (28 December 2026, one
+  Windows 10 PC). Starting an app from the Start menu no longer leaves a black
+  console window behind it. "Send files..." and "Send a folder..." are there
+  during a cast, as on Linux. "Pause notifications while casting" is greyed out,
+  as Windows has no support for it yet. On every system, the delete key of the
+  code pad is no longer an empty box, and the receivers in the list can be picked
+  with Tab and Enter and are named to screen readers.
 - **Android, receiving from Apple devices:** the last picture of the iPhone, iPad
   or Mac no longer stays on screen after mirroring ends, and the picture gets the
   whole screen, without Android's bars.
