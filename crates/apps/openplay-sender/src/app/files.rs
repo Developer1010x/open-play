@@ -55,11 +55,7 @@ pub(super) fn files_row(ui: &mut egui::Ui, control: &CastControl, rt: &tokio::ru
         FileSend::Idle => {
             ui.horizontal(|ui| {
                 choose_buttons(ui, control, rt);
-                ui.label(
-                    RichText::new("or drop files on this window")
-                        .small()
-                        .color(theme::MUTED),
-                );
+                ui.label(RichText::new(DROP_HINT).small().color(theme::MUTED));
             });
         }
         FileSend::Preparing => waiting(ui, control, "Reading the files..."),
@@ -120,8 +116,15 @@ fn result(ui: &mut egui::Ui, control: &CastControl, text: &str, colour: egui::Co
     });
 }
 
-/// The system's own "choose files" window, through the desktop portal.
-#[cfg(target_os = "linux")]
+/// Beside the buttons, or in their place where there is no file chooser yet.
+const DROP_HINT: &str = if cfg!(any(target_os = "linux", windows)) {
+    "or drop files on this window"
+} else {
+    "Drop files on this window to send them"
+};
+
+/// The system's own "choose files" window: the desktop portal's on Linux.
+#[cfg(any(target_os = "linux", windows))]
 fn choose_buttons(ui: &mut egui::Ui, control: &CastControl, rt: &tokio::runtime::Handle) {
     for (label, folder) in [("Send files...", false), ("Send a folder...", true)] {
         if ui.button(label).clicked() {
@@ -146,8 +149,11 @@ fn choose_buttons(ui: &mut egui::Ui, control: &CastControl, rt: &tokio::runtime:
 }
 
 /// Elsewhere there is no chooser yet: files are dropped on the window.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 fn choose_buttons(_ui: &mut egui::Ui, _control: &CastControl, _rt: &tokio::runtime::Handle) {}
+
+#[cfg(windows)]
+use super::file_dialog::choose;
 
 /// What the person chose. Nothing, if they closed the chooser.
 #[cfg(target_os = "linux")]

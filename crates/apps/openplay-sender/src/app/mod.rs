@@ -11,6 +11,8 @@ mod add_dialog;
 mod cast_view;
 mod casts;
 mod clipboard;
+#[cfg(windows)]
+mod file_dialog;
 mod files;
 mod list;
 mod media;
