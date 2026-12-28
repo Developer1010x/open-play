@@ -146,6 +146,7 @@ pub struct Abilities {
 }
 
 impl Abilities {
+    /// Starts with no grants and no open prompt.
     pub fn new(paired: PairedStore) -> Self {
         Self {
             paired,

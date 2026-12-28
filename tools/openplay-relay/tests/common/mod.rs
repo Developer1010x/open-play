@@ -15,10 +15,12 @@ use tokio::time::timeout;
 /// Limit for every wait. Loopback needs milliseconds, this is for slow CI runners.
 pub const STEP: Duration = Duration::from_secs(10);
 
+/// 127.0.0.1 with port 0, so the OS picks a free port.
 pub fn loopback() -> SocketAddr {
     SocketAddr::from(([127, 0, 0, 1], 0))
 }
 
+/// A relay running in this process.
 pub struct TestRelay {
     pub addr: SocketAddr,
     pub handle: RelayHandle,
@@ -27,6 +29,7 @@ pub struct TestRelay {
 }
 
 impl TestRelay {
+    /// Starts a relay with a short refusal delay; `change` adjusts the config first.
     pub async fn start(change: impl FnOnce(&mut RelayConfig)) -> Self {
         let mut config = RelayConfig {
             refusal_delay: Duration::from_millis(50),
@@ -50,11 +53,13 @@ impl TestRelay {
         }
     }
 
+    /// A `ReachClient` for this relay, over plain `ws://`.
     pub fn client(&self) -> ReachClient {
         let address = format!("ws://{}", self.addr).parse().expect("an address");
         ReachClient::new(address).expect("a client for a loopback relay")
     }
 
+    /// Stops the relay and waits for its task to end.
     pub async fn stop(self) {
         let _ = self.stop.send(());
         timeout(STEP, self.task)
@@ -76,6 +81,7 @@ impl TestRelay {
     }
 }
 
+/// An OpenPlay receiver's signaling server on loopback, with its certificate.
 pub struct Receiver {
     pub certs: CertificateManager,
     pub feed: StreamFeed,
@@ -83,6 +89,7 @@ pub struct Receiver {
 }
 
 impl Receiver {
+    /// Binds a `SignalingServer` on loopback with a new certificate; `change` adjusts it first.
     pub async fn start(change: impl FnOnce(SignalingServer) -> SignalingServer) -> Self {
         let dir = tempfile::tempdir().expect("a temporary data dir");
         let certs = CertificateManager::load_or_generate(dir.path()).expect("a certificate");
@@ -110,6 +117,7 @@ impl Receiver {
         id
     }
 
+    /// The next message the receiver got; panics naming `what` if none comes within `STEP`.
     pub async fn next(&mut self, what: &str) -> IncomingMessage {
         timeout(STEP, self.inbox.recv())
             .await

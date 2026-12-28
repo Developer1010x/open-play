@@ -10,6 +10,7 @@ pub struct Segment {
 }
 
 impl Segment {
+    /// A segment holding `text` as the engine gave it.
     pub fn new(text: impl Into<String>) -> Self {
         Self { text: text.into() }
     }

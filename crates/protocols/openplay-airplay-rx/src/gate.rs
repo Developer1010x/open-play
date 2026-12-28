@@ -139,6 +139,7 @@ impl Gate {
         self.lock().owner.is_some()
     }
 
+    /// Whether `conn` is the connection that holds the gate.
     pub fn owns(&self, conn: u64) -> bool {
         self.lock().owner == Some(conn)
     }

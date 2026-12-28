@@ -3,6 +3,7 @@ package org.openplay.app.share
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
+/** `ShareMedia.captureSize`: the capture is scaled to a long side of at most 1280 with even sides. */
 class CaptureSizeTest {
     @Test
     fun `the long side is at most 1280 and both sides are even, as H264 encoders need`() {

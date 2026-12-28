@@ -1,3 +1,5 @@
+//! The TXT record of an OpenPlay receiver's mDNS service, and the cleaning of
+//! names and fingerprints that come from the network.
 /// TXT record fields for mDNS service advertisement.
 #[derive(Debug, Clone)]
 pub struct TxtRecord {

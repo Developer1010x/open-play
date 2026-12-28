@@ -1,3 +1,5 @@
+//! `ReceiverBrowser`: finds OpenPlay receivers over mDNS. A record without a
+//! usable address, port or valid certificate fingerprint is not reported.
 use mdns_sd::{ServiceDaemon, ServiceEvent};
 use std::net::IpAddr;
 use tokio::sync::mpsc;

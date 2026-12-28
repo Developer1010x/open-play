@@ -26,6 +26,7 @@ pub mod wifi_direct;
 
 use thiserror::Error;
 
+/// Errors from the Miracast sender.
 #[derive(Error, Debug)]
 pub enum MiracastError {
     #[error("RTSP error: {0}")]

@@ -20,6 +20,7 @@ object Notices {
     @Volatile
     private var relay: NoticeRelay? = null
 
+    /** The relay, made on first use with the saved allow list. */
     fun relay(context: Context): NoticeRelay =
         relay ?: synchronized(this) {
             relay ?: NoticeRelay(
@@ -38,6 +39,7 @@ object Notices {
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    /** The component name of [NoticeListenerService], by which the system settings know it. */
     fun listenerComponent(context: Context) = ComponentName(context, NoticeListenerService::class.java)
 
     /** Whether the person gave this app notification access in the system settings. */

@@ -235,6 +235,7 @@ pub struct PairedStore {
 }
 
 impl PairedStore {
+    /// A store kept in the file at `path`. Nothing is read or written here.
     pub fn new(path: PathBuf) -> Self {
         Self { path }
     }
@@ -246,6 +247,7 @@ impl PairedStore {
         self.load().unwrap_or_default().remove(&normalise_key(peer))
     }
 
+    /// Saves `secret` for `peer`, in place of any older one.
     pub fn remember(&self, peer: &str, secret: &str) -> io::Result<()> {
         let _guard = lock();
         let mut all = self.load()?;
@@ -253,6 +255,7 @@ impl PairedStore {
         write_private(&self.path, &serde_json::to_vec(&all)?)
     }
 
+    /// Removes the secret of `peer`. The file is rewritten only if there was one.
     pub fn forget(&self, peer: &str) -> io::Result<()> {
         let _guard = lock();
         let mut all = self.load()?;
@@ -262,6 +265,7 @@ impl PairedStore {
         Ok(())
     }
 
+    /// Removes the file. A file that is not there is not an error.
     pub fn forget_all(&self) -> io::Result<()> {
         let _guard = lock();
         match std::fs::remove_file(&self.path) {
@@ -270,6 +274,7 @@ impl PairedStore {
         }
     }
 
+    /// How many peers are remembered. A file that cannot be read counts as none.
     pub fn count(&self) -> usize {
         let _guard = lock();
         self.load().unwrap_or_default().len()

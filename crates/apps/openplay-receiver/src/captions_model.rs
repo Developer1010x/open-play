@@ -78,6 +78,7 @@ fn lock(m: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
 }
 
 impl ModelSetup {
+    /// Starts at the offer: nothing is downloaded until the person asks.
     pub fn new(installer: Arc<dyn ModelInstaller>, repaint: Repaint) -> Self {
         Self {
             installer,
@@ -89,18 +90,22 @@ impl ModelSetup {
         }
     }
 
+    /// Whether the model file is already in place.
     pub fn installed(&self) -> bool {
         self.installer.installed()
     }
 
+    /// Download size in whole megabytes.
     pub fn megabytes(&self) -> u64 {
         self.installer.megabytes()
     }
 
+    /// Where the model comes from, as the person reads it.
     pub fn source(&self) -> &'static str {
         self.installer.source()
     }
 
+    /// A copy of the step the download is at.
     pub fn stage(&self) -> Stage {
         lock(&self.shared).stage.clone()
     }
@@ -184,6 +189,7 @@ impl ModelSetup {
         }
     }
 
+    /// Test helper: whether a download thread is alive.
     #[cfg(test)]
     pub fn is_running(&self) -> bool {
         matches!(

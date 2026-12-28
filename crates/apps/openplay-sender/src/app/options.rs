@@ -1,3 +1,5 @@
+//! The cast options in the sender's window: picture quality, screen size and
+//! the other choices made before a cast starts.
 use egui::RichText;
 use openplay_common::AppConfig;
 use openplay_ui as theme;

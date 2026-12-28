@@ -205,18 +205,21 @@ impl AvTransport {
             .map(drop)
     }
 
+    /// `Pause` on the renderer.
     pub async fn pause(&self) -> Result<(), DlnaError> {
         self.call("Pause", &[("InstanceID", INSTANCE_ID)])
             .await
             .map(drop)
     }
 
+    /// `Stop` on the renderer.
     pub async fn stop(&self) -> Result<(), DlnaError> {
         self.call("Stop", &[("InstanceID", INSTANCE_ID)])
             .await
             .map(drop)
     }
 
+    /// `GetTransportInfo`: the renderer's transport state.
     pub async fn transport_info(&self) -> Result<TransportInfo, DlnaError> {
         let text = self
             .call("GetTransportInfo", &[("InstanceID", INSTANCE_ID)])

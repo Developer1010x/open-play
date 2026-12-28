@@ -483,6 +483,7 @@ pub struct Notice {
 }
 
 impl Notice {
+    /// A notice that has not been seen yet.
     pub fn new(text: String) -> Self {
         Self { text, seen: None }
     }
@@ -493,6 +494,7 @@ impl Notice {
             .is_some_and(|seen| now.duration_since(seen) >= NOTICE_TIME)
     }
 
+    /// Draws the text, and notes the time it was first drawn in a focused window.
     pub fn show(&mut self, ui: &mut Ui, now: Instant) {
         let label = ui.label(RichText::new(&self.text).small().color(TEXT));
         // A new egui window draws its first frame invisibly.

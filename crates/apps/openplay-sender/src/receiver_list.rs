@@ -1,3 +1,6 @@
+//! A receiver as the sender knows it, whatever its protocol and however it was
+//! found or added, with its key in the list and the cleaning of names that
+//! come from the network.
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 

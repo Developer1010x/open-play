@@ -48,6 +48,7 @@ class CastSessions<E : Any>(
         fun onFailed()
     }
 
+    /** A scheduled call that can be called off: the grace timer of an interrupted cast. */
     fun interface Cancellable {
         fun cancel()
     }

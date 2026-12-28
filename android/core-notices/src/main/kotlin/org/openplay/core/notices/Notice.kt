@@ -32,6 +32,7 @@ enum class NoticeField(val rustName: String) {
 
 /** Why a notice was refused (`NoticeError`, notice.rs). Never holds text. */
 data class NoticeError(val kind: Kind, val field: NoticeField?) {
+    /** What was wrong with the field. */
     enum class Kind { EMPTY, TOO_LONG, BAD_CHAR, NO_TEXT }
 
     /** Rust's error text. */

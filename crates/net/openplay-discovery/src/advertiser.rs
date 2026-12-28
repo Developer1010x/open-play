@@ -1,3 +1,5 @@
+//! `ReceiverAdvertiser`: registers this receiver's `_openplay._tcp` service over
+//! mDNS, and unregisters it.
 use mdns_sd::{ServiceDaemon, ServiceInfo};
 use tracing::{error, info};
 

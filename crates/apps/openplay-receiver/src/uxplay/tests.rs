@@ -1,3 +1,6 @@
+//! Tests of the UxPlay supervisor: the arguments and the code file it gives the
+//! child, the event lines it accepts, the wrong-code count and waits, and
+//! stopping the child. Shell scripts stand in for UxPlay.
 use std::os::unix::fs::PermissionsExt;
 
 use super::*;

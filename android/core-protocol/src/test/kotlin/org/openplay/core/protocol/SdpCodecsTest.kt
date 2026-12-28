@@ -5,6 +5,10 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 
+/**
+ * [SdpCodecs]: how the H.264 profile in an offer is read, and which SDP answers pass the H.264 and Opus rule and
+ * which are refused.
+ */
 class SdpCodecsTest {
     private fun answer(video: String, audio: String = OPUS_AUDIO) = HEADER + video + audio + DATA
 

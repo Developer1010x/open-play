@@ -15,6 +15,10 @@ enum class CastPhase {
     INTERRUPTED,
 }
 
+/**
+ * The words and numbers of a cast's status: the status line of each phase, how long an
+ * interrupted cast waits, and the Second Screen size to pick for a screen.
+ */
 object CastStatus {
     /**
      * Seconds an interrupted cast waits for libwebrtc to find the path again

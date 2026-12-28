@@ -91,6 +91,7 @@ class NoticeRelay(
         (s.transport as? ChannelTransport)?.channel?.close()
     }
 
+    /** A copy of the allow list: the app ids the person allowed. */
     fun allowed(): List<String> = synchronized(lock) { allowList.toList() }
 
     /** Allow one app. @throws AllowException */
@@ -123,6 +124,7 @@ class NoticeRelay(
         deliver(s, s.source.onRemoved(key))
     }
 
+    /** The relay's counters now: what was sent, what was not read, and what core-notices dropped. */
     fun counts(): Counts = synchronized(lock) {
         val st = session?.source?.stats()
         Counts(

@@ -1,3 +1,5 @@
+//! AirPlay audio pipeline: this computer's sound as raw PCM on an appsink.
+//! Chain: sound source → queue → audioconvert → audioresample → capsfilter → appsink.
 use anyhow::Result;
 use gstreamer as gst;
 use gstreamer::prelude::*;
@@ -101,6 +103,7 @@ impl AirPlayAudioPipeline {
         &self.appsink
     }
 
+    /// Sets the pipeline to Playing.
     pub fn start(&self) -> Result<()> {
         self.pipeline
             .set_state(gst::State::Playing)
@@ -109,6 +112,7 @@ impl AirPlayAudioPipeline {
         Ok(())
     }
 
+    /// Sets the pipeline to Null, which stops it.
     pub fn stop(&self) -> Result<()> {
         self.pipeline
             .set_state(gst::State::Null)

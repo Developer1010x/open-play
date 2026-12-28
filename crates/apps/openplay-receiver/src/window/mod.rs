@@ -108,6 +108,7 @@ pub struct ReceiverWindow {
 }
 
 impl ReceiverWindow {
+    /// Builds the window. `net` is `None` when the network side did not start.
     pub fn new(
         ctx: &egui::Context,
         config: AppConfig,

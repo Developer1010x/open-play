@@ -120,10 +120,12 @@ impl SenderApp {
         self.share_audio
     }
 
+    /// Sets whether the next cast shares the computer's sound.
     pub fn set_shares_sound(&mut self, share: bool) {
         self.share_audio = share;
     }
 
+    /// Whether notifications are paused while casting.
     pub fn pauses_notifications(&self) -> bool {
         self.config.do_not_disturb_while_casting
     }

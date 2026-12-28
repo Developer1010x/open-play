@@ -64,6 +64,7 @@ pub use webrtc::{
 
 use thiserror::Error;
 
+/// Errors from building or running a pipeline.
 #[derive(Error, Debug)]
 pub enum PipelineError {
     #[error("GStreamer error: {0}")]

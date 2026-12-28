@@ -71,6 +71,7 @@ impl NtpTime {
         }
     }
 
+    /// Eight bytes: seconds, then fraction, both big-endian.
     pub fn to_bytes(self) -> [u8; 8] {
         let mut out = [0u8; 8];
         out[..4].copy_from_slice(&self.seconds.to_be_bytes());
@@ -78,6 +79,7 @@ impl NtpTime {
         out
     }
 
+    /// Reads seconds, then fraction, both big-endian.
     pub fn from_bytes(b: &[u8; 8]) -> Self {
         Self {
             seconds: u32::from_be_bytes([b[0], b[1], b[2], b[3]]),

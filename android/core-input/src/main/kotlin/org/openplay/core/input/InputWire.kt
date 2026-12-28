@@ -42,6 +42,7 @@ object InputWire {
     /** Why an event cannot be put on the wire (`EncodeError`). The sender drops it. */
     enum class EncodeError(val rustName: String) { CODE_TOO_LARGE("code_too_large"), NOT_FINITE("not_finite") }
 
+    /** What [encode] made of one event: its bytes, or why it cannot be sent. */
     sealed interface Encoded {
         class Bytes(val bytes: ByteArray) : Encoded {
             override fun toString(): String = "Bytes(${bytes.size})"
@@ -78,8 +79,10 @@ object InputWire {
         is InputEvent.Scroll -> pair(SCROLL, e.dx, e.dy, InputLimits.MAX_SCROLL_PER_EVENT)
     }
 
+    /** The heartbeat message. */
     fun heartbeat(): ByteArray = byteArrayOf(HEARTBEAT.toByte())
 
+    /** The release-everything message. */
     fun releaseAll(): ByteArray = byteArrayOf(RELEASE_ALL.toByte())
 }
 
@@ -101,8 +104,10 @@ sealed interface InputMessage {
         override fun toString(): String = "Event { .. }"
     }
 
+    /** The other device is still there. Counted against the control-message limit. */
     data object Heartbeat : InputMessage
 
+    /** Release everything held. Counted against the control-message limit. */
     data object ReleaseAll : InputMessage
 
     /** Not this protocol: close the channel. */
@@ -114,6 +119,10 @@ class InputReader(now: Long) {
     private var windowStart = now
     private var control = 0
 
+    /**
+     * Reads one channel message. The length and the pressed flag must be exact; heartbeats and release-all are
+     * counted in fixed windows, and too many give [InputMessage.Broken].
+     */
     fun read(message: ByteArray, now: Long): InputMessage {
         if (message.isEmpty()) return InputMessage.Broken(InputWireError.EMPTY)
         val kind = message[0].toInt() and 0xFF

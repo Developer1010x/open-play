@@ -1,3 +1,5 @@
+//! A small NTP server which AirPlay receivers query to sync their clock with the
+//! sender, and the NTP timestamp of the present moment.
 use std::net::SocketAddr;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::net::UdpSocket;

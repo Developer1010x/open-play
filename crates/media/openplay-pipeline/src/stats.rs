@@ -1,3 +1,4 @@
+//! Counters of the frames and bytes that pass through a pipeline, read for live stats.
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 

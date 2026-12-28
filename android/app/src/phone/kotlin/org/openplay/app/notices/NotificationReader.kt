@@ -13,10 +13,13 @@ interface NotificationView {
     val postTimeMs: Long
     val visibility: PostedNotification.Visibility
 
+    /** The notification's title. Calling it reads content. */
     fun title(): CharSequence?
 
+    /** The notification's text. Calling it reads content. */
     fun text(): CharSequence?
 
+    /** The name of the app that posted it, as the person knows it. */
     fun appLabel(): String
 
     /**

@@ -1,3 +1,5 @@
+//! Starting, polling and stopping casts from the window: which cast may start,
+//! the route to an OpenPlay receiver, and the status each cast reports.
 use std::sync::mpsc as std_mpsc;
 use std::time::Duration;
 

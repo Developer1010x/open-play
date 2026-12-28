@@ -157,6 +157,7 @@ object ReceiverController {
         listener(state)
     }
 
+    /** Removes a listener added with [observe]. */
     fun unobserve(listener: (State) -> Unit) {
         listeners -= listener
     }
@@ -481,6 +482,7 @@ object ReceiverController {
         session?.decide(connection, prompt, accept, remember)
     }
 
+    /** End pressed on a sender's cast: asks the session to end that sender's session. */
     fun endSession(connection: ConnectionId) {
         session?.endSession(connection)
     }
@@ -493,8 +495,10 @@ object ReceiverController {
     fun decideTransfer(connection: ConnectionId, offer: Long, allow: Boolean) =
         onLinks { links?.decideTransfer(connection, offer, allow) }
 
+    /** Cancel on a transfer that is offered or running. */
     fun cancelTransfer(connection: ConnectionId) = onLinks { links?.cancelTransfer(connection) }
 
+    /** The person dismissed a transfer's result. */
     fun dismissTransfer() = onLinks { links?.dismissTransfer() }
 
     /** "Send clipboard": [clip] was read on the main thread just now, on the press. */

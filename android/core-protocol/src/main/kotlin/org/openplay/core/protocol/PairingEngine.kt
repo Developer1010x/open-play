@@ -44,8 +44,10 @@ interface PairingEngine {
     /** `side` is [RECEIVER] here. */
     fun authStart(side: Int, secret: ByteArray, receiverFingerprint: ByteArray): Long
 
+    /** Our nonce for the remembered-device check, to send to the sender. */
     fun authNonce(handle: Long): ByteArray
 
+    /** Takes the sender's nonce. */
     fun authSetPeerNonce(handle: Long, peerNonce: ByteArray)
 
     /** Our proof. Fails on a receiver until [authCheck] said true. */

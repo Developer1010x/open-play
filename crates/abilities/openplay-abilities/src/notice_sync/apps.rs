@@ -11,6 +11,7 @@ use super::NoticeError;
 /// Most apps that can be allowed at once.
 pub const MAX_ALLOWED_APPS: usize = 200;
 
+/// Why an app was not added to the allow list.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum AllowError {
     #[error("the list of allowed apps is full")]

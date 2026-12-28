@@ -1,3 +1,5 @@
+//! One AirPlay mirroring session as a background task: the NTP server, negotiation
+//! (with pairing when the receiver asks for it), then commands in and `SessionEvent`s out.
 use std::net::SocketAddr;
 use std::sync::Arc;
 

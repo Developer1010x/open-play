@@ -65,6 +65,7 @@ pub enum Notice {
 }
 
 impl Notice {
+    /// The sentence shown for this notice.
     pub fn text(self) -> &'static str {
         match self {
             Notice::NeedsFasterComputer => "Captions need a faster computer",
@@ -74,6 +75,7 @@ impl Notice {
     }
 }
 
+/// Whether the captions of one tile are starting, on or off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
     /// The engine is being made.
@@ -274,6 +276,7 @@ impl Runner {
         })
     }
 
+    /// A copy of what the window shows for this tile.
     pub fn state(&self) -> CaptionState {
         lock(&self.shared.state).clone()
     }
@@ -431,10 +434,12 @@ pub struct CaptionHub {
 }
 
 impl CaptionHub {
+    /// A hub with the default runner settings.
     pub fn new(provider: Arc<dyn CaptionProvider>, repaint: Repaint) -> Self {
         Self::with_config(provider, repaint, RunnerConfig::default())
     }
 
+    /// A hub with the given runner settings.
     pub fn with_config(
         provider: Arc<dyn CaptionProvider>,
         repaint: Repaint,

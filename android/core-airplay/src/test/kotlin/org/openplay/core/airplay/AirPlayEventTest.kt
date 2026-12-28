@@ -11,6 +11,10 @@ import java.io.File
 import java.net.Socket
 import java.nio.ByteBuffer
 
+/**
+ * Every event line the Rust facade writes is read by [AirPlayEvent.parse], and anything else is skipped. One test
+ * calls the real Rust library and is skipped unless `-Popenplay.airplayJniLib` is given.
+ */
 class AirPlayEventTest {
     // The lines are the ones `facade::Event::line` writes (its tests pin them).
     @Test

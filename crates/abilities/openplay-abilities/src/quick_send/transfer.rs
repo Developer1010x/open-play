@@ -246,6 +246,7 @@ impl std::fmt::Debug for QuickSend {
 }
 
 impl QuickSend {
+    /// No transfer open, with these limits.
     pub fn new(limits: Limits) -> Self {
         Self {
             limits,

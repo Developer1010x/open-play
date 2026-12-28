@@ -180,6 +180,7 @@ impl std::fmt::Debug for InputReader {
 }
 
 impl InputReader {
+    /// Starts the rate window at `now`.
     pub fn new(now: Millis) -> Self {
         Self {
             window_start: now,

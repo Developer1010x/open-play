@@ -59,6 +59,7 @@ class TouchControl(
         return error
     }
 
+    /** A touch report from the view. Ignored unless capturing; otherwise the trackpad's events for it are sent. */
     fun onTouch(touch: Touch, now: Long) {
         if (sender.state != SenderState.CAPTURING) return
         emitAll(trackpad.onTouch(touch, now), now)

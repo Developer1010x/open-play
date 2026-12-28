@@ -167,6 +167,7 @@ pub fn item_u8(tag: u8, value: u8) -> Tlv8Item {
     }
 }
 
+/// Why a TLV8 buffer could not be decoded.
 #[derive(Debug, thiserror::Error)]
 pub enum DecodeError {
     #[error("Truncated TLV header at offset {0}")]

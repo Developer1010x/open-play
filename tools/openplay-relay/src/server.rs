@@ -68,6 +68,7 @@ impl Relay {
 pub struct RelayHandle(Arc<Shared<Notify>>);
 
 impl RelayHandle {
+    /// The relay's counters at this moment.
     pub fn stats(&self) -> Stats {
         self.0.lock().stats()
     }
@@ -110,6 +111,7 @@ impl RelayServer {
         self.listener.local_addr()
     }
 
+    /// A handle that reads the counters while the relay runs.
     pub fn handle(&self) -> RelayHandle {
         RelayHandle(Arc::clone(&self.relay.shared))
     }

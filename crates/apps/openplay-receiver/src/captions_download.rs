@@ -22,6 +22,7 @@ pub(crate) fn models_dir() -> PathBuf {
     openplay_common::data_dir().join("models")
 }
 
+/// The installer that downloads the pinned speech model into the models folder.
 pub struct PinnedModelInstaller {
     dir: PathBuf,
 }

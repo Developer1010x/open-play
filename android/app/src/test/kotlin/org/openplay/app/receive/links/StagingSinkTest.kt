@@ -12,6 +12,10 @@ import org.junit.jupiter.api.io.TempDir
 import org.openplay.core.links.files.SinkException
 import org.openplay.core.links.files.TransferId
 
+/**
+ * [StagingSink]: a file stays a private half file until installed and never replaces another,
+ * delete leaves nothing, and refused names and links are turned away.
+ */
 class StagingSinkTest {
     @TempDir
     lateinit var tmp: Path

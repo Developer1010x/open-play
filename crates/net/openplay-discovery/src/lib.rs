@@ -42,6 +42,7 @@ pub const AIRPLAY_SERVICE_TYPE: &str = "_airplay._tcp.local.";
 /// Default signaling port.
 pub const DEFAULT_PORT: u16 = 7290;
 
+/// What can fail in the mDNS daemon or when a service is registered.
 #[derive(Error, Debug)]
 pub enum DiscoveryError {
     #[error("mDNS error: {0}")]

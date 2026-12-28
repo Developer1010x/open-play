@@ -1,3 +1,5 @@
+//! `AirPlayBrowser`: finds AirPlay receivers over mDNS and reports them as
+//! discovery events.
 use mdns_sd::{ServiceDaemon, ServiceEvent};
 use std::net::IpAddr;
 use tokio::sync::mpsc;

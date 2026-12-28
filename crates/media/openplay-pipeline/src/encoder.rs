@@ -1,3 +1,5 @@
+//! Encoder choice and setup: `EncoderType`, `probe_best_encoder`, bitrate settings,
+//! and the capture source and H.264 decoder element of each platform.
 use gstreamer as gst;
 use gstreamer::prelude::*;
 use tracing::{debug, info, warn};

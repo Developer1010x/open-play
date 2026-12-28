@@ -16,6 +16,7 @@ pub const MAX_DEPTH: usize = 8;
 pub const MAX_OBJECTS: usize = 4096;
 pub const MAX_EXPANDED: usize = 256 * 1024;
 
+/// Why a binary plist was refused.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 #[error("refused binary plist: {0}")]
 pub struct BplistError(&'static str);

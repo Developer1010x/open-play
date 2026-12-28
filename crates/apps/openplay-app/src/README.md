@@ -1,0 +1,15 @@
+# crates/apps/openplay-app/src
+
+The source of the `openplay` binary: the window that holds the Share and Receive pages, its command line, Remote View and the status icon.
+
+| Name | What it holds |
+|---|---|
+| `main.rs` | Entry point. Opens the window with sharing and receiving in it, or hands a subcommand to `cli.rs`. |
+| `cli.rs` | The command line: `openplay list`, `openplay cast --to` and `openplay view`. Finds the receiver and uses the sender library's cast functions. |
+| `remote_view.rs` | The Remote View window: looks at another computer's screen over VNC, view only. |
+| `remote_view_model.rs` | The parts of Remote View that need no window: reading the address, choosing how to authenticate, the connection states, the banner text and sizing the picture. |
+| `shortcut_actions.rs` | Which half of the window (Share or Receive) acts on each shortcut. |
+| `tray.rs` | The Linux status icon, a StatusNotifierItem over D-Bus, on its own thread. |
+| `tray_model.rs` | What the status icon shows and what its clicks mean, free of any tray library. |
+
+For status and usage see [the crate README](../README.md).

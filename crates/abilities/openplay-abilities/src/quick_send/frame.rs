@@ -239,6 +239,7 @@ mod hex32 {
 
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
 
+    /// Writes the 32 bytes as 64 lower-case hex digits.
     pub fn serialize<S: Serializer>(bytes: &[u8; 32], serializer: S) -> Result<S::Ok, S::Error> {
         let mut text = String::with_capacity(64);
         for byte in bytes {
@@ -248,6 +249,7 @@ mod hex32 {
         serializer.serialize_str(&text)
     }
 
+    /// Reads exactly 64 hex digits into 32 bytes; anything else is an error.
     pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<[u8; 32], D::Error> {
         let text = String::deserialize(deserializer)?;
         let digits = text.as_bytes();

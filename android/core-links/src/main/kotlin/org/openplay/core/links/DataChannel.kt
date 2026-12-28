@@ -88,6 +88,7 @@ class Outbox {
 
     val isEmpty: Boolean get() = waiting.isEmpty()
 
+    /** Adds frames to the end of the line. Nothing is sent until [flush]. */
     fun queue(frames: Iterable<ByteArray>) {
         frames.forEach { waiting.addLast(it) }
     }

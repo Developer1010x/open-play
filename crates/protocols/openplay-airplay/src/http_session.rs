@@ -1,3 +1,5 @@
+//! The plain HTTP part of AirPlay negotiation: `GET /info`, `POST /stream`, reading
+//! replies and their status line, and the device name sent in the headers.
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 

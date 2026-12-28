@@ -35,12 +35,14 @@ impl Clock {
         Millis(self.0)
     }
 
+    /// Moves the manual clock forward and gives the new time.
     pub fn advance(&mut self, ms: u64) -> Millis {
         self.0 += ms;
         self.now()
     }
 }
 
+/// What an ability test needs: fake services, a store in a temp dir, a clock.
 pub struct Rig {
     /// Kept so the directory outlives the store.
     pub dir: tempfile::TempDir,

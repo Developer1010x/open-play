@@ -1,3 +1,5 @@
+//! Connection state machines of the sender and the receiver, their events, and
+//! the mapping from a received signaling message to an event.
 use crate::message::SignalingMessage;
 use thiserror::Error;
 
@@ -27,6 +29,7 @@ pub enum ReceiverState {
     Disconnecting,
 }
 
+/// A transition the state machine does not allow.
 #[derive(Error, Debug)]
 pub enum StateError {
     #[error("Invalid state transition: {from} → {to} (triggered by {trigger})")]
@@ -44,6 +47,7 @@ pub struct SenderStateMachine {
 }
 
 impl SenderStateMachine {
+    /// Starts in `Idle`.
     pub fn new() -> Self {
         Self {
             state: SenderState::Idle,
@@ -121,6 +125,7 @@ pub struct ReceiverStateMachine {
 }
 
 impl ReceiverStateMachine {
+    /// Starts in `Idle`.
     pub fn new() -> Self {
         Self {
             state: ReceiverState::Idle,
@@ -131,6 +136,7 @@ impl ReceiverStateMachine {
         self.state
     }
 
+    /// Tries to move to the next state for the given event.
     pub fn transition(&mut self, event: &ReceiverEvent) -> Result<ReceiverState, StateError> {
         let next = match (self.state, event) {
             (ReceiverState::Idle, ReceiverEvent::StartAdvertising) => ReceiverState::Advertising,

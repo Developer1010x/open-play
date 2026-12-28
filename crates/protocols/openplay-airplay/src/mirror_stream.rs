@@ -1,3 +1,5 @@
+//! Writes mirror packets (header, then payload) to the TCP stream after negotiation:
+//! codec data, video frames and heartbeats.
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 use tracing::debug;

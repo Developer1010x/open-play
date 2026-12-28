@@ -36,6 +36,7 @@ pub mod tlv8;
 
 use thiserror::Error;
 
+/// Errors from the AirPlay sender.
 #[derive(Error, Debug)]
 pub enum AirPlayError {
     #[error("Connection failed: {0}")]

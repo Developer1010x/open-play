@@ -34,6 +34,7 @@ impl std::fmt::Debug for Frame {
     }
 }
 
+/// What a [`FrameQueue`] has counted since it was made.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct QueueCounters {
     pub pushed: u64,
@@ -60,6 +61,7 @@ impl FrameQueue {
             counters: QueueCounters::default(),
         }
     }
+    /// Adds a frame. When the queue is full the oldest one is dropped and counted.
     pub fn push(&mut self, frame: Frame) {
         self.counters.pushed += 1;
         if self.frames.len() == self.capacity {
@@ -68,6 +70,7 @@ impl FrameQueue {
         }
         self.frames.push_back(frame);
     }
+    /// Takes the oldest frame and counts it as delivered.
     pub fn pop(&mut self) -> Option<Frame> {
         let f = self.frames.pop_front()?;
         self.counters.delivered += 1;
@@ -88,6 +91,7 @@ impl FrameQueue {
     }
 }
 
+/// The limits a [`Watchdog`] applies to a stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WatchdogConfig {
     /// No accepted frame for this long: the stream is stalled.

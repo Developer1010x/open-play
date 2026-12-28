@@ -1,0 +1,20 @@
+# crates/apps/openplay-sender/src/app
+
+The sender's egui window, `SenderApp`. Each part of the window has its own file.
+
+| Name | What it holds |
+|---|---|
+| `mod.rs` | `SenderApp`: its state, its start-up and the frame loop. |
+| `list.rs` | The receiver list: takes in discovery events, keeps and removes receivers, and draws one row for each. |
+| `options.rs` | The cast options: picture quality, screen size and the other choices made before a cast. |
+| `casts.rs` | Starting, polling and stopping casts, and which cast may start. |
+| `cast_view.rs` | The running casts: the box for the receiver's code, the cast cards with their figures, and the footer. |
+| `add_dialog.rs` | The "Add a receiver" dialog, for a receiver typed in by address and port. |
+| `reach_dialog.rs` | The "Reach ID" dialog: one cast to a receiver on another network. |
+| `actions.rs` | What shortcuts, and the PC app's tray, do on the sharing side. |
+| `files.rs` | Quick Send in the window: choosing files for the receiver of a live OpenPlay cast, and showing how the sending goes. |
+| `file_dialog.rs` | The Windows "choose files" window, for Quick Send. |
+| `clipboard.rs` | Shared Clipboard in the window: "Share clipboard", "Send clipboard", and putting the receiver's text on the clipboard. |
+| `media.rs` | "Play a file on a TV": DLNA MediaRenderers shown under the receiver list, each with a path box and Play, Pause and Stop. |
+
+For status and usage see [the README of `src/`](../README.md).

@@ -1,3 +1,6 @@
+//! Miracast sender pipeline: the screen as H.264 in MPEG-TS, in RTP, sent by UDP.
+//! Chain: capture → videoconvert → videoscale → videorate → capsfilter → queue →
+//! encoder → h264parse → mpegtsmux → rtpmp2tpay → udpsink.
 use anyhow::{Context, Result};
 use gstreamer as gst;
 use gstreamer::prelude::*;
@@ -177,6 +180,7 @@ impl MiracastSenderPipeline {
         self.encoder_type
     }
 
+    /// Sets the pipeline to Playing.
     pub fn start(&self) -> Result<()> {
         self.pipeline
             .set_state(gst::State::Playing)
@@ -185,6 +189,7 @@ impl MiracastSenderPipeline {
         Ok(())
     }
 
+    /// Sets the pipeline to Null, which stops it.
     pub fn stop(&self) -> Result<()> {
         self.pipeline
             .set_state(gst::State::Null)
@@ -193,6 +198,7 @@ impl MiracastSenderPipeline {
         Ok(())
     }
 
+    /// Installs `callback` as the bus's sync handler; it runs on the thread that posts each message.
     pub fn setup_bus_watch<F>(&self, callback: F) -> Result<()>
     where
         F: Fn(&gst::Bus, &gst::Message) -> gst::BusSyncReply + Send + Sync + 'static,

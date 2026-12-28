@@ -85,6 +85,7 @@ fn handle_and_bytes<T: Default>(
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// `Pairing.randomHex`: calls `facade::random_hex`.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_openplay_core_crypto_Pairing_randomHex<'local>(
     mut env: EnvUnowned<'local>,
@@ -94,6 +95,7 @@ pub extern "system" fn Java_org_openplay_core_crypto_Pairing_randomHex<'local>(
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// `Pairing.senderIdFor`: calls `facade::sender_id_for`.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_openplay_core_crypto_Pairing_senderIdFor<'local>(
     mut env: EnvUnowned<'local>,
@@ -110,6 +112,7 @@ pub extern "system" fn Java_org_openplay_core_crypto_Pairing_senderIdFor<'local>
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// `Pairing.startReceiver`: calls `Registry::start_receiver`.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_openplay_core_crypto_Pairing_startReceiver<'local>(
     mut env: EnvUnowned<'local>,
@@ -123,6 +126,7 @@ pub extern "system" fn Java_org_openplay_core_crypto_Pairing_startReceiver<'loca
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// `Pairing.startSender`: calls `Registry::start_sender`.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_openplay_core_crypto_Pairing_startSender<'local>(
     mut env: EnvUnowned<'local>,
@@ -138,6 +142,7 @@ pub extern "system" fn Java_org_openplay_core_crypto_Pairing_startSender<'local>
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// `Pairing.code`: calls `Registry::code`.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_openplay_core_crypto_Pairing_code<'local>(
     env: EnvUnowned<'local>,
@@ -147,6 +152,7 @@ pub extern "system" fn Java_org_openplay_core_crypto_Pairing_code<'local>(
     handle_to_bytes(env, handle, |h| Ok(registry().code(h)?.to_vec()))
 }
 
+/// `Pairing.message`: calls `Registry::message`.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_openplay_core_crypto_Pairing_message<'local>(
     env: EnvUnowned<'local>,
@@ -156,6 +162,7 @@ pub extern "system" fn Java_org_openplay_core_crypto_Pairing_message<'local>(
     handle_to_bytes(env, handle, |h| registry().message(h))
 }
 
+/// `Pairing.finish`: calls `Registry::finish`.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_openplay_core_crypto_Pairing_finish<'local>(
     env: EnvUnowned<'local>,
@@ -166,6 +173,7 @@ pub extern "system" fn Java_org_openplay_core_crypto_Pairing_finish<'local>(
     handle_and_bytes(env, handle, peer_message, |h, b| registry().finish(h, b))
 }
 
+/// `Pairing.makeProof`: calls `Registry::make_proof`.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_openplay_core_crypto_Pairing_makeProof<'local>(
     env: EnvUnowned<'local>,
@@ -175,6 +183,7 @@ pub extern "system" fn Java_org_openplay_core_crypto_Pairing_makeProof<'local>(
     handle_to_bytes(env, handle, |h| registry().make_proof(h))
 }
 
+/// `Pairing.checkProof`: calls `Registry::check_proof`.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_openplay_core_crypto_Pairing_checkProof<'local>(
     env: EnvUnowned<'local>,
@@ -185,6 +194,7 @@ pub extern "system" fn Java_org_openplay_core_crypto_Pairing_checkProof<'local>(
     handle_and_bytes(env, handle, proof, |h, b| registry().check_proof(h, b))
 }
 
+/// `Pairing.rememberedSecret`: calls `Registry::remembered_secret`.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_openplay_core_crypto_Pairing_rememberedSecret<'local>(
     env: EnvUnowned<'local>,
@@ -196,6 +206,7 @@ pub extern "system" fn Java_org_openplay_core_crypto_Pairing_rememberedSecret<'l
     })
 }
 
+/// `Pairing.authStart`: calls `Registry::auth_start`.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_openplay_core_crypto_Pairing_authStart<'local>(
     mut env: EnvUnowned<'local>,
@@ -212,6 +223,7 @@ pub extern "system" fn Java_org_openplay_core_crypto_Pairing_authStart<'local>(
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// `Pairing.authNonce`: calls `Registry::auth_nonce`.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_openplay_core_crypto_Pairing_authNonce<'local>(
     env: EnvUnowned<'local>,
@@ -221,6 +233,7 @@ pub extern "system" fn Java_org_openplay_core_crypto_Pairing_authNonce<'local>(
     handle_to_bytes(env, handle, |h| registry().auth_nonce(h))
 }
 
+/// `Pairing.authSetPeerNonce`: calls `Registry::auth_set_peer_nonce`.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_openplay_core_crypto_Pairing_authSetPeerNonce<'local>(
     env: EnvUnowned<'local>,
@@ -233,6 +246,7 @@ pub extern "system" fn Java_org_openplay_core_crypto_Pairing_authSetPeerNonce<'l
     })
 }
 
+/// `Pairing.authProof`: calls `Registry::auth_proof`.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_openplay_core_crypto_Pairing_authProof<'local>(
     env: EnvUnowned<'local>,
@@ -242,6 +256,7 @@ pub extern "system" fn Java_org_openplay_core_crypto_Pairing_authProof<'local>(
     handle_to_bytes(env, handle, |h| registry().auth_proof(h))
 }
 
+/// `Pairing.authCheck`: calls `Registry::auth_check`.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_openplay_core_crypto_Pairing_authCheck<'local>(
     env: EnvUnowned<'local>,
@@ -252,6 +267,7 @@ pub extern "system" fn Java_org_openplay_core_crypto_Pairing_authCheck<'local>(
     handle_and_bytes(env, handle, proof, |h, b| registry().auth_check(h, b))
 }
 
+/// `Pairing.free`: calls `Registry::free`.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_openplay_core_crypto_Pairing_free<'local>(
     mut env: EnvUnowned<'local>,

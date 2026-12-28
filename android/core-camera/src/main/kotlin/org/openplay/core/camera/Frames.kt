@@ -21,6 +21,7 @@ class Frame(private val data: ByteArray) {
     override fun toString(): String = "Frame { .. }"
 }
 
+/** Running counts of a [FrameQueue]. */
 data class QueueCounters(
     val pushed: Long = 0,
     val delivered: Long = 0,
@@ -43,6 +44,7 @@ class FrameQueue(capacity: Int) {
     val size: Int get() = frames.size
     val isEmpty: Boolean get() = frames.isEmpty()
 
+    /** Adds a frame. When the queue is full the oldest frame is dropped and counted. */
     fun push(frame: Frame) {
         var c = counters.copy(pushed = counters.pushed + 1)
         if (frames.size == capacity) {
@@ -53,6 +55,7 @@ class FrameQueue(capacity: Int) {
         counters = c
     }
 
+    /** Takes the oldest frame, or null when the queue is empty. */
     fun pop(): Frame? {
         val f = frames.removeFirstOrNull() ?: return null
         counters = counters.copy(delivered = counters.delivered + 1)
@@ -65,6 +68,7 @@ class FrameQueue(capacity: Int) {
     override fun toString(): String = "FrameQueue(size=$size, $counters)"
 }
 
+/** The limits a [Watchdog] applies. */
 data class WatchdogConfig(
     /** No accepted frame for this long: the stream is stalled. */
     val stallMs: Long = 3_000,

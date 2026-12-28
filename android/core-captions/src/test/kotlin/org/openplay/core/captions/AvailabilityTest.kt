@@ -5,6 +5,10 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 
+/**
+ * When captions may be offered ([captionsUnavailable]), what the recogniser is asked for ([RecognizerRequest]),
+ * and the wording of the notices.
+ */
 class AvailabilityTest {
     @Test
     fun `only API 33 or newer with on-device recognition and sound`() {

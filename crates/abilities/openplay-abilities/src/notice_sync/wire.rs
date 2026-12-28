@@ -160,6 +160,7 @@ impl std::fmt::Debug for NoticeReader {
 }
 
 impl NoticeReader {
+    /// Starts the rate window at `now`.
     pub fn new(now: Millis) -> Self {
         Self {
             window_start: now,

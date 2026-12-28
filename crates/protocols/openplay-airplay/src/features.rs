@@ -1,3 +1,5 @@
+//! The AirPlay `features` bitmask of a receiver's mDNS TXT record, and the bits
+//! OpenPlay reads from it.
 /// AirPlay feature flags, parsed from the 64-bit bitmask in the mDNS TXT records.
 ///
 /// The `features` field in AirPlay TXT records is a 64-bit hex value. Sometimes

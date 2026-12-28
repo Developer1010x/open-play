@@ -74,6 +74,7 @@ class ReceiverSession(
     /** What the screen shows. Any thread. */
     val status: GateStatus get() = gate.status
 
+    /** Starts the pump thread and returns this session. */
     fun start(): ReceiverSession {
         pump.start()
         return this

@@ -82,6 +82,7 @@ sealed interface ReceiverTarget {
     }
 }
 
+/** A host and a port. An IPv6 host prints in brackets. */
 data class HostPort(val host: String, val port: Int) {
     override fun toString(): String = if (host.contains(':')) "[$host]:$port" else "$host:$port"
 }

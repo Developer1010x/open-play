@@ -1,3 +1,5 @@
+//! `tracing` setup: `init_logging` for the apps, and a stderr variant for the
+//! command line.
 use tracing::Subscriber;
 use tracing_subscriber::filter::{filter_fn, LevelFilter};
 use tracing_subscriber::fmt::{self, MakeWriter};

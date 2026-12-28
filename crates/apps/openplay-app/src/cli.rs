@@ -111,6 +111,7 @@ pub fn init_logging() {
     openplay_common::init_logging_to_stderr("warn");
 }
 
+/// Runs one command: prints the list, casts, or opens the Remote View window.
 pub fn run(command: Command, config: AppConfig) -> anyhow::Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

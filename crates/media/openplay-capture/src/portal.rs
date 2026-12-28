@@ -1,3 +1,5 @@
+//! Linux capture session: asks the XDG Desktop Portal for a screencast and hands out
+//! the PipeWire file descriptor and node ID of what the person chose to share.
 // Linux only. Screen capture using XDG Desktop Portal + PipeWire.
 
 use crate::restore_token;

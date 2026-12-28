@@ -55,13 +55,16 @@ sealed interface OfferError {
     /** The sender's name or device id fails `checkName`. */
     data object InvalidName : OfferError
 
+    /** The link failed [validateLink]; [error] is its reason. */
     data class InvalidLink(val error: LinkError) : OfferError
 }
 
 /** What [LinkPrompt.offer] did. */
 sealed interface OfferResult {
+    /** The link passed every check and now waits for a person. */
     class Prompted(val offer: LinkOffer) : OfferResult
 
+    /** No prompt; [error] says why. */
     data class Refused(val error: OfferError) : OfferResult
 }
 
@@ -80,6 +83,10 @@ sealed interface LinkOutcome {
     data object Stale : LinkOutcome
 }
 
+/**
+ * Holds the one incoming link that waits for a person's decision. The rules are in the comment at the top of this
+ * file.
+ */
 class LinkPrompt {
     private class Pending(val id: LinkPromptId, val deviceId: String, val link: PickUpLink)
 

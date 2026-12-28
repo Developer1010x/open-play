@@ -48,6 +48,7 @@ enum class ParamError(val rustName: String, val message: String) {
     ),
 }
 
+/** Thrown when stream parameters break a rule; [error] is the rule. */
 class ParamException(val error: ParamError) : IllegalArgumentException(error.message)
 
 /** A checked set of stream parameters. Only [of] makes one. */

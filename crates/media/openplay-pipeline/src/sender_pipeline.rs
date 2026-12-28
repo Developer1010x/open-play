@@ -1,3 +1,6 @@
+//! OpenPlay sender pipeline: screen capture, H.264, then `webrtcbin`; sound is optional.
+//! Chain: capture → crop and scale (when asked for) → videoconvert → videorate or `steady` →
+//! capsfilter → queue → encoder → capsfilter → rtph264pay → capsfilter → queue → webrtcbin.
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 
@@ -353,6 +356,7 @@ impl SenderPipeline {
         &self.pipeline
     }
 
+    /// The `webrtcbin` element, for the WebRTC session layer (`webrtc.rs`).
     pub fn webrtcbin(&self) -> &gst::Element {
         &self.webrtcbin
     }
@@ -376,6 +380,7 @@ impl SenderPipeline {
         set_encoder_bitrate(&self.encoder, self.encoder_type, bitrate_kbps)
     }
 
+    /// Sets the pipeline to Playing.
     pub fn start(&self) -> Result<()> {
         self.pipeline
             .set_state(gst::State::Playing)
@@ -384,6 +389,7 @@ impl SenderPipeline {
         Ok(())
     }
 
+    /// Sets the pipeline to Null, which stops it.
     pub fn stop(&self) -> Result<()> {
         self.pipeline
             .set_state(gst::State::Null)
@@ -392,6 +398,7 @@ impl SenderPipeline {
         Ok(())
     }
 
+    /// Installs `callback` as the bus's sync handler; it runs on the thread that posts each message.
     pub fn setup_bus_watch<F>(&self, callback: F) -> Result<()>
     where
         F: Fn(&gst::Bus, &gst::Message) -> gst::BusSyncReply + Send + Sync + 'static,
