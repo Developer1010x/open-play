@@ -15,11 +15,13 @@ name = "openplay-receiver"
 path = "src/main.rs"
 
 [features]
-# Live captions (#117 slice 3). Off by default and dormant even when on: the
-# app has no speech engine to give it, so no caption control is ever shown.
+# Live captions (#117 slice 3). Off by default and dormant even when on:
+# without `captions-whisper` the app has no speech engine to give it, so no
+# caption control is shown.
 captions = ["dep:openplay-captions"]
 # The "Download model" button's real installer (#117 slice 4): adds the HTTP
-# client of openplay-captions. Off by default; the app does not create it yet.
+# client of openplay-captions. Off by default; the app creates it only with
+# `captions-whisper`.
 captions-download = ["captions", "openplay-captions/download"]
 # Captions with the real speech engine (#117, the provider). Off by default and
 # in no default build, CI job or release: it compiles whisper.cpp (C++), so it

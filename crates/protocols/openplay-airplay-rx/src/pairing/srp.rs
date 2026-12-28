@@ -1,7 +1,7 @@
 //! SRP-6a, server side, as UxPlay 1.73.7 does it (`lib/srp.c`, from csrp,
 //! with `APPLE_VARIANT` and `rfc5054_compat = 1`; `lib/pairing.c`).
 //!
-//! Ported from csrp (https://github.com/cocagne/csrp), whose licence asks for
+//! Ported from csrp (<https://github.com/cocagne/csrp>), whose licence asks for
 //! this notice in copies:
 //!
 //! The MIT License (MIT)

@@ -3,8 +3,8 @@
 //! models folder under the data directory (`<data dir>/models/`, design note
 //! section 5).
 //!
-//! Built only with the `captions-download` feature. Nothing in the app creates
-//! one in this slice, so no download can start from the real app.
+//! Built only with the `captions-download` feature. The app creates one only
+//! with `captions-whisper`, so no download can start from any other build.
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;

@@ -5,7 +5,7 @@
 //! - **MICE** (Miracast over Infrastructure): both devices are already on the same
 //!   network. Works on all platforms.
 //! - **Wi-Fi Direct P2P**: Linux only, we talk to wpa_supplicant over D-Bus. See
-//!   [`wifi_direct`]. The related code in [`session`] is also gated for Linux.
+//!   `wifi_direct`. The related code in [`session`] is also gated for Linux.
 //!
 //! In both cases WFD negotiation is RTSP M1 to M7 ([`rtsp_server`]), video
 //! parameters come from [`wfd_params`], and then H.264 is sent as MPEG2-TS over

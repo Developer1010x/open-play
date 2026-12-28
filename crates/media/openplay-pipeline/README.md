@@ -24,9 +24,9 @@ Sound: `webrtcbin → queue → rtpopusdepay → opusdec → audioconvert → au
 `[capture] → videoconvert → videorate → capsfilter(NV12, fps) → queue → encoder → h264parse → h264 capsfilter → appsink`
 
 **`MiracastSenderPipeline`**
-`[capture] → videoconvert → videorate → capsfilter(NV12, fps) → queue → encoder → h264parse → mpegtsmux(align=7) → rtpmp2tpay → udpsink`
+`[capture] → videoconvert → videoscale(add-borders) → videorate → capsfilter(NV12, fps, negotiated size) → queue → encoder → h264parse → mpegtsmux(align=7) → rtpmp2tpay → udpsink`
 
-AirPlay and Miracast have no sound, crop or scaling.
+The AirPlay and Miracast video pipelines have no sound or crop; Miracast scales to the negotiated size. AirPlay sound is separate (`AirPlayAudioPipeline`).
 
 `StreamCounters` gives the frame and byte totals for the live numbers.
 

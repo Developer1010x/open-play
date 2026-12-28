@@ -155,7 +155,7 @@ impl DiscoveredReceiver {
 
     /// Wi-Fi Direct device address (for P2P Miracast).
     ///
-    /// Linux only. The only caller is in `app.rs`, which starts a Wi-Fi Direct P2P
+    /// Linux only. The only caller is in `app/casts.rs`, which starts a Wi-Fi Direct P2P
     /// cast, and that is Linux only because `wifi_direct.rs` controls wpa_supplicant
     /// over D-Bus. Without this gate the method is dead code on macOS and Windows,
     /// and `clippy -D warnings` fails there.

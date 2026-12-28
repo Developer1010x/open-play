@@ -61,6 +61,7 @@ OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-abilities --test notice_fixture
 OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-receiver fixtures
 OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-reach fixtures
 OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-captions --test fixtures
+OPENPLAY_WRITE_FIXTURES=1 cargo test -p openplay-pipeline --lib bitrate
 ```
 
 Without the variable the same tests compare. They fail, and print the command
@@ -92,7 +93,7 @@ ability action does not compile until `tests/fixtures.rs` gives it a vector
   as real secrets.
 - **One guess per Allow is not in these files.** The receiver uses up the
   exchange on the first `pairing_response` and answers `wrong_code`
-  (`crates/apps/openplay-receiver/src/net/gate.rs`, `handle_code_answer`, gate.rs:189-222).
+  (`crates/apps/openplay-receiver/src/net/gate.rs`, `handle_code_answer`).
   The Kotlin gate must do the same. Test that in the gate's own tests.
 - **Fingerprint normalisation** keeps only hex digits, in lower case. So
   `xyz:12` becomes `12`. That is Rust's behaviour, and it is recorded on purpose.
@@ -106,13 +107,14 @@ ability action does not compile until `tests/fixtures.rs` gives it a vector
   - `before_allow`: the gate's own checks on a `session_request`, made before any
     prompt: `version_mismatch`, then `no_compatible_codecs`
     (`crates/apps/openplay-receiver/src/net/gate.rs:21-40`).
-  - `after_admit`: an ability `request` for any kind other than `files` is
+  - `after_admit`: an ability `request` for a kind the receiver lacks is
     answered `deny`/`unsupported`, but only on a connection whose session was
     admitted. On any other connection **every** ability message is ignored with
     no reply, so a stranger cannot learn what the receiver can do
-    (`crates/apps/openplay-receiver/src/net/files.rs:210-220`). A `files` request
-    asks the receiver's user, so it has no fixed reply here, and `grant`, `deny`,
-    `stop` and unknown actions are never answered.
+    (`crates/apps/openplay-receiver/src/net/files.rs`, `handle_ability`). A
+    request for a kind it has, such as `files`, follows that ability's own
+    rules, so it has no fixed reply here, and `grant`, `deny`, `stop` and
+    unknown actions are never answered.
 - **String escaping on output** (`messages.json`, `sdp_offer_string_escaping`):
   serde_json writes `\"`, `\\`, `\n`, `\t` (and `\r`, `\b`, `\f`), other C0
   controls as lower-case `\u00XX` (`\u001f`, `\u0000`), and leaves DEL (0x7F),

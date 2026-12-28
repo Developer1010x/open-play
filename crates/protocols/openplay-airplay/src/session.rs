@@ -157,7 +157,7 @@ async fn run_session(
         Err(e) => return Err(e),
     };
 
-    // Step 3: Create mirror stream (FairPlay encryption is optional)
+    // Step 3: Create mirror stream (no FairPlay)
     let mirror_stream = Arc::new(Mutex::new(MirrorStream::new(negotiated.stream)));
 
     // Notify ready

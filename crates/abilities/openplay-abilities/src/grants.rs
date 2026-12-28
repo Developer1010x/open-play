@@ -51,7 +51,7 @@ pub struct Grant {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PromptId(u64);
 
-/// The question on screen: "<display name> wants to <ability>".
+/// The question on screen: `<display name> wants to <ability>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConsentPrompt {
     id: PromptId,

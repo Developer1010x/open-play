@@ -78,7 +78,7 @@ needs neither.
 |---|---|---|
 | `Check & Lint` | ubuntu-24.04 | `fmt --check`, then `clippy -D warnings` |
 | `Test (ubuntu-24.04)` | ubuntu-24.04 | `cargo test --all` |
-| `Cross-platform check (macos-15 / windows-2022)` | macos-15, windows-2022 | `cargo check --locked --all-targets` on the portable crates; macOS also checks `-pipeline`, `-sender` and `-receiver` |
+| `Cross-platform check (macos-15 / windows-2022)` | macos-15, windows-2022 | `cargo check --locked --all-targets` on the portable crates; macOS also checks `-pipeline`, `-sender`, `-receiver` and `-app` |
 | `Windows build and test` | windows-2022 | `clippy -D warnings` and `cargo test --all` on every crate, with the GStreamer version the Windows installer ships |
 | `MSRV (1.88.0)` | ubuntu-24.04 | `cargo check --locked --all-targets` on the same crates, on the oldest toolchain that can build them |
 | `Dependency audit (advisories / bans licenses sources)` | ubuntu-24.04 | `cargo deny check` against [`deny.toml`](../deny.toml) |
@@ -92,11 +92,10 @@ let us remove it.
 
 The cross-platform and MSRV jobs share one crate selection, expressed as
 `--workspace --exclude openplay-pipeline --exclude openplay-sender --exclude
-openplay-receiver` rather than as a list of names. That matters: a **new crate
+openplay-receiver --exclude openplay-app` rather than as a list of names. That matters: a **new crate
 is covered automatically**, and only a crate that needs GStreamer or PipeWire
-should ever be added to the exclusions. Today the selection is
-`openplay-common`, `-protocol`, `-crypto`, `-capture`, `-discovery`,
-`-signaling`, `-airplay`, `-miracast` and `-ui`. The MSRV job needs no system packages
+should ever be added to the exclusions. Today the selection is every member
+except `-pipeline`, `-sender`, `-receiver` and `-app`. The MSRV job needs no system packages
 at all, which makes it the cheapest job here.
 
 **The Linux jobs' system packages come from `.github/actions/linux-deps`, and it
@@ -121,7 +120,7 @@ trimmed to match each other: this file's list is what CI needs to compile and
 run `cargo test --all`, while `install.md` is what a user needs to *run* the
 app, which is more.
 
-`openplay-pipeline`, `-sender` and `-receiver` need GStreamer. They are built and
+`openplay-pipeline`, `-sender`, `-receiver` and `-app` need GStreamer. They are built and
 tested on Linux and Windows, and compile-checked on macOS. The Windows job gets
 GStreamer from `.github/actions/windows-deps`. No job can capture a real screen
 or cast between two machines, so say in the PR what you tried by hand.
@@ -211,13 +210,13 @@ cast and report what happened.** Every protocol path in this repository is conne
   [crypto.md](crypto.md#the-approval-code)
 - Wiring `SenderStateMachine` and `ReceiverStateMachine` into the two session
   loops, which currently enforce ordering by hand
-- Sound on AirPlay and Miracast
+- Sound with AirPlay or Miracast screen casts
 - "Second Screen" (extend the desktop) is partly built; "Sound Only" is built but
   never tried between two machines. See [roadmap.md](roadmap.md)
 - macOS and Windows screen capture backends. GStreamer's capture elements are already used there but have never been verified
-- AirPlay and Miracast receiver support
-- Receiving AirPlay on Linux — see
-  [airplay-receiver-design.md](airplay-receiver-design.md)
+- Miracast receiver support
+- Testing AirPlay receiving with real Apple devices (see
+  [airplay-rust-receiver.md](airplay-rust-receiver.md))
 - Packaging (Flatpak, Homebrew, Winget, AUR)
 
 FairPlay is ported from UxPlay for the Rust AirPlay receiver only (decision of

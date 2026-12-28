@@ -18,7 +18,7 @@
 //!   Allow from a person, even under an "always" [`Ability::Files`] grant.
 //!   There is no timeout that accepts; a clock jump changes nothing.
 //!
-//! Only the temp-file helpers in [`dest`] touch the disk, and only to create
+//! Only the temp-file helpers in `dest` touch the disk, and only to create
 //! and rename files in the base directory, and to remove half files that
 //! OpenPlay itself left there ([`remove_stale_temps`]). Nothing here opens, runs or
 //! previews a received file, and nothing logs a name or a byte.

@@ -370,8 +370,8 @@ impl SenderPipeline {
     }
 
     /// Changes the video bitrate while the cast runs. See
-    /// [`set_encoder_bitrate`](crate::set_encoder_bitrate) for how each encoder
-    /// takes it. Returns `false` if this encoder cannot change it.
+    /// [`set_encoder_bitrate`] for how each encoder takes it. Returns `false`
+    /// if this encoder cannot change it.
     pub fn set_bitrate(&self, bitrate_kbps: u32) -> bool {
         set_encoder_bitrate(&self.encoder, self.encoder_type, bitrate_kbps)
     }

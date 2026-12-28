@@ -31,7 +31,7 @@
   shaped the way they are. Read this before touching `openplay-airplay`
 - **[../AGENTS.md](../AGENTS.md)** — the workflow rules for people and AI tools, and
   the grounding rules; points to `CLAUDE.md` for code quality
-- **[releasing.md](releasing.md)** — how a version gets out; **[qa/](qa/v0.2.0-go-no-go.md)** — the go/no-go sheet and the beta's feature labels (drafts).
+- **[releasing.md](releasing.md)** — how a version gets out; **[qa/](qa/v0.2.0-go-no-go.md)** — the go/no-go sheet and the beta's feature labels (drafts); **[the 0.3.0-beta sheet](qa/v0.3.0-beta-go-no-go.md)**.
 - **[formats/README.md](formats/README.md)** — plan, test-report, go/no-go and PR shapes;
   **[../.claude/agents/README.md](../.claude/agents/README.md)** — the agent set
 - **[contributing.md](contributing.md)** — the commands CI runs, platform
@@ -50,16 +50,18 @@
 desktop) has capture and a sender option on Linux (GNOME) and has never been
 tried with a real cast. See [roadmap.md](roadmap.md).
 
-- **[live-captions-design.md](live-captions-design.md)** — design for opt-in, on-device live captions of a cast's sound (issue #117). Design only, no code
-- **[airplay-receiver-design.md](airplay-receiver-design.md)** — design for
-  receiving AirPlay on Linux (iPhone or Mac casting *to* this machine). Design
-  only, no code. Kept for its protocol value: the FairPlay decision has been
-  made and it rules the useful half of this out
+- **[live-captions-design.md](live-captions-design.md)** — design for opt-in, on-device live captions of a cast's sound (issue #117). Partly built (`openplay-captions`), off by default, in no release build
+- **[airplay-receiver-design.md](airplay-receiver-design.md)** — the earlier
+  design for receiving AirPlay on Linux (iPhone or Mac casting *to* this
+  machine), kept for its protocol value. The receiver is now being built in Rust
+  (decision of 22 December 2026): see
+  [airplay-rust-receiver.md](airplay-rust-receiver.md)
 - **[relay-design.md](relay-design.md)** — design and threat model for the Reach relay (R2, card #99): a rendezvous server that forwards bytes it cannot read, and what was built. EXPERIMENTAL, never tried between two networks
 - **[vnc-design.md](vnc-design.md)** — design for viewing a VNC screen (and what
-  "a VNC server in the receiver" would and would not mean). Slices 0 and 1, the
-  `openplay-vnc` client core, are built and tested in-process only; the rest is design
-- **[android-receiver-design.md](android-receiver-design.md)** — design for an Android app that both receives (all devices, with a touch UI and touch sent back) and sends (phones and tablets only; boards are a receive-only build). Design only, no Android code exists
+  "a VNC server in the receiver" would and would not mean). Slices 0, 1 and 2a
+  (the `openplay-vnc` client core and the view-only Remote View window) are built,
+  tested in-process only and never against a real VNC server; the rest is design
+- **[android-receiver-design.md](android-receiver-design.md)** — design for an Android app that both receives (all devices, with a touch UI and touch sent back) and sends (phones and tablets only; boards are a receive-only build). The app is now under `android/` and is EXPERIMENTAL (see [its README](../android/README.md))
 
 ## Start here
 
@@ -74,7 +76,7 @@ Depending on what you are doing:
 | Implement a protocol feature | [protocols.md](protocols.md) |
 | Touch anything cryptographic | [crypto.md](crypto.md) |
 | Package it, or fix Wi-Fi Direct permissions | [packaging.md](packaging.md) |
-| Receive AirPlay on Linux | [airplay-receiver-design.md](airplay-receiver-design.md) |
+| Receive AirPlay on Linux | [airplay-rust-receiver.md](airplay-rust-receiver.md) |
 | Send a pull request | [contributing.md](contributing.md) |
 
 The [README](../README.md) Status section is the authority on what currently

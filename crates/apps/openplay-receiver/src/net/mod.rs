@@ -23,8 +23,9 @@
 //!
 //! Neither gate has a timeout which accepts.
 //!
-//! There is one screen, so only one session runs at a time. A second sender is
-//! refused with [`RejectReason::Busy`].
+//! Up to `max_screens` approved senders are shown together. Only one prompt or
+//! code is on screen at a time: a second sender is refused with
+//! [`RejectReason::Busy`] while there is one, and when the screen is full.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -260,7 +261,7 @@ impl NetHandle {
     }
 
     /// Answers "Allow this device to send you files?". The connection and the
-    /// prompt come from the [`FilesAsk`] on screen, so the answer cannot reach
+    /// prompt come from the `FilesAsk` on screen, so the answer cannot reach
     /// another device or a later question.
     pub fn decide_files(&self, connection: ConnectionId, prompt: PromptId, allow: bool) {
         self.send(Command::FilesDecide {
@@ -271,7 +272,7 @@ impl NetHandle {
     }
 
     /// Accepts or declines the offer `offer` of `connection`, as named by the
-    /// [`TransferStage::Offered`] on screen.
+    /// `TransferStage::Offered` on screen.
     pub fn decide_transfer(&self, connection: ConnectionId, offer: u64, allow: bool) {
         self.send(Command::Transfer(
             connection,
@@ -354,7 +355,7 @@ impl NetHandle {
     }
 
     /// Answers "Share clipboards with this device?". The connection and the
-    /// prompt come from the [`ClipboardAsk`] on screen, so the answer cannot
+    /// prompt come from the `ClipboardAsk` on screen, so the answer cannot
     /// reach another device or a later question.
     pub fn decide_clipboard(&self, connection: ConnectionId, prompt: PromptId, allow: bool) {
         self.send(Command::ClipboardDecide {
@@ -444,7 +445,7 @@ impl NetHandle {
     /// Answers a pending consent prompt. Refusing also cancels a code which is
     /// on screen.
     ///
-    /// The connection id comes from the [`Status::PendingConsent`] which the window
+    /// The connection id comes from the `Status::PendingConsent` which the window
     /// is showing. So the answer cannot go to a different sender which connected in
     /// between.
     pub fn decide(&self, connection: ConnectionId, accept: bool, remember: bool) {

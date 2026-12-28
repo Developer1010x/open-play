@@ -1,9 +1,9 @@
 # Architecture
 
-OpenPlay is a flat Cargo workspace of twenty-two crates. Four are programs (one of
+OpenPlay is a flat Cargo workspace of twenty-three crates. Four are programs (one of
 them, `openplay-relay` in `tools/`, is a relay you host yourself) and each
-library is used by at least one of them, except `openplay-crypto-jni`, which
-is for the Android app, `openplay-airplay-rx`, which is not wired yet, and
+library is used by at least one of them, except `openplay-crypto-jni` and
+`openplay-airplay-rx-jni`, which are for the Android app, and
 `uxplay-ref` in `tools/`, which only tests compile. `openplay-app` (binary `openplay`, the PC
 app) uses `openplay-sender` and `openplay-receiver` as libraries.
 
@@ -28,15 +28,21 @@ openplay-sender (bin)                     openplay-receiver (bin)
  openplay-pipeline  openplay-signaling       openplay-protocol
  openplay-protocol  openplay-crypto          openplay-crypto
  openplay-ui                                 openplay-pipeline
-      │                                      openplay-ui
+ openplay-reach     openplay-abilities       openplay-ui
+      │                                      openplay-reach
+      │                                      openplay-abilities
+      │                                      openplay-airplay-rx
+      │                                      openplay-captions (feature)
+      │                                             │
       └── openplay-common                    openplay-common
 ```
 
 In the receiver, `net/` owns mDNS advertisement, the TLS signalling server and
 the session loop.
 
-Only `openplay-capture` is asymmetric: the sender captures a screen, the
-receiver displays one, so the receiver does not depend on it.
+The two sides are not the same. Only the sender depends on `openplay-capture`,
+`-airplay`, `-miracast` and `-dlna`. Only the receiver depends on
+`openplay-airplay-rx` and, with its `captions` feature, `openplay-captions`.
 
 | Crate | Owns |
 |---|---|
@@ -45,7 +51,10 @@ receiver displays one, so the receiver does not depend on it.
 | `openplay-receiver` | Program and library. egui window (waiting, prompt, code, video) plus `net/` — advertisement, signalling server, session loop |
 | `openplay-ui` | Theme and widgets of the windows, shortcuts, settings page, opening animation and app icon. egui and `openplay-common` |
 | `openplay-airplay` | AirPlay: HAP pairing, SRP, NTP, mirror stream, TLV8. Also `fairplay.rs`, which has no callers |
-| `openplay-airplay-rx` | OpenPlay's own AirPlay *receiver* (iPhones and Macs cast to OpenPlay): a Rust port of UxPlay 1.73.7, FairPlay included (maintainer decision of 22 Dec 2026 in `docs/crypto.md`). Not wired into the receiver yet; never tried with an Apple device. See `docs/airplay-rust-receiver.md` |
+| `openplay-airplay-rx` | OpenPlay's own AirPlay *receiver* (iPhones and Macs cast to OpenPlay): a Rust port of UxPlay 1.73.7, FairPlay included (maintainer decision of 22 Dec 2026 in `docs/crypto.md`). Wired into the receiver behind its own switch, off at every start; one real Apple device has mirrored through it on Android (`docs/evidence/android-airplay/`), never on the desktop receiver. See `docs/airplay-rust-receiver.md` |
+| `openplay-airplay-rx-jni` | JNI facade of `openplay-airplay-rx` for the Android app |
+| `openplay-vnc` | View-only VNC client core, used by the PC app's Remote View window; never tried against a real VNC server |
+| `openplay-captions` | On-device live captions core; receiver feature `captions`, off by default |
 | `uxplay-ref` | In `tools/`, test-only: UxPlay's C compiled so the Rust port can be compared with it byte for byte. Never linked into a program |
 | `openplay-miracast` | Miracast/WFD: RTSP, WFD params, Wi-Fi Direct (Linux) |
 | `openplay-dlna` | Play a file on a UPnP/DLNA TV: SSDP search, device description, AVTransport SOAP, and a one-file HTTP server with Range support. Used by the sender's `app/media.rs`. Not tried on a real TV |
@@ -59,7 +68,7 @@ receiver displays one, so the receiver does not depend on it.
 | `openplay-crypto-jni` | `pairing.rs` compiled in with `#[path]`, a handle-based facade and JNI functions for the Android app (#184). Host-tested and called from a desktop JVM; never built for Android |
 | `openplay-capture` | Screen capture abstraction |
 | `openplay-common` | `AppConfig`, XDG paths, logging, shared constants |
-| `openplay-abilities` | Abilities, grants and the ability consent prompt; OS service traits with fakes. No caller yet |
+| `openplay-abilities` | Abilities, grants and the ability consent prompt; OS service traits with fakes. Used by both programs |
 
 Internal dependencies are declared once in the root `Cargo.toml` under
 `[workspace.dependencies]` and referenced as `{ workspace = true }`. When adding
@@ -94,11 +103,12 @@ all differ.
 The three protocol paths are documented in detail in
 [protocols.md](protocols.md).
 
-**Sound is OpenPlay only.** The sender can add an Opus track, taken with
+**Sound with a screen cast is OpenPlay only** (AirPlay has audio-only Sound
+Only, see [protocols.md](protocols.md#audio-sound-only-raop)). The sender can add an Opus track, taken with
 `pulsesrc` from the monitor of the default output, to `SenderPipeline`
 (`attach_audio`). `ReceiverPipeline` plays it with `autoaudiosink`. It is off by
-default and captured only on Linux. The AirPlay and Miracast pipelines are video
-only. `openplay-miracast` has a `WfdAudioCodecs` type, but M4 sends no audio
+default and captured only on Linux. The AirPlay and Miracast screen pipelines
+are video only. `openplay-miracast` has a `WfdAudioCodecs` type, but M4 sends no audio
 parameter.
 
 ## Key design patterns
@@ -184,12 +194,11 @@ in `session.rs`, so the crate did not compile off Linux for months without
 anyone noticing.
 
 CI guards this with a `cross-platform-check` job on macOS and Windows, and an
-`MSRV` job. Both check `--workspace` minus `openplay-pipeline`, `-sender` and
-`-receiver`, so they cover every crate that builds without GStreamer or PipeWire
-— today `openplay-common`, `-protocol`, `-crypto`, `-capture`, `-discovery`,
-`-signaling`, `-airplay`, `-miracast`, `-dlna` and `-abilities` — and a new crate is picked up
-automatically. The macOS job then installs GStreamer and runs `cargo check` on
-the other three as well. On Windows the `Windows build and test` job installs
+`MSRV` job. Both check `--workspace` minus `openplay-pipeline`, `-sender`,
+`-receiver` and `-app`, so they cover every crate that builds without GStreamer
+or PipeWire, and a new crate is picked up
+automatically. The macOS job installs GStreamer and runs `cargo check` on
+the other four as well. On Windows the `Windows build and test` job installs
 GStreamer, builds every crate and runs all the tests.
 
 These crates cannot be usefully cross-checked from Linux with

@@ -3,7 +3,8 @@
 //!
 //! Built only with the `captions` feature, and dormant: the window shows
 //! nothing about it unless the app gave it a [`ModelInstaller`] **and** a
-//! caption provider, and the real app gives neither in this slice.
+//! caption provider, which the real app does only in a `captions-whisper`
+//! build.
 //!
 //! The rules, kept here so the window cannot break them:
 //! - **Never by itself.** Nothing in this file starts a download except

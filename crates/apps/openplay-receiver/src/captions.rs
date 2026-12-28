@@ -1,8 +1,8 @@
 //! Live captions of one cast's sound (slice 3 of #117, `docs/live-captions-design.md`).
 //!
-//! Built only with the `captions` feature, and dormant even then: the app has
-//! no [`CaptionProvider`] (no speech engine is approved or shipped), so no
-//! caption control is ever shown. Tests inject a provider that returns a
+//! Built only with the `captions` feature. A caption control is shown only
+//! when the app gives a [`CaptionProvider`], which it does only in a
+//! `captions-whisper` build. Tests inject a provider that returns a
 //! `FakeEngine`.
 //!
 //! How it fits together:
@@ -17,7 +17,8 @@
 //!
 //! Privacy rule for this file: no audio and no caption text in logs, `Debug`,
 //! errors, panics or files. This file has no `tracing` use on purpose and a
-//! test (`tests/captions_hygiene.rs`) scans the source.
+//! test (`caption_sources_have_no_logging_files_clipboard_or_network`, below)
+//! scans the source.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -40,8 +41,8 @@ use crate::net::Tile;
 pub struct CaptionUnavailable;
 
 /// Makes a speech engine when the person turns captions on. The real app has
-/// none in this slice. `start` may be slow (loading a model), so the runner
-/// calls it on its own thread, never on the window's.
+/// one only with `captions-whisper`. `start` may be slow (loading a model), so
+/// the runner calls it on its own thread, never on the window's.
 pub trait CaptionProvider: Send + Sync {
     fn start(&self) -> Result<Box<dyn CaptionEngine>, CaptionUnavailable>;
 }
@@ -421,7 +422,7 @@ impl Active {
 }
 
 /// Holds the one active caption stream. Held by the window; the real app
-/// makes none (no provider).
+/// makes one only with `captions-whisper`.
 pub struct CaptionHub {
     provider: Arc<dyn CaptionProvider>,
     repaint: Repaint,

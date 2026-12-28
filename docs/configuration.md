@@ -14,7 +14,8 @@ Paths come from the `directories` crate with qualifier `org`, organisation
 `openplay`, application `OpenPlay`, so the exact macOS and Windows layout
 follows that crate's conventions rather than being hardcoded.
 
-Override the location entirely with `--config <path>` on either binary.
+Override the location entirely with `--config <path>` on any of the three
+programs.
 
 If the file does not exist, the defaults are written to it and used. If the
 directory is read-only, that failure is logged and the application continues
@@ -33,6 +34,7 @@ force_sw_encode  = false         # skip hardware encoder probing
 airplay_enabled  = true          # enable AirPlay support
 miracast_enabled = true          # enable Miracast support
 max_screens      = 4             # senders a receiver shows together
+do_not_disturb_while_casting = true  # sender: silence notifications during a cast
 reduce_motion    = false         # no opening animation
 icon_colour      = "indigo"      # colour of the app icon
 
@@ -50,9 +52,10 @@ mute = "F9"
 | `airplay_enabled` | boolean | true | — |
 | `miracast_enabled` | boolean | true | — |
 | `max_screens` | integer | 4 | 1–5 |
+| `do_not_disturb_while_casting` | boolean | true | — (sender only; see the [sender README](../crates/apps/openplay-sender/README.md)) |
 | `room_mode` | boolean | false | — (receiver only; see the receiver README) |
 | `room_admin_pin` | string | "" (not set) | empty, or 4–12 digits |
-| `reach_relay` | string | "" (none) | a relay such as `relay.example.org:8443` |
+| `reach_relay` | string | "" (none) | no spaces; a relay such as `relay.example.org:8443` |
 | `reach_stun_server` | string | "" (none) | empty, or `stun://host:port` |
 | `reduce_motion` | boolean | false | — |
 | `icon_colour` | string | "indigo" | `indigo`, `blue`, `teal`, `lime`, `sunset`, `violet`, `coral` |
@@ -192,6 +195,23 @@ rather than surfacing later as an opaque GStreamer failure.
 ## Command-line options
 
 ```
+openplay
+  --config <path>   Use a custom config file
+  --name <name>     Change the name by which other devices see this computer
+  --pick-screen     Forget the remembered screen, so the next cast asks again (Linux)
+
+openplay list       Look for receivers and print them
+  --wait <seconds>  How long to look (default 3, 1 to 60)
+
+openplay cast       Cast this screen without the window; Ctrl-C stops
+  --to <name|address>   The receiver (required)
+  --protocol <p>        openplay, airplay or miracast
+  --minutes <n>         Stop after this many minutes (1 to 1440)
+  --max-height <n>      Scale the picture down to this height (144 to 4320)
+
+openplay view [address]   Open the Remote View window (VNC, view only)
+  --allow-no-password     Tick "Allow a computer with no password" at the start
+
 openplay-sender
   --config <path>   Use a custom config file
   --name <name>     Override the display name shown in the window and sent to AirPlay and OpenPlay receivers
@@ -209,7 +229,8 @@ back to it.
 
 ## Logging
 
-Both binaries use `tracing` and honour `RUST_LOG`, defaulting to `info`:
+All three programs use `tracing` and honour `RUST_LOG`, defaulting to `info`
+(the `openplay` subcommands default to `warn` and log to stderr):
 
 ```bash
 RUST_LOG=debug openplay-sender
@@ -236,6 +257,9 @@ This is separate from the config directory on Linux and Windows. On macOS the
 | `paired-receivers.json` | Sender | Secrets of remembered receivers (owner only, 0600) |
 | `sender-id` | Sender | Random ID of this install; the receiver files the secret under it |
 | `screencast-restore-token` | Sender, Linux | Remembers which screen or window was chosen |
+| `manual-receivers.json` | Sender | Receivers added by address: name, protocol and address |
+| `paired-apple-devices.json` | Receiver | Remembered Apple devices (owner only, 0600) |
+| `airplay-receiver-key.json` | Receiver | The AirPlay receiver's own key (owner only, 0600) |
 
 To forget remembered devices, use **Forget remembered devices** on the receiver,
 or delete the paired file. The next cast will ask for a code again.

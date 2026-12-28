@@ -22,7 +22,7 @@ first.
 | "The person at the receiver declined the cast" | Somebody pressed **Deny** |
 | "Casting failed: Receiver certificate is not usable" | The receiver's mDNS `fp` value is bad |
 | "Receiver did not publish a certificate fingerprint" | A discovered receiver had no `fp`. The sender will not connect unpinned |
-| No sound on AirPlay or Miracast | Not implemented. Sound is OpenPlay only |
+| No sound on an AirPlay or Miracast screen cast | Not implemented. Use "Sound Only" for AirPlay audio |
 | "Casting ended: time limit reached" | "Stop after" was ticked in the sender |
 | A Miracast cast ends within moments of the handshake succeeding | Was a fault, now fixed; if you still see it, report it — see [Miracast](#miracast) |
 | AirPlay says a receiver "does not advertise transient pairing support" | Expected on Apple TV 2nd and 3rd generation, which need FairPlay; see [crypto.md](crypto.md) |
