@@ -2,7 +2,7 @@ name: Rerun unstarted jobs
 
 # Some CI jobs (so far only the macOS leg of `CI`) are sometimes never given a
 # runner: the job sits queued, then is cancelled after 15 minutes with no step
-# run, on pull requests and on master. That says nothing about our code, and it
+# run, on pull requests and on dev and master. That says nothing about our code, and it
 # blocks merging because that check is required. This reruns such a run, at
 # most twice, and only when EVERY job that did not succeed never started and
 # waited 10+ minutes for a runner (scripts/only-unstarted-jobs). A job that ran and failed is never rerun.

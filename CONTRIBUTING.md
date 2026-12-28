@@ -153,7 +153,7 @@ your branch  →  dev  →  testing  →  master
 | Branch | What it is | How code gets in |
 |---|---|---|
 | `dev` | Where work lands first. Start your branch from it. | A pull request from your branch, squash-merged when the checks are green. |
-| `testing` | What testers install and try by hand. | Only from `dev`, by `scripts/promote testing`. |
+| `testing` | What is tried by hand before a release. (The nightly build is still made from `master`.) | Only from `dev`, by `scripts/promote testing`. |
 | `master` | What is released. A release tag is accepted on `master` only. | Only from `testing`, by `scripts/promote master`. |
 
 So a contributor needs to know one thing: **open the pull request against

@@ -18,7 +18,8 @@
 # requires only the status checks and no force-push; add --require-review (and
 # --require-code-owner) when the team is large enough to review each other.
 #
-# Required checks are the ones CI reports today (see docs/contributing.md).
+# The required checks are the lines of scripts/required-checks, which
+# scripts/promote reads too.
 set -eu
 
 APPLY=no
@@ -31,13 +32,20 @@ for a in "$@"; do
         dev | testing | master) BRANCH=$a ;;
         --require-review) REVIEW=yes ;;
         --require-code-owner) REVIEW=yes; CODEOWNER=true ;;
-        -h | --help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h | --help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $a" >&2; exit 2 ;;
     esac
 done
 
 command -v gh >/dev/null 2>&1 || { echo "error: gh CLI not found" >&2; exit 1; }
 repo=$(gh repo view --json nameWithOwner -q .nameWithOwner)
+
+# One JSON string per line of scripts/required-checks. The names hold no quote
+# or backslash, and the grep refuses a list that would.
+list="$(dirname "$0")/required-checks"
+[ -s "$list" ] || { echo "error: $list is missing or empty" >&2; exit 1; }
+if grep -q '["\\]' "$list"; then echo "error: a quote or backslash in $list" >&2; exit 1; fi
+contexts=$(sed -e 's/^/      "/' -e 's/$/",/' -e '$ s/,$//' "$list")
 
 if [ "$REVIEW" = yes ]; then
     reviews='{ "required_approving_review_count": 1, "require_code_owner_reviews": '$CODEOWNER', "dismiss_stale_reviews": true }'
@@ -50,13 +58,7 @@ payload=$(cat <<JSON
   "required_status_checks": {
     "strict": false,
     "contexts": [
-      "Check & Lint",
-      "Test (ubuntu-24.04)",
-      "Cross-platform check (windows-2022)",
-      "Cross-platform check (macos-15)",
-      "MSRV (1.88.0)",
-      "PR body headings",
-      "Promotion path"
+$contexts
     ]
   },
   "enforce_admins": false,

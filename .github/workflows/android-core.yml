@@ -73,7 +73,9 @@ permissions:
 
 concurrency:
   # github.workflow is the caller's name when release.yml calls this.
-  group: android-core-${{ github.workflow }}-${{ github.ref }}
+  # A push gets a group per commit, for the reason ci.yml gives: runs still
+  # pending in a shared group are cancelled when commits land close together.
+  group: android-core-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || 'one' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

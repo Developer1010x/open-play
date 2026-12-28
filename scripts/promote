@@ -13,10 +13,12 @@
 # squash and rebase both make new commits, after which the branches no longer
 # share a line and the next promotion conflicts.
 #
-# --apply pushes to a protected branch. GitHub accepts the push only because
-# every required check passed on that exact commit, and then marks the pull
-# request as merged by itself. It is an outward-facing action: a person runs it,
-# not an AI unasked (see AGENTS.md).
+# --apply pushes to a protected branch, and only when every check named in
+# scripts/required-checks passed on that exact commit in the promotion pull
+# request, and no other check on it failed. GitHub then marks the pull request
+# as merged by itself. This script is the gate: GitHub does not hold an
+# administrator to the required checks. It is an outward-facing action: a
+# person runs it, not an AI unasked (see AGENTS.md).
 #
 # Needs git and the `gh` CLI, authenticated.
 set -eu
@@ -27,7 +29,7 @@ apply=no
 case "$to" in
     testing) from=dev ;;
     master) from=testing ;;
-    -h | --help | '') sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help | '') sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "error: promote to 'testing' or to 'master', not '$to'" >&2; exit 2 ;;
 esac
 [ $# -le 2 ] || { echo "error: too many arguments" >&2; exit 2; }
@@ -53,7 +55,9 @@ fi
 count=$(git rev-list --count "$to_sha..$from_sha")
 
 repo=$(gh repo view --json nameWithOwner -q .nameWithOwner)
-pr=$(gh pr list -R "$repo" --base "$to" --head "$from" --state open --json number -q '.[0].number // ""')
+# A fork can have a branch of the same name; only this repository's counts.
+pr=$(gh pr list -R "$repo" --base "$to" --head "$from" --state open \
+    --json number,isCrossRepository -q 'map(select(.isCrossRepository | not)) | .[0].number // ""')
 
 if [ -z "$pr" ]; then
     if [ "$apply" = yes ]; then
@@ -76,7 +80,7 @@ if [ -z "$pr" ]; then
         if [ "$to" = master ]; then
             printf 'Releases are cut from `master` only.\n\n'
         else
-            printf '`testing` is what testers install and try before anything reaches `master`.\n\n'
+            printf '`testing` is what is tried by hand before anything reaches `master`.\n\n'
         fi
         printf '## Anything reviewers should know\n\nDo not squash or rebase this pull request. See CONTRIBUTING.md, "Branches".\n'
     } >"$body"
@@ -104,6 +108,22 @@ bad=$(printf '%s\n' "$checks" | awk -F'\t' '$2 != "pass" && $2 != "skipping"' | 
 if [ "${total:-0}" -eq 0 ] || [ "${bad:-1}" -ne 0 ]; then
     echo "NOT promoted: $total check(s), $bad not passed." >&2
     printf '%s\n' "$checks" | awk -F'\t' '$2 != "pass" { print "  " $2 "\t" $1 }' >&2
+    exit 1
+fi
+# "None failed" is not enough: a workflow that never started reports nothing.
+# Every required check must be there by name, and passed.
+list="$here/required-checks"
+[ -s "$list" ] || { echo "error: $list is missing or empty" >&2; exit 1; }
+missing=$(printf '%s\n' "$checks" | awk -F'\t' -v list="$list" '
+    $2 == "pass" { passed[$1] = 1 }
+    END { while ((getline want < list) > 0) if (want != "" && !(want in passed)) print "  " want }')
+if [ -n "$missing" ]; then
+    echo "NOT promoted: these required checks have not passed on this pull request:" >&2
+    printf '%s\n' "$missing" >&2
+    exit 1
+fi
+if [ "$to" = master ] && gh pr view "$pr" -R "$repo" --json body -q .body | grep -q 'TO FILL'; then
+    echo "NOT promoted: pull request #$pr still says TO FILL. Write what was tried on testing first." >&2
     exit 1
 fi
 if [ "$to" = master ]; then
