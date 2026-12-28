@@ -4,6 +4,11 @@ Open an issue before starting a feature or a non-obvious fix, so the approach
 can be agreed first. Pull requests should be focused and describe what changed
 and why.
 
+The formats for issues and pull requests, the rules for using AI tools (they are
+allowed) and the review agents you can run on your own change are in
+[CONTRIBUTING.md](../CONTRIBUTING.md). This page is the longer guide to the
+commands, the CI jobs and the conventions.
+
 ## Setting up
 
 See [install.md](install.md) for the system dependencies — the GStreamer
@@ -37,6 +42,7 @@ cargo fmt --all -- --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all
 cargo build --release
+sh scripts/check-docs        # a README.md in every folder, a //! header on every Rust file
 ```
 
 Two notes worth knowing:

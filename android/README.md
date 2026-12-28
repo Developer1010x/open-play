@@ -8,8 +8,11 @@ issues #184 A1, #185 A2, #186 A3, #187 A4).
 > mDNS, the TLS signaling server, Allow and the code, and since #188 the cast's
 > video full screen (`docs/evidence/android-video/`: a Rust sender's real offer
 > through the app's TLS server and gate, on the emulator). The OpenPlay cast has
-> been shown on an emulator only (`docs/evidence/android-a3/`), never on a phone;
-> the AirPlay page has run on one tablet (`docs/evidence/android-airplay/`). mDNS
+> been shown on an emulator (`docs/evidence/android-a3/`) and, by hand on
+> 25 December 2026, on one tablet (Lenovo TB-X304L, Android 8.1: casts to it from
+> a Linux laptop and a Mac, and the tablet sharing its screen; #188, #189, #190,
+> with no full log or photo kept), never on a phone;
+> the AirPlay page has run on that tablet (`docs/evidence/android-airplay/`). mDNS
 > has not been seen by a Linux `openplay list` (an emulator's NAT carries no
 > multicast). The
 > signaling server has been run against the real Rust client on one machine over
@@ -790,18 +793,22 @@ emulator with the real Rust sender (`docs/evidence/android-links/`).
 - **Reach in the app (#200).** TLS over a pipe on Android (Conscrypt; only the
   JDK was used), STUN, the Reach screens (the app shows neither `ReachText` nor
   an ID yet), and phone media. Never tried between two networks, nor on a device.
-- **The cast on a real phone or tablet (#188, #189).** Video has been shown on
-  the emulator only, from a Rust sender on the same laptop through `adb forward`
-  (`docs/evidence/android-video/`). Not done: a 10-minute cast from a Linux
-  computer to a phone over Wi-Fi with a photo, hardware `MediaCodec` numbers,
-  sound heard (the emulator run sends silence), reconnecting after a lost
-  connection (a reconnect asks Allow again, as on the computer), and #189's
-  window dragged to a tablet on GNOME with its delay measured. The receiver
+- **The cast on a real phone or tablet (#188, #189).** The evidence kept in the
+  repo is from the emulator, from a Rust sender on the same laptop through
+  `adb forward` (`docs/evidence/android-video/`). By hand on 25 December 2026 a
+  Linux laptop and a Mac cast to one tablet over Wi-Fi, and Second Screen ran
+  from the laptop to it (#188 and #189: no log or photo of the 10-minute run
+  kept, delay not measured). Not done: a run on a phone, a kept log and photo,
+  hardware `MediaCodec` numbers, a note on the sound, and reconnecting after a
+  lost connection (a reconnect asks Allow again, as on the computer). The receiver
   sends its screen size in `SessionAccept` (`negotiated.screen`).
-- **Share on a real phone (#190, #192).** Shown on the emulator only, to a Rust
-  receiver on the laptop through a typed address: no real phone, no mDNS
-  discovery, no hardware encoder, no cast longer than a minute, and no
-  remembered receivers (every share asks for the code).
+- **Share on a real phone (#190, #192).** The evidence kept in the repo is from
+  the emulator, to a Rust receiver on the laptop through a typed address. By
+  hand on 25 December 2026 one tablet shared its screen to the laptop for about
+  23 minutes, and to a Mac (#190: no photo, and the ways of ending capture were
+  not each noted). The phone's sound was confirmed by hand on 28 December 2026
+  (#192: no log, and whether it was in sync was not noted). Not done: a phone,
+  and remembered receivers (every share asks for the code).
 - **Quick Send, Shared Clipboard and Pick Up on a phone (#195-#197).** Run on the
   emulator only, from a Rust sender on the same laptop. Not done: a 1 GB folder
   both ways, the phone as the sender of files, clipboard text or links, a

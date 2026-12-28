@@ -3,6 +3,9 @@ The PR body must stand alone: a reviewer who never saw the chat understands the
 change from it. Keep the headings in this order. See AGENTS.md "The PR body must
 stand alone" and docs/formats/. For a one-line change, short answers are fine,
 but keep every heading.
+
+AI tools are allowed (CONTRIBUTING.md, "Using AI tools"). The rules are the same:
+you answer for every line, and "How it was verified" holds only what really ran.
 -->
 
 ## The issue

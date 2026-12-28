@@ -5,22 +5,30 @@ body:
   - type: markdown
     attributes:
       value: |
-        Before filing: several symptoms that look like bugs are unimplemented
-        features. The [README Status section](https://github.com/Developer1010x/openplay#status)
-        and [docs/troubleshooting.md](https://github.com/Developer1010x/openplay/blob/master/docs/troubleshooting.md)
-        list the known gaps — the OpenPlay/WebRTC path is not wired up, there is
-        no audio, and the receiver does not host sessions yet.
+        Before filing: some things that look like bugs are features that are not
+        built yet, or built and never tested on real hardware. The
+        [Status table](https://github.com/Developer1010x/open-play#status-what-works-and-what-has-been-seen-working)
+        and [docs/troubleshooting.md](https://github.com/Developer1010x/open-play/blob/master/docs/troubleshooting.md)
+        list them.
+
+        One problem per issue. A report written with an AI tool is welcome, as
+        long as the log and the steps come from a real run on your machine.
 
   - type: dropdown
-    id: protocol
+    id: area
     attributes:
-      label: Which protocol?
+      label: Which part?
       options:
-        - AirPlay
+        - OpenPlay cast (WebRTC)
+        - AirPlay (sending to a TV or speaker)
+        - Receiving from an iPhone, iPad or Mac
         - Miracast (same network / MICE)
         - Miracast (Wi-Fi Direct P2P)
-        - OpenPlay (WebRTC)
-        - Not protocol-specific (build, config, UI)
+        - Play a file on a TV (DLNA)
+        - Remote view (VNC)
+        - Quick Send or Shared Clipboard
+        - Android app
+        - Not specific to one of these (build, install, config, UI)
     validations:
       required: true
 
@@ -38,8 +46,18 @@ body:
       label: Log output
       description: |
         Run with `RUST_LOG=debug` and paste the relevant portion. This is the
-        single most useful thing you can include.
+        single most useful thing you can include. For the Android app, paste
+        the `adb logcat` lines of the app.
       render: shell
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: OpenPlay version
+      description: "Output of `openplay --version`, or the commit (`git rev-parse --short HEAD`) if you built it yourself."
+      placeholder: "0.3.0-beta, or commit 400852c"
     validations:
       required: true
 
@@ -56,26 +74,37 @@ body:
     id: gstreamer
     attributes:
       label: GStreamer version
-      description: "Output of `gst-inspect-1.0 --version`"
+      description: "Output of `gst-inspect-1.0 --version`. Write n/a for the Android app."
     validations:
       required: true
 
   - type: input
     id: receiver
     attributes:
-      label: Receiver model
-      description: The device you cast to, if applicable.
-      placeholder: "Apple TV 4K (3rd gen) / LG C2 / Microsoft Wireless Display Adapter"
+      label: The other device
+      description: The device you cast to or from, if there is one.
+      placeholder: "Apple TV 4K (3rd gen) / LG C2 / Microsoft Wireless Display Adapter / a second Linux PC"
 
   - type: dropdown
     id: other-sender
     attributes:
       label: Does another sender work with this receiver?
       description: |
-        UxPlay for AirPlay, miraclecast for Miracast. This separates
-        "OpenPlay is wrong" from "this receiver is unusual" and is very helpful.
+        For AirPlay an iPhone, iPad or Mac; for Miracast a Windows PC (Win+K)
+        or an Android phone. This separates "OpenPlay is wrong" from "this
+        receiver is unusual" and is very helpful.
       options:
         - Not tested
         - "Yes — another sender works"
         - "No — other senders fail too"
         - Not applicable
+
+  - type: checkboxes
+    id: checked
+    attributes:
+      label: Checks
+      options:
+        - label: I looked at the open issues and did not find this one
+          required: true
+        - label: I took passwords, pairing codes and private addresses out of the log
+          required: true

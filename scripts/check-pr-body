@@ -7,8 +7,10 @@
 #   gh pr view 123 --json body -q .body | scripts/check-pr-body
 #
 # The headings are the ones in .github/PULL_REQUEST_TEMPLATE.md. A heading that is
-# there but empty (or holds only the template's <!-- comments -->) counts as
-# missing: an unfilled template is the thing this check exists to catch.
+# there but empty (or holds only the template's <!-- comments -->, or only the
+# template's own unticked `- [ ]` lines) counts as missing: an unfilled template
+# is the thing this check exists to catch. A box that is ticked, or whose line
+# was changed (for example "not run: no Linux machine"), counts as text.
 # Pure POSIX sh and awk. Reads the file given, or standard input.
 set -eu
 
@@ -26,9 +28,19 @@ else
     body=$(cat)
 fi
 
+# The template, to know its unticked checklist lines. If it is not there (the
+# script was copied somewhere else), no line is skipped.
+template="$(dirname "$0")/../.github/PULL_REQUEST_TEMPLATE.md"
+
 # Print "heading<TAB>number of real text characters under it" for each ## heading.
-report=$(printf '%s\n' "$body" | awk '
-    BEGIN { in_comment = 0; heading = "" }
+report=$(printf '%s\n' "$body" | awk -v tpl="$template" '
+    BEGIN {
+        in_comment = 0; heading = ""
+        while ((getline l < tpl) > 0) {
+            sub(/\r$/, "", l); sub(/[ \t]+$/, "", l)
+            if (l ~ /^[ \t]*[-*][ \t]+\[ \][ \t]/) untouched[l] = 1
+        }
+    }
     {
         line = $0
         sub(/\r$/, "", line)
@@ -50,6 +62,8 @@ report=$(printf '%s\n' "$body" | awk '
             heading = out; sub(/^##[ \t]+/, "", heading); sub(/[ \t]+$/, "", heading); n = 0
             next
         }
+        u = out; sub(/[ \t]+$/, "", u)
+        if (u in untouched) next
         if (heading != "") { t = out; gsub(/[ \t]/, "", t); n += length(t) }
     }
     END { if (heading != "") print heading "\t" n }
