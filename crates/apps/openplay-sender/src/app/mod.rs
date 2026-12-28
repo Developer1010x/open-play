@@ -40,6 +40,7 @@ use options::{Quality, ScreenSize};
 
 // ─── App state ────────────────────────────────────────────────────────────────
 
+/// The sender's window and its state: the receivers found, the options and the running casts.
 pub struct SenderApp {
     // Config
     config: AppConfig,
@@ -114,6 +115,7 @@ struct Cast {
 }
 
 impl SenderApp {
+    /// Builds the window: applies the theme, starts the async runtime and the discovery browsers.
     pub fn new(cc: &eframe::CreationContext<'_>, config: AppConfig) -> Self {
         theme::apply_theme(&cc.egui_ctx);
 

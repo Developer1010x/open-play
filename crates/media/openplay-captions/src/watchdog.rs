@@ -18,6 +18,7 @@ pub enum Verdict {
     SwitchOff,
 }
 
+/// Judges the realtime factor over the last decodes and answers with a [`Verdict`].
 pub struct RtfWatchdog {
     window: usize,
     limit: f64,

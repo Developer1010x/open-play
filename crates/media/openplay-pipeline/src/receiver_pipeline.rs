@@ -1,3 +1,6 @@
+//! OpenPlay receiver pipeline: `webrtcbin`, and a decode chain for each incoming stream.
+//! Video: queue → rtph264depay → h264parse → decoder → videoconvert → capsfilter(RGBA) → appsink.
+//! Audio: rtpopusdepay → opusdec → tee, then playback and a tap for captions.
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -692,6 +695,7 @@ impl ReceiverPipeline {
         &self.pipeline
     }
 
+    /// The `webrtcbin` element, for the WebRTC session layer (`webrtc.rs`).
     pub fn webrtcbin(&self) -> &gst::Element {
         &self.webrtcbin
     }
@@ -746,6 +750,7 @@ impl ReceiverPipeline {
             .and_then(|e| e.downcast::<gst_app::AppSink>().ok())
     }
 
+    /// Sets the pipeline to Playing.
     pub fn start(&self) -> Result<()> {
         self.pipeline
             .set_state(gst::State::Playing)
@@ -754,6 +759,7 @@ impl ReceiverPipeline {
         Ok(())
     }
 
+    /// Sets the pipeline to Null, which stops it.
     pub fn stop(&self) -> Result<()> {
         self.pipeline
             .set_state(gst::State::Null)

@@ -30,8 +30,10 @@ class AuthenticatedGranted private constructor() {
     }
 }
 
+/** The states of [SenderInput]. */
 enum class SenderState { IDLE, ARMED, CAPTURING, RELEASED }
 
+/** Why [SenderInput.arm] or [SenderInput.beginCapture] changed nothing. */
 enum class SenderError { NOT_ARMED, ALREADY_ARMED }
 
 /**

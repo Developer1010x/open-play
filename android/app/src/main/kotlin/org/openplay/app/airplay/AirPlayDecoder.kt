@@ -52,6 +52,7 @@ class AirPlayDecoder(
         surface = s
     }
 
+    /** Ends the decoding thread and waits up to two seconds for it. */
     fun stop() {
         running = false
         thread.join(2_000)

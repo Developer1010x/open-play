@@ -1,3 +1,7 @@
+//! `SignalingServer`: the receiver's end of signaling. A TLS WebSocket server
+//! with connection limits, handshake and idle timeouts, keepalive pings and a
+//! message rate limit per connection. `StreamFeed` hands it streams it did not
+//! accept itself.
 use anyhow::Result;
 use futures_util::{SinkExt, StreamExt};
 use openplay_protocol::SignalingMessage;

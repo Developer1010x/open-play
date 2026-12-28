@@ -1,3 +1,5 @@
+//! Tests `CaptureConfig`'s fields, `EncoderType`'s names, labels and hardware flag,
+//! and the text of `PipelineError`.
 use openplay_pipeline::{CaptureConfig, EncoderType, PipelineError};
 
 // ── CaptureConfig ──────────────────────────────────────────────────────────────

@@ -4,6 +4,10 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
+/**
+ * Replays fixtures/bitrate/trace.csv: [BitrateController] must give every answer the Rust controller gave over the
+ * same samples.
+ */
 class BitrateControllerTest {
     /** Every answer of the Rust controller over the same samples. */
     @Test

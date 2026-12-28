@@ -13,6 +13,8 @@
 #     run: cargo clippy --locked --all-targets --all-features -- -D warnings
 #     run: sh scripts/check-agents --self-test
 #     run: sh scripts/check-agents
+#     run: sh scripts/check-docs --self-test
+#     run: sh scripts/check-docs
 #   test:
 #     run: cargo test --locked --all
 #   cross-platform-check (macos-15, windows-2022 runners only):
@@ -145,6 +147,8 @@ step cargo fmt --all -- --check
 step cargo clippy --locked --all-targets --all-features -- -D warnings
 step sh scripts/check-agents --self-test
 step sh scripts/check-agents
+step sh scripts/check-docs --self-test
+step sh scripts/check-docs
 
 # test job
 step cargo test --locked --all

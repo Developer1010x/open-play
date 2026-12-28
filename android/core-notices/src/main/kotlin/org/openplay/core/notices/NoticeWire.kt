@@ -80,14 +80,17 @@ enum class NoticeWireError(val rustName: String) {
 
 /** One message read off the channel, before any rule of [sanitize]. */
 sealed interface NoticeRead {
+    /** A post, with its fields as sent. */
     class Post(val raw: RawNotice) : NoticeRead {
         override fun toString(): String = "Post($raw)"
     }
 
+    /** A withdraw of the notice with this id. Its toString shows the length only. */
     class Withdraw(val id: String) : NoticeRead {
         override fun toString(): String = "Withdraw(id_len=${id.length})"
     }
 
+    /** Not this protocol; [error] says what was wrong. */
     data class Broken(val error: NoticeWireError) : NoticeRead
 }
 
@@ -100,6 +103,10 @@ class NoticeReader(now: Long) {
 
     private class BadUtf8 : Exception()
 
+    /**
+     * Reads one channel message. Messages are counted in fixed windows; one over the limit, empty or too large is
+     * [NoticeRead.Broken].
+     */
     fun read(m: ByteArray, now: Long): NoticeRead {
         if (now > windowStart && now - windowStart >= NoticeWire.WINDOW_MS) {
             windowStart = now

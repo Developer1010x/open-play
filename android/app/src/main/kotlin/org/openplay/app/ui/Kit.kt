@@ -41,6 +41,7 @@ object Palette {
     val DANGER = Color.rgb(255, 79, 26)
 }
 
+/** The text styles of the pages: size in sp, colour, and whether bold, monospace or centred. */
 enum class TextStyle(val sp: Float, val color: Int, val bold: Boolean = false, val mono: Boolean = false, val centre: Boolean = false) {
     TITLE(24f, Palette.TEXT, bold = true),
     NAME(30f, Palette.TEXT, bold = true),
@@ -54,15 +55,18 @@ enum class TextStyle(val sp: Float, val color: Int, val bold: Boolean = false, v
     CODE(60f, Palette.TEXT, bold = true, mono = true, centre = true),
 }
 
+/** A button's look: the main action (filled with the accent), an ordinary one, or one in the danger colour. */
 enum class ButtonStyle { PRIMARY, SECONDARY, DANGER }
 
 /** Views in the app's one look. Platform widgets only, no library. */
 class Kit(private val context: Context) {
+    /** [v] dp in pixels on this screen. */
     fun dp(v: Int) = (v * context.resources.displayMetrics.density).toInt()
 
     /** Room for two columns side by side. */
     val wide: Boolean get() = context.resources.configuration.screenWidthDp >= WIDE_DP
 
+    /** A text view in [style], showing [s]. */
     fun label(style: TextStyle, s: CharSequence = "") = TextView(context).apply {
         text = s
         textSize = style.sp
@@ -72,6 +76,7 @@ class Kit(private val context: Context) {
         setLineSpacing(0f, 1.15f)
     }
 
+    /** A button in [style]; [onClick] runs on a tap. */
     fun button(label: String, style: ButtonStyle = ButtonStyle.SECONDARY, onClick: () -> Unit = {}) = Button(context).apply {
         text = label
         isAllCaps = false
@@ -103,11 +108,13 @@ class Kit(private val context: Context) {
 
     fun stack() = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
 
+    /** A horizontal layout with its children centred vertically. */
     fun row() = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
     }
 
+    /** A text field in the app's look, with [hintText] shown while it is empty. */
     fun field(hintText: String) = EditText(context).apply {
         hint = hintText
         textSize = 16f
@@ -174,6 +181,7 @@ class Kit(private val context: Context) {
     /** Adds [v] at full width, [gap] dp under the view before it. */
     fun put(into: LinearLayout, v: View, gap: Int = 12) = into.addView(v, below(gap))
 
+    /** Layout parameters for a full-width view, [gap] dp under the view before it. */
     fun below(gap: Int) = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(gap) }
 
     /** Adds [v] to a row, sharing its width equally. */
@@ -214,6 +222,7 @@ class Kit(private val context: Context) {
         setPadding(dp(20), dp(24), dp(20), dp(24))
     }
 
+    /** The column of a page: never wider than its limit, which is larger while [twoColumns] is on. */
     class Column(context: Context, private val kit: Kit) : LinearLayout(context) {
         /** The page shows two columns: it may be wider. */
         var twoColumns = false
@@ -253,6 +262,7 @@ sealed class Node {
     /** Two nodes of equal shape can share a view; what else differs is updated in it. */
     abstract val shape: Any
 
+    /** A line of text in [style]. */
     class Text(val style: TextStyle, val text: String) : Node() {
         override val shape get() = style
     }
@@ -269,12 +279,15 @@ sealed class Node {
         override val shape get() = listOf(label, style, key)
     }
 
+    /** A tick box; [key] says whose it is, as for [Action]. */
     class Check(val label: String, val checked: Boolean, val key: Any?, val onChange: (Boolean) -> Unit) : Node() {
         override val shape get() = listOf(label, key)
     }
 
+    /** How a [Group] holds its children: in a card, one under another, or side by side. */
     enum class Kind { CARD, STACK, ROW }
 
+    /** Several nodes laid out together as [kind]. */
     class Group(val kind: Kind, val children: List<Node>) : Node() {
         constructor(kind: Kind, vararg children: Node) : this(kind, children.toList())
 

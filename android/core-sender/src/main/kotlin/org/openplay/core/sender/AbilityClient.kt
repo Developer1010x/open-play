@@ -44,6 +44,7 @@ class AbilityClient(
     private val open: (String) -> DataChannel?,
     private val listener: Listener,
 ) {
+    /** Told when an ability opens, is denied or ends. */
     interface Listener {
         /** The computer granted [kind] and its channel is open (or opening). */
         fun onOpen(kind: String, channel: DataChannel)
@@ -58,8 +59,10 @@ class AbilityClient(
         fun onEnded(kind: String, byComputer: Boolean)
     }
 
+    /** Where one kind stands: not asked, asked and waiting, or open. */
     enum class State { IDLE, ASKED, OPEN }
 
+    /** What [ask] did. */
     enum class AskResult {
         SENT,
 
@@ -80,8 +83,13 @@ class AbilityClient(
     private val channels = HashMap<String, DataChannel>()
     private var ended = false
 
+    /** Where [kind] stands. A kind this phone does not ask for reads as idle. */
     fun state(kind: String): State = states[kind] ?: State.IDLE
 
+    /**
+     * Asks the computer for [kind]. `request` is sent only when the kind is idle, the share is live and the
+     * receiver carries data channels.
+     */
     fun ask(kind: String): AskResult {
         if (ended) return AskResult.ENDED
         val state = states[kind] ?: return AskResult.UNKNOWN_KIND

@@ -43,6 +43,7 @@ fn engine_threads() -> i32 {
     (cores / 2).clamp(2, 4) as i32
 }
 
+/// Makes whisper.cpp caption engines from the model in the models folder.
 pub struct WhisperProvider {
     dir: PathBuf,
     threads: i32,

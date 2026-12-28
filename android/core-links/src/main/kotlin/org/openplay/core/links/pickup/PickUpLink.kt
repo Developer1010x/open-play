@@ -79,10 +79,12 @@ class PickUpLink internal constructor(
 
 /** What [validateLink] decided. */
 sealed interface LinkCheck {
+    /** The link passed the check. Its toString never shows it. */
     class Ok(val link: PickUpLink) : LinkCheck {
         override fun toString() = "Ok { .. }"
     }
 
+    /** The link is refused; [error] says why. */
     data class Refused(val error: LinkError) : LinkCheck
 }
 

@@ -170,7 +170,7 @@ pub struct LinkPromptId(u64);
 #[derive(Clone, PartialEq, Eq)]
 pub struct LinkOffer {
     pub id: LinkPromptId,
-    /// "<name> wants to open <host>", with the name marked as the sender's
+    /// `<name> wants to open <host>`, with the name marked as the sender's
     /// own word.
     pub text: String,
     /// The full normalised link, to show under the text.

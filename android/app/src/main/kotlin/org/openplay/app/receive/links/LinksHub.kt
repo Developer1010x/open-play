@@ -541,6 +541,9 @@ class LinksHub(
         publish()
     }
 
+    /**
+     * Stop pressed here for one ability of one sender: it ends, the sender is told, and that ability is refused for the rest of the cast.
+     */
     fun stopByUser(connection: ConnectionId, ability: Ability) {
         val peer = peers[connection] ?: return
         peer.denied += ability

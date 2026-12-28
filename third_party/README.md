@@ -60,7 +60,7 @@ All of these licences are compatible with OpenPlay's GPL-3.0-or-later.
 
 **`lib/playfair` implements Apple's FairPlay handshake**, which iPhones and Macs
 require before they will mirror. Including it is a deliberate decision recorded
-in `docs/crypto.md` ("Revised 13 December 2026"). It is used only by UxPlay, for
+in `docs/crypto.md` ("Revised 13 December 2026"). Here it is used by UxPlay, for
 receiving. OpenPlay's own AirPlay *sender* still has no FairPlay
 (`crates/protocols/openplay-airplay/src/fairplay.rs` has no callers).
 

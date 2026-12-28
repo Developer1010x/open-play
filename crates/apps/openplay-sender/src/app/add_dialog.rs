@@ -1,3 +1,5 @@
+//! The "Add a receiver" dialog: a receiver typed in by address and port, for
+//! any of the three protocols.
 use std::net::IpAddr;
 use std::str::FromStr;
 

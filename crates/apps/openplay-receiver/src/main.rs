@@ -1,3 +1,5 @@
+//! The `openplay-receiver` binary: reads the command line and the config,
+//! applies the system-wide config, starts GStreamer and opens the window (`app.rs`).
 mod app;
 
 use clap::Parser;

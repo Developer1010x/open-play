@@ -19,16 +19,22 @@ sealed interface AirPlayEvent {
     /** A device paired with the code and started a cast. */
     data class Remember(val keyHex: String, val name: String) : AirPlayEvent
 
+    /** Read from a `cast_started` line; [name] is the rest of the line. */
     data class CastStarted(val name: String) : AirPlayEvent
 
+    /** Read from a `cast_ended` line. */
     data object CastEnded : AirPlayEvent
 
+    /** Read from a `format` line: a width and a height, neither negative. */
     data class Format(val width: Int, val height: Int) : AirPlayEvent
 
+    /** Read from a `paused` line. */
     data object Paused : AirPlayEvent
 
+    /** Read from a `resumed` line. */
     data object Resumed : AirPlayEvent
 
+    /** Read from a `video_ended` line. */
     data object VideoEnded : AirPlayEvent
 
     /** One request and its answer, for a test log: no body, code, key, name or address. */

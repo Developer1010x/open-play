@@ -26,6 +26,10 @@ object AirPlayNative {
     @Volatile
     private var loadedFrom: String? = null
 
+    /**
+     * Loads the JNI library from an absolute path. A second call with the same path does nothing; another path is
+     * an error.
+     */
     @Synchronized
     fun load(library: File) {
         require(library.isAbsolute) { "the JNI library path must be absolute" }
@@ -65,6 +69,7 @@ object AirPlayNative {
     /** Closes every connection; every prompt is Deny. The handle is then unknown. */
     @JvmStatic external fun stop(handle: Long)
 
+    /** The control port in use, which may not be the one asked for in [start]. */
     @JvmStatic external fun port(handle: Long): Int
 
     /** Store it app-private and pass it to the next [start]. Never log it. */

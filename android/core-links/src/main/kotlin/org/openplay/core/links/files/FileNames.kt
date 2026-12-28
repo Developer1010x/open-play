@@ -22,7 +22,9 @@ class NameException(val error: NameError) : Exception(error.message)
 
 /** The result of [sanitizeFileName]. */
 sealed class SanitizedName {
+    /** The cleaned name. */
     data class Ok(val name: String) : SanitizedName()
+    /** The name is refused; [error] says why. */
     data class Refused(val error: NameError) : SanitizedName()
 }
 

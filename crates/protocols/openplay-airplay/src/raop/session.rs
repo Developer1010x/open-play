@@ -52,6 +52,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long to wait for any one RTSP reply.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 /// [owntone] `RAOP_KEEP_ALIVE_INTERVAL`, seconds.
+///
+/// [owntone]: super
 const KEEP_ALIVE: Duration = Duration::from_secs(25);
 
 /// How to protect the audio.

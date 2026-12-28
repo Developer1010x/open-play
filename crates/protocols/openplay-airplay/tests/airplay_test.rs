@@ -1,3 +1,5 @@
+//! Tests feature-flag parsing, NTP timestamps, TLV8 encode and decode, and the
+//! mirror packet header, through the crate's public API.
 use openplay_airplay::{
     features::AirPlayFeatures,
     mirror_header::{MirrorHeader, PacketType, HEADER_SIZE},

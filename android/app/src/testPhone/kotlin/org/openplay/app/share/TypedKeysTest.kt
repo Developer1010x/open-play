@@ -5,6 +5,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.openplay.app.webcam.CameraEncoder
 
+/**
+ * [TypedKeys] (characters to US-keyboard evdev codes, every press released) and the
+ * camera size and camera list that `CameraEncoder` picks.
+ */
 class TypedKeysTest {
     @Test
     fun `letters, digits and shifted characters map to US keyboard evdev codes`() {

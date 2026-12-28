@@ -15,11 +15,13 @@ pub struct Advertiser {
     names: Vec<String>,
 }
 
+/// The mDNS daemon or a registration failed; holds the message.
 #[derive(Debug, thiserror::Error)]
 #[error("mDNS: {0}")]
 pub struct AdvertiseError(String);
 
 impl Advertiser {
+    /// Registers `_airplay._tcp` and `_raop._tcp` for `info` on `port`.
     pub fn start(info: &ServiceInfo, port: u16) -> Result<Self, AdvertiseError> {
         let daemon = ServiceDaemon::new().map_err(|e| AdvertiseError(e.to_string()))?;
         let id: String = info.device_id.iter().map(|b| format!("{b:02x}")).collect();

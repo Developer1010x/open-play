@@ -39,7 +39,7 @@ The workflow rules (for people and AI tools) are in [AGENTS.md](AGENTS.md); it p
 
 Two documents will save you the most time:
 
-- **[docs/architecture.md](docs/architecture.md)** — how the twelve crates fit
+- **[docs/architecture.md](docs/architecture.md)** — how the twenty-three crates fit
   together, and the conventions that are easy to break by accident.
 - **[docs/contributing.md](docs/contributing.md)** — the full guide: CI job
   layout, platform gating, and how to test cryptography without fooling
@@ -51,7 +51,7 @@ are known-broken and why, which will stop you debugging the wrong layer.
 
 ## What this project needs
 
-Honest status lives in the [README](README.md#status). The short version is that
+Honest status lives in the [README](README.md#status-what-works-and-what-has-been-seen-working). The short version is that
 all three casting paths (AirPlay, Miracast and OpenPlay/WebRTC) are connected to
 the programs, none is finished, and none has been confirmed on the real hardware
 or on a second machine.
@@ -64,8 +64,8 @@ Areas where help goes furthest:
 | Documentation fixes | The docs are extensively cross-checked against source; keeping them true as code changes is ongoing | Easy |
 | Trying OpenPlay between two machines | Approval code, sound and window capture have never been reported from a real setup | Easy |
 | Sending AirPlay video over the encrypted channel | Without it, receivers that require authentication cannot be cast to | Medium |
-| Sound on AirPlay and Miracast | Only OpenPlay carries sound today | Medium |
-| "Sound Only" casting and "Second Screen" (extend the desktop) | Planned, not built. See the [roadmap](docs/roadmap.md) | Hard |
+| Sound with AirPlay or Miracast screen casts | Only OpenPlay screen casts carry sound today (AirPlay has audio-only "Sound Only") | Medium |
+| Trying "Sound Only" and "Second Screen" (extend the desktop) | Sound Only is built, Second Screen partly; neither tried on real hardware. See the [roadmap](docs/roadmap.md) | Hard |
 | macOS/Windows capture | Written, never verified | Medium |
 | [AirPlay receiver](docs/airplay-receiver-design.md) | Let iPhones cast *to* Linux. Being built in Rust as a port of UxPlay, FairPlay included (decision of 22 Dec 2026 in docs/crypto.md) | Hard |
 
@@ -75,8 +75,10 @@ Areas where help goes furthest:
 you write code. Small fixes can go straight to a PR.
 
 **Say what you verified.** "Ran `cargo test --all`, and checked the Windows path
-with `cargo check --target x86_64-pc-windows-msvc`" is worth more than a
-confident description. If you could not test something, say that instead — an
+of `openplay-capture` with
+`cargo check -p openplay-capture --target x86_64-pc-windows-msvc`" is worth more
+than a confident description (a cross-target check only works for crates with no
+C dependencies, see [docs/contributing.md](docs/contributing.md#ci-jobs)). If you could not test something, say that instead — an
 honest gap is fine, an unstated one is not.
 
 **Do not invent constants.** This codebase has already shipped fabricated

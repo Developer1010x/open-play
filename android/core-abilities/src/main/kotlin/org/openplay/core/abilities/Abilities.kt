@@ -72,8 +72,10 @@ sealed interface RequestError {
 
 /** What [Abilities.request] did: opened a prompt, or refused with a reason. */
 sealed interface RequestResult {
+    /** A prompt is open: show it and wait for a person's answer. */
     data class Prompted(val prompt: ConsentPrompt) : RequestResult
 
+    /** No prompt was opened; [error] says why. */
     data class Refused(val error: RequestError) : RequestResult
 }
 

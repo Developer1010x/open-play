@@ -1,3 +1,6 @@
+//! Tests of `AppConfig` and the UI settings: defaults, loading, creation on first
+//! run, saving, the limits `validate` enforces, the system overlay, the STUN
+//! server check, and look settings that must never stop the app from starting.
 use openplay_common::{
     save_ui_settings, stun_uri, AppConfig, OpenPlayError, UiSettings, DEFAULT_PORT,
 };

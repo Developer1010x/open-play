@@ -1,3 +1,5 @@
+//! The RTSP side of Wi-Fi Display: the M1 to M7 negotiation with the sink, and the
+//! control channel that stays open for the life of the cast.
 use std::net::SocketAddr;
 use std::time::Duration;
 

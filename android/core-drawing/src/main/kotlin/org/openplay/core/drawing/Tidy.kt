@@ -10,6 +10,7 @@ import kotlin.math.sin
  * Ported from `Shape` in crates/apps/openplay-receiver/src/window/annotate/tidy.rs.
  */
 sealed class Shape {
+    /** A straight line from [from] to [to]. */
     data class Line(val from: Point, val to: Point) : Shape()
 
     /** Shaft from [from] to [tip], and the free ends of the two head wings. */

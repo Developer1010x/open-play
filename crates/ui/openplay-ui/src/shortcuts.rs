@@ -77,14 +77,17 @@ impl Action {
         }
     }
 
+    /// The action's name in `config.toml`.
     pub fn id(self) -> &'static str {
         self.entry().0
     }
 
+    /// The text people see for this action.
     pub fn label(self) -> &'static str {
         self.entry().1
     }
 
+    /// The action with this `config.toml` name, if there is one.
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|a| a.id() == id)
     }
@@ -332,10 +335,12 @@ impl Shortcuts {
             .collect()
     }
 
+    /// The keys set for this action now.
     pub fn keys(&self, action: Action) -> &[Chord] {
         &self.keys[action as usize]
     }
 
+    /// True if the keys of this action differ from its defaults.
     pub fn is_changed(&self, action: Action) -> bool {
         self.keys(action) != action.default_keys()
     }

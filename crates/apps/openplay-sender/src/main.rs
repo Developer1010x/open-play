@@ -1,3 +1,5 @@
+//! The `openplay-sender` binary: reads the command line and the config, starts
+//! GStreamer and opens the sender's window.
 use clap::Parser;
 use tracing::{info, warn};
 

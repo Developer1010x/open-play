@@ -13,6 +13,7 @@ pub const MAX_HEADERS: usize = 32;
 /// takes, and is not used while mirroring.
 pub const MAX_BODY: usize = 256 * 1024;
 
+/// One parsed request from the control connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
     pub method: String,
@@ -39,6 +40,7 @@ impl Request {
     }
 }
 
+/// Why the bytes read cannot be a request.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum RtspError {
     #[error("header block too large")]
@@ -130,6 +132,7 @@ pub struct Response {
 }
 
 impl Response {
+    /// An empty response with `status`.
     pub fn new(status: u16) -> Self {
         Self {
             status,
@@ -139,6 +142,7 @@ impl Response {
         }
     }
 
+    /// An empty 200 response.
     pub fn ok() -> Self {
         Self::new(200)
     }
@@ -151,17 +155,20 @@ impl Response {
         r
     }
 
+    /// Adds one header.
     pub fn header(mut self, k: &'static str, v: impl Into<String>) -> Self {
         self.headers.push((k, v.into()));
         self
     }
 
+    /// Sets a binary plist body and its `Content-Type`.
     pub fn bplist(self, v: &plist::Value) -> Self {
         let mut r = self.header("Content-Type", "application/x-apple-binary-plist");
         r.body = crate::bplist::to_bytes(v);
         r
     }
 
+    /// Sets a raw body, as `application/octet-stream`.
     pub fn octets(self, body: Vec<u8>) -> Self {
         let mut r = self.header("Content-Type", "application/octet-stream");
         r.body = body;

@@ -21,19 +21,23 @@ class ReceiverActivityHelper(
     // Made in onCreate: the activity has no resources before that.
     private val screen by lazy { ReceiverScreen(activity, role, extras) }
 
+    /** From the activity's `onCreate`: keeps the screen on, shows the receiver's pages and starts the receiver. */
     fun onCreate() {
         activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         activity.setContentView(screen.view)
         ReceiverController.start(activity)
     }
 
+    /** From `onStart`: the pages follow the receiver's state from now on. */
     fun onStart() = ReceiverController.observe(screen.listener)
 
+    /** From `onStop`: the pages stop following the state and let go of the video view. */
     fun onStop() {
         ReceiverController.unobserve(screen.listener)
         screen.detach()
     }
 
+    /** From `onDestroy`: stops the receiver when the activity is finishing, not on a rotation. */
     fun onDestroy() {
         if (activity.isFinishing) ReceiverController.stop()
     }

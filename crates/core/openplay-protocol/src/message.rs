@@ -1,3 +1,6 @@
+//! `SignalingMessage`: the JSON messages of OpenPlay signaling. Also the size
+//! limits that `validate` checks, the name check for what is shown on a prompt,
+//! and the ability messages of the v3 envelope.
 use serde::{Deserialize, Serialize};
 
 /// All the signaling messages sent over the WebSocket connection.
@@ -319,6 +322,7 @@ impl AbilityMessage {
     }
 }
 
+/// What an ability message does: ask, allow, refuse or stop.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum AbilityAction {
@@ -341,6 +345,7 @@ pub enum AbilityAction {
     Unknown,
 }
 
+/// Why an ability was refused.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum AbilityDenyReason {

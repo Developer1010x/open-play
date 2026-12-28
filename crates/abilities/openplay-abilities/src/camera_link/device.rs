@@ -23,6 +23,7 @@ pub const DESKTOP_CAMERA: &str = "OpenPlay Camera";
 pub struct DevicePath(String);
 
 impl DevicePath {
+    /// Refuses anything that is not exactly `/dev/video<number>`.
     pub fn parse(s: &str) -> Result<Self, DeviceError> {
         let digits = s.strip_prefix("/dev/video").ok_or(DeviceError::BadPath)?;
         let ok_shape = !digits.is_empty()
@@ -48,6 +49,7 @@ impl DevicePath {
     }
 }
 
+/// Why a device path or a camera device was refused, or that it failed.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum DeviceError {
     #[error("the device path must be exactly /dev/video<number>")]
@@ -85,6 +87,7 @@ pub struct DevicePolicy {
 }
 
 impl DevicePolicy {
+    /// No device chosen: [`check`](Self::check) refuses every camera.
     pub fn none() -> Self {
         Self::default()
     }
@@ -92,6 +95,7 @@ impl DevicePolicy {
     pub fn chosen(path: DevicePath) -> Self {
         Self { chosen: Some(path) }
     }
+    /// Passes only the device the user chose, and only if it is a loopback device.
     pub fn check(&self, camera: &dyn VirtualCamera) -> Result<(), DeviceError> {
         let chosen = self.chosen.as_ref().ok_or(DeviceError::NoneChosen)?;
         if camera.path() != chosen {
@@ -127,6 +131,7 @@ impl FakeCamera {
             frames_written: 0,
         }
     }
+    /// Sets the flag that makes later writes fail, for tests of that path.
     pub fn fail_writes(&mut self) {
         self.fail_writes = true;
     }

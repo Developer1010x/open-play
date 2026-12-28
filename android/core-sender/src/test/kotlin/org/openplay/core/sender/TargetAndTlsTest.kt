@@ -25,6 +25,10 @@ import java.nio.file.Path
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
+/**
+ * [ReceiverTarget] parsing and name cleaning, [Fingerprint] against fixtures/crypto, [InstallId], and the pinned
+ * and unpinned TLS connection against core-net's Kotlin signaling server.
+ */
 class TargetAndTlsTest {
     private val fp = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99"
     private var server: SignalingServer? = null

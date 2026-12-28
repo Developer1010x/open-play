@@ -1,10 +1,19 @@
-//! The receiver's egui window: one file per page.
+//! The receiver's egui window.
 //!
 //! - `waiting` — the page shown with no sender, and the failure page;
 //! - `prompt` — the consent prompt and the code page, the gates a sender
 //!   crosses before reaching this screen;
 //! - `video` — the grid of senders' tiles, the controls over them and stats;
-//! - `captions` — the caption toggle and band (feature `captions`, no engine yet);
+//! - `layout` — where the tiles go;
+//! - `annotate` — drawing over the video;
+//! - `captions` — the caption toggle and band (feature `captions`; an engine
+//!   only with `captions-whisper`);
+//! - `files`, `clipboard`, `phone` — the questions and panels of the abilities;
+//! - `question` — which question is on screen;
+//! - `apple`, `apple_rx` — the two receivers for iPhones and Macs (UxPlay,
+//!   Linux only, and OpenPlay's own);
+//! - `reach` — receiving through a relay;
+//! - `netaddr` — the address to show for adding this receiver by hand;
 //! - `actions` — what shortcuts and the tray do here;
 //! - `room` — room mode: the admin PIN lock and the idle dimming.
 
@@ -87,8 +96,8 @@ pub struct ReceiverWindow {
     apple: apple::ApplePanel,
     /// Off until the person ticks OpenPlay's own iPhone and Mac receiver.
     apple_rx: apple_rx::AppleRxPanel,
-    /// Live captions. `None` unless the app gave a provider, which it does not
-    /// yet: there is no speech engine. Session only.
+    /// Live captions. `None` unless the app gave a provider, which it does only
+    /// with `captions-whisper`. Session only.
     #[cfg(feature = "captions")]
     captions: Option<crate::captions::CaptionHub>,
     #[cfg(feature = "captions")]
@@ -99,6 +108,7 @@ pub struct ReceiverWindow {
 }
 
 impl ReceiverWindow {
+    /// Builds the window. `net` is `None` when the network side did not start.
     pub fn new(
         ctx: &egui::Context,
         config: AppConfig,
@@ -239,7 +249,7 @@ impl ReceiverWindow {
     }
 
     /// Whether somebody is waiting for an answer that this window would
-    /// show: the same questions [`question::pending`] puts on screen.
+    /// show: the same questions `question::pending` puts on screen.
     pub fn wants_attention(&self) -> bool {
         let (status, files, clipboard, phone) = (
             self.current_status(),

@@ -17,6 +17,7 @@ class ContentRect(val left: Double, val top: Double, val width: Double, val heig
     val right: Double get() = left + width
     val bottom: Double get() = top + height
 
+    /** Whether a view point is on the picture, edges included. */
     fun contains(x: Double, y: Double): Boolean = x in left..right && y in top..bottom
 
     internal fun clampX(x: Double): Double = x.coerceIn(left, right)
@@ -41,10 +42,13 @@ class ContentRect(val left: Double, val top: Double, val width: Double, val heig
 
 /** One touch report from the view, in view pixels. [id] is the pointer id. */
 sealed interface Touch {
+    /** A finger touched the view at ([x], [y]). */
     class Down(val id: Int, val x: Double, val y: Double) : Touch
 
+    /** A finger moved to ([x], [y]). */
     class Move(val id: Int, val x: Double, val y: Double) : Touch
 
+    /** A finger was lifted. */
     class Up(val id: Int) : Touch
 
     /** The system took the gesture away (Android's ACTION_CANCEL). */
@@ -100,6 +104,7 @@ class TouchTrackpad(
     /** True while the left button was given out as pressed and not yet released. */
     val holdsButton: Boolean get() = buttonHeld
 
+    /** The events one touch report gives, in order. Often none. */
     fun onTouch(touch: Touch, now: Long): List<InputEvent> {
         val out = ArrayList<InputEvent>(3)
         when (touch) {

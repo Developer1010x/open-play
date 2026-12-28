@@ -1,3 +1,5 @@
+//! `MiracastBrowser`: finds Miracast receivers over mDNS, on the three service
+//! types such displays use.
 use mdns_sd::{ServiceDaemon, ServiceEvent};
 use std::net::IpAddr;
 use tokio::sync::mpsc;

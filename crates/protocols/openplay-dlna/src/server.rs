@@ -174,6 +174,7 @@ impl FileServer {
         &self.url
     }
 
+    /// The MIME type the file is served with.
     pub fn mime(&self) -> &'static str {
         self.mime
     }

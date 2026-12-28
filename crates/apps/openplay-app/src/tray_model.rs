@@ -99,6 +99,7 @@ pub enum TrayCommand {
     Quit,
 }
 
+/// One line of the status icon's menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MenuEntry {
     Action {
@@ -260,6 +261,7 @@ pub struct TrayLink {
 }
 
 impl TrayLink {
+    /// Made from the app's ends of the two channels and the flag the tray thread sets.
     pub fn new(
         commands: mpsc::Receiver<TrayCommand>,
         states: mpsc::Sender<TrayState>,
@@ -282,6 +284,7 @@ impl TrayLink {
         }
     }
 
+    /// Whether a tray host shows the icon now.
     pub fn is_visible(&self) -> bool {
         self.visible.load(Ordering::Relaxed)
     }

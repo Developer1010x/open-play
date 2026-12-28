@@ -93,6 +93,7 @@ impl From<ReachTarget> for CastRoute {
 }
 
 impl CastRoute {
+    /// Whether this cast goes through a relay.
     pub fn is_reach(&self) -> bool {
         matches!(self, Self::Reach(_))
     }

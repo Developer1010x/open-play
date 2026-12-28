@@ -1,3 +1,5 @@
+//! Wi-Fi Display parameters carried in RTSP: video formats, audio codecs and RTP
+//! ports, and the choice of a resolution both ends support.
 use std::fmt;
 
 /// These bitmasks are used in the `wfd_video_formats` parameter.
@@ -13,6 +15,7 @@ impl CeaResolutions {
     pub const RES_1920X1080_P30: u32 = 1 << 7;
     pub const RES_1920X1080_P60: u32 = 1 << 8;
 
+    /// True if any bit of `mask` is set.
     pub fn supports(&self, mask: u32) -> bool {
         self.0 & mask != 0
     }

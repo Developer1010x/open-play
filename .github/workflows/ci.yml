@@ -1,5 +1,8 @@
 name: CI
 
+# The main checks, for every push to master, every pull request to master and
+# once a week: fmt, clippy, the repo's script checks, macOS and Windows, the
+# MSRV, the dependency audit, the tests, a release build and the .deb.
 on:
   push:
     branches: [master]
@@ -90,6 +93,14 @@ jobs:
 
       - name: Check agent and skill definitions
         run: sh scripts/check-agents
+
+      # A README.md in every folder and a header on every Rust file. The
+      # self-test first, for the same reason as above.
+      - name: Self-test the docs check
+        run: sh scripts/check-docs --self-test
+
+      - name: Check folder READMEs and file headers
+        run: sh scripts/check-docs
 
       # The rule that decides whether a stranded job is rerun
       # (.github/workflows/rerun-unstarted.yml) must keep failing on a real failure.

@@ -2,10 +2,14 @@
 //! the same API, never reachable, because `crate::crypto()` returns `None`.
 #![allow(unused_variables, dead_code)]
 
+/// Stand-in for `Crypto` in `crypto.rs`.
 #[derive(Clone, Copy, Debug)]
 pub struct Crypto(());
+/// Stand-in for `CServer` in `crypto.rs`.
 pub struct CServer(());
+/// Stand-in for `CSession` in `crypto.rs`.
 pub struct CSession<'a>(std::marker::PhantomData<&'a ()>);
+/// Stand-in for `CMirror` in `crypto.rs`.
 pub struct CMirror(());
 
 impl Crypto {

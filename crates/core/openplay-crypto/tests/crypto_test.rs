@@ -1,3 +1,6 @@
+//! Tests of `CertificateManager` and `certificate_fingerprint`: PEM and DER
+//! output, the fingerprint's format and stability across a reload, and the mode
+//! of the key file.
 use openplay_crypto::{certificate_fingerprint, CertificateManager};
 
 #[test]

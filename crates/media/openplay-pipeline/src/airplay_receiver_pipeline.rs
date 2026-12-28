@@ -256,6 +256,7 @@ impl Drop for Chain {
     }
 }
 
+/// Decodes the H.264 access units of an AirPlay mirror stream into RGBA frames for the frame handler.
 pub struct AirPlayReceiverPipeline {
     chain: Chain,
     on_frame: FrameHandler,
@@ -384,6 +385,7 @@ impl AirPlayReceiverPipeline {
         &self.chain.pipeline
     }
 
+    /// Sets the pipeline to Playing.
     pub fn start(&mut self) -> Result<()> {
         self.chain.set_playing()?;
         self.playing = true;
@@ -391,6 +393,7 @@ impl AirPlayReceiverPipeline {
         Ok(())
     }
 
+    /// Sets the pipeline to Null, which stops it.
     pub fn stop(&mut self) -> Result<()> {
         self.chain
             .pipeline

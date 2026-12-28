@@ -130,6 +130,7 @@ impl AppleScreen {
         gate.is_some_and(|g| g.held())
     }
 
+    /// A copy of what the window shows now: the question, the code and who is casting.
     pub fn view(&self) -> AppleView {
         let s = self.lock();
         AppleView {
@@ -462,6 +463,7 @@ pub struct AppleReceiver {
 }
 
 impl AppleReceiver {
+    /// Loads the identity, binds the port, advertises over mDNS if asked, and starts serving.
     pub fn start(
         opts: Options<'_>,
         screen: AppleScreen,

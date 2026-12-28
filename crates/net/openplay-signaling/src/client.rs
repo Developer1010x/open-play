@@ -1,3 +1,6 @@
+//! `SignalingClient`: the sender's end of signaling. A TLS WebSocket to a
+//! receiver, dialled or over a stream it is given, with a handshake timeout and
+//! keepalive pings.
 use anyhow::Result;
 use futures_util::{SinkExt, StreamExt};
 use openplay_protocol::SignalingMessage;

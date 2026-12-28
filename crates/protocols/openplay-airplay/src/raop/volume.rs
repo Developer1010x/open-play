@@ -16,10 +16,16 @@
 //! [owntone]: super
 
 /// Muted. [nto] 5.3.
+///
+/// [nto]: super
 pub const MUTED_DB: f32 = -144.0;
 /// Quietest audible level. [nto] 5.3.
+///
+/// [nto]: super
 pub const MIN_DB: f32 = -30.0;
 /// Full volume. [nto] 5.3.
+///
+/// [nto]: super
 pub const MAX_DB: f32 = 0.0;
 
 /// Percentage (0-100, clamped) to the receiver's dB value. 0 or less, and NaN,

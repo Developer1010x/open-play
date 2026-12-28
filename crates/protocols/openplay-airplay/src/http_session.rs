@@ -1,3 +1,5 @@
+//! The plain HTTP part of AirPlay negotiation: `GET /info`, `POST /stream`, reading
+//! replies and their status line, and the device name sent in the headers.
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 
@@ -370,7 +372,8 @@ fn parse_content_length(headers: &str) -> Option<usize> {
     None
 }
 
-/// Public alias, used in the FairPlay negotiation flow.
+/// Public alias of `parse_info_response`, used by the authenticated (HAP
+/// pairing) flow in `session::negotiate_with_auth`.
 pub fn parse_info_response_pub(body: &[u8]) -> Result<ServerInfo, AirPlayError> {
     parse_info_response(body)
 }

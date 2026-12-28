@@ -62,6 +62,8 @@ impl Indicator {
         TAKE_BACK_HINT
     }
 
+    /// The sentence to show: who is controlling this computer, with what, and
+    /// whether it is paused. It marks the name as chosen by the sender.
     pub fn text(&self) -> String {
         let what = match (self.keyboard, self.pointer) {
             (true, true) => "keyboard and mouse",

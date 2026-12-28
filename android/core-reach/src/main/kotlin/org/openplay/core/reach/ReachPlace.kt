@@ -42,6 +42,7 @@ class ReachBackoff {
         return minOf(delay, timing.maxMs)
     }
 
+    /** Forgets the refusals counted so far, so the next wait is the first one again. */
     fun reset() {
         refusals = 0
     }
@@ -49,6 +50,7 @@ class ReachBackoff {
 
 /** What the screen shows about Reach (reach.rs `ReachView`). Never logged: [Ready] holds the ID. */
 sealed interface ReachView {
+    /** Reach is not running. */
     data object Off : ReachView
 
     /** Asking the relay for an ID. */
@@ -108,6 +110,7 @@ class ReachPlace(
     private var parked: Parked? = null
     private val thread = Thread(::keep, "openplay-reach-place").apply { isDaemon = true }
 
+    /** Starts the thread that keeps a place at the relay, and returns this. */
     fun start(): ReachPlace {
         thread.start()
         return this

@@ -1,3 +1,6 @@
+//! Tests of the wire format and the state machines: JSON round trips, allowed
+//! and refused transitions, message-to-event mapping, the limits of `validate`,
+//! and the ability messages.
 use openplay_protocol::{
     receiver_event_from_message, sender_event_from_message, AbilityAction, AbilityDenyReason,
     AbilityMessage, BitrateHintReason, Capabilities, Family, NegotiatedParams, ReceiverEvent,

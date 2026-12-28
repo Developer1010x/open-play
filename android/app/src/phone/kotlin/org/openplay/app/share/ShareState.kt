@@ -12,8 +12,10 @@ import org.openplay.core.sender.ShareControl
  * (CLAUDE.md, as on the computer); only a finished one may.
  */
 object ShareState {
+    /** Where the share is: none, connecting, waiting on the receiver (Allow or the code), sharing, or reconnecting. */
     enum class Phase { IDLE, CONNECTING, WAITING, SHARING, RECONNECTING }
 
+    /** What the screen and the notification draw of the share. */
     data class View(
         val phase: Phase = Phase.IDLE,
         val status: String = "",
@@ -44,6 +46,7 @@ object ShareState {
         listener(view)
     }
 
+    /** Removes a listener added with [observe]. */
     fun unobserve(listener: (View) -> Unit) {
         listeners -= listener
     }
@@ -64,6 +67,7 @@ object ShareState {
         }
     }
 
+    /** The person pressed Stop; the share reads it through [isStopRequested]. */
     fun requestStop() {
         stopped = true
     }

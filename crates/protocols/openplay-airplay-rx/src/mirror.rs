@@ -47,6 +47,7 @@ pub struct Header {
     pub source_height: f32,
 }
 
+/// Why a mirror packet was refused.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum MirrorError {
     #[error("payload of {0} bytes is over the limit")]

@@ -274,6 +274,7 @@ impl Crypto {
 pub struct CServer(*mut c_void);
 
 impl CServer {
+    /// `pairing_get_public_key`.
     pub fn public_key(&self) -> [u8; 32] {
         let mut pk = [0u8; 32];
         // SAFETY: 32 bytes out.
@@ -281,6 +282,7 @@ impl CServer {
         pk
     }
 
+    /// `pairing_session_init`: a new session of this server.
     pub fn session(&self) -> CSession<'_> {
         // SAFETY: self.0 valid for the session's life ('_).
         let s = unsafe { pairing_session_init(self.0) };

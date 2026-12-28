@@ -20,6 +20,10 @@ import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 import javax.naming.ldap.LdapName
 
+/**
+ * [Fingerprint] against the vectors in fixtures/crypto, and [ReceiverIdentity]: the generated certificate, saving
+ * and loading with owner-only files, and a key that is not the certificate's being refused.
+ */
 class ReceiverIdentityTest {
     private fun fixture(name: String) =
         Json.parseToJsonElement(File(System.getProperty("openplay.fixtures"), name).readText()).jsonObject

@@ -29,6 +29,7 @@ use thiserror::Error;
 /// sender uses the same limit.
 pub(crate) const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 
+/// What can fail on a signaling connection, or when the server binds.
 #[derive(Error, Debug)]
 pub enum SignalingError {
     #[error("Connection failed: {0}")]

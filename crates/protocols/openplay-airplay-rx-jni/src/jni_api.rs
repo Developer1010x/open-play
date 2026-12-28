@@ -57,6 +57,7 @@ fn narrow<T: TryFrom<jint>>(v: jint) -> Result<T> {
     Ok(T::try_from(v).map_err(|_| ErrorCode::BadInput)?)
 }
 
+/// `AirPlayNative.start`: starts a receiver with these settings and returns its handle.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_openplay_core_airplay_AirPlayNative_start<'local>(
     mut env: EnvUnowned<'local>,
@@ -98,6 +99,7 @@ pub extern "system" fn Java_org_openplay_core_airplay_AirPlayNative_start<'local
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// `AirPlayNative.stop`: stops the receiver behind `handle`.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_openplay_core_airplay_AirPlayNative_stop<'local>(
     mut env: EnvUnowned<'local>,
@@ -108,6 +110,7 @@ pub extern "system" fn Java_org_openplay_core_airplay_AirPlayNative_stop<'local>
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// `AirPlayNative.port`: the control port the receiver is bound to.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_openplay_core_airplay_AirPlayNative_port<'local>(
     mut env: EnvUnowned<'local>,
@@ -118,6 +121,7 @@ pub extern "system" fn Java_org_openplay_core_airplay_AirPlayNative_port<'local>
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// `AirPlayNative.identitySecret`: the 32-byte identity for the app to store and pass back to `start`.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_openplay_core_airplay_AirPlayNative_identitySecret<'local>(
     mut env: EnvUnowned<'local>,
@@ -149,6 +153,7 @@ pub extern "system" fn Java_org_openplay_core_airplay_AirPlayNative_nextEvent<'l
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// `AirPlayNative.decide`: passes on the person's answer to the prompt with this `ticket`; false if that prompt is gone.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_openplay_core_airplay_AirPlayNative_decide<'local>(
     mut env: EnvUnowned<'local>,
@@ -198,6 +203,7 @@ pub extern "system" fn Java_org_openplay_core_airplay_AirPlayNative_nextFrame<'l
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// `AirPlayNative.releaseAt`: when to show a frame stamped `sender_ns`, on the clock of `now_ns`.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_openplay_core_airplay_AirPlayNative_releaseAt<'local>(
     mut env: EnvUnowned<'local>,
@@ -215,6 +221,7 @@ pub extern "system" fn Java_org_openplay_core_airplay_AirPlayNative_releaseAt<'l
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// `AirPlayNative.decoderReset`: the decoder failed or was replaced, so start again from a keyframe.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_openplay_core_airplay_AirPlayNative_decoderReset<'local>(
     mut env: EnvUnowned<'local>,

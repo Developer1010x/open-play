@@ -36,6 +36,10 @@ import org.openplay.core.protocol.Admitted
 import org.openplay.core.protocol.ConnectionId
 import org.openplay.core.protocol.SignalingMessage
 
+/**
+ * [LinksHub] on a desktop JVM with fake channels and a fake device side: ability questions and
+ * grants, Quick Send from offer to saved file, Shared Clipboard, Pick Up links, Stop and the session's end.
+ */
 class LinksHubTest {
     @TempDir
     lateinit var tmp: Path

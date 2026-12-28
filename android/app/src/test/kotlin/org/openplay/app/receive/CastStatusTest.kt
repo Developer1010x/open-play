@@ -4,6 +4,10 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 
+/**
+ * The status line of each cast phase (no "ended", "failed", "stopped" or "error" while live, the
+ * sender named) and the Second Screen size picked for a screen.
+ */
 class CastStatusTest {
     @Test
     fun `no live status says ended, failed, stopped or error`() {

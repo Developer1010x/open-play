@@ -6,6 +6,10 @@ import org.junit.jupiter.api.Test
 import org.openplay.core.abilities.Ability
 import org.openplay.core.abilities.InputEvent
 
+/**
+ * [TouchControl] with [TouchTrackpad]: the trackpad gestures, the release-everything rules (Stop, revoke, a
+ * dropped link), the keyboard field, and that nothing prints an event or a position.
+ */
 class TouchControlTest {
     private val left = InputLimits.BTN_LEFT
     private val press = InputEvent.Button(left, true)

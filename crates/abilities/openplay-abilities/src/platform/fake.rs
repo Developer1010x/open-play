@@ -27,6 +27,7 @@ pub struct FakeUrlOpener {
 }
 
 impl FakeUrlOpener {
+    /// Every URL that passed the check, in the order it was opened.
     pub fn opened(&self) -> Vec<Url> {
         lock(&self.opened).clone()
     }
@@ -64,6 +65,7 @@ pub struct FakeNotifier {
 }
 
 impl FakeNotifier {
+    /// Every notice it was asked to show, in order.
     pub fn shown(&self) -> Vec<Notice> {
         lock(&self.shown).clone()
     }
@@ -83,6 +85,7 @@ pub struct FakeInputInjector {
 }
 
 impl FakeInputInjector {
+    /// Every event it was asked to inject, in order.
     pub fn injected(&self) -> Vec<InputEvent> {
         lock(&self.injected).clone()
     }
@@ -102,6 +105,7 @@ pub struct FakeInputCapture {
 }
 
 impl FakeInputCapture {
+    /// The events to hand out, in order.
     pub fn new(events: impl IntoIterator<Item = InputEvent>) -> Self {
         Self {
             events: events.into_iter().collect(),

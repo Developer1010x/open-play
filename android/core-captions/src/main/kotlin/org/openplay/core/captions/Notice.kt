@@ -12,4 +12,5 @@ enum class Notice(val text: String) {
     RECOGNITION_PROBLEM("Captions are off: speech recognition did not work"),
 }
 
+/** Whether captions for a cast are off, starting or on; given to [CaptionsDisplay.show]. */
 enum class Phase { OFF, STARTING, ON }

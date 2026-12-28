@@ -30,6 +30,7 @@ class Downmix {
     var refused = 0L
         private set
 
+    /** Converts one buffer of received audio. Malformed input gives an empty array and is counted in [refused]. */
     fun convert(data: ByteBuffer, bitsPerSample: Int, sampleRate: Int, channels: Int, frames: Int): FloatArray {
         val bytes = frames.toLong() * channels * 2
         if (bitsPerSample != 16 || sampleRate !in MIN_RATE..MAX_RATE || channels !in 1..MAX_CHANNELS ||

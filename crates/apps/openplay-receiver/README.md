@@ -4,7 +4,12 @@ The receiver program.
 
 > **Status:** advertises over mDNS, asks **Allow / Deny**, shows a 6-digit code,
 > then shows the video and plays sound. Nothing records it working with a sender
-> on a second machine. AirPlay and Miracast receiving are not built.
+> on a second machine. AirPlay receiving has two switches, both off by default:
+> OpenPlay's own receiver (Allow and a code; never tried with an Apple device on
+> the desktop) and, on Linux, UxPlay (its own window and PIN, not the Allow
+> gate; tried once with one iPhone, see
+> [docs/uxplay-wiring.md](../../../docs/uxplay-wiring.md)). Miracast receiving
+> is not built.
 
 ## Running
 
@@ -85,12 +90,13 @@ room_admin_pin = "2468"   # 4 to 12 digits
 
 **`app.rs`** — starts the network side, then the window.
 
-**`net/`** — `mod.rs` (startup, advertisement), `gate.rs` (Allow, then the code or remembered secret), `session.rs` (messages, media, teardown), `tests.rs`. Together: certificate, `ReceiverAdvertiser`, `SignalingServer` and the session loop: Allow, code or remembered secret, then `ReceiverPipeline` and the SDP answer. One prompt at a time and up to `max_screens` sessions; others get `Busy`.
+**`net/`** — `mod.rs` (startup, advertisement), `gate.rs` (Allow, then the code or remembered secret), `session.rs` (messages, media, teardown), `files.rs` (Quick Send), `clipboard.rs` (Shared Clipboard), `abilities.rs` (what the window shows for touch control, webcam and notices), `input.rs` (touch control), `camera.rs` (Camera Link), `notices.rs` (Notice Sync), `reach.rs` (Reach), `tests.rs`. Together: certificate, `ReceiverAdvertiser`, `SignalingServer` and the session loop: Allow, code or remembered secret, then `ReceiverPipeline` and the SDP answer. One prompt at a time and up to `max_screens` sessions; others get `Busy`.
 
-**`window/`** — one file per page: `prompt.rs` (Allow/Deny and the code, security-relevant), `waiting.rs`, `video.rs` (tiles, controls, stats), `layout.rs` (grid and spotlight rectangles), `annotate.rs` (spotlight choice and drawing), `room.rs` (room mode: PIN pad, lock, dimming), `netaddr.rs` (finds a VPN address so the waiting page can show it — Reach R1, see [docs/reach.md](../../docs/reach.md)); `mod.rs` holds the window state.
+**`window/`** — one file per page: `prompt.rs` (Allow/Deny and the code, security-relevant), `waiting.rs`, `video.rs` (tiles, controls, stats), `layout.rs` (grid and spotlight rectangles), `annotate.rs` (spotlight choice and drawing; `annotate/tidy.rs` tidies shapes), `question.rs` (which question is on screen), `files.rs` (Quick Send), `clipboard.rs` (Shared Clipboard), `phone.rs` (touch control, webcam and notices), `apple.rs` (the UxPlay switch), `apple_rx.rs` (OpenPlay's own AirPlay receiver), `reach.rs` (Reach), `captions.rs` (caption toggle and band, feature `captions`), `actions.rs` (shortcuts and tray), `room.rs` (room mode: PIN pad, lock, dimming), `netaddr.rs` (finds a VPN address so the waiting page can show it — Reach R1, see [docs/reach.md](../../../docs/reach.md)); `mod.rs` holds the window state.
 
 Remembered senders are in `paired-senders.json` (owner only) in the data
 directory.
 
-For AirPlay receiving there is only a design document:
-[docs/airplay-receiver-design.md](../../docs/airplay-receiver-design.md).
+AirPlay receiving: `airplay_rx.rs` and `uxplay.rs`; see
+[docs/airplay-rust-receiver.md](../../../docs/airplay-rust-receiver.md) and
+[docs/uxplay-wiring.md](../../../docs/uxplay-wiring.md).

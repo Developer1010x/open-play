@@ -1,10 +1,11 @@
 # Android receiver and sender, with touch-back: design note
 
-Status: **design only. No Android code exists in the repository** and the Android
-app is paused. Written 15 December 2026, revised 16 December 2026 after the owner
+Status: **partly built. The code is under `android/`; see
+[`android/README.md`](../android/README.md) for what exists and what has been
+tried.** Written 15 December 2026, revised 16 December 2026 after the owner
 decided that **Android phones and tablets are both receivers and senders; only
-smart boards are receiver-only** (no Share page). Nothing below has been built, run
-or measured. Sections 9a and 9b are new for the sender role and the board build.
+smart boards are receiver-only** (no Share page). The text below was written
+before the code. Sections 9a and 9b are new for the sender role and the board build.
 Their letters avoid renumbering the sections other documents may cite.
 
 Grounding: `AGENTS.md`, `CLAUDE.md`, `docs/vnc-design.md` (style),

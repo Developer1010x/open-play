@@ -34,6 +34,11 @@
 //!   (`EncodeStereoEscape`) and `codec/ALACBitUtilities.h` (element ids).
 //!   <https://github.com/macosforge/alac>
 //! - **[RFC 8017]** PKCS #1 v2.2, section 7.1.1 (RSAES-OAEP encryption).
+//!
+//! [nto]: self
+//! [owntone]: self
+//! [libraop]: self
+//! [alac]: self
 
 pub mod alac;
 pub mod crypto;
@@ -50,17 +55,28 @@ mod tests;
 pub use session::{RaopConfig, RaopEncryption, RaopSession};
 
 /// Sample rate. [nto] TXT `sr=44100`, [owntone] `RAOP_QUALITY_SAMPLE_RATE_DEFAULT`.
+///
+/// [nto]: self
+/// [owntone]: self
 pub const SAMPLE_RATE: u32 = 44_100;
 
 /// Channels. [nto] TXT `ch=2`.
+///
+/// [nto]: self
 pub const CHANNELS: u32 = 2;
 
 /// Bits per sample. [nto] TXT `ss=16`.
+///
+/// [nto]: self
 pub const BITS_PER_SAMPLE: u32 = 16;
 
 /// Frames (one sample per channel) in one RTP packet. [owntone]
 /// `RAOP_SAMPLES_PER_PACKET`, [libraop] `DEFAULT_FRAMES_PER_CHUNK`, and the
 /// first field of `a=fmtp` in [nto]'s iTunes ANNOUNCE.
+///
+/// [owntone]: self
+/// [libraop]: self
+/// [nto]: self
 pub const FRAMES_PER_PACKET: u32 = 352;
 
 /// Bytes in one frame of interleaved S16 stereo.
@@ -73,4 +89,7 @@ pub const PCM_BYTES_PER_PACKET: usize = FRAMES_PER_PACKET as usize * BYTES_PER_F
 /// `RAOP_LATENCY_MIN`; [nto] shows iOS sending `a=min-latency:11025`. The
 /// receiver's `Audio-Latency` reply to RECORD raises it, never lowers it, as in
 /// [libraop] `raopcl_connect`.
+///
+/// [libraop]: self
+/// [nto]: self
 pub const MIN_LATENCY_FRAMES: u32 = 11_025;

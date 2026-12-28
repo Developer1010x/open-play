@@ -1,3 +1,6 @@
+//! AirPlay sender pipeline: the screen as H.264 in byte-stream form on an appsink.
+//! Chain: capture → videoconvert → videorate → capsfilter → queue → encoder →
+//! h264parse → capsfilter → appsink.
 use anyhow::{Context, Result};
 use gstreamer as gst;
 use gstreamer::prelude::*;
@@ -165,6 +168,7 @@ impl AirPlaySenderPipeline {
         &self.pipeline
     }
 
+    /// Where the H.264 comes out, in byte-stream form.
     pub fn appsink(&self) -> &gst_app::AppSink {
         &self.appsink
     }
@@ -173,6 +177,7 @@ impl AirPlaySenderPipeline {
         self.encoder_type
     }
 
+    /// Sets the pipeline to Playing.
     pub fn start(&self) -> Result<()> {
         self.pipeline
             .set_state(gst::State::Playing)
@@ -181,6 +186,7 @@ impl AirPlaySenderPipeline {
         Ok(())
     }
 
+    /// Sets the pipeline to Null, which stops it.
     pub fn stop(&self) -> Result<()> {
         self.pipeline
             .set_state(gst::State::Null)
@@ -189,6 +195,7 @@ impl AirPlaySenderPipeline {
         Ok(())
     }
 
+    /// Installs `callback` as the bus's sync handler; it runs on the thread that posts each message.
     pub fn setup_bus_watch<F>(&self, callback: F) -> Result<()>
     where
         F: Fn(&gst::Bus, &gst::Message) -> gst::BusSyncReply + Send + Sync + 'static,

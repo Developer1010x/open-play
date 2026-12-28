@@ -166,6 +166,7 @@ class Board<K : Any> {
     /** Whether a stroke is being drawn right now. */
     val isStroking: Boolean get() = active != null
 
+    /** Whether any stroke is kept, on any tile. */
     fun hasStrokes(): Boolean = history.isNotEmpty()
 
     /** Tiles in the order their strokes were drawn, oldest first (a copy). */

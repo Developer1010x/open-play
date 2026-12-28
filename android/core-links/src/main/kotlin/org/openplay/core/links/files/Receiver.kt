@@ -11,11 +11,13 @@ const val ACK_EVERY_BYTES: Long = 64 * 1024
 
 /** What a call changed, for the caller to act on (`ReceiverEvent`). */
 sealed class ReceiverEvent {
+    /** Nothing for the caller to do. */
     object Nothing : ReceiverEvent() { override fun toString() = "Nothing" }
 
     /** A complete offer passed the rules. Show it, ask a person, then call [Receiver.decide]. */
     class Offer(val offer: IncomingOffer) : ReceiverEvent() { override fun toString() = "Offer" }
 
+    /** One file is verified and in place; [index] is its place in the offer. More files follow. */
     data class FileSaved(val index: Int) : ReceiverEvent()
 
     /** Every file is in place. The transfer is over. */

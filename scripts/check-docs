@@ -1,0 +1,134 @@
+#!/bin/sh
+# Check that every folder says what it is for and every Rust file has a header.
+# Run in CI and by scripts/check. Pure POSIX sh and git, no other deps.
+#
+#   scripts/check-docs                # check this repository
+#   scripts/check-docs --root DIR     # check another git tree (used by the self-test)
+#   scripts/check-docs --self-test    # prove each rule below still fails a bad tree
+#
+# Fails (exit 1) if:
+#   - a folder that directly holds a tracked file has no README.md;
+#   - a tracked `.rs` file under crates/ or tools/ has no `//!` line in its
+#     first 10 lines.
+# Only tracked files count (`git ls-files`), so build output is never looked at.
+set -eu
+
+# Folders that must NOT get a README.md, and why. One pattern per line, matched
+# against the folder's path from the root (grep -E).
+#   third_party/           vendored code, never edited in place
+#   res/ assets/ jniLibs/  Android packs or rejects every file in them
+#   .github/ISSUE_TEMPLATE GitHub reads the Markdown files there as templates
+#   .github                GitHub shows a README there in place of the root one
+SKIP_DIRS='^third_party(/|$)
+(^|/)(res|assets|jniLibs)(/|$)
+^\.github/ISSUE_TEMPLATE$
+^\.github$'
+
+# Rust files that cannot have a `//!` header (one path per line). A file pulled
+# in with include!() is one: an inner doc comment does not compile there.
+# The two below are generated: scripts/gen-playfair-tables and
+# scripts/gen-srp-group write them, and CI fails if they differ (`--check`).
+SKIP_RS='crates/protocols/openplay-airplay-rx/src/fairplay/tables.rs
+crates/protocols/openplay-airplay-rx/src/pairing/srp_group.rs'
+
+# ---------------------------------------------------------------- self-test
+# Builds a small good tree, breaks one thing at a time, and checks that the
+# checker rejects each broken tree and accepts the good one.
+self_test() {
+  me=$0
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  pass=0
+  bad=0
+
+  fresh() {
+    rm -rf "$tmp/t"
+    mkdir -p "$tmp/t/crates/a/src" "$tmp/t/third_party/x" "$tmp/t/app/res/values"
+    echo '# root' > "$tmp/t/README.md"
+    echo '# crates/a' > "$tmp/t/crates/a/README.md"
+    echo '# src' > "$tmp/t/crates/a/src/README.md"
+    printf '//! What this file is for.\nfn f() {}\n' > "$tmp/t/crates/a/src/lib.rs"
+    echo 'int x;' > "$tmp/t/third_party/x/x.c"
+    echo '# app' > "$tmp/t/app/README.md"
+    echo '<resources/>' > "$tmp/t/app/res/values/strings.xml"
+  }
+  # $1 = what the tree is, $2 = "ok" or "fail" (what the checker must say)
+  expect() {
+    (cd "$tmp/t" && git init -q . && find . -type f ! -path './.git/*' -exec git add -- {} +)
+    if sh "$me" --root "$tmp/t" >/dev/null 2>&1; then got=ok; else got=fail; fi
+    if [ "$got" = "$2" ]; then
+      pass=$((pass + 1))
+    else
+      echo "self-test: $1: expected $2, got $got"
+      bad=$((bad + 1))
+    fi
+  }
+
+  fresh
+  expect "a good tree (third_party and res/ need no README)" ok
+
+  fresh
+  rm "$tmp/t/crates/a/src/README.md"
+  expect "a folder with no README.md" fail
+
+  fresh
+  mkdir "$tmp/t/docs"
+  echo 'text' > "$tmp/t/docs/notes.txt"
+  expect "a new folder with no README.md" fail
+
+  fresh
+  printf 'fn f() {}\n' > "$tmp/t/crates/a/src/lib.rs"
+  expect "a Rust file with no //! header" fail
+
+  fresh
+  printf '// not a doc comment\nfn f() {}\n' > "$tmp/t/crates/a/src/lib.rs"
+  expect "a Rust file with only a plain comment" fail
+
+  if [ "$bad" -ne 0 ]; then
+    echo "check-docs --self-test: $bad of $((pass + bad)) cases wrong"
+    exit 1
+  fi
+  echo "check-docs --self-test: $pass cases, all as expected"
+}
+
+root=.
+case "${1:-}" in
+  --self-test) self_test; exit 0 ;;
+  --root) root=$2 ;;
+  '') ;;
+  *) echo "usage: scripts/check-docs [--root DIR | --self-test]" >&2; exit 2 ;;
+esac
+cd "$root"
+
+fail=0
+
+# Rule 1: a README.md in every folder that holds a tracked file.
+missing=$(git ls-files | sed -e '/\//!d' -e 's|/[^/]*$||' | sort -u \
+  | grep -vE "$(printf '%s' "$SKIP_DIRS" | paste -sd'|' -)" \
+  | while IFS= read -r d; do [ -f "$d/README.md" ] || printf '%s\n' "$d"; done)
+[ -f README.md ] || missing=$(printf '. (the root)\n%s' "$missing")
+if [ -n "$missing" ]; then
+  echo "check-docs: these folders have no README.md:"
+  printf '%s\n' "$missing" | sed 's/^/  /'
+  fail=1
+fi
+
+# Rule 2: a `//!` header in every Rust file.
+bare=$(git ls-files 'crates/*.rs' 'tools/*.rs' | while IFS= read -r f; do
+  if [ -n "$SKIP_RS" ] && printf '%s\n' "$SKIP_RS" | grep -qxF "$f"; then
+    continue
+  fi
+  head -10 "$f" | grep -q '^[[:space:]]*//!' || printf '%s\n' "$f"
+done)
+if [ -n "$bare" ]; then
+  echo "check-docs: these Rust files have no //! header in their first 10 lines:"
+  printf '%s\n' "$bare" | sed 's/^/  /'
+  fail=1
+fi
+
+if [ "$fail" -ne 0 ]; then
+  echo "check-docs: FAILED. Add the README.md or header, or list the folder in"
+  echo "SKIP_DIRS / the file in SKIP_RS at the top of scripts/check-docs with the reason."
+  exit 1
+fi
+echo "check-docs: all good"

@@ -73,6 +73,7 @@ pub struct FilesAsk {
     pub prompt: PromptId,
 }
 
+/// The transfer on screen: whose it is and the step it is at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransferView {
     pub connection: ConnectionId,
@@ -80,6 +81,7 @@ pub struct TransferView {
     pub stage: TransferStage,
 }
 
+/// The step a transfer is at.
 #[derive(Clone, PartialEq, Eq)]
 pub enum TransferStage {
     /// Waiting for Accept or Decline.

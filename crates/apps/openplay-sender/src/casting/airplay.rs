@@ -2,6 +2,7 @@
 
 use super::*;
 
+/// Casts the screen to the AirPlay receiver at `receiver_addr` until the cast ends.
 pub async fn start_airplay_cast(
     receiver_addr: SocketAddr,
     settings: CastSettings,

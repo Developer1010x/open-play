@@ -32,6 +32,7 @@ pub enum StopReason {
     DeviceFailed,
 }
 
+/// Where the one camera session is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CameraState {
     Idle,
@@ -54,6 +55,7 @@ pub enum Indicator {
     },
 }
 
+/// Why a request to use the camera did not open a prompt.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum AskError {
     /// Another phone has a session, or another prompt is open. Never replaced.
@@ -65,6 +67,7 @@ pub enum AskError {
     Request(RequestError),
 }
 
+/// What an answer to the camera prompt did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecideResult {
     /// The answer was not for our prompt. Nothing changed.
@@ -73,6 +76,7 @@ pub enum DecideResult {
     Denied,
 }
 
+/// Why the stream did not start.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum StartError {
     #[error("the camera was not allowed")]
@@ -81,6 +85,7 @@ pub enum StartError {
     Device(#[from] DeviceError),
 }
 
+/// Why a frame was not taken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum FrameError {
     #[error("not streaming")]
@@ -123,6 +128,7 @@ impl<C: VirtualCamera> std::fmt::Debug for CameraLink<C> {
 }
 
 impl<C: VirtualCamera> CameraLink<C> {
+    /// A session in [`CameraState::Idle`] that owns the camera it will write to.
     pub fn new(camera: C, policy: DevicePolicy, cfg: WatchdogConfig) -> Self {
         Self {
             camera,

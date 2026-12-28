@@ -34,6 +34,7 @@ pub struct StayAwake {
 }
 
 impl StayAwake {
+    /// Uses this system's way of staying awake, if it has one.
     pub fn for_this_system() -> Self {
         Self::with(this_system())
     }

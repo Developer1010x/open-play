@@ -1,3 +1,5 @@
+//! The receiver list: takes in discovery events, keeps and removes receivers,
+//! and draws one row for each.
 use egui::{Color32, RichText};
 use openplay_discovery::DiscoveryEvent;
 use openplay_ui as theme;

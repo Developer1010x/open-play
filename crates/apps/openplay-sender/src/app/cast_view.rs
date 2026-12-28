@@ -1,3 +1,5 @@
+//! The running casts in the sender's window: the box for the receiver's code,
+//! one card per cast with its figures, and the footer.
 use std::time::Duration;
 
 use egui::{RichText, Vec2};

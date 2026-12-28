@@ -95,6 +95,7 @@ class PlaybackAudio(private val log: (String) -> Unit) : JavaAudioDeviceModule.A
         }
     }
 
+    /** Stops and releases the playback capture; no buffer is filled after this. */
     fun close() {
         closed = true
         record?.let {

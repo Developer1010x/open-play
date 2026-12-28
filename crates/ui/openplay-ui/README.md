@@ -2,9 +2,9 @@
 
 Common look of the OpenPlay windows: colours, theme, cards, buttons and the
 small number tiles used for live stats, plus what every window has around its
-pages (shortcuts, settings, opening animation, the app icon). Only egui and
-`openplay-common` (to read and save the settings), no networking and no media,
-so sender and receiver stay looking the same.
+pages (shortcuts, settings, opening animation, the app icon). It builds on egui
+and `openplay-common` (to read and save the settings), with no networking and no
+media, so sender and receiver stay looking the same.
 
 | Item | Use |
 |---|---|
@@ -20,4 +20,4 @@ so sender and receiver stay looking the same.
 | `icon` | The app icon in seven colours: drawn with egui shapes, as pixels, and the launcher file |
 
 The colour constants (`BACKGROUND`, `ACCENT`, `SUCCESS` and so on) are also
-public. Used by `openplay-sender` and `openplay-receiver`.
+public. Used by `openplay-sender`, `openplay-receiver` and `openplay-app`.

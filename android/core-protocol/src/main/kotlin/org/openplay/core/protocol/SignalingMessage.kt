@@ -17,6 +17,7 @@ const val PROTOCOL_VERSION: UInt = 3u
  */
 sealed interface SignalingMessage {
     // ── Session negotiation ──
+    /** A sender asks to cast. */
     data class SessionRequest(
         val senderId: String,
         val displayName: String,
@@ -26,6 +27,7 @@ sealed interface SignalingMessage {
         val paired: Boolean = false,
     ) : SignalingMessage
 
+    /** The receiver lets the sender in, with the agreed parameters. */
     data class SessionAccept(
         val receiverId: String,
         val negotiated: NegotiatedParams,
@@ -33,45 +35,61 @@ sealed interface SignalingMessage {
         val dataChannels: Boolean = false,
     ) : SignalingMessage
 
+    /** The receiver refuses the request; [reason] says why. */
     data class SessionReject(val reason: RejectReason) : SignalingMessage
 
     // ── Pairing: the approval code. SPAKE2 messages go in the `*PubEcdh` fields. ──
+    /** Receiver to sender: the receiver's message of the code exchange. */
     data class PairingChallenge(val receiverPubEcdh: String) : SignalingMessage
 
+    /** Sender to receiver: the sender's message of the code exchange, and its proof. */
     data class PairingResponse(val senderPubEcdh: String, val pinProof: String) : SignalingMessage
 
+    /** Receiver to sender: the receiver's proof, and its certificate fingerprint. */
     data class PairingConfirm(val confirm: String, val receiverCertFingerprint: String) : SignalingMessage
 
     // ── Authentication (later connections) ──
+    /** Receiver to a remembered sender: the receiver's nonce. */
     data class AuthChallenge(val nonce: String) : SignalingMessage
 
+    /** Sender to receiver: the sender's nonce and its proof. */
     data class AuthResponse(val nonce: String, val proof: String) : SignalingMessage
 
+    /** Receiver to sender: the receiver's proof. */
     data class AuthConfirm(val proof: String) : SignalingMessage
 
     // ── WebRTC signaling ──
+    /** The sender's SDP offer. */
     data class SdpOffer(val sdp: String) : SignalingMessage
 
+    /** The receiver's SDP answer. */
     data class SdpAnswer(val sdp: String) : SignalingMessage
 
+    /** One trickled ICE candidate. */
     data class IceCandidate(
         val candidate: String,
         val sdpMid: String?,
         val sdpMlineIndex: UInt?,
     ) : SignalingMessage
 
+    /** No more ICE candidates follow. */
     data object IceComplete : SignalingMessage
 
     // ── Session control ──
+    /** A bit rate to aim for, and why. */
     data class BitrateHint(val targetKbps: UInt, val reason: BitrateHintReason) : SignalingMessage
 
+    /** A liveness check carrying the asker's clock. */
     data class Ping(val timestampMs: ULong) : SignalingMessage
 
+    /** The answer to a [Ping]. */
     data class Pong(val timestampMs: ULong, val receiverTimestampMs: ULong) : SignalingMessage
 
+    /** One side ends the session; [reason] says why. */
     data class SessionEnd(val reason: SessionEndReason) : SignalingMessage
 
     // ── Abilities (protocol v3): the one Ability-family message ──
+    /** Carries one [AbilityMessage]. */
     data class Ability(val ability: AbilityMessage) : SignalingMessage
 }
 
@@ -90,6 +108,7 @@ data class Capabilities(
     val supportsCursor: Boolean,
 )
 
+/** A width and a height in pixels. */
 data class Resolution(val width: UInt, val height: UInt)
 
 /** Parameters agreed between sender and receiver. */
@@ -107,6 +126,7 @@ interface WireEnum {
     val wire: String
 }
 
+/** Why a receiver refused a session request. */
 enum class RejectReason(override val wire: String) : WireEnum {
     BUSY("busy"),
     VERSION_MISMATCH("version_mismatch"),
@@ -118,12 +138,14 @@ enum class RejectReason(override val wire: String) : WireEnum {
     WRONG_CODE("wrong_code"),
 }
 
+/** Why a bit rate hint was sent. */
 enum class BitrateHintReason(override val wire: String) : WireEnum {
     PACKET_LOSS("packet_loss"),
     HIGH_RTT("high_rtt"),
     RECOVERY("recovery"),
 }
 
+/** Why a session ended. */
 enum class SessionEndReason(override val wire: String) : WireEnum {
     USER_STOPPED("user_stopped"),
     ERROR("error"),
@@ -148,13 +170,16 @@ data class AbilityMessage(val kind: String, val action: AbilityAction) {
         }
 }
 
+/** What an ability message says: request, grant, deny or stop. [wire] is its name on the wire. */
 sealed interface AbilityAction {
     val wire: String
 
+    /** Asks for the ability. */
     data object Request : AbilityAction {
         override val wire = "request"
     }
 
+    /** Allows the ability that was asked for. */
     data object Grant : AbilityAction {
         override val wire = "grant"
     }
@@ -164,6 +189,7 @@ sealed interface AbilityAction {
         override val wire = "deny"
     }
 
+    /** Ends the ability. */
     data object Stop : AbilityAction {
         override val wire = "stop"
     }
@@ -174,6 +200,7 @@ sealed interface AbilityAction {
     }
 }
 
+/** Why an ability request was denied. */
 enum class AbilityDenyReason(override val wire: String) : WireEnum {
     DENIED("denied"),
     BUSY("busy"),
