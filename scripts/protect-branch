@@ -1,8 +1,13 @@
 #!/bin/sh
-# Show (and, only with --apply, set) branch protection for master.
+# Show (and, only with --apply, set) branch protection for dev, testing or master.
 #
-#   scripts/protect-branch            print what would be set; changes nothing
-#   scripts/protect-branch --apply    set it (needs admin rights; asks to confirm)
+#   scripts/protect-branch                    print what would be set for master; changes nothing
+#   scripts/protect-branch dev                the same for dev (or testing)
+#   scripts/protect-branch testing --apply    set it (needs admin rights; asks to confirm)
+#
+# The three branches get the same rules: the required checks, no force-push, no
+# deletion, and one line of commits (no merge commits), which is what lets
+# scripts/promote move testing and master forward.
 #
 # This is a repository setting that affects everyone who pushes. It is a person's
 # decision, never run unasked. Read the warning below first.
@@ -17,14 +22,16 @@
 set -eu
 
 APPLY=no
+BRANCH=master
 CODEOWNER=false
 REVIEW=no
 for a in "$@"; do
     case "$a" in
         --apply) APPLY=yes ;;
+        dev | testing | master) BRANCH=$a ;;
         --require-review) REVIEW=yes ;;
         --require-code-owner) REVIEW=yes; CODEOWNER=true ;;
-        -h | --help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h | --help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $a" >&2; exit 2 ;;
     esac
 done
@@ -48,7 +55,8 @@ payload=$(cat <<JSON
       "Cross-platform check (windows-2022)",
       "Cross-platform check (macos-15)",
       "MSRV (1.88.0)",
-      "PR body headings"
+      "PR body headings",
+      "Promotion path"
     ]
   },
   "enforce_admins": false,
@@ -61,14 +69,14 @@ payload=$(cat <<JSON
 JSON
 )
 
-printf 'Repository: %s\nBranch: master\n\nWould set:\n%s\n\n' "$repo" "$payload"
+printf 'Repository: %s\nBranch: %s\n\nWould set:\n%s\n\n' "$repo" "$BRANCH" "$payload"
 if [ "$APPLY" != yes ]; then
     echo "Nothing changed. Re-run with --apply to set it."
     exit 0
 fi
 
-printf 'Apply this protection to %s master now? [type yes] ' "$repo"
+printf 'Apply this protection to %s %s now? [type yes] ' "$repo" "$BRANCH"
 read -r answer
 [ "$answer" = yes ] || { echo "Cancelled."; exit 1; }
-printf '%s' "$payload" | gh api -X PUT "repos/$repo/branches/master/protection" --input - >/dev/null
+printf '%s' "$payload" | gh api -X PUT "repos/$repo/branches/$BRANCH/protection" --input - >/dev/null
 echo "Branch protection set."
