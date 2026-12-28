@@ -89,8 +89,10 @@ export ANDROID_HOME=$HOME/Android/Sdk      # or put sdk.dir in local.properties
 ```
 
 On a small machine add `--max-workers=2`. CI runs the same in
-`.github/workflows/android-app.yml` and uploads both APKs (debug key, not for
-distribution).
+`.github/workflows/android-app.yml`, then the app's unit tests
+(`:app:testPhoneDebugUnitTest :app:testBoardDebugUnitTest`), and uploads both
+APKs (debug key, not for distribution). Three of those tests, about received files, need
+POSIX file permissions and so fail on Windows.
 
 **The board cannot capture, and a check fails the build if it could.**
 `verifyBoardDebugNoCapture` and `verifyBoardReleaseNoCapture` (run by `check`)
