@@ -1,3 +1,4 @@
+//! The TXT record of an AirPlay receiver's mDNS service, parsed into fields.
 /// Parsed AirPlay mDNS TXT record fields.
 #[derive(Debug, Clone)]
 pub struct AirPlayTxtRecord {

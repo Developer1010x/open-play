@@ -1,3 +1,4 @@
+//! `RelayConfig`: the limits and timers of a relay, and their defaults.
 use openplay_reach::message::{MAX_FRAME_BYTES, PING_INTERVAL};
 use std::net::IpAddr;
 use std::time::Duration;

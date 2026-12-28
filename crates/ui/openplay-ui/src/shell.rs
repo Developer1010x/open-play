@@ -34,6 +34,7 @@ const MOTION_KEY: &str = "reduce_motion";
 const ICON_KEY: &str = "icon_colour";
 const SHORTCUTS_KEY: &str = "shortcuts";
 
+/// The shortcuts, the settings page and the opening animation of one window.
 pub struct Shell {
     host: Host,
     /// The config file that changes are written to.

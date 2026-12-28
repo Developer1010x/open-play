@@ -17,6 +17,7 @@ impl Millis {
         self.0.saturating_sub(earlier.0)
     }
 
+    /// This time plus `ms`, saturating.
     pub fn plus(self, ms: u64) -> Millis {
         Millis(self.0.saturating_add(ms))
     }

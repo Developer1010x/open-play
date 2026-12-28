@@ -30,8 +30,12 @@
 use super::{BYTES_PER_FRAME, FRAMES_PER_PACKET};
 
 /// [alac] `ALACBitUtilities.h`: `ID_CPE = 1`.
+///
+/// [alac]: super
 const ID_CPE: u32 = 1;
 /// [alac] `ALACBitUtilities.h`: `ID_END = 7`.
+///
+/// [alac]: super
 const ID_END: u32 = 7;
 
 /// Writes bits most significant first.

@@ -227,6 +227,7 @@ impl PacingStats {
         self.bytes = self.bytes.saturating_add(bytes as u64);
     }
 
+    /// A frame was dropped.
     pub fn dropped(&mut self) {
         self.dropped += 1;
     }

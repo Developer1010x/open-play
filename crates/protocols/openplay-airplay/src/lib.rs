@@ -13,9 +13,9 @@
 //!   This is fixed now (see [`srp`]). Transient pairing was reported working
 //!   against a Mac in issue #27 (not independently reproduced; no log in the
 //!   repo). Video after pairing is issue #66.
-//! - **FairPlay** still derives its AES key from an invented seed, so it cannot
-//!   interoperate. Receivers which require it, like Apple TV 3rd gen, will
-//!   reject the handshake. See [`fairplay`].
+//! - **FairPlay** is not used: [`fairplay`] has no callers. A receiver that
+//!   does not advertise transient pairing (such as Apple TV 2nd/3rd
+//!   generation) is refused by OpenPlay before pairing is tried.
 //! - **Audio** ([`raop`], classic AirPlay audio over RTSP) sends this computer's
 //!   sound unencrypted or with the RSA key wrap. It is **not tested against real
 //!   AirPlay hardware**, and it refuses receivers that want FairPlay, MFi
@@ -36,6 +36,7 @@ pub mod tlv8;
 
 use thiserror::Error;
 
+/// Errors from the AirPlay sender.
 #[derive(Error, Debug)]
 pub enum AirPlayError {
     #[error("Connection failed: {0}")]

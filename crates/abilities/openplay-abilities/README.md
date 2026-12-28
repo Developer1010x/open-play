@@ -4,16 +4,18 @@ What a paired device may do on this one, who said yes, and the small OS
 service traits those abilities will need. Foundation F1 and F4 of the plan
 book (issue #83).
 
-> **Status: built; Quick Send and Shared Clipboard are wired.** Both apps use
+> **Status: built.** Both apps use Quick Send and Shared Clipboard. Both use
 > the Files grant and the `quick_send` module (`net/files.rs`,
-> `casting/openplay/files.rs`): files have been sent between a running sender
-> and receiver on one machine, never between two. Both apps use the Clipboard
-> grant and `clipboard` (`net/clipboard.rs`, `casting/openplay/clipboard.rs`),
-> on demand only, run only in tests. The rule that a copy marked secret by a
-> password manager is not sent is tested here, but the apps cannot see that
-> mark yet (`docs/protocols.md`). Nothing else of this crate is called or
-> carried over the network. The data channels (F2) and the
-> protocol v3 messages (F3) are in `docs/protocols.md` (#93). All tests are
+> `casting/openplay/files.rs`): no file has been sent between two running apps
+> or two machines. Both use the Clipboard grant and `clipboard`
+> (`net/clipboard.rs`, `casting/openplay/clipboard.rs`), on demand only, run
+> only in tests. The rule that a copy marked secret by a password manager is
+> not sent is tested here, but the apps cannot see that mark yet
+> (`docs/protocols.md`). The receiver also uses `input`, `camera_link` and
+> `notice_sync` for touch control, webcam and notices from a phone
+> (`net/input.rs`, `net/camera.rs`, `net/notices.rs`). Pick Up (`link`) is not
+> called by either desktop app. The data channels (F2) and the protocol v3
+> messages (F3) are in `docs/protocols.md` (#93). The crate's tests are
 > in-process (tier 1/2) with fakes.
 
 ## Rules it enforces
@@ -45,7 +47,7 @@ The receiver (or any device being asked) owns one `Abilities`, built from its
 ```rust
 let mut abilities = Abilities::new(paired_store.clone());
 
-// A device asked (from the v3 envelope, once F3 exists).
+// A device asked (a v3 `ability` message).
 match abilities.request(&device_id, &display_name, ability, scope) {
     Ok(prompt) => { /* show prompt.text(), keep prompt.id() */ }
     Err(RequestError::Busy) => { /* answer Busy, like the cast prompt */ }
@@ -70,24 +72,25 @@ abilities.end_session(&device_id);
 abilities.forget_device(&device_id);
 ```
 
-The device id is the one the session already uses (the receiver's
-`sender_id`, from `pairing::sender_id_for`). Pairing — Allow, then the
-6-digit code — happens first, in the session; this crate never sees the code.
+The device id is a key the caller chooses; the receiver uses the connection id,
+not the id the sender states. Pairing — Allow, then the 6-digit code — happens
+first, in the session; this crate never sees the code.
 
 ## Platform traits (`platform`)
 
 `UrlOpener`, `Clipboard`, `Notifier`, `InputInjector`, `InputCapture`,
-`VirtualDisplay`. Each has a fake in `platform::fake`. Only `UrlOpener` has a
-real implementation today: `PortalUrlOpener` (Linux, XDG OpenURI portal
-through `ashpd`). The others get theirs in the feature job that needs them;
-until then their shape may change. No macOS or Windows code.
+`VirtualDisplay`. Each has a fake in `platform::fake`. The real implementations
+are Linux only: `PortalUrlOpener` (XDG OpenURI portal through `ashpd`),
+`PortalInputInjector` (RemoteDesktop portal) and `DesktopNotifications` (which
+does not implement the `Notifier` trait). The other traits have only fakes, and
+their shape may change. No macOS or Windows code.
 
 ## Shared Keyboard and Mouse (`input`, card #90, first slice)
 
-EXPERIMENTAL, off by default. **Pure logic only: built and unit-tested with
-the fake injector and an injected clock. No portal, no transport, no UI; it has
-never run on a real desktop and does not work yet.** Rules, each tested in
-`tests/shared_input.rs`: input is session-only and never "always"; a session
+EXPERIMENTAL, off by default. **The rules are unit-tested with the fake
+injector and an injected clock. The receiver wires them to the `input` data
+channel and the RemoteDesktop portal (`net/input.rs`). Never tried with a real
+phone or a real desktop.** Rules, each tested in `tests/shared_input.rs`: input is session-only and never "always"; a session
 is bound to a receiver-minted token and epoch, never the sender's claimed id;
 Active only after grant, backend and a drawn indicator; one controlling
 session (`Busy` for a second); a consent prompt pauses it and releases keys;

@@ -1,3 +1,6 @@
+//! Tests of the session loop without a socket: the Allow prompt and the code,
+//! remembered senders, several senders at once, the files and clipboard
+//! questions and their channels, and senders that come through a relay.
 use super::*;
 
 /// Test `SessionLoop` has no advertising failure. `handle_message` is

@@ -1,15 +1,19 @@
 //! Builds GStreamer pipelines and selects the encoder.
 //!
-//! There is one pipeline type for each casting path (`AirPlaySenderPipeline`,
-//! `MiracastSenderPipeline`, `SenderPipeline` for WebRTC,
-//! `SoundSenderPipeline` for audio-only WebRTC, and `ReceiverPipeline`). All of them take a [`CaptureConfig`] which has the
-//! PipeWire node ID, file descriptor, resolution and framerate.
+//! Sending: [`SenderPipeline`] (WebRTC), [`SoundSenderPipeline`] (audio-only
+//! WebRTC), [`AirPlaySenderPipeline`], [`AirPlayAudioPipeline`] and
+//! [`MiracastSenderPipeline`]. Receiving: [`ReceiverPipeline`] (WebRTC) and
+//! [`AirPlayReceiverPipeline`]. [`CameraLinkPipeline`] is for Camera Link.
+//! The three screen-capturing senders (`SenderPipeline`,
+//! `AirPlaySenderPipeline`, `MiracastSenderPipeline`) take a [`CaptureConfig`]
+//! which has the PipeWire node ID, file descriptor, resolution and framerate.
 //!
 //! [`probe_best_encoder`] looks up the GStreamer registry at runtime and also
 //! tries to create each candidate, because a factory can be registered even when
-//! the hardware is not available. Order of preference is VA-API then NVENC on
-//! Linux, VideoToolbox on macOS, Media Foundation then NVENC on Windows, and
-//! x264 as the fallback everywhere.
+//! the hardware is not available. Order of preference is VA-API (`vah264enc`,
+//! `vah264lpenc`, then the old `vaapih264enc`) then NVENC on Linux,
+//! VideoToolbox on macOS, Media Foundation then NVENC on Windows, and x264 as
+//! the fallback everywhere.
 //!
 //! **Never hardcode an encoder type.**
 
@@ -60,6 +64,7 @@ pub use webrtc::{
 
 use thiserror::Error;
 
+/// Errors from building or running a pipeline.
 #[derive(Error, Debug)]
 pub enum PipelineError {
     #[error("GStreamer error: {0}")]

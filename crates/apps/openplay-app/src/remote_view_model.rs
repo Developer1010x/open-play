@@ -36,6 +36,7 @@ pub struct Target {
     pub port: u16,
 }
 
+/// Why a typed address could not be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TargetError {
     Empty,
@@ -44,6 +45,7 @@ pub enum TargetError {
 }
 
 impl TargetError {
+    /// The sentence shown to the user for this problem.
     pub fn text(self) -> &'static str {
         match self {
             TargetError::Empty => "Type the address of the computer to view, such as 192.168.1.20",
@@ -159,6 +161,7 @@ impl std::fmt::Debug for AuthChoice {
     }
 }
 
+/// Why the viewer stops at the password step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthError {
     PasswordMissing,
@@ -167,6 +170,7 @@ pub enum AuthError {
 }
 
 impl AuthError {
+    /// The sentence shown to the user for this problem.
     pub fn text(self) -> &'static str {
         match self {
             AuthError::PasswordMissing => "Type the VNC password, or untick \"Use a VNC password\"",
@@ -204,6 +208,7 @@ pub fn check_security(password_used: bool, allow_no_password: bool) -> Result<()
 
 // ─── States ────────────────────────────────────────────────────────────────────
 
+/// How a Remote View connection ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ending {
     /// The user pressed Disconnect.
@@ -215,6 +220,7 @@ pub enum Ending {
     Failed(String),
 }
 
+/// Where the connection stands: the form, connecting, viewing or ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Phase {
     /// Nothing started: the form is shown.
@@ -224,6 +230,7 @@ pub enum Phase {
     Ended(Ending),
 }
 
+/// What can happen to the connection: the input of the state machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Input {
     Start,
@@ -319,6 +326,7 @@ pub struct PublishGate {
 }
 
 impl PublishGate {
+    /// A gate that lets one picture through per `interval`.
     pub fn new(interval: Duration) -> PublishGate {
         PublishGate {
             interval,
@@ -336,6 +344,7 @@ impl PublishGate {
         }
     }
 
+    /// Records that a picture went out at `now`.
     pub fn published(&mut self, now: Instant) {
         self.last = Some(now);
     }

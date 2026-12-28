@@ -6,8 +6,9 @@
 //! module map from the C files and what has been verified are in
 //! `docs/airplay-rust-receiver.md`.
 //!
-//! **Never tried with an Apple device.** Everything here is checked against
-//! UxPlay's own C (differential tests) and in loopback only.
+//! One real Apple device has mirrored through it, on Android (25 December 2026,
+//! `docs/evidence/android-airplay/`), never on the desktop receiver. Otherwise
+//! it is checked against UxPlay's own C (differential tests) and in loopback.
 //!
 //! This crate draws nothing and asks nobody: whether a device may pair is the
 //! caller's decision (the receiver's Allow screen and code).

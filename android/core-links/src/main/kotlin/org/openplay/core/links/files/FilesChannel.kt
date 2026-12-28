@@ -62,14 +62,21 @@ class FilesSendChannel(
     var sourceChanged: Boolean = false
         private set
 
+    /** Makes this the channel's message listener. */
     fun attach() {
         channel.setOnMessage { onMessage(it) }
     }
 
+    /** Sends the first frames. Call once the channel is open. */
     fun start(): Flush = pump()
 
+    /** Sends what is still waiting, after a [Flush.BUSY]. */
     fun retry(): Flush = pump()
 
+    /**
+     * One frame from the receiver: the sender is told, what follows is sent or the channel is closed, and the
+     * event is reported.
+     */
     fun onMessage(message: ByteArray): SenderEvent {
         val event = sender.onFrame(message)
         if (event == SenderEvent.CloseChannel) {
@@ -117,10 +124,12 @@ class FilesReceiveChannel(
 ) {
     private val outbox = Outbox()
 
+    /** Makes this the channel's message listener. */
     fun attach() {
         channel.setOnMessage { onMessage(it) }
     }
 
+    /** One frame from the sender, handled at the time [clock] gives. */
     fun onMessage(message: ByteArray): ReceiverEvent =
         handle(receiver.onFrame(rules, grants, message, clock.nowMs()))
 
@@ -142,6 +151,7 @@ class FilesReceiveChannel(
         channel.setOnMessage(null)
     }
 
+    /** Sends what is still waiting, after a [Flush.BUSY]. */
     fun retry(): Flush = outbox.flushReceiver(receiver, channel)
 
     private fun handle(event: ReceiverEvent): ReceiverEvent {

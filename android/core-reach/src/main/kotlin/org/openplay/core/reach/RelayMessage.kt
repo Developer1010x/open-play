@@ -14,6 +14,7 @@ sealed interface RelayMessage {
     /** The other side is there. What follows is the pipe. The relay always sends `true`. */
     data class Paired(val value: Boolean) : RelayMessage
 
+    /** The relay refused; [refusal] says why. */
     data class Error(val refusal: Refusal) : RelayMessage
 
     companion object {
@@ -92,6 +93,7 @@ enum class Refusal(val wire: String) {
 
 /** Sender to relay, the only message a client ever sends: `{"id":"XXXX-XXXX-XXX"}`. */
 object ConnectRequest {
+    /** The JSON text for this ID. */
     fun encode(id: ReachId): String = "{\"id\":\"${id.toText()}\"}"
 
     /** Reads the ID a sender sent, as the relay does. All ways of being wrong are null. */

@@ -6,8 +6,10 @@ import org.openplay.core.protocol.SignalingMessage
 
 /** The two ends of a signaling connection the handshake needs; [SignalingConnection] is the real one. */
 interface SignalingLink {
+    /** Sends [message]; false if the connection is gone. */
     fun send(message: SignalingMessage): Boolean
 
+    /** The next message, or null after [timeoutMs] of nothing. */
     fun poll(timeoutMs: Long): SignalingConnection.Incoming?
 }
 
@@ -28,6 +30,7 @@ interface ShareControl {
 
 /** The receiver's reply to a session request, when it is not a refusal. */
 sealed interface Admission {
+    /** The receiver accepted, after it proved itself. */
     data class Accepted(val receiverId: String, val negotiated: NegotiatedParams, val dataChannels: Boolean) : Admission
 
     /**

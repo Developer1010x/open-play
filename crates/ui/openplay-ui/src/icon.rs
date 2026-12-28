@@ -59,6 +59,7 @@ impl IconColour {
         }
     }
 
+    /// The colour with this `config.toml` name, if there is one.
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|c| c.id() == id)
     }

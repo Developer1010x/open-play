@@ -11,6 +11,10 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+/**
+ * [Downmix]: 16 kHz mono from other rates and channel counts, the same output however the input is cut, malformed
+ * calls refused and counted, and [toPcm16Le].
+ */
 class DownmixTest {
     /** Interleaved 16-bit little-endian PCM; `value(frame, channel)` in [-1, 1]. */
     private fun pcm(frames: Int, channels: Int, value: (Int, Int) -> Double): ByteBuffer {

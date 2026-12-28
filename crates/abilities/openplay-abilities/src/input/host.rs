@@ -104,6 +104,7 @@ impl<J: InputInjector> InputHost<J> {
         !self.pending.is_empty()
     }
 
+    /// The session's state, or `Idle` when there is no session.
     pub fn state(&self) -> SessionState {
         self.session
             .as_ref()
@@ -115,6 +116,7 @@ impl<J: InputInjector> InputHost<J> {
         self.last_end
     }
 
+    /// What the receiver must show for the current session, if anything.
     pub fn indicator(&self) -> Option<Indicator> {
         self.session.as_ref().and_then(Indicator::for_session)
     }

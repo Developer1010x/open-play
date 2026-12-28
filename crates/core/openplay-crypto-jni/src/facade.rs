@@ -60,6 +60,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
+    /// The upper-case name that goes into the Java exception message.
     pub fn name(self) -> &'static str {
         match self {
             ErrorCode::UnknownHandle => "UNKNOWN_HANDLE",
@@ -169,6 +170,7 @@ impl Default for Registry {
 }
 
 impl Registry {
+    /// An empty registry. The first handle it gives out is 1.
     pub const fn new() -> Self {
         Self {
             next: AtomicU64::new(1),

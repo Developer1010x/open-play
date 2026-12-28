@@ -39,6 +39,7 @@ pub enum SuspendReason {
     PromptOpen,
 }
 
+/// The states of one controlling session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionState {
     /// No session (the host has none).

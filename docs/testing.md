@@ -58,7 +58,8 @@ cargo test -p openplay-pipeline --test webrtc_loopback
   `receiver_pipeline_start_and_drop_without_stop_frees_it`.
   The three sender constructors always build `pipewiresrc` (no seam), so the
   tests swap that one element for `videotestsrc` in the built graph; everything
-  after it is production code. A `SoundSenderPipeline` is not on master.
+  after it is production code. `SoundSenderPipeline` has no lifecycle test here;
+  `webrtc_loopback.rs` runs it.
 - `openplay-ui` has headless egui tests (`egui::Context::run`, no window) in
   `crates/ui/openplay-ui/src/lib.rs`; `openplay-app` has command line, tray menu
   and config tests in `cli.rs`, `tray_model.rs` and `main.rs`.
@@ -77,7 +78,7 @@ then `cargo llvm-cov --workspace --locked --summary-only`.
 ## 3. Real desktop, one machine, by hand
 
 Needs a real session (portal, PipeWire, GPU). These are run by hand and, where
-they are tests, marked `#[ignore]`. There are few today:
+they are tests, marked `#[ignore]`:
 
 ```bash
 # Screen or window portal: shows what the portal hands back
@@ -86,12 +87,24 @@ cargo run -p openplay-capture --example portal_probe
 # Pair-setup against a real AirPlay receiver (needs one on the network)
 cargo run -p openplay-airplay --example pair_probe -- 192.168.1.11:7000
 
-# Ignored tests, once a crate has them
-cargo test -p <crate> -- --ignored
+# Camera Link: an app sees the webcam only while it streams (Linux, needs a
+# desktop session with PipeWire)
+cargo test -p openplay-pipeline --test camera_link_pipeline -- --ignored
+
+# A longer picture-quality table, to compare two builds. A measurement, not a check
+cargo test -p openplay-pipeline --test picture -- --ignored --nocapture
+
+# Downloads the real default captions model (78 MB, uses the network)
+cargo test -p openplay-captions --features download -- --ignored real_download
+
+# whisper.cpp prints nothing to stderr. Needs ggml-tiny.bin
+OPENPLAY_WHISPER_TEST_DIR=<folder> cargo test -p openplay-captions --features whisper --test whisper_stderr -- --ignored
+
+# Real captions engine in the receiver. Needs ggml-tiny.bin and jfk.wav
+OPENPLAY_WHISPER_TEST_DIR=<folder> cargo test -p openplay-receiver --features captions-whisper -- --ignored --nocapture
 ```
 
-As of this writing no `#[ignore]` test is in the tree. Add each new one to this
-list with its command and what it proves.
+Add each new `#[ignore]` test to this list with its command and what it proves.
 
 ## 4. Two real machines, by hand
 

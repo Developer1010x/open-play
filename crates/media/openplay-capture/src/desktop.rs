@@ -1,3 +1,5 @@
+//! Capture session for Windows and macOS: it only reads the primary display's size.
+//! GStreamer's own capture elements do the capture itself.
 // Capture support for non-Linux platforms.
 //
 // On Windows and macOS, GStreamer's capture elements do the actual screen capture

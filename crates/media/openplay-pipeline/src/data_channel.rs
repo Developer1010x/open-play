@@ -276,7 +276,7 @@ impl DataChannel {
     /// connection.
     ///
     /// A channel the peer opened is closed only once our acknowledgement of it
-    /// has gone out; see [`Acknowledgement`].
+    /// has gone out; see `Acknowledgement`.
     pub fn close(&self) {
         match &self.ack {
             Some(ack) => ack.close(&self.inner),

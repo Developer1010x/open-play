@@ -272,9 +272,10 @@ rule Windows asks the first time the receiver starts.
   installer can succeed and a cast still show nothing.
 - **Linux-only parts are absent**: Miracast Wi-Fi Direct, PipeWire capture, and
   computer-sound capture. AirPlay and Miracast are video only anyway.
-- **No icon and a console window.** There is no `.ico` in `data/` and the
-  binaries are not built with the Windows GUI subsystem, so a console window may
-  open behind the app. Neither is fixed here.
+- **No icon, and a console window for a moment.** There is no `.ico` in `data/`.
+  The binaries are console programs, so that `openplay cast` can ask for the code
+  in a terminal; started from the Start menu they close their console window as
+  they start, so it may be seen briefly.
 - **Unsigned.** SmartScreen warns on download and run; see the README.
 - **Licensing of the bundle.** OpenPlay is GPL-3.0-or-later; the bundle adds
   GStreamer (LGPL) and GPL plugins (x264). `THIRD-PARTY.txt` and the GStreamer

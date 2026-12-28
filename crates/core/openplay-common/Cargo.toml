@@ -18,5 +18,12 @@ thiserror = { workspace = true }
 anyhow = { workspace = true }
 gethostname = "0.5"
 
+# Closing the console window of a program started from the Start menu.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_Console",
+] }
+
 [dev-dependencies]
 tempfile = { workspace = true }

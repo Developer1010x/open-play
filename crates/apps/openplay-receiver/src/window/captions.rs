@@ -1,8 +1,8 @@
 //! The caption toggle and the caption band over a tile (slice 3 of #117).
 //!
 //! Built only with the `captions` feature. The window has a [`CaptionHub`]
-//! only if the app gave it a provider; the real app gives none in this slice,
-//! so nothing here is ever drawn.
+//! only if the app gave it a provider, which it does only with
+//! `captions-whisper`; otherwise nothing here is drawn.
 //!
 //! - The toggle is a text-labelled button next to Mute, as large as its
 //!   neighbours, so it is reachable by touch and by keyboard (Tab, Space).
@@ -12,10 +12,11 @@
 //!   it. The text is never markup, a link or a window title.
 //! - The "Download model" step (slice 4) is one panel at the bottom of the
 //!   window. It exists only with a provider **and** a [`ModelInstaller`] (the
-//!   real app gives neither), only while no model file is in place, and only
-//!   next to a tile that could have captions. It is two clicks: "Download
-//!   model" shows the size and the source, "Download" starts. Nothing downloads
-//!   by itself, and turning captions on does not start it.
+//!   real app gives both only with `captions-whisper`), only while no model
+//!   file is in place, and only next to a tile that could have captions. It is
+//!   two clicks: "Download model" shows the size and the source, "Download"
+//!   starts. Nothing downloads by itself, and turning captions on does not
+//!   start it.
 //! - Not offered when `room_mode` is on. Who may switch captions on in a shared
 //!   room is an open owner decision (design note, section 14), so this stays
 //!   conservative until it is made.
@@ -117,8 +118,8 @@ fn caption_buttons(tile: Rect, mute: Rect) -> (Option<Rect>, Option<Rect>) {
 }
 
 impl ReceiverWindow {
-    /// Gives the window a caption engine provider. Only tests and a future
-    /// build with a real engine call this; the app does not.
+    /// Gives the window a caption engine provider. Called by tests and by
+    /// `with_whisper_captions`.
     pub fn with_caption_provider(
         mut self,
         ctx: &egui::Context,
@@ -132,9 +133,9 @@ impl ReceiverWindow {
         self
     }
 
-    /// Gives the window the means to download the speech model. Only tests and
-    /// a future build call this; the app does not. It does nothing visible
-    /// without a caption provider too.
+    /// Gives the window the means to download the speech model. Called by
+    /// tests and by `with_whisper_captions`. It does nothing visible without a
+    /// caption provider too.
     pub fn with_model_installer(
         mut self,
         ctx: &egui::Context,

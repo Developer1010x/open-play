@@ -17,13 +17,20 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// RTP version 2, no padding, extension or CSRCs. [owntone] `rtp_packet_next`.
+///
+/// [owntone]: super
 const RTP_V2: u8 = 0x80;
 /// RTP extension bit. [nto]: set on the first sync packet after RECORD or FLUSH.
+///
+/// [nto]: super
 const EXTENSION: u8 = 0x10;
 /// RTP marker bit.
 const MARKER: u8 = 0x80;
 
 /// Payload type of audio. [nto] 5.2, [owntone] `RAOP_RTP_PAYLOADTYPE`.
+///
+/// [nto]: super
+/// [owntone]: super
 pub const PT_AUDIO: u8 = 0x60;
 /// Payload type of a timing request from the receiver.
 pub const PT_TIMING_REQUEST: u8 = 0x52;
@@ -64,6 +71,7 @@ impl NtpTime {
         }
     }
 
+    /// Eight bytes: seconds, then fraction, both big-endian.
     pub fn to_bytes(self) -> [u8; 8] {
         let mut out = [0u8; 8];
         out[..4].copy_from_slice(&self.seconds.to_be_bytes());
@@ -71,6 +79,7 @@ impl NtpTime {
         out
     }
 
+    /// Reads seconds, then fraction, both big-endian.
     pub fn from_bytes(b: &[u8; 8]) -> Self {
         Self {
             seconds: u32::from_be_bytes([b[0], b[1], b[2], b[3]]),
@@ -83,6 +92,9 @@ impl NtpTime {
 ///
 /// The marker bit is set on the first packet after RECORD or FLUSH ([nto] 5.2
 /// "Audio packets", and [libraop] `0x60 | (first_pkt ? 0x80 : 0)`).
+///
+/// [nto]: super
+/// [libraop]: super
 pub fn audio_packet(first: bool, seq: u16, timestamp: u32, ssrc: u32, payload: &[u8]) -> Vec<u8> {
     let mut p = Vec::with_capacity(AUDIO_HEADER_LEN + payload.len());
     p.push(RTP_V2);

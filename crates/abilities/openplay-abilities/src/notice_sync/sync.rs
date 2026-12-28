@@ -157,6 +157,7 @@ impl NoticeSync {
         self.stats
     }
 
+    /// How many notices wait in the queue.
     pub fn queued(&self) -> usize {
         self.queue.len()
     }

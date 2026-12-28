@@ -129,6 +129,7 @@ fn limit() -> clap::builder::RangedI64ValueParser<u32> {
 }
 
 impl Args {
+    /// Checks the arguments and turns them into a [`RelayConfig`].
     pub fn relay_config(&self) -> Result<RelayConfig> {
         ensure!(
             self.max_connections >= 2,

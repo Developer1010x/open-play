@@ -1,3 +1,6 @@
+//! `CertificateManager`: generates, saves, loads and fingerprints the receiver's
+//! self-signed ECDSA P-256 certificate and key. Also sets who may read the key
+//! file and the data directory.
 use anyhow::{Context, Result};
 use rcgen::{CertificateParams, KeyPair, PKCS_ECDSA_P256_SHA256};
 use rustls::pki_types::pem::PemObject;

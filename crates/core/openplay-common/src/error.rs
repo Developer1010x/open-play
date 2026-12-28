@@ -1,5 +1,7 @@
+//! `OpenPlayError`, the error type shared by the OpenPlay crates.
 use thiserror::Error;
 
+/// One variant per area of OpenPlay; each carries a message or the I/O error.
 #[derive(Error, Debug)]
 pub enum OpenPlayError {
     #[error("Configuration error: {0}")]

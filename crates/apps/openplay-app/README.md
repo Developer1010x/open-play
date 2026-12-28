@@ -1,9 +1,11 @@
 # openplay-app
 
-The PC app, binary `openplay`. It has two pages in one window:
+The PC app, binary `openplay`. It has three pages in one window:
 
 - **Share** — the sender (`openplay-sender` library): cast to up to 5 receivers.
 - **Receive** — the receiver (`openplay-receiver` library): show up to 5 senders.
+- **Remote view** — view-only VNC (`openplay-vnc`), never tried against a real
+  server ([design note](../../../docs/vnc-design.md)).
 
 Receiving is off till you press **Start receiving**, so a computer is not visible
 to the network just because the app is open.
@@ -16,8 +18,9 @@ cargo run -p openplay-app
 
 ## Command line
 
-With a command, `openplay` casts without opening the window, for scripts and
-hotkeys. `--config`, `--name` and `--pick-screen` work with every command.
+`list` and `cast` work without opening the window, for scripts and hotkeys.
+`openplay view [address]` opens the Remote view window. `--config`, `--name` and
+`--pick-screen` are accepted with every command.
 
 ```bash
 # Look for 3 seconds (or --wait N) and print: name<TAB>protocol<TAB>address

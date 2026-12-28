@@ -38,5 +38,5 @@ moonlight-android use.
 
 ## Build
 
-    scripts/android-jni-build            # arm64-v8a and x86_64, into the app's jniLibs
+    scripts/android-jni-build            # arm64-v8a, armeabi-v7a and x86_64, into the app's jniLibs
     cargo test -p openplay-airplay-rx-jni

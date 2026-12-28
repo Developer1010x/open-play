@@ -15,8 +15,9 @@ pub struct Tlv8Item {
 /// HAP TLV type constants.
 ///
 /// These match the `TlvValue` enum in pyatv `pyatv/auth/hap_tlv8.py`. pyatv
-/// calls [`STATE`] `SeqNo` and [`RETRY_DELAY`] `BackOff`. The names here follow
-/// `kTLVType_*` from the HAP specification, and the values are the same.
+/// calls [`STATE`](tags::STATE) `SeqNo` and [`RETRY_DELAY`](tags::RETRY_DELAY)
+/// `BackOff`. The names here follow `kTLVType_*` from the HAP specification,
+/// and the values are the same.
 pub mod tags {
     pub const METHOD: u8 = 0x00;
     pub const IDENTIFIER: u8 = 0x01;
@@ -166,6 +167,7 @@ pub fn item_u8(tag: u8, value: u8) -> Tlv8Item {
     }
 }
 
+/// Why a TLV8 buffer could not be decoded.
 #[derive(Debug, thiserror::Error)]
 pub enum DecodeError {
     #[error("Truncated TLV header at offset {0}")]

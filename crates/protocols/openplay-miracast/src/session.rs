@@ -1,3 +1,5 @@
+//! One Miracast session as a background task: reaches the sink (directly, or on Linux
+//! through a Wi-Fi Direct group), negotiates over RTSP and reports `SessionEvent`s.
 use std::net::SocketAddr;
 // These are needed only by the Wi-Fi Direct path. It listens for the sink,
 // logs warnings, and gives the P2P group to a Drop guard.

@@ -51,7 +51,9 @@ enum class StopReason(val rustName: String) {
     DEVICE_FAILED("device_failed"),
 }
 
+/** Where a Camera Link session stands: Idle, Asked, Allowed, Streaming, then Stopped. */
 sealed interface CameraState {
+    /** No session. */
     data object Idle : CameraState
 
     /** A prompt is on screen (computer) or awaited (phone). No frame is accepted. */
@@ -60,8 +62,10 @@ sealed interface CameraState {
     /** A person said yes; the device is not open yet. */
     data object Allowed : CameraState
 
+    /** The device is open and frames are accepted. */
     data object Streaming : CameraState
 
+    /** The session ended; [reason] says why. */
     data class Stopped(val reason: StopReason) : CameraState
 }
 
@@ -84,50 +88,70 @@ interface CameraSink {
     /** Why this device may not be opened (not the one chosen, not a loopback), or null. */
     fun refusal(): DeviceError?
 
+    /** Opens the device for this stream. Null on success. */
     fun open(params: StreamParams): DeviceError?
 
+    /** Writes one frame to the device. Null on success. */
     fun write(frame: ByteArray): DeviceError?
 
     fun close()
 }
 
+/** Why [CameraLink.ask] opened no prompt. */
 sealed interface AskError {
     /** Another phone has a session, or another prompt is open. Never replaced. */
     data object Busy : AskError
 
+    /** The ability request itself was refused; [error] is the reason [Abilities.request] gave. */
     data class Request(val error: RequestError) : AskError
 }
 
+/** What [CameraLink.ask] did. */
 sealed interface AskResult {
+    /** The prompt is open; answer it with [CameraLink.decide]. */
     data class Asked(val prompt: PromptId) : AskResult
 
+    /** No prompt; [error] says why. */
     data class Refused(val error: AskError) : AskResult
 }
 
+/** What [CameraLink.decide] did. STALE: the answer was not for this session's prompt, and changed nothing. */
 enum class DecideResult { STALE, ALLOWED, DENIED }
 
+/** What [CameraLink.start] did. */
 sealed interface StartResult {
+    /** The device is open; frames are accepted from now on. */
     data object Started : StartResult
 
+    /** The start did not come from the phone that was allowed. Nothing changed. */
     data object NotAllowed : StartResult
 
+    /** The device was refused or did not open, and the session ended. */
     data class Device(val error: DeviceError) : StartResult
 }
 
+/** What [CameraLink.onFrame] did with one frame. */
 sealed interface FrameResult {
+    /** The frame is in the queue for the device. */
     data object Accepted : FrameResult
 
+    /** No session is streaming. The frame was ignored. */
     data object NotStreaming : FrameResult
 
     /** From a device other than the one that owns the session. Ignored. */
     data object NotOwner : FrameResult
 
+    /** The watchdog refused this frame; the session goes on. */
     data class Refused(val why: FrameRefused) : FrameResult
 
     /** The frame ended the session. */
     data class Ended(val reason: StopReason) : FrameResult
 }
 
+/**
+ * One Camera Link session on the computer's side: the prompt, the device and the frames of the phone that owns it.
+ * The rules are in the comment at the top of this file.
+ */
 class CameraLink(
     private val sink: CameraSink,
     private val cfg: WatchdogConfig = WatchdogConfig(),

@@ -86,6 +86,7 @@ class ShareAbilities(
 
     // ── From the share's signaling loop ──────────────────────────────────────
 
+    /** An `ability` message from the computer, handed to the [AbilityClient] on the abilities thread. */
     fun onSignaling(message: AbilityMessage) = post { client.onMessage(message) }
 
     /** The share is over: every channel closes, the camera too, nothing more is sent. */
@@ -106,12 +107,16 @@ class ShareAbilities(
 
     // ── From the pages (any thread) ──────────────────────────────────────────
 
+    /** "Ask to control": asks the computer for touch control. */
     fun askInput() = post { ask(InputWire.LABEL) }
 
+    /** Stops touch control. */
     fun stopInput() = post { client.stop(InputWire.LABEL) }
 
+    /** One touch on the pad, passed to touch control while it is on. */
     fun touch(t: Touch) = post { touch?.control?.onTouch(t, now()) }
 
+    /** One key press or release, passed to touch control while it is on. */
     fun key(code: Int, pressed: Boolean) = post { touch?.control?.onKey(code, pressed, now()) }
 
     /** The touchpad's size in view pixels: the whole pad is the computer's screen. */
@@ -134,6 +139,7 @@ class ShareAbilities(
         }
     }
 
+    /** Stops the webcam: its channel, the phone's end of the share of the camera, and the ability. */
     fun stopCamera() = post {
         camera?.channel?.stop()
         camera?.share?.stop()
@@ -160,8 +166,10 @@ class ShareAbilities(
         note("The camera stopped working")
     }
 
+    /** Asks the computer for Notice Sync. */
     fun askNotices() = post { ask(NoticeWire.LABEL) }
 
+    /** Stops Notice Sync. */
     fun stopNotices() = post { client.stop(NoticeWire.LABEL) }
 
     // ── On the abilities thread ──────────────────────────────────────────────
@@ -327,8 +335,10 @@ class ShareAbilities(
  * [ShareState]. Holds no event, frame or notification.
  */
 object AbilitiesState {
+    /** An ability is off, asked for and waiting for the computer, or on. */
     enum class Phase { OFF, ASKING, ON }
 
+    /** What the pages draw: each ability's phase and its line of text. */
     data class View(
         /** A share is running and its computer carries data channels. */
         val available: Boolean = false,
@@ -350,11 +360,13 @@ object AbilitiesState {
     var view = View()
         private set
 
+    /** Adds [listener] and tells it the current view. */
     fun observe(listener: (View) -> Unit) {
         listeners += listener
         listener(view)
     }
 
+    /** Removes a listener added with [observe]. */
     fun unobserve(listener: (View) -> Unit) {
         listeners -= listener
     }

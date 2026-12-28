@@ -1,3 +1,5 @@
+//! Where OpenPlay keeps its files: the config and data directories, the folder
+//! for received files, and the user's own launcher icon.
 use directories::{BaseDirs, ProjectDirs, UserDirs};
 use std::path::PathBuf;
 

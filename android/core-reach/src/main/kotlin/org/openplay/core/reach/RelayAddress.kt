@@ -8,7 +8,7 @@ package org.openplay.core.reach
  * Always `wss://`. Plain `ws://` is accepted only for a loopback IP address, which
  * is for tests. Rust parses with the `url` crate; this reads a strict subset of
  * that and refuses the rest, so it may refuse more than Rust (the cases are named
- * in `RelayAddressFixturesTest`), never less: no international names, no IPv4 in
+ * in `ReachFixturesTest`), never less: no international names, no IPv4 in
  * short or hex forms.
  */
 class RelayAddress private constructor(

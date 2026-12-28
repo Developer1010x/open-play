@@ -1,3 +1,5 @@
+//! Tests the WFD parameter types: resolution bitmasks, encode and parse round
+//! trips, and resolution negotiation.
 use openplay_miracast::wfd_params::{
     negotiate_resolution, CeaResolutions, WfdAudioCodecs, WfdClientRtpPorts, WfdVideoFormats,
 };

@@ -163,6 +163,7 @@ impl fmt::Display for Network {
 pub struct Iface(String);
 
 impl Iface {
+    /// An interface name, or `None` if the text breaks the rules of [`Iface`].
     pub fn parse(text: &str) -> Option<Self> {
         let ok = (1..=15).contains(&text.len())
             && !text.starts_with('-')
@@ -541,6 +542,7 @@ pub struct Helper {
 }
 
 impl Helper {
+    /// Takes what was found and the runner that will carry out the commands.
     pub fn new(firewall: Firewall, local: Local, runner: Arc<dyn Runner>) -> Self {
         Self {
             firewall,
@@ -568,10 +570,12 @@ impl Helper {
         }
     }
 
+    /// Whether a command is running now.
     pub fn busy(&self) -> bool {
         self.job.is_some()
     }
 
+    /// Whether Open may run: nothing is running and there is a plan.
     pub fn can_open(&self) -> bool {
         !self.busy() && self.plan().is_some()
     }
@@ -582,6 +586,7 @@ impl Helper {
         !self.busy() && self.applied.is_some()
     }
 
+    /// The sentence about the last finished run, if any.
     pub fn result(&self) -> Option<&str> {
         self.result.as_deref()
     }

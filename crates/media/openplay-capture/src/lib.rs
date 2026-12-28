@@ -30,6 +30,7 @@ pub use desktop::{CaptureSession, CaptureSource, SessionType};
 
 use thiserror::Error;
 
+/// Errors a capture session can return.
 #[derive(Error, Debug)]
 pub enum CaptureError {
     #[error("Portal error: {0}")]

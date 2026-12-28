@@ -54,6 +54,7 @@ impl HeldKeys {
         }
     }
 
+    /// Records a key press. [`Press`] says if it is new, a repeat or over the cap.
     pub fn press_key(&mut self, code: u32) -> Press {
         self.press(Control::Key(code))
     }
@@ -78,6 +79,7 @@ impl HeldKeys {
             .collect()
     }
 
+    /// Records a button press, under the same cap as keys.
     pub fn press_button(&mut self, code: u32) -> Press {
         self.press(Control::Button(code))
     }
@@ -87,6 +89,7 @@ impl HeldKeys {
         self.set.remove(&Control::Key(code))
     }
 
+    /// True if it was held. A release of something not held is dropped.
     pub fn release_button(&mut self, code: u32) -> bool {
         self.set.remove(&Control::Button(code))
     }

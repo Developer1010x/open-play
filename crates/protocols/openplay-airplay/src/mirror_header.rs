@@ -1,3 +1,5 @@
+//! The 128-byte header in front of every AirPlay mirror packet: packet type,
+//! payload size and NTP timestamp.
 use bytes::{BufMut, BytesMut};
 
 /// Types of AirPlay mirror packets.
@@ -13,6 +15,7 @@ pub enum PacketType {
 }
 
 impl PacketType {
+    /// The packet type for a wire value; `None` for a value that is not known.
     pub fn from_u16(val: u16) -> Option<Self> {
         match val {
             0 => Some(Self::Video),

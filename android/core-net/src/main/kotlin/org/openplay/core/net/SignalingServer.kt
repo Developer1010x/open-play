@@ -257,6 +257,7 @@ class SignalingServer private constructor(
         return this
     }
 
+    /** The handle of a connection that is open now, or null. */
     fun handle(connection: ConnectionId): ConnectionHandle? = handles[connection]
 
     /**

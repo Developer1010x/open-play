@@ -45,10 +45,12 @@ sealed class Arrived {
 
 /** The frames to send for one item, or why it may not leave. */
 sealed class SendFrames {
+    /** The frames for one item, in sending order. Its toString shows only how many. */
     class Frames internal constructor(val frames: List<ByteArray>) : SendFrames() {
         override fun toString(): String = "Frames(${frames.size})"
     }
 
+    /** The item may not leave; [why] is the reason. */
     data class Refusal(val why: Refused) : SendFrames()
 }
 

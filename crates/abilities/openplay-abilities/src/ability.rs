@@ -44,7 +44,7 @@ impl Ability {
         matches!(self, Ability::Link | Ability::Files)
     }
 
-    /// The end of the prompt sentence: "<device> wants to <this>".
+    /// The end of the prompt sentence: `<device> wants to <this>`.
     pub fn prompt_text(self) -> &'static str {
         match self {
             Ability::Cast => "show its screen here",

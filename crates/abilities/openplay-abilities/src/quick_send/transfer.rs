@@ -104,7 +104,7 @@ impl std::fmt::Debug for FileOffer {
 #[derive(Clone, PartialEq, Eq)]
 pub struct IncomingOffer {
     pub id: TransferId,
-    /// "<name> (name chosen by the sender) wants to send you 2 files (1500 bytes)".
+    /// `<name> (name chosen by the sender) wants to send you 2 files (1500 bytes)`.
     pub text: String,
     /// The paths that will be used and their sizes. Every name in a path is
     /// already sanitised; the names are joined with `/` for showing only.
@@ -246,6 +246,7 @@ impl std::fmt::Debug for QuickSend {
 }
 
 impl QuickSend {
+    /// No transfer open, with these limits.
     pub fn new(limits: Limits) -> Self {
         Self {
             limits,

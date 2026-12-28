@@ -1,3 +1,5 @@
+//! Opens the receiver's window for the `openplay-receiver` binary: starts the
+//! network side first, then runs the egui window with the shared shell.
 use openplay_common::AppConfig;
 use tracing::error;
 

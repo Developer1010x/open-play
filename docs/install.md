@@ -1,8 +1,10 @@
 # Installing and running
 
-There are no packaged releases yet, so this means building from source. CI
-publishes Linux release binaries as build artifacts, but they are not signed and
-not a distribution channel.
+v0.2.0 has a Linux x86_64 tarball and `.deb` on
+[GitHub Releases](https://github.com/Developer1010x/open-play/releases). The
+rest of this page is about building from source. CI also publishes Linux release
+binaries as build artifacts, but they are not signed and not a distribution
+channel.
 
 ## What works on which platform
 
@@ -22,7 +24,7 @@ collects the report.
 
 CI's `cross-platform-check` job checks the crates that need neither GStreamer nor
 PipeWire on macOS and Windows. On macOS it also installs GStreamer and runs
-`cargo check` on `openplay-pipeline`, `-sender` and `-receiver`. On Windows the
+`cargo check` on `openplay-pipeline`, `-sender`, `-receiver` and `-app`. On Windows the
 `Windows build and test` job builds every crate and runs all the tests. See
 [contributing.md](contributing.md#ci-jobs).
 
@@ -202,13 +204,14 @@ sudo pacman -S cmake openssl libplist avahi gst-plugins-base
 brew install cmake libplist openssl@3
 ```
 
-Built on macOS on 13 December 2026 (`UxPlay version 1.73.7`); not yet built on
-Linux by this project.
+Built on macOS on 13 December 2026 (`UxPlay version 1.73.7`). On Linux,
+`.github/workflows/uxplay.yml` builds it in CI when the vendored code, the
+patches or the build script change.
 
 ### Sound
 
-Sound is optional, works only with OpenPlay, and is captured only on Linux. It
-needs these elements:
+Sound is optional, works with OpenPlay, and with AirPlay as Sound Only, and is
+captured only on Linux. OpenPlay needs these elements:
 
 | Element | Needed on | Ubuntu package |
 |---|---|---|
@@ -294,10 +297,11 @@ INFO openplay_pipeline::encoder: Selected encoder encoder=vah264enc label=... hw
 ```bash
 cargo build --release
 packaging/build-deb.sh          # writes dist/openplay_<version>_<arch>.deb
-sudo apt install ./dist/openplay_0.1.0_amd64.deb
+sudo apt install ./dist/openplay_0.2.0_amd64.deb
 ```
 
-The script stages the two binaries plus everything under `data/` (desktop entry,
+The script stages the three binaries (`openplay`, `openplay-sender` and
+`openplay-receiver`) plus everything under `data/` (desktop entry,
 AppStream metainfo, icon, and the D-Bus policy file Wi-Fi Direct needs), and
 computes the library `Depends` with `dpkg-shlibdeps` against the binaries it is
 about to ship, so that list cannot drift.
@@ -325,7 +329,8 @@ There is a manual, untested macOS `.dmg` workflow (`macos-dmg.yml`); see
 ## Flatpak
 
 A manifest exists at `flatpak/org.openplay.OpenPlay.yml`, along with a desktop
-entry, AppStream metainfo, D-Bus policy file under `data/`. **The manifest
-does not build yet** — it fetches crates with `cargo --offline` inside a sandbox
-that has no network and no vendored sources — and it is not published to a
-remote. See [packaging.md](packaging.md#flatpak).
+entry, AppStream metainfo, D-Bus policy file under `data/`. CI builds a bundle
+from it (`.github/workflows/flatpak.yml`, with the crate sources made by
+`scripts/flatpak-sources`). **EXPERIMENTAL:** nobody has installed it on a clean
+machine, and it is not published to a remote. See
+[packaging.md](packaging.md#flatpak).

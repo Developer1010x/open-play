@@ -90,24 +90,28 @@ class Notice(val title: String, val body: String) {
 
 /** One keyboard or mouse event. Key codes are Linux evdev codes, as in Rust. */
 sealed interface InputEvent {
+    /** A keyboard key went down ([pressed]) or up. */
     class Key(val code: Int, val pressed: Boolean) : InputEvent {
         override fun equals(other: Any?) = other is Key && other.code == code && other.pressed == pressed
         override fun hashCode() = 31 * code + pressed.hashCode()
         override fun toString() = "Key { .. }"
     }
 
+    /** The pointer moved by [dx], [dy]. */
     class PointerMotion(val dx: Double, val dy: Double) : InputEvent {
         override fun equals(other: Any?) = other is PointerMotion && other.dx == dx && other.dy == dy
         override fun hashCode() = 31 * dx.hashCode() + dy.hashCode()
         override fun toString() = "PointerMotion { .. }"
     }
 
+    /** A mouse button went down ([pressed]) or up. */
     class Button(val code: Int, val pressed: Boolean) : InputEvent {
         override fun equals(other: Any?) = other is Button && other.code == code && other.pressed == pressed
         override fun hashCode() = 31 * code + pressed.hashCode()
         override fun toString() = "Button { .. }"
     }
 
+    /** A scroll by [dx], [dy]. */
     class Scroll(val dx: Double, val dy: Double) : InputEvent {
         override fun equals(other: Any?) = other is Scroll && other.dx == dx && other.dy == dy
         override fun hashCode() = 31 * dx.hashCode() + dy.hashCode()

@@ -41,6 +41,7 @@ pub async fn start_miracast_cast(
 
 // ─── Miracast P2P (Wi-Fi Direct, Linux only) ──────────────────────────────────
 
+/// Casts to a Miracast sink over Wi-Fi Direct, found by its device address (Linux only).
 #[cfg(target_os = "linux")]
 pub async fn start_miracast_p2p_cast(
     peer_mac: &str,

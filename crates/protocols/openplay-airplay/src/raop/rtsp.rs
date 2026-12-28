@@ -170,8 +170,12 @@ pub struct RtspClient {
     user_agent: String,
     /// 64-bit id, hex. [owntone] sends the same value as `Client-Instance` and
     /// `DACP-ID`.
+    ///
+    /// [owntone]: super
     client_instance: String,
     /// 32-bit unsigned decimal: [owntone] notes a device that cannot take more.
+    ///
+    /// [owntone]: super
     active_remote: String,
     session: Option<String>,
 }

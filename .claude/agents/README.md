@@ -35,8 +35,9 @@ Skills in [`../skills/`](../skills/README.md) start these agents; shapes in [`do
 
 | Agent | Does | Writes? | Model |
 |---|---|---|---|
-| [code-reviewer](code-reviewer.md) | Review a diff for logic bugs, broken callers, unhandled Results and panics | no | inherit |
+| [code-reviewer](code-reviewer.md) | Review a diff (Rust, and Kotlin under `android/`) for logic bugs, broken callers, unhandled Results and panics | no | inherit |
 | [security](security.md) | Review a diff for secrets, unvalidated input, injection, unsafe deserialization and path traversal | no | inherit |
+| [contribution-reviewer](contribution-reviewer.md) | Review a pull request as a contribution: its body against its diff, scope, claims with no proof, invented names, licence and docs | no | inherit |
 | [crypto-reviewer](crypto-reviewer.md) | Review changes to pairing, SPAKE2, certificates or crypto constants | no | inherit |
 | [consent-reviewer](consent-reviewer.md) | Review changes near the receiver's Allow/code gate | no | inherit |
 | [protocol-reviewer](protocol-reviewer.md) | Review wire-format and state-machine changes for backward compatibility and PROTOCOL_VERSION correctness | no | inherit |

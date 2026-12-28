@@ -28,6 +28,7 @@ data class LinksView(
     val asks: Boolean get() = question != null || link != null || transfer?.stage is TransferStage.Offered
 }
 
+/** The ability question on screen: which sender asks, for which ability, and the sentence shown. */
 data class AbilityQuestion(
     val connection: ConnectionId,
     val prompt: AbilityPromptId,
@@ -36,6 +37,7 @@ data class AbilityQuestion(
     val text: String,
 )
 
+/** One ability one sender is allowed now, for its Stop button. */
 data class GrantView(
     val connection: ConnectionId,
     val sender: String,
@@ -44,8 +46,10 @@ data class GrantView(
     val connected: Boolean,
 )
 
+/** The Quick Send transfer on screen: its sender and the stage it is at. */
 data class TransferView(val connection: ConnectionId, val sender: String, val stage: TransferStage)
 
+/** Where a Quick Send transfer is: offered, receiving, saving, saved, or ended without every file. */
 sealed interface TransferStage {
     /** Waiting for Accept or Decline. [names] are the first few paths as they will be saved, already sanitised. */
     class Offered(val offer: Long, val text: String, val names: List<Pair<String, ULong>>, val count: Int, val total: ULong) :
@@ -53,17 +57,20 @@ sealed interface TransferStage {
         override fun toString() = "Offered"
     }
 
+    /** Accepted and arriving: bytes written so far, out of the total. */
     data class Receiving(val written: ULong, val total: ULong) : TransferStage
 
     /** Verified; being copied to where the person finds it. */
     data object Saving : TransferStage
 
+    /** Copied out: how many files, and the place named to the person. */
     data class Saved(val count: Int, val where: String) : TransferStage
 
     /** Over without every file, with a sentence for the person. */
     data class Ended(val text: String) : TransferStage
 }
 
+/** A Pick Up link waiting for Open or Dismiss. `toString` prints none of it. */
 class LinkView(
     val connection: ConnectionId,
     val id: LinkPromptId,

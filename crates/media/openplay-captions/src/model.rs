@@ -99,9 +99,11 @@ impl VerifiedModel {
         Self { name, path }
     }
 
+    /// The model's name in the pinned table.
     pub fn name(&self) -> &'static str {
         self.name
     }
+    /// Where the verified file is on disk.
     pub fn path(&self) -> &Path {
         &self.path
     }

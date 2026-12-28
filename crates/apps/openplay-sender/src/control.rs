@@ -152,10 +152,12 @@ impl CastControl {
         self.live.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Asks the cast to stop.
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
     }
 
+    /// Whether a stop was asked for.
     pub fn is_stopped(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
     }
@@ -207,10 +209,12 @@ impl CastControl {
         self.live().code = Code::Wanted;
     }
 
+    /// Whether the cast waits for the user to type the receiver's code.
     pub fn wants_code(&self) -> bool {
         matches!(self.live().code, Code::Wanted)
     }
 
+    /// Hands over the typed code. Ignored unless a code is wanted.
     pub fn submit_code(&self, code: String) {
         let mut live = self.live();
         if matches!(live.code, Code::Wanted) {
@@ -230,6 +234,7 @@ impl CastControl {
         }
     }
 
+    /// Marks that no code is needed.
     pub fn clear_code(&self) {
         self.live().code = Code::NotNeeded;
     }
@@ -264,10 +269,12 @@ impl CastControl {
         std::mem::take(&mut self.live().files.cancel)
     }
 
+    /// Set by the cast: what the window shows about the file transfer.
     pub fn set_file_send(&self, status: FileSend) {
         self.live().files.status = status;
     }
 
+    /// What the window shows about the file transfer.
     pub fn file_send(&self) -> FileSend {
         self.live().files.status.clone()
     }
@@ -294,14 +301,17 @@ impl CastControl {
         self.live().via_internet = via_internet;
     }
 
+    /// Whether the cast goes through a relay.
     pub fn via_internet(&self) -> bool {
         self.live().via_internet
     }
 
+    /// Whether files can be sent on this cast right now.
     pub fn files_possible(&self) -> bool {
         self.live().files.possible
     }
 
+    /// Where sharing clipboards with the receiver stands.
     pub fn clipboard(&self) -> ClipboardShare {
         self.live().clip.status.clone()
     }
@@ -331,6 +341,7 @@ impl CastControl {
         }
     }
 
+    /// Tells the cast that "Share clipboard" was pressed, only once.
     pub fn take_clipboard_start(&self) -> bool {
         std::mem::take(&mut self.live().clip.start)
     }
@@ -345,6 +356,7 @@ impl CastControl {
         live.clip.reading = None;
     }
 
+    /// Tells the cast about a clipboard Stop, only once.
     pub fn take_clipboard_stop(&self) -> bool {
         std::mem::take(&mut self.live().clip.stop)
     }
@@ -357,10 +369,12 @@ impl CastControl {
         }
     }
 
+    /// Gives the text to send to the cast, only once.
     pub fn take_clipboard_to_send(&self) -> Option<String> {
         self.live().clip.to_send.take()
     }
 
+    /// Keeps text from the receiver for the window. Dropped unless sharing is on.
     pub fn set_clipboard_arrived(&self, text: String) {
         let mut live = self.live();
         // The cast sees a Stop only on its next round.
@@ -385,6 +399,7 @@ impl CastControl {
         Some(text)
     }
 
+    /// Sets the sentence about the clipboard to show for a short while.
     pub fn set_clipboard_note(&self, note: String) {
         self.live().clip.note = Some((note, Instant::now()));
     }
@@ -413,6 +428,7 @@ impl CastControl {
         self.live().clip.reading
     }
 
+    /// The window no longer waits for the clipboard's text.
     pub fn end_clipboard_read(&self) {
         self.live().clip.reading = None;
     }
@@ -433,10 +449,12 @@ impl CastControl {
         live.clip.reading = None;
     }
 
+    /// Set by the cast: its live figures, or `None` when there are none.
     pub fn set_stats(&self, stats: Option<CastStats>) {
         self.live().stats = stats;
     }
 
+    /// The live figures of the cast, if any.
     pub fn stats(&self) -> Option<CastStats> {
         self.live().stats
     }

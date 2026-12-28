@@ -1,3 +1,5 @@
+//! Tests the text of each `CaptureError` and what `detect_session_type` returns on
+//! this platform.
 use openplay_capture::{detect_session_type, CaptureError};
 
 #[test]

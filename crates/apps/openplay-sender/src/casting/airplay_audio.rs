@@ -57,6 +57,7 @@ fn plan(target: &AirPlayAudioTarget, raop: Option<&RaopServiceInfo>) -> Result<R
     })
 }
 
+/// Sends this computer's sound to an AirPlay receiver until the cast ends.
 pub async fn start_airplay_audio_cast(
     target: AirPlayAudioTarget,
     tokio_handle: TokioHandle,

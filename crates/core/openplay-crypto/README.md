@@ -5,7 +5,7 @@ settings, the approval code and the remembered devices.
 
 > **Status: in use.** The receiver calls `CertificateManager::load_or_generate`
 > and serves `server_config()`. Pinning is **not** authentication; the approval
-> code is — see [docs/crypto.md](../../docs/crypto.md#the-approval-code).
+> code is — see [docs/crypto.md](../../../docs/crypto.md#the-approval-code).
 
 ## What it contains
 

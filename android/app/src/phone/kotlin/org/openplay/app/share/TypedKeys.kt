@@ -21,6 +21,7 @@ object TypedKeys {
         return if (shift) listOf(KEY_LEFTSHIFT to true) + tap + listOf(KEY_LEFTSHIFT to false) else tap
     }
 
+    /** A press and a release of one key, for keys that are not characters (Backspace, Enter). */
     fun tap(code: Int): List<Pair<Int, Boolean>> = listOf(code to true, code to false)
 
     private val map: Map<Char, Pair<Int, Boolean>> = buildMap {

@@ -131,6 +131,7 @@ sealed class Outgoing {
         override fun toString(): String = "Text(len: ${text.toByteArray(StandardCharsets.UTF_8).size})"
     }
 
+    /** Nothing may leave; [why] is the reason. */
     data class Refusal(val why: Refused) : Outgoing()
 }
 

@@ -1,0 +1,41 @@
+name: Question or documentation problem
+description: You are stuck, or a page of the docs is wrong or unclear
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        "I tried to do X and got lost at Y" is a real issue here: it usually
+        means the documentation is at fault. Please look at
+        [docs/README.md](https://github.com/Developer1010x/open-play/blob/master/docs/README.md)
+        and [docs/troubleshooting.md](https://github.com/Developer1010x/open-play/blob/master/docs/troubleshooting.md)
+        first.
+
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you trying to do?
+    validations:
+      required: true
+
+  - type: textarea
+    id: stuck
+    attributes:
+      label: Where did you get stuck?
+      description: The page, command or step, and what happened. Paste the command and its real output.
+    validations:
+      required: true
+
+  - type: input
+    id: page
+    attributes:
+      label: Which page or file?
+      description: If a page of the docs is wrong or unclear, name it.
+      placeholder: "docs/install.md"
+
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      description: OS and version, if it matters for the question.
+      placeholder: "Fedora 41, KDE, Wayland"

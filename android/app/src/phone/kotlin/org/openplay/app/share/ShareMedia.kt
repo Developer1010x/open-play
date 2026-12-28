@@ -185,6 +185,7 @@ class SenderPeer internal constructor(
     private val dataChannels: Boolean,
     private val log: (String) -> Unit,
 ) : Closeable {
+    /** Told when the peer connection is up, and when the media cannot go on. */
     interface Listener {
         fun onConnected() {}
 

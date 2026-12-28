@@ -34,6 +34,12 @@ ignore = [
     { id = "RUSTSEC-2026-0195", reason = """\
         quick-xml 0.30.0, unbounded memory in NsReader. Same copy and same reason as \
         RUSTSEC-2026-0194.""" },
+    { id = "RUSTSEC-2026-0724", reason = """\
+        zbus 4.4.0, a message with an unknown header field cuts the program off from D-Bus. \
+        Our own zbus is 5.19.1, which has the fix. This copy comes only from accesskit_unix \
+        (eframe 0.29), which talks to the accessibility bus of the same user; there is no \
+        fixed zbus 4. What can be lost is the screen reader's link to the window, and only a \
+        program of the same user can cause it. Remove this when eframe is upgraded from 0.29.""" },
 ]
 
 [licenses]

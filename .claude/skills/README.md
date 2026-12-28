@@ -1,6 +1,6 @@
 # Skills
 
-Slash commands that drive OpenPlay's workflow. Most start [agents](../agents/README.md) or do outward-facing work and are person-only; a couple only read and Claude may run them. They follow [`AGENTS.md`](../../AGENTS.md).
+Slash commands that drive OpenPlay's workflow. Most start [agents](../agents/README.md) or do outward-facing work. All are person-only except `/op-two-machine`, which Claude may also run. They follow [`AGENTS.md`](../../AGENTS.md).
 
 
 ## Plan

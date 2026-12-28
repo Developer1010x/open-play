@@ -25,6 +25,7 @@ class NsdBrowser(context: Context, private val onChange: (List<ReceiverTarget.Di
     private var lock: WifiManager.MulticastLock? = null
     private var listener: NsdManager.DiscoveryListener? = null
 
+    /** Starts browsing and takes the multicast lock. Does nothing while already browsing. */
     fun start() {
         if (listener != null) return
         lock = wifi?.createMulticastLock("openplay-share-browse")?.apply {
@@ -50,6 +51,7 @@ class NsdBrowser(context: Context, private val onChange: (List<ReceiverTarget.Di
         nsd.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, l)
     }
 
+    /** Stops browsing, drops the services waiting to be resolved and releases the multicast lock. */
     fun stop() {
         listener?.let {
             try {

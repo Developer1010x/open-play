@@ -1,3 +1,5 @@
+//! What a pipeline is told about the capture: `CaptureConfig` (size, framerate and,
+//! on Linux, the PipeWire fd and node ID), `Crop`, and the size after scaling down.
 /// Pixels to cut from each edge before encoding, to share only part of a screen.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Crop {
@@ -11,6 +13,7 @@ pub struct Crop {
 const MIN_CROPPED: u32 = 64;
 
 impl Crop {
+    /// True when nothing is cut from any edge.
     pub fn is_none(&self) -> bool {
         *self == Self::default()
     }

@@ -69,6 +69,7 @@ pub struct ClipboardAsk {
     pub via_internet: bool,
 }
 
+/// One device clipboards are shared with, as the window shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClipboardPeer {
     pub connection: ConnectionId,
@@ -78,6 +79,7 @@ pub struct ClipboardPeer {
     pub connected: bool,
 }
 
+/// Text from a device, waiting for the window to put it on the clipboard.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ArrivedText {
     /// Whose text it is, so that stopping one device does not drop text

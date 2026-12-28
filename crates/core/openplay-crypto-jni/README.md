@@ -4,12 +4,13 @@ The approval-code exchange and the remembered-device check of
 [`openplay-crypto`](../openplay-crypto/README.md) (`pairing.rs`) for the Android
 app, over JNI. Issue #184, APK step A1.
 
-> **Status: built; tested on the host and from a desktop JVM, never on Android.**
-> The facade (`src/facade.rs`) has unit tests, including tests against the
-> real `openplay-crypto` crate. The JNI functions have been called from Java 17
-> on macOS by a local smoke test, not committed (a Java file that declares the
-> methods below and exits non-zero on any wrong answer). The crate has never been
-> built for an Android target or loaded by ART. No app calls it yet.
+> **Status: built; tested on the host, from a desktop JVM, and in the Android app
+> on an x86_64 emulator. Never tried on an arm64 phone.** The facade
+> (`src/facade.rs`) has unit tests, including tests against the real
+> `openplay-crypto` crate. The JNI functions have been called from Java 17 on
+> macOS by a local smoke test, not committed (a Java file that declares the
+> methods below and exits non-zero on any wrong answer). The app loads the
+> library in `ReceiverController.kt` (see [android/README.md](../../../android/README.md)).
 
 ## What is in it
 
@@ -164,5 +165,4 @@ cargo test -p openplay-crypto-jni              # facade, pairing.rs, and against
 cargo build -p openplay-crypto-jni --release   # host: libopenplay_crypto_jni.{so,dylib}
 ```
 
-For Android, `cargo-ndk` with the `aarch64-linux-android` target and an NDK.
-Not tried.
+For Android, `scripts/android-jni-build` (needs an NDK).

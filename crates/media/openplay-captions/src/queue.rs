@@ -68,12 +68,14 @@ impl AudioQueue {
         self.stats.dropped += n as u64;
     }
 
+    /// Samples waiting in the queue.
     pub fn len(&self) -> usize {
         self.buf.len()
     }
     pub fn is_empty(&self) -> bool {
         self.buf.is_empty()
     }
+    /// Samples pushed, dropped and popped so far.
     pub fn stats(&self) -> QueueStats {
         self.stats
     }

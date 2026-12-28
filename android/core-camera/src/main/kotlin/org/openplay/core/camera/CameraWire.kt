@@ -32,6 +32,7 @@ object CameraWire {
     internal const val VERSION = 1
     internal const val CODEC_H264 = 1
 
+    /** The **start** message for these parameters. */
     fun start(p: StreamParams): ByteArray = byteArrayOf(
         START.toByte(), VERSION.toByte(), CODEC_H264.toByte(),
         (p.width shr 8).toByte(), p.width.toByte(),
@@ -40,8 +41,10 @@ object CameraWire {
         (p.bitrateKbps shr 24).toByte(), (p.bitrateKbps shr 16).toByte(), (p.bitrateKbps shr 8).toByte(), p.bitrateKbps.toByte(),
     )
 
+    /** The **started** message. */
     fun started(): ByteArray = byteArrayOf(STARTED.toByte())
 
+    /** The **stop** message with this code. */
     fun stop(code: StopCode): ByteArray = byteArrayOf(STOP.toByte(), code.wire.toByte())
 
     /** The messages for one access unit, or none if it is empty or over [maxFrameBytes]. */
@@ -136,23 +139,30 @@ sealed interface FromPhone {
     /** Part of a frame. */
     data object Nothing : FromPhone
 
+    /** A start message; [request] holds its parameters as sent. */
     data class Start(val request: StartRequest) : FromPhone
 
+    /** A whole frame has been put back together. Its toString shows the size only. */
     class FrameArrived(val frame: Frame) : FromPhone {
         override fun toString(): String = "FrameArrived(${frame.size} bytes)"
     }
 
+    /** The phone sent stop with this code. */
     data class Stop(val code: StopCode) : FromPhone
 
+    /** Not this protocol; [error] says what was wrong. */
     data class Broken(val error: CameraWireError) : FromPhone
 }
 
 /** A message from the computer, read on the phone (`FromComputer`). */
 sealed interface FromComputer {
+    /** The computer sent started. */
     data object Started : FromComputer
 
+    /** The computer sent stop with this code. */
     data class Stop(val code: StopCode) : FromComputer
 
+    /** Not this protocol; [error] says what was wrong. */
     data class Broken(val error: CameraWireError) : FromComputer
 }
 

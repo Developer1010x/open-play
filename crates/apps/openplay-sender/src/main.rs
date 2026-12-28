@@ -1,3 +1,5 @@
+//! The `openplay-sender` binary: reads the command line and the config, starts
+//! GStreamer and opens the sender's window.
 use clap::Parser;
 use tracing::{info, warn};
 
@@ -20,8 +22,9 @@ struct Args {
 }
 
 fn main() -> anyhow::Result<()> {
-    openplay_common::init_logging();
     let args = Args::parse();
+    openplay_common::close_own_console();
+    openplay_common::init_logging();
 
     info!("OpenPlay starting");
 

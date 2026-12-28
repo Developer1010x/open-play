@@ -85,6 +85,7 @@ impl Epoch {
 pub struct InboundInput(InputEvent);
 
 impl InboundInput {
+    /// Wraps an event as it arrived. Nothing is checked here.
     pub fn untrusted(event: InputEvent) -> Self {
         Self(event)
     }

@@ -1,3 +1,5 @@
+//! "Sound Only" sender pipeline for OpenPlay: an audio source, Opus, then
+//! `webrtcbin`, with no video. The audio chain is `attach_audio` in `sender_pipeline.rs`.
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -53,10 +55,12 @@ impl SoundSenderPipeline {
         &self.pipeline
     }
 
+    /// The `webrtcbin` element, for the WebRTC session layer (`webrtc.rs`).
     pub fn webrtcbin(&self) -> &gst::Element {
         &self.webrtcbin
     }
 
+    /// Sets the pipeline to Playing.
     pub fn start(&self) -> Result<()> {
         self.pipeline
             .set_state(gst::State::Playing)
@@ -65,6 +69,7 @@ impl SoundSenderPipeline {
         Ok(())
     }
 
+    /// Sets the pipeline to Null, which stops it.
     pub fn stop(&self) -> Result<()> {
         self.pipeline
             .set_state(gst::State::Null)
@@ -73,6 +78,7 @@ impl SoundSenderPipeline {
         Ok(())
     }
 
+    /// Installs `callback` as the bus's sync handler; it runs on the thread that posts each message.
     pub fn setup_bus_watch<F>(&self, callback: F) -> Result<()>
     where
         F: Fn(&gst::Bus, &gst::Message) -> gst::BusSyncReply + Send + Sync + 'static,

@@ -10,6 +10,10 @@ import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
+/**
+ * [LiveCaptions]: off by default, sound handed to the recogniser only while on, the bounded audio queue, how lines
+ * are shown and forgotten, and that `toString` never carries what was said.
+ */
 class LiveCaptionsTest {
     private class FakeBackend : SpeechBackend {
         var starts = 0

@@ -251,6 +251,9 @@ fn filled_button(
     enabled: bool,
     sense: egui::Sense,
 ) -> Response {
+    // egui gives a greyed out button the keyboard focus and drops it at once, so
+    // Tab would start again from the top and never pass the button.
+    let sense = if enabled { sense } else { egui::Sense::hover() };
     let button = egui::Button::new(RichText::new(text).size(16.0).strong().color(if enabled {
         text_on(fill)
     } else {
@@ -285,6 +288,8 @@ pub fn digit_pad(ui: &mut Ui, text: &mut String, max: usize) -> Vec<(char, egui:
     egui::Grid::new("openplay-digit-pad")
         .spacing([8.0, 8.0])
         .show(ui, |ui| {
+            // So that the word fits a key as wide as the others.
+            ui.spacing_mut().button_padding.x = 4.0;
             let keys = [
                 ('1', "1"),
                 ('2', "2"),
@@ -297,7 +302,8 @@ pub fn digit_pad(ui: &mut Ui, text: &mut String, max: usize) -> Vec<(char, egui:
                 ('9', "9"),
                 (' ', ""),
                 ('0', "0"),
-                ('<', "\u{232b}"),
+                // A word: the fonts have no backspace sign.
+                ('<', "Delete"),
             ];
             for (n, (value, label)) in keys.into_iter().enumerate() {
                 if label.is_empty() {
@@ -477,6 +483,7 @@ pub struct Notice {
 }
 
 impl Notice {
+    /// A notice that has not been seen yet.
     pub fn new(text: String) -> Self {
         Self { text, seen: None }
     }
@@ -487,6 +494,7 @@ impl Notice {
             .is_some_and(|seen| now.duration_since(seen) >= NOTICE_TIME)
     }
 
+    /// Draws the text, and notes the time it was first drawn in a focused window.
     pub fn show(&mut self, ui: &mut Ui, now: Instant) {
         let label = ui.label(RichText::new(&self.text).small().color(TEXT));
         // A new egui window draws its first frame invisibly.
@@ -864,6 +872,56 @@ mod tests {
             });
         }
         assert_eq!(text, "5");
+    }
+
+    #[test]
+    fn tab_passes_a_greyed_out_button() {
+        let ctx = themed();
+        let mut last_has_focus = false;
+        for _ in 0..2 {
+            let tab = egui::Event::Key {
+                key: egui::Key::Tab,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            };
+            frame(&ctx, vec![tab], |ui| {
+                let _ = ui.button("First");
+                primary_button(ui, "Start", ACCENT, Vec2::new(200.0, 48.0), false);
+                last_has_focus = ui.button("Last").has_focus();
+            });
+        }
+        assert!(last_has_focus);
+    }
+
+    #[test]
+    fn every_key_of_the_pad_has_its_signs_in_the_font_and_the_same_size() {
+        let ctx = themed();
+        apply_touch_sizes(&ctx);
+        let mut text = String::new();
+        let mut keys = Vec::new();
+        for _ in 0..2 {
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    keys = digit_pad(ui, &mut String::new(), 6);
+                });
+            });
+            text.clear();
+            for clipped in &output.shapes {
+                collect_text(&clipped.shape, &mut text);
+            }
+        }
+        assert!(text.contains("Delete"), "{text:?}");
+        for (key, rect) in &keys {
+            assert_eq!(rect.size(), keys[0].1.size(), "key {key:?}");
+        }
+        let font = egui::TextStyle::Button.resolve(&ctx.style());
+        let missing: Vec<char> = text
+            .chars()
+            .filter(|c| !c.is_whitespace() && !ctx.fonts(|f| f.has_glyph(&font, *c)))
+            .collect();
+        assert!(missing.is_empty(), "drawn as empty boxes: {missing:?}");
     }
 
     #[test]

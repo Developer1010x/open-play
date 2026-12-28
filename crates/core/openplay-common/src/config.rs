@@ -1,3 +1,6 @@
+//! `AppConfig`: the `config.toml` model with its defaults and limits, loading
+//! (with creation on first run), validation, the system overlay for a receiver,
+//! and saving. Also `stun_uri`, the check of a typed STUN server.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

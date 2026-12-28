@@ -42,6 +42,7 @@ pub enum Phase {
 }
 
 impl Phase {
+    /// True once playback has ended or failed.
     pub fn is_over(&self) -> bool {
         matches!(self, Phase::Ended(_) | Phase::Failed(_))
     }
@@ -70,10 +71,12 @@ impl MediaSession {
         Self { cmd_tx, phase_rx }
     }
 
+    /// Sends a command to the session task; nothing happens if the task has ended.
     pub fn send(&self, cmd: Command) {
         let _ = self.cmd_tx.send(cmd);
     }
 
+    /// The phase the session is in at this moment.
     pub fn phase(&self) -> Phase {
         self.phase_rx.borrow().clone()
     }

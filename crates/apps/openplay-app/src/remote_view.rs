@@ -508,6 +508,7 @@ impl eframe::App for Standalone {
     }
 }
 
+/// Opens the Remote View window and returns when it is closed.
 pub fn run_window(address: Option<String>, allow_no_password: bool) -> anyhow::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

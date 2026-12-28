@@ -8,6 +8,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
+/**
+ * [ReceivedFiles]: which names are half files, the clean-up after a killed run, and exporting
+ * verified files without writing over one or following a link.
+ */
 class ReceivedFilesTest {
     @TempDir
     lateinit var tmp: Path

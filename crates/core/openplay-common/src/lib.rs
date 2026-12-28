@@ -7,6 +7,7 @@
 //! See `docs/configuration.md` for what each key means to the user.
 
 mod config;
+mod console;
 mod error;
 mod logging;
 mod net;
@@ -17,6 +18,7 @@ pub use config::{
     stun_uri, AppConfig, DEFAULT_SCREENS, MAX_BITRATE_KBPS, MAX_FRAMERATE, MAX_SCREENS,
     MIN_BITRATE_KBPS, MIN_FRAMERATE,
 };
+pub use console::close_own_console;
 pub use error::OpenPlayError;
 pub use logging::{init_logging, init_logging_to_stderr};
 pub use net::is_tailscale_range;

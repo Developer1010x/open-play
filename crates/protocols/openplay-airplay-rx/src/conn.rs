@@ -96,6 +96,7 @@ struct Verifying {
     why: Why,
 }
 
+/// The state of one AirPlay control connection.
 pub struct Conn {
     id: u64,
     peer: String,
@@ -202,6 +203,7 @@ impl Conn {
         Outcome::Reply(Response::refused())
     }
 
+    /// Takes one request and says what the server does next (an [`Outcome`]).
     pub fn handle(&mut self, req: &Request, ports: &mut dyn Ports) -> Outcome {
         let m = req.method.as_str();
         let u = req.uri.as_str();

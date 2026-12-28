@@ -1,3 +1,5 @@
+//! Unit tests of Notice Sync: cleaning a notice, the per-app allow list, the
+//! grant check, the rate limits, the bounded queue, replace, withdraw and close.
 use openplay_crypto::pairing::PairedStore;
 
 use super::*;

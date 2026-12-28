@@ -7,9 +7,13 @@ issues #184 A1, #185 A2, #186 A3, #187 A4).
 > unit-tested on a desktop JVM. Both APKs run the OpenPlay receiver (#186, #187):
 > mDNS, the TLS signaling server, Allow and the code, and since #188 the cast's
 > video full screen (`docs/evidence/android-video/`: a Rust sender's real offer
-> through the app's TLS server and gate, on the emulator). It has run on
-> an emulator only (`docs/evidence/android-a3/`), never on a phone, and mDNS has
-> not been seen by a Linux `openplay list` (an emulator's NAT carries no
+> through the app's TLS server and gate, on the emulator). The OpenPlay cast has
+> been shown on an emulator (`docs/evidence/android-a3/`) and, by hand on
+> 25 December 2026, on one tablet (Lenovo TB-X304L, Android 8.1: casts to it from
+> a Linux laptop and a Mac, and the tablet sharing its screen; #188, #189, #190,
+> with no full log or photo kept), never on a phone;
+> the AirPlay page has run on that tablet (`docs/evidence/android-airplay/`). mDNS
+> has not been seen by a Linux `openplay list` (an emulator's NAT carries no
 > multicast). The
 > signaling server has been run against the real Rust client on one machine over
 > loopback (`scripts/android-net-interop`), and the gate with the real pairing code
@@ -21,20 +25,20 @@ issues #184 A1, #185 A2, #186 A3, #187 A4).
 | Module | What it holds |
 |---|---|
 | `core-protocol` | Pure Kotlin/JVM, no Android classes. Every `SignalingMessage` with a JSON codec that writes the same bytes as Rust, `validate()` with the same limits, `checkName`, and the receiver `Gate`: Allow, then the code or a remembered proof, one guess per Allow, `busy` for a second sender, cool-down, and the replies sent before Allow. |
-| `app` | The Android app (needs the SDK), in two flavours from one source tree (design note, section 9b). `phone` (`org.openplay`) will receive and share; `board` (`org.openplay.board`) only receives. Both receive through `src/main/.../receive/` (see "The receiver in the app" below). Code shared by both is in `src/main`; Share code goes in `src/phone`, package `org.openplay.app.share`, and never in `src/main`. Depends on `core-net` (and so `core-protocol`) and `core-crypto`. No AndroidX or other library. |
+| `app` | The Android app (needs the SDK), in two flavours from one source tree (design note, section 9b). `phone` (`org.openplay`) receives and shares; `board` (`org.openplay.board`) only receives. Both receive through `src/main/.../receive/` (see "The receiver in the app" below). Code shared by both is in `src/main`; Share code goes in `src/phone`, package `org.openplay.app.share`, and never in `src/main`. Depends on `core-net` (and so `core-protocol`) and `core-crypto`. No AndroidX or other library. |
 | `core-crypto` | Pure Kotlin/JVM. `Pairing`: the native methods of `crates/core/openplay-crypto-jni`, loaded only by `Pairing.load(<absolute path>)`. `JniPairingEngine`: the gate's `PairingEngine` over them, one call per method, so the real `pairing.rs` keeps every handle rule. `PairedSendersFile`: the remembered senders in Rust's `PairedStore` format (`paired-senders.json`, keys without colons in lower case, sorted; file 0600, directory 0700; a damaged file is moved aside and is an error, never read as empty). |
 | `core-net` | Pure Kotlin/JVM, no library beyond the JDK. `ReceiverIdentity`: a self-signed ECDSA P-256 certificate and key, saved as `openplay.crt.pem` / `openplay.key.pem` (key 0600, directory 0700) and loaded again; `Fingerprint.of` in the exact Rust format. `SignalingServer`: the TLS WebSocket server with the limits of `server.rs` (table below), handing each validated message to the thread that runs the `Gate` and offering a `GateTransport` for its replies. `ReceiverAdvertiser`: an interface only (see "What is missing"). `ReceiverSession`: the session loop joining the server's events to the `Gate` on one thread, with the person's taps (`decide`, `endSession`) posted to the same thread; messages other than the gate's go to the media layer only for a sender let in. It never logs a status or a message. |
 | `core-abilities` | Pure Kotlin/JVM, depends on `core-protocol` only. The ability rules of `crates/abilities/openplay-abilities` (`ability.rs`, `grants.rs`, the traits of `platform/mod.rs`), shared by Quick Send, Shared Clipboard, Pick Up, Notice Sync and touch control (#195-#199): `Ability` and its wire names, per-device grants (session by default, "always" only for `LINK` and `FILES` and only for a remembered device), and the one ability consent prompt (see "Ability rules" below). |
 | `core-links` | Pure Kotlin/JVM, no library beyond the JDK (and `core-protocol` for `checkName`). Shared Clipboard and Quick Send on their data channels: every frame of the `clipboard` and `files` channels, both ends of each, the same limits, refusals and timeouts as Rust, file name sanitising, and `DirectorySink` (a folder that is never overwritten or left). Also Pick Up's link check and pending-link prompt (`pickup/`, see "Pick Up (core-links)" below). Driven through `DataChannel`, which the app implements over its WebRTC library; WebRTC itself is not here. See "Shared Clipboard and Quick Send (core-links)" below. |
 | `core-notices` | Pure Kotlin/JVM, no Android classes (issue #198). The phone side of Notice Sync, ported from `crates/abilities/openplay-abilities/src/notice_sync`: `sanitize` with the same cleaning and limits, `AppAllowList` (empty by default), and `NoticeSource`, which applies the computer's checks in its order (grant, shape, allow list, per-app and global rate limits on an injected clock) so that nothing is sent for an app the person did not allow. Section "Notice Sync (core-notices)" below. |
-| `core-input` | Pure Kotlin/JVM, no Android classes (issue #199), depends on `core-abilities`. The phone's half of touch control: `SenderInput` ported from `input/sender.rs`, the host's limits (`InputLimits`, `checkButton`), `TouchTrackpad` (touches to relative motion, left click, long-press drag and two-finger scroll), and `TouchControl`, which releases everything on Stop, on revoke and when the link drops. Section "Touch control (core-input)" below. |
+| `core-input` | Pure Kotlin/JVM, no Android classes (issue #199), depends on `core-abilities` and `core-links`. The phone's half of touch control: `SenderInput` ported from `input/sender.rs`, the host's limits (`InputLimits`, `checkButton`), `TouchTrackpad` (touches to relative motion, left click, long-press drag and two-finger scroll), and `TouchControl`, which releases everything on Stop, on revoke and when the link drops. Section "Touch control (core-input)" below. |
 | `core-camera` | Pure Kotlin/JVM, no Android classes (issue #191). Camera Link, the phone as the computer's webcam, ported from `crates/abilities/openplay-abilities/src/camera_link`: `StreamParams` with the same limits, `FrameQueue` and `Watchdog`, the computer's `CameraLink` session, and `CameraShare`, the phone's end, which opens the camera only after the computer's Allow and never sends a frame the computer would refuse. The camera is the `CameraCapture` interface. Section "Camera Link (core-camera)" below. |
 | `core-drawing` | Pure Kotlin/JVM, no library beyond the JDK (issue #193). Presenter drawing over the video, ported from the receiver window (`crates/apps/openplay-receiver/src/window/annotate.rs`, `annotate/tidy.rs`, `layout.rs`): `Board` (strokes per sender, the five pens, undo on any tile, clear, the stroke and point limits, the 1-pixel step), `Tidy` (a finished stroke snapped to a line, arrow, box or ellipse), `Mapping` (where the picture goes in a view, letterboxed on whole pixels, and a touch to 0..1 across the picture and back) and `Presenter` (two fingers make no ink, Draw needs a sender, the spotlight order). Local only: nothing is sent or saved. Section "Drawing (core-drawing)" below. |
 | `core-reach` | Pure Kotlin/JVM, no library beyond the JDK (issue #200, EXPERIMENTAL). The client side of Reach, ported from `crates/net/openplay-reach`: `ReachId` (generate, parse with the same forgiving typing, the same check character), `RelayAddress` (`wss://`, `ws://` only for a loopback IP), the relay's control messages (`RelayMessage`, `ConnectRequest`, read by its own copy of `StrictJson`), and `ReachClient`: `park()` as a receiver (then `Parked.paired()`), `connect(id)` as a sender, each giving a `RelayPipe` (binary WebSocket frames as a byte stream) over JDK TLS and its own WebSocket client. `ReachTarget.typed` is the only way to make a sender's target, and connects once. See "Reach (core-reach)" below. |
 | `core-airplay` | Pure Kotlin/JVM, no library beyond the JDK. `AirPlayNative`: the native methods of `crates/protocols/openplay-airplay-rx-jni` (OpenPlay's Rust AirPlay receiver; no AirPlay, pairing or FairPlay code is written in Kotlin), and `AirPlayEvent`, the lines it reports. The app's `airplay/` package (both builds) is the "Receive from Apple devices" page: `AirPlayReceiver` (Allow, the code, remembered devices only when ticked, files 0600), `AirPlayDecoder` (`MediaCodec` hardware H.264 onto a surface, low-latency options tried from most to least, each frame released at the time Rust gives) and `AirPlayActivity`. Runs only while the page is open. One real Apple device mirrored to a Lenovo TB-X304L (Android 8.1) on 25 Dec 2026 (`docs/evidence/android-airplay/`); no sound. `./gradlew :core-airplay:test -Popenplay.airplayJniLib=<path>` calls the real Rust library. |
 | `core-media` | Android library (needs the SDK, built only where one is found, like `app`), issue #183/#188. The one WebRTC dependency, `io.github.webrtc-sdk:android` (libwebrtc m150, BSD-3; checks in the design note, section 17). `ReceiverMedia` answers the sender's offer for one admitted sender, held to H.264 and Opus (and the answer checked by core-protocol's `SdpCodecs`), trickle ICE both ways as `SignalingMessage`s, video to a `VideoSink`, and `stats()`. Instrumented tests only (`am instrument`, JUnit 3, no AndroidX); `InteropTest` answers the real Rust sender pipeline (`openplay-pipeline` example `offer_to_android`) and decoded 1280x720 H.264 at 30 fps on the emulator. Used by `app` in both flavours (#188); the board build is shrunk by R8 so libwebrtc's `ScreenCapturerAndroid` is not in it (see "The board cannot capture"). Never run on a phone. |
 | `core-sender` | Pure Kotlin/JVM (issues #190, #192). The phone as a **sender**: `ReceiverTarget` with two types, `Discovered` (from `_openplay._tcp`, TLS pinned to its `fp`, no fallback) and `Manual` (typed address, unpinned, the code binds the certificate this connection saw); the TLS pin; a WebSocket client; and `SenderHandshake`, the port of `handshake.rs`: a `session_accept` before the receiver proved the code or the remembered secret is refused, no timeout that accepts, Stop checked every 200 ms. `ShareSender` connects, sends `SessionRequest` (H.264, Opus only with sound on, the name sanitised) and runs the handshake; pairing is `JniSenderPairing` over core-crypto's JNI. See "Share screen (core-sender and the phone app)" below. |
-| `core-media` | Android library (needs the SDK, built only where one is found, like `app`), issue #183/#188. The one WebRTC dependency, `io.github.webrtc-sdk:android` (libwebrtc m150, BSD-3; checks in the design note, section 17). `ReceiverMedia` answers the sender's offer for one admitted sender, held to H.264 and Opus (and the answer checked by core-protocol's `SdpCodecs`), trickle ICE both ways as `SignalingMessage`s, video to a `VideoSink`, and `stats()`. Instrumented tests only (`am instrument`, JUnit 3, no AndroidX); `InteropTest` answers the real Rust sender pipeline (`openplay-pipeline` example `offer_to_android`) and decoded 1280x720 H.264 at 30 fps on the emulator. Not used by `app` yet; on the board it would trip `verifyBoard*NoCapture` (libwebrtc ships `ScreenCapturerAndroid`). Never run on a phone. |
+| `core-captions` | Pure Kotlin/JVM: live captions logic, replaying `fixtures/captions/`. Not used by `app`. |
 
 The Rust originals: `crates/core/openplay-protocol/src/message.rs` (wire format and
 limits) and `crates/apps/openplay-receiver/src/net/gate.rs` (the gate).
@@ -363,9 +367,11 @@ the per-ability modules (`quick_send`, `clipboard`, `notice_sync`, `input`); `ca
 
 ## Notice Sync (core-notices)
 
-The Rust side is the computer's (`notice_sync`, unit-tested, not wired); it has
-**no wire format yet**, so this module produces `NoticeMessage.Post` /
-`NoticeMessage.Withdraw` objects, not bytes. `fixtures/notices/` pins
+The Rust side is the computer's (`notice_sync`, wired in the receiver's
+`net/notices.rs`). `NoticeSource` produces `NoticeMessage.Post` /
+`NoticeMessage.Withdraw`, and `NoticeChannel` writes them on the `notices` data
+channel in the bytes pinned by `fixtures/notices/wire.json` (see "Touch control,
+Camera Link and Notice Sync from the phone"). `fixtures/notices/` also pins
 `sanitize` and scripted runs of `NoticeSync::handle`; `NoticeFixturesTest`
 replays them. Rules the phone adds, not in Rust:
 
@@ -389,9 +395,9 @@ The app side (phone build only, `app/src/phone/.../org/openplay/app/notices`):
   `EXTRA_TITLE`, text is `EXTRA_BIG_TEXT` or else `EXTRA_TEXT`.
 - `NoticeRelay` keeps the allow list and, per session, a fresh `NoticeSource`
   (granted on `attach`, revoked on `detach`), and passes what it sends to a
-  `NoticeTransport`. The only implementation is `InMemoryNoticeTransport`;
-  who attaches a real one (the session's ability grant and a data channel) is
-  not decided.
+  `NoticeTransport`. `attachChannel` puts one over the `notices` data channel
+  (during a share, after the computer's grant); `InMemoryNoticeTransport` is for
+  tests and the debug build.
 - `NoticeSettingsActivity` ("Notice Sync", a button on the phone's waiting page): notification access
   on or off, a button to the system page (`ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS`
   on API 30+), and one switch per app, all off: the launcher's apps, apps with
@@ -405,18 +411,17 @@ The app side (phone build only, `app/src/phone/.../org/openplay/app/notices`):
   has) attaches an in-memory transport and logs counts, never text. Run on the
   emulator in `docs/evidence/android-notices/`.
 
-Not built: the transport (a data channel and a message format, which need a
-`PROTOCOL_VERSION` decision), and nothing has run between a phone and a
-computer.
+Never tried on a real phone.
 
 ## Touch control (core-input)
 
-The Rust side is `crates/abilities/openplay-abilities/src/input` (logic only:
-no portal, no transport, never run on a real desktop). **Input events have no
-wire format yet**: `InputEvent` has no encoding, no data channel carries it, and
-there is no heartbeat message. So this module produces `OutboundInput` objects
-for an `InputSink`, not bytes, and the event notation in `fixtures/input/` is a
-test notation. `fixtures/input/` pins the limits and `SenderInput`;
+The Rust side is `crates/abilities/openplay-abilities/src/input`, wired in the
+receiver's `net/input.rs` (never run on a real desktop). This module produces
+`OutboundInput` objects for an `InputSink`; `InputChannel` writes them, and
+heartbeats, on the `input` data channel in the bytes pinned by
+`fixtures/input/wire.json` (see "Touch control, Camera Link and Notice Sync from
+the phone"). The event notation in the other `fixtures/input/` files is a test
+notation. `fixtures/input/` also pins the limits and `SenderInput`;
 `InputFixturesTest` replays them, and a Rust test
 (`the_host_plays_every_release_the_sender_gives`) shows the host plays every
 release `SenderInput` gives.
@@ -439,20 +444,17 @@ Trackpad mode only (#199 step 1), with the existing events:
   computer's watchdog, so the phone ends that drag too. A new grant is needed
   after any of these, and nothing held carries over.
 
-Undecided, so not built: the wire format and the data channel's name; the
-heartbeat the host's watchdog expects (without it the host ends the session
-after 10 s); the scroll unit (the host passes the value to its injector
-unchanged, and no injector exists); `PointerAbsolute` and the 0..=65535
-mapping of design note 7.7 (needs a threat model update); keys from the phone
-(none in v1); the code every time for Input (an open decision in
-`input/mod.rs`). Not built either: the computer's injector (RemoteDesktop
-portal), the switch, badge and Stop in the app, and any run on a device.
+Not built: `PointerAbsolute` and the 0..=65535 mapping of design note 7.7 (needs
+a threat model update). Undecided: the code every time for Input (an open
+decision in `input/mod.rs`). Never tried on a real phone.
 
 ## Camera Link (core-camera)
 
-Issue #191. The Rust side is the computer's (`camera_link/`: unit-tested, no
-data channel, never received a frame from a phone); it has **no wire format
-yet**, so this module produces and judges objects, not bytes.
+Issue #191. The Rust side is the computer's (`camera_link/`, wired in the
+receiver's `net/camera.rs`; never received a frame from a real phone).
+`CameraShare` produces and judges objects; `CameraChannel` carries them on the
+`camera` data channel in the bytes pinned by `fixtures/camera/wire.json` (see
+"Touch control, Camera Link and Notice Sync from the phone").
 `fixtures/camera/` (written by `cargo test -p openplay-abilities --test camera_fixtures`)
 pins the parameter rules, the queue and watchdog, and scripted runs of the
 real `CameraLink`; `CameraFixturesTest` replays every step, comparing the
@@ -478,12 +480,10 @@ the queue counters.
   closes the camera and drops the queue. `isCameraOn` is true whenever the
   share streams or the camera is open.
 
-Not decided, so not built: how the request, the answer, Stop and the frames
-travel (a data channel or RTP, and its messages; a `PROTOCOL_VERSION`
-question). Not built: the CameraX/Camera2 and MediaCodec `CameraCapture`, the
-foreground service and its notification, the screens, the computer's
-v4l2loopback writer (`DevicePath`/`DevicePolicy` stay in Rust; they are the
-computer's), and anything on a device.
+The `CameraCapture` (Camera2 and MediaCodec) and the screen are in the phone app.
+Not built: a foreground service for the camera and its notification.
+`DevicePath`/`DevicePolicy` stay in Rust; they are the computer's. Never tried on
+a real phone.
 
 ## Drawing (core-drawing)
 
@@ -600,8 +600,8 @@ that wraps it; whether Conscrypt does the same on Android is not known yet.
   page (Cancel always works, as on the desktop) and the cast. The display name
   is the device name, else the model, if it passes `checkName`. The waiting page
   also gives the screen's size and the Second Screen size to pick on the computer
-  for it (#189; the wire has no field for the receiver's size, so the person
-  picks it).
+  for it (#189). The receiver sends its screen size in `SessionAccept`
+  (`negotiated.screen`).
 - The cast (#188): `ReceiverSession` answers pings itself and hands SDP and ICE
   of a sender let in to `CastSessions`, which makes one `core-media`
   `ReceiverMedia` per sender when the gate lets it in, and one libwebrtc
@@ -795,21 +795,22 @@ emulator with the real Rust sender (`docs/evidence/android-links/`).
 - **Reach in the app (#200).** TLS over a pipe on Android (Conscrypt; only the
   JDK was used), STUN, the Reach screens (the app shows neither `ReachText` nor
   an ID yet), and phone media. Never tried between two networks, nor on a device.
-- **The cast on a real phone or tablet (#188, #189).** Video has been shown on
-  the emulator only, from a Rust sender on the same laptop through `adb forward`
-  (`docs/evidence/android-video/`). Not done: a 10-minute cast from a Linux
-  computer to a phone over Wi-Fi with a photo, hardware `MediaCodec` numbers,
-  sound heard (the emulator run sends silence), reconnecting after a lost
-  connection (a reconnect asks Allow again, as on the computer), and #189's
-  window dragged to a tablet on GNOME with its delay measured. The receiver's
-  size is not sent to the computer (no wire field; `PROTOCOL_VERSION` stays 3),
-  so the waiting page names the Second Screen size to pick. Data channels
-  (Quick Send, Clipboard) are not offered by the app's gate yet.
-- **Share on a real phone (#190, #192).** Shown on the emulator only, to a Rust
-  receiver on the laptop through a typed address: no real phone, no mDNS
-  discovery, no hardware encoder, no cast longer than a minute, and no
-  remembered receivers (every share asks for the code).
-  so the waiting page names the Second Screen size to pick.
+- **The cast on a real phone or tablet (#188, #189).** The evidence kept in the
+  repo is from the emulator, from a Rust sender on the same laptop through
+  `adb forward` (`docs/evidence/android-video/`). By hand on 25 December 2026 a
+  Linux laptop and a Mac cast to one tablet over Wi-Fi, and Second Screen ran
+  from the laptop to it (#188 and #189: no log or photo of the 10-minute run
+  kept, delay not measured). Not done: a run on a phone, a kept log and photo,
+  hardware `MediaCodec` numbers, a note on the sound, and reconnecting after a
+  lost connection (a reconnect asks Allow again, as on the computer). The receiver
+  sends its screen size in `SessionAccept` (`negotiated.screen`).
+- **Share on a real phone (#190, #192).** The evidence kept in the repo is from
+  the emulator, to a Rust receiver on the laptop through a typed address. By
+  hand on 25 December 2026 one tablet shared its screen to the laptop for about
+  23 minutes, and to a Mac (#190: no photo, and the ways of ending capture were
+  not each noted). The phone's sound was confirmed by hand on 28 December 2026
+  (#192: no log, and whether it was in sync was not noted). Not done: a phone,
+  and remembered receivers (every share asks for the code).
 - **Quick Send, Shared Clipboard and Pick Up on a phone (#195-#197).** Run on the
   emulator only, from a Rust sender on the same laptop. Not done: a 1 GB folder
   both ways, the phone as the sender of files, clipboard text or links, a
@@ -834,4 +835,3 @@ emulator with the real Rust sender (`docs/evidence/android-links/`).
   `Pairing`; they stay checked by `cargo test -p openplay-crypto-jni`.
 - The JNI library has been loaded by ART on the emulator (x86_64) only, never
   on an arm64 phone.
-- Bitrate hints from the receiver to the sender: the app sends none.

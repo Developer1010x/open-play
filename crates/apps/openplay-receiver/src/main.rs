@@ -1,3 +1,5 @@
+//! The `openplay-receiver` binary: reads the command line and the config,
+//! applies the system-wide config, starts GStreamer and opens the window (`app.rs`).
 mod app;
 
 use clap::Parser;
@@ -30,8 +32,9 @@ struct Args {
 }
 
 fn main() -> anyhow::Result<()> {
-    openplay_common::init_logging();
     let args = Args::parse();
+    openplay_common::close_own_console();
+    openplay_common::init_logging();
 
     info!("OpenPlay Receiver starting");
 

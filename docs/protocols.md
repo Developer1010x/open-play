@@ -3,7 +3,8 @@
 Three casting paths. All three are connected to the binaries and none is
 finished, so the "State" column describes evidence, not confidence.
 
-AirPlay and Miracast send **video only**. OpenPlay can also send computer sound
+AirPlay and Miracast screen casts send **video only** (AirPlay also has
+audio-only "Sound Only", below). OpenPlay can also send computer sound
 (Opus), if the user turns it on. See
 [architecture.md](architecture.md#the-three-casting-paths).
 
@@ -157,11 +158,10 @@ frames video, codec data and heartbeats onto it.
 Ed25519 signing and ChaCha20-Poly1305 are used in pair-setup M5/M6 (PIN flow
 only); X25519 ECDH is used in `pair_verify`.
 
-`hap_pairing.rs` provides SQLite helpers for paired devices (`init_paired_db`,
-`store_paired_device`, `load_paired_device`), but nothing outside the module's
-own unit tests calls them — pairings are not actually persisted between runs.
+Pairings are not saved between runs. `hap_pairing.rs` has a `PairedDevice` type
+(what `pair_verify` takes), but nothing stores one.
 
-### Audio ("Sound only", RAOP)
+### Audio ("Sound Only", RAOP)
 
 Sender only, Linux only (the sound comes from `pulsesrc` on the default output's
 monitor). **Not tested against real AirPlay hardware**: everything below is
@@ -176,7 +176,7 @@ lookup `crates/net/openplay-discovery/src/raop_lookup.rs`.
 
 Flow:
 
-1. Ticking **Sound only** with an AirPlay receiver selected calls
+1. Ticking **Sound Only** with an AirPlay receiver selected calls
    `start_airplay_audio_cast`. It browses `_raop._tcp` for up to 3 s for the
    record named `<deviceid without colons>@<name>`. That record gives the
    audio port (on old Apple TVs it is not the AirPlay port) and the TXT keys
@@ -390,8 +390,12 @@ WebRTC **data channel** on the peer connection the cast already has
 
 **Status.** The messages and the channels exist and are tested in-process
 (`tests/data_channel_loopback.rs`, `tests/protocol_test.rs`, the signaling
-loopback). **Two abilities use them: Quick Send (`files`) and Shared Clipboard
-(`clipboard`).** During a cast the
+loopback). **Five abilities use them: `files` (Quick Send), `clipboard`
+(Shared Clipboard), `input` (touch control), `camera` (Camera Link) and
+`notices` (Notice Sync).** The desktop sender asks for the first two; the
+Android app asks for the other three (their messages are in
+[architecture.md](architecture.md#ability-data-channels-input-camera-notices)).
+During a cast the
 sender asks for `files`; the receiver asks its user, answers `grant` or `deny`,
 and only after a grant keeps a `files` channel that sender opens
 (`crates/apps/openplay-receiver/src/net/files.rs`,
@@ -432,7 +436,7 @@ refuse to send if the types cannot be read. The types to look for are
 `ExcludeClipboardContentFromMonitorProcessing` (Windows). What GNOME passes on
 to an app is UNKNOWN.
 
-Every other ability request is answered with `unsupported`, and every other
+A request for any other ability is answered with `unsupported`, and every other
 channel is closed. A real cast with the base channel has not been run on two
 machines.
 

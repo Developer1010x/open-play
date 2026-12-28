@@ -35,6 +35,10 @@ fi
 
 arch="$(dpkg --print-architecture)"
 pkg="openplay_${version}_${arch}"
+# dpkg sorts "0.3.0-beta" after "0.3.0" (it reads "-beta" as a revision), so
+# the final release would not replace a beta. "~" sorts before it. Only the
+# control field changes; the file keeps the name the release workflow expects.
+deb_version="$(printf %s "$version" | tr - '~')"
 root="$(mktemp -d)"
 trap 'rm -rf "$root"' EXIT
 
@@ -192,7 +196,7 @@ runtime_deps="$gst_deps, $gui_deps, pipewire, xdg-desktop-portal"
 
 cat > "$root/DEBIAN/control" <<EOF
 Package: openplay
-Version: $version
+Version: $deb_version
 Section: video
 Priority: optional
 Architecture: $arch

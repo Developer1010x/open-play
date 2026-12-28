@@ -22,6 +22,7 @@ value class PromptId(val value: Long)
 
 /** Where the gate's replies go. The signaling server implements it. */
 interface GateTransport {
+    /** Sends one message to this connection. */
     fun send(connection: ConnectionId, message: SignalingMessage)
 
     /** Closes the connection after what was sent. */
@@ -30,6 +31,7 @@ interface GateTransport {
 
 /** What the receiver's screen shows (`Status` in the Rust receiver's `net/mod.rs`). */
 sealed interface GateStatus {
+    /** No prompt and no code is on screen. */
     data object Waiting : GateStatus
 
     /**
@@ -198,6 +200,7 @@ class Gate(
     /** Senders on screen, in joining order. */
     val admitted: List<Admitted> get() = active.toList()
 
+    /** Whether this connection belongs to a sender on screen. */
     fun isAdmitted(connection: ConnectionId): Boolean = active.any { it.connection == connection }
 
     /**

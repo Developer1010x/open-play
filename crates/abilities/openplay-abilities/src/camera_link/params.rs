@@ -28,6 +28,7 @@ impl Codec {
     }
 }
 
+/// Why announced stream parameters were refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum ParamError {
     #[error("only H.264 is accepted")]
@@ -55,6 +56,7 @@ pub struct StreamParams {
 }
 
 impl StreamParams {
+    /// Checks what the phone announced. A value outside the limits is an error.
     pub fn new(
         codec: &str,
         width: u32,

@@ -20,6 +20,7 @@ class TestTone(private val optedOut: Boolean) {
     private var running = false
     private var thread: Thread? = null
 
+    /** Starts playing the tone on a thread of its own. */
     fun start() {
         running = true
         thread = Thread({ play() }, "openplay-test-tone").apply {
@@ -29,6 +30,7 @@ class TestTone(private val optedOut: Boolean) {
         ShareService.log("test tone: playing${if (optedOut) ", capture not allowed" else ""}")
     }
 
+    /** Tells the playing thread to end; it stops and releases the audio track. */
     fun stop() {
         running = false
     }

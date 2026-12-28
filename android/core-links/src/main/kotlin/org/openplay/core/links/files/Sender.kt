@@ -21,6 +21,7 @@ enum class PlanError(val message: String) {
     IO("the files could not be read"),
 }
 
+/** Thrown when a [SendPlan] cannot be made; [error] says why. */
 class PlanException(val error: PlanError) : Exception(error.message)
 
 /**

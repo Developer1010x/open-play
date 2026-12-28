@@ -121,6 +121,9 @@ object SenderName {
 
 /** The random id of this install (`sender_id` in identity.rs): `openplay-` and 32 hex digits, made once. */
 object InstallId {
+    /**
+     * Reads the id saved at [path], or makes one and saves it there. If saving fails the new id is still returned.
+     */
     fun loadOrCreate(path: Path, pairing: SenderPairing): String {
         try {
             val saved = String(Files.readAllBytes(path), Charsets.UTF_8).trim()

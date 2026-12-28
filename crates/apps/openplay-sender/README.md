@@ -4,7 +4,7 @@ The sender program. It finds receivers on the local network and casts the screen
 to one of them by OpenPlay (WebRTC), AirPlay or Miracast.
 
 > **Status:** all three paths are wired. None is confirmed on real hardware or on
-> a second machine. See the [README](../../README.md#status).
+> a second machine. See the [README](../../../README.md#status-what-works-and-what-has-been-seen-working).
 
 ## Running
 
@@ -24,6 +24,12 @@ openplay-sender --pick-screen        # forget the remembered screen (Linux)
 - Receiver list, and **+ Add by address** for all three protocols
 - Quality presets: My config, Light (720p, 20 fps, 2 Mbps), Low latency, Balanced, Sharp
 - "Share computer sound" (OpenPlay only, off by default)
+- "Sound Only" (Linux; OpenPlay and AirPlay): sends the computer's sound, not
+  the screen
+- "Second Screen" (Linux, OpenPlay only): an extra screen on the receiver;
+  never tried with a real cast
+- "Send files..." and "Send a folder..." (Quick Send) on a live OpenPlay cast
+- "Reach ID..." (experimental): cast to a receiver on another network
 - "Stop after N min" (off by default, so casts have no time limit)
 - "Pause notifications while casting" (on by default, `do_not_disturb_while_casting`):
   KDE Plasma and GNOME only, restored when the last cast ends or the window
@@ -38,9 +44,11 @@ The 720p scaling of Light works for OpenPlay only.
 
 **`main.rs`** — arguments, GStreamer and config, then the window.
 
-**`app/`** (`SenderApp`) — the egui window: `mod.rs` (state, browsers, frame), `list.rs` (receiver list), `options.rs`, `casts.rs` (start/stop), `cast_view.rs` (running casts, footer), `add_dialog.rs` (add by address). Runs the three mDNS browsers and Wi-Fi Direct discovery, keeps the list and starts casts on its tokio runtime.
+**`lib.rs`** — the sharing side as a library, also used by the PC app.
 
-**`casting/`** — one file per protocol (`airplay.rs`, `miracast.rs`), shared `capture.rs`, and `openplay/` split into `connect.rs`, `handshake.rs` (Allow wait and code proof, security-relevant), `identity.rs` and `session.rs`.
+**`app/`** (`SenderApp`) — the egui window: `mod.rs` (state, browsers, frame), `list.rs` (receiver list), `options.rs`, `casts.rs` (start/stop), `cast_view.rs` (running casts, footer), `add_dialog.rs` (add by address), `reach_dialog.rs` (Reach ID), `files.rs` (Quick Send), `clipboard.rs` (Shared Clipboard), `media.rs` (play a file on a DLNA TV), `actions.rs` (shortcuts and tray). Runs the three mDNS browsers and Wi-Fi Direct discovery, keeps the list and starts casts on its tokio runtime.
+
+**`casting/`** — `airplay.rs`, `airplay_audio.rs` (Sound Only to AirPlay), `miracast.rs`, shared `capture.rs`, and `openplay/` split into `connect.rs`, `handshake.rs` (Allow wait and code proof, security-relevant), `identity.rs`, `session.rs`, `files.rs`, `clipboard.rs` and `reach.rs`.
 - `start_openplay_cast()` — capture, connect (pinned if discovered, unpinned if added by IP), approval by code or remembered secret, then `SenderPipeline` (or `SoundSenderPipeline` for Sound Only, which skips the screen capture), SDP and ICE. Reconnects if an approved session is lost.
 - `start_airplay_cast()` — capture, `AirPlaySession`, `AirPlaySenderPipeline`.
 - `start_miracast_cast()` — capture, RTSP negotiation, `MiracastSenderPipeline`.
@@ -52,7 +60,11 @@ The 720p scaling of Light works for OpenPlay only.
 
 **`receiver_list.rs`** — one list type for receivers from all sources.
 
+**`remembered.rs`** — receivers added by address, kept across restarts.
+
+**`awake.rs`** — keeps the computer awake while it casts.
+
 ## Files and settings
 
 Settings come from `AppConfig` (`openplay-common`). The data directory holds
-`paired-receivers.json` (owner only) and `sender-id`.
+`paired-receivers.json` (owner only), `sender-id` and `manual-receivers.json`.

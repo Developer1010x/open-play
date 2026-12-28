@@ -10,10 +10,11 @@
 //! pushed up as Java arrays: the app's decoder thread hands its input buffer
 //! down and the frame is copied into it once.
 //!
-//! All rules are in [`facade`], where host tests reach them; [`jni_api`] only
+//! All rules are in [`facade`], where host tests reach them; `jni_api` only
 //! converts arguments. See README.md for the Kotlin declarations.
 //!
-//! **Never tried with an Apple device.**
+//! **One real cast** with an Apple device (25 December 2026,
+//! `docs/evidence/android-airplay/`).
 
 pub mod facade;
 mod jni_api;

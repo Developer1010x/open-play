@@ -31,6 +31,7 @@ import java.nio.file.attribute.PosixFilePermissions
  * skips the code, never Allow.
  */
 class AirPlayReceiver(context: Context, private val name: String, private val listener: Listener) {
+    /** Who is told what the receiver is doing; the page implements it. */
     interface Listener {
         /** Main thread. */
         fun onState(state: State)
@@ -39,6 +40,7 @@ class AirPlayReceiver(context: Context, private val name: String, private val li
         fun onEvent(event: AirPlayEvent)
     }
 
+    /** What the page shows: starting, failed, waiting for a device, the Allow prompt, the code, or a cast. */
     sealed interface State {
         data object Starting : State
 

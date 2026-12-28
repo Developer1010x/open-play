@@ -36,6 +36,7 @@ enum class FrameError(val message: String, val rustName: String) {
     VERSION("the frame format version is not supported", "Version"),
 }
 
+/** Thrown when a frame cannot be read or written; [error] says why. */
 class FrameException(val error: FrameError) : Exception(error.message)
 
 /** Why the receiver ended a transfer (`FailCode`). A fixed list: never text from the peer. */
@@ -110,6 +111,7 @@ sealed class Control(val name: String) {
 
 /** One frame, as read from or written to the channel. toString never shows a name or a byte. */
 sealed class Frame {
+    /** A control frame: one [Control] message. */
     class ControlFrame(val control: Control) : Frame() {
         override fun equals(other: Any?) = other is ControlFrame && other.control == control
         override fun hashCode() = control.hashCode()

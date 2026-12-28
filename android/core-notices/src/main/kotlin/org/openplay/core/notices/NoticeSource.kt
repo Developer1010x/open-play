@@ -79,6 +79,7 @@ sealed class Outcome {
     /** Send these, in order. */
     data class Send(val messages: List<NoticeMessage>) : Outcome()
 
+    /** Nothing is sent. [reason] names the check that stopped it; [error] is the broken rule, when there is one. */
     data class Dropped(val reason: DropReason, val error: NoticeError? = null) : Outcome()
 
     /** A dismissal of a notice that was never sent, or no longer tracked. */
@@ -98,6 +99,7 @@ sealed class Outcome {
 class NoticeIds(sessionKey: ByteArray = ByteArray(32).also { SecureRandom().nextBytes(it) }) {
     private val mac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(sessionKey.copyOf(), "HmacSHA256")) }
 
+    /** The id sent in place of this listener key, made as the class comment says. */
     fun idFor(key: String): String =
         synchronized(mac) { mac.doFinal(key.toByteArray(Charsets.UTF_8)) }
             .copyOf(16).joinToString("") { "%02x".format(it) }
@@ -139,6 +141,7 @@ class NoticeSource(
     private val sent = LinkedHashMap<String, String>()
     private val stats = Stats()
 
+    /** A copy of the counters. */
     fun stats(): Stats = stats.copy()
 
     /** The computer granted `Ability::Notices` for this session. */

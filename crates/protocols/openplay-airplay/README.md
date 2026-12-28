@@ -13,7 +13,7 @@ device discovery through stream setup to per-frame video delivery.
 > this was not built; see docs/crypto.md. Transient pairing was reported working
 > against a Mac (issue #27; not independently reproduced, no log in the repo). Mirroring is not confirmed against any receiver.
 > `fairplay.rs` uses an invented key derivation and **has no callers**. Read
-> [docs/crypto.md](../../docs/crypto.md) before debugging a receiver that rejects
+> [docs/crypto.md](../../../docs/crypto.md) before debugging a receiver that rejects
 > a connection.
 
 ## Protocol phases
@@ -22,16 +22,16 @@ device discovery through stream setup to per-frame video delivery.
 
 1. **Negotiation** (`http_session.rs`) — `GET /info`, then `POST /stream` with a binary plist. A missing mirroring feature bit only logs a warning.
 
-2. **HAP pairing** (`hap_pairing.rs`), only if `POST /stream` answers 401, 403, 404, 470 or 501 — transient pair-setup (PIN `3939`), then `POST /stream` over the encrypted channel (`control_channel.rs`). PIN pairing, `pair_verify` and the SQLite pairing store exist, but the session does not use them.
+2. **HAP pairing** (`hap_pairing.rs`), only if `POST /stream` answers 401, 403, 404, 470 or 501 — transient pair-setup (PIN `3939`), then `POST /stream` over the encrypted channel (`control_channel.rs`). PIN pairing and `pair_verify` exist, but the session does not use them.
 
 3. **Mirror stream** (`mirror_stream.rs`), unauthenticated receivers only — TCP stream of 128-byte `MirrorHeader`s, each followed by its payload. The casting loop sends SPS/PPS codec data first, then video frames; the session adds a heartbeat every 2 seconds.
 
 There is no FairPlay step. The mirroring session sends video only.
 
-## Audio ("Sound only", `raop/`)
+## Audio ("Sound Only", `raop/`)
 
 Classic AirPlay audio (RAOP) is a separate session, `raop::RaopSession`, used
-by the sender's **Sound only** option on Linux. **Not tested against real
+by the sender's **Sound Only** option on Linux. **Not tested against real
 AirPlay hardware.**
 
 1. **RTSP** (`raop/rtsp.rs`) on the receiver's `_raop._tcp` port: `OPTIONS`,
@@ -44,7 +44,7 @@ AirPlay hardware.**
 3. **Encryption** (`raop/crypto.rs`): none when the receiver allows it (`et=0`);
    otherwise the `et=1` scheme, AES-128-CBC with the key RSA-OAEP-wrapped under
    Apple's published public key (SHA-256 of the modulus pinned in a test; see
-   [docs/crypto.md](../../docs/crypto.md)). Receivers that want FairPlay,
+   [docs/crypto.md](../../../docs/crypto.md)). Receivers that want FairPlay,
    MFi-SAP, a password or pairing are refused with a reason
    (`raop/receiver_txt.rs`).
 

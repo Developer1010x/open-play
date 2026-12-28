@@ -1,3 +1,5 @@
+//! Tests of the OpenPlay and AirPlay TXT records, the service type constants and
+//! the receiver info structs.
 use openplay_discovery::{
     airplay_record::AirPlayTxtRecord, AirPlayReceiverInfo, MiracastReceiverInfo, ReceiverInfo,
     TxtRecord, AIRPLAY_SERVICE_TYPE, SERVICE_TYPE,

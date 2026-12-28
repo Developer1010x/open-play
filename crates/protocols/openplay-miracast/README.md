@@ -37,7 +37,7 @@ Miracast uses RTSP for capability negotiation (M1–M7 messages) and RTP/UDP for
 5. **M6** — SETUP: the sink gives the RTP destination port.
 6. **M7** — PLAY: streaming begins.
 
-Once M7 completes, `MiracastSession` emits `SessionEvent::Ready` with the negotiated resolution, framerate, and RTP destination. The sender then builds a `MiracastSenderPipeline` and streams H.264 in MPEG-TS over RTP/UDP. The negotiated resolution and framerate are not applied to that pipeline, which has no scaler.
+Once M7 completes, `MiracastSession` emits `SessionEvent::Ready` with the negotiated resolution, framerate, and RTP destination. The sender then builds a `MiracastSenderPipeline` and streams H.264 in MPEG-TS over RTP/UDP. The pipeline scales and letterboxes to the negotiated resolution and framerate.
 
 M7 is not the end of the RTSP conversation. The media leaves over UDP and tells the sink nothing about our liveness, so the session lives on the control connection: `serve_control_channel` holds it open for the whole cast, pings the sink every 10 seconds (`GET_PARAMETER` with no body, the RFC 2326 §10.8 ping), answers the sink's own requests, and returns only when the sink sends TEARDOWN, stops answering, or drops the connection.
 

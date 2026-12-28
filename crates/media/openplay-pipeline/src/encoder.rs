@@ -1,3 +1,5 @@
+//! Encoder choice and setup: `EncoderType`, `probe_best_encoder`, bitrate settings,
+//! and the capture source and H.264 decoder element of each platform.
 use gstreamer as gst;
 use gstreamer::prelude::*;
 use tracing::{debug, info, warn};
@@ -69,9 +71,11 @@ impl EncoderType {
 /// this platform.
 ///
 /// Priority on each platform:
-/// - **Linux**: vah264enc (VA-API) → nvh264enc (NVENC) → x264enc
+/// - **Linux**: vah264enc (VA-API) → vah264lpenc (VA-API low-power) →
+///   vaapih264enc (old `gstreamer-vaapi`) → nvh264enc (NVENC) → x264enc
 /// - **macOS**: vtenc_h264 (VideoToolbox) → x264enc
 /// - **Windows**: mfh264enc (Media Foundation) → nvh264enc (NVENC) → x264enc
+/// - **Anything else**: x264enc
 pub fn probe_best_encoder() -> Result<EncoderType, PipelineError> {
     let candidates = platform_encoder_candidates();
     let registry = gst::Registry::get();

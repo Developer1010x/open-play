@@ -18,7 +18,7 @@ mDNS service advertisement and browsing for all three protocols supported by Ope
 
 **`AirPlayTxtRecord`** — parses AirPlay mDNS TXT records. Required field: `deviceid`. Optional: `features`, `model`, `pk`, `flags`, `srcvers`, `protovers`.
 
-**`AirPlayFeatures`** is in `openplay-airplay`; the feature bits are linked from the record.
+The record keeps `features` as text; `AirPlayFeatures` in `openplay-airplay` parses it.
 
 ### Miracast receivers
 

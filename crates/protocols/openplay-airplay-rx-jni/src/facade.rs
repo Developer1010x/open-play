@@ -57,6 +57,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
+    /// The code as an upper-case text name.
     pub fn name(self) -> &'static str {
         match self {
             ErrorCode::UnknownHandle => "UNKNOWN_HANDLE",
@@ -499,6 +500,7 @@ impl Registry {
         Ok(())
     }
 
+    /// The control port of the receiver behind `handle`.
     pub fn port(&self, handle: i64) -> Result<u16> {
         Ok(self.get(handle)?.port)
     }

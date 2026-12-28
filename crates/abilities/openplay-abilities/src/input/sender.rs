@@ -28,6 +28,7 @@ impl AuthenticatedGranted {
     }
 }
 
+/// The states of the sending switch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SenderState {
     Idle,
@@ -36,6 +37,7 @@ pub enum SenderState {
     Released,
 }
 
+/// Why the switch refused a call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum SenderError {
     #[error("not armed")]
@@ -76,6 +78,7 @@ impl SenderInput {
         self.state
     }
 
+    /// From `Idle` or `Released` to `Armed`. Refused in any other state.
     pub fn arm(&mut self, granted: AuthenticatedGranted) -> Result<(), SenderError> {
         let AuthenticatedGranted(()) = granted;
         match self.state {
