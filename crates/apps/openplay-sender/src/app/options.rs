@@ -178,11 +178,18 @@ impl SenderApp {
                 );
             }
 
-            ui.checkbox(
-                &mut self.config.do_not_disturb_while_casting,
-                "Pause notifications while casting",
+            // Shown unticked where it does nothing; the setting itself is kept.
+            let can_pause = self.dnd.is_supported();
+            let mut pause = self.config.do_not_disturb_while_casting && can_pause;
+            ui.add_enabled(
+                can_pause,
+                egui::Checkbox::new(&mut pause, "Pause notifications while casting"),
             )
-            .on_hover_text("So chat pop-ups do not show on the shared screen");
+            .on_hover_text("So chat pop-ups do not show on the shared screen")
+            .on_disabled_hover_text("OpenPlay cannot pause notifications on this system yet");
+            if can_pause {
+                self.config.do_not_disturb_while_casting = pause;
+            }
             let dnd_note = if self.dnd.is_paused() {
                 Some("Notifications paused while casting")
             } else if self.dnd.could_not_pause() {
