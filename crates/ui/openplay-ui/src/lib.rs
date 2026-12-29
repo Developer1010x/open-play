@@ -398,18 +398,27 @@ fn clipboard_write_id() -> egui::Id {
 /// which the late text would replace, so it is dropped and they are told.
 pub const CLIPBOARD_MAX_WAIT: Duration = Duration::from_secs(60);
 
+/// Whether a clipboard write needs the window to have focus on this system.
+///
+/// Wayland ignores a write from a window that is not focused, and says
+/// nothing, so there the text waits. macOS takes a write from any window, and
+/// there the person is usually in another app when text arrives from the
+/// other device (#239). Windows is not tried yet and keeps the wait.
+pub const CLIPBOARD_WRITE_NEEDS_FOCUS: bool = cfg!(not(target_os = "macos"));
+
 /// Whether text may be put on the system clipboard in this frame. Two
 /// conditions:
 ///
 /// - Nothing was put there yet in this frame. A second write would replace
 ///   the first unseen, so text that arrives meanwhile waits for the next frame.
-/// - The window has focus. Some systems (Wayland) ignore a clipboard write
-///   from a window that is not focused, and say nothing; the text would be
-///   lost while the screen said it was copied. It waits until the window is
-///   focused, up to [`CLIPBOARD_MAX_WAIT`].
+/// - Where [`CLIPBOARD_WRITE_NEEDS_FOCUS`] holds, the window has focus. A
+///   write from a window that is not focused would be lost there while the
+///   screen said it was copied. It waits until the window is focused, up to
+///   [`CLIPBOARD_MAX_WAIT`].
 pub fn clipboard_free(ctx: &egui::Context) -> bool {
     let pass = ctx.cumulative_pass_nr();
-    ctx.input(|i| i.focused) && ctx.data(|d| d.get_temp::<u64>(clipboard_write_id())) != Some(pass)
+    (!CLIPBOARD_WRITE_NEEDS_FOCUS || ctx.input(|i| i.focused))
+        && ctx.data(|d| d.get_temp::<u64>(clipboard_write_id())) != Some(pass)
 }
 
 /// How much of a line is shown in a [`clipboard_arrival_text`].
@@ -1025,6 +1034,21 @@ mod tests {
             assert_eq!(output.platform_output.copied_text, "first");
         }
         assert_eq!(seen, [true, false, true, false]);
+    }
+
+    /// A window without focus may write only where the system takes the
+    /// write (#239): on macOS it may, elsewhere the text waits.
+    #[test]
+    fn a_window_without_focus_writes_only_where_the_system_takes_it() {
+        let ctx = egui::Context::default();
+        let mut free = None;
+        let input = egui::RawInput {
+            focused: false,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| free = Some(clipboard_free(ctx)));
+        assert_eq!(free, Some(!CLIPBOARD_WRITE_NEEDS_FOCUS));
+        assert_eq!(CLIPBOARD_WRITE_NEEDS_FOCUS, !cfg!(target_os = "macos"));
     }
 
     #[test]
