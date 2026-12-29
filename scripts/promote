@@ -1,0 +1,136 @@
+#!/bin/sh
+# Move tested code one step along: dev -> testing, or testing -> master.
+#
+#   scripts/promote testing            open (or find) the pull request dev -> testing
+#   scripts/promote master             open (or find) the pull request testing -> master
+#   scripts/promote testing --apply    move testing up to dev, if that pull request is green
+#   scripts/promote master --apply     move master up to testing, likewise
+#
+# The three branches are one line of commits: master is behind testing, testing
+# is behind dev. Promoting moves a branch forward along that line (a
+# fast-forward), so the commit that was tested is the commit that lands, with
+# the same id. Do NOT press GitHub's merge button on a promotion pull request:
+# squash and rebase both make new commits, after which the branches no longer
+# share a line and the next promotion conflicts.
+#
+# --apply pushes to a protected branch, and only when every check named in
+# scripts/required-checks passed on that exact commit in the promotion pull
+# request, and no other check on it failed. GitHub then marks the pull request
+# as merged by itself. This script is the gate: GitHub does not hold an
+# administrator to the required checks. It is an outward-facing action: a
+# person runs it, not an AI unasked (see AGENTS.md).
+#
+# Needs git and the `gh` CLI, authenticated.
+set -eu
+
+to=${1:-}
+apply=no
+[ "${2:-}" = --apply ] && apply=yes
+case "$to" in
+    testing) from=dev ;;
+    master) from=testing ;;
+    -h | --help | '') sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "error: promote to 'testing' or to 'master', not '$to'" >&2; exit 2 ;;
+esac
+[ $# -le 2 ] || { echo "error: too many arguments" >&2; exit 2; }
+[ $# -lt 2 ] || [ "$2" = --apply ] || { echo "error: unknown option: $2" >&2; exit 2; }
+
+here=$(dirname "$0")
+command -v gh >/dev/null 2>&1 || { echo "error: gh CLI not found" >&2; exit 1; }
+sh "$here/check-promotion" "$to" "$from" yes >/dev/null
+
+git fetch --quiet origin "$from" "$to"
+from_sha=$(git rev-parse "origin/$from")
+to_sha=$(git rev-parse "origin/$to")
+if [ "$from_sha" = "$to_sha" ]; then
+    echo "Nothing to promote: $to is already at $from ($(git rev-parse --short "$from_sha"))."
+    exit 0
+fi
+if ! git merge-base --is-ancestor "$to_sha" "$from_sha"; then
+    echo "error: $to has commits that $from does not, so it cannot move forward to $from." >&2
+    echo "       Someone merged into $to another way. The commits only in $to:" >&2
+    git log --oneline "$from_sha..$to_sha" >&2
+    exit 1
+fi
+count=$(git rev-list --count "$to_sha..$from_sha")
+
+repo=$(gh repo view --json nameWithOwner -q .nameWithOwner)
+# A fork can have a branch of the same name; only this repository's counts.
+pr=$(gh pr list -R "$repo" --base "$to" --head "$from" --state open \
+    --json number,isCrossRepository -q 'map(select(.isCrossRepository | not)) | .[0].number // ""')
+
+if [ -z "$pr" ]; then
+    if [ "$apply" = yes ]; then
+        echo "error: no open pull request $from -> $to. Run scripts/promote $to first and wait for its checks." >&2
+        exit 1
+    fi
+    body=$(mktemp)
+    trap 'rm -f "$body"' EXIT
+    {
+        printf '## The issue\n\nPromote `%s` to `%s`: %s commit(s) that are in `%s` and not yet in `%s`.\n\n' "$from" "$to" "$count" "$from" "$to"
+        git log --reverse --format='- %s (%h)' "$to_sha..$from_sha"
+        printf '\n## Root cause\n\nnone: this is a promotion, not a fix.\n\n'
+        printf '## Duplicates\n\nnone found\n\n'
+        printf '## The fix\n\nNo new change. `%s` moves forward to `%s` (%s) with `scripts/promote %s --apply`, not with the merge button.\n\n' "$to" "$from" "$(git rev-parse --short "$from_sha")" "$to"
+        printf '## How it was verified\n\nEach commit passed CI in its own pull request into `dev`. The checks on this pull request run on the exact commit that will land.\n'
+        if [ "$to" = master ]; then
+            printf 'What was tried by hand on `testing` before this: TO FILL (who, which machines, what was seen).\n'
+        fi
+        printf '\n## Why it matters\n\n'
+        if [ "$to" = master ]; then
+            printf 'Releases are cut from `master` only.\n\n'
+        else
+            printf '`testing` is what is tried by hand before anything reaches `master`.\n\n'
+        fi
+        printf '## Anything reviewers should know\n\nDo not squash or rebase this pull request. See CONTRIBUTING.md, "Branches".\n'
+    } >"$body"
+    sh "$here/check-pr-body" "$body" >/dev/null
+    gh pr create -R "$repo" --base "$to" --head "$from" --title "promote: $from -> $to ($count commits)" --body-file "$body"
+    echo "Opened. When its checks are green: scripts/promote $to --apply"
+    exit 0
+fi
+
+echo "Pull request #$pr: $from -> $to, $count commit(s), $(git rev-parse --short "$to_sha") -> $(git rev-parse --short "$from_sha")"
+if [ "$apply" != yes ]; then
+    gh pr checks "$pr" -R "$repo" || true
+    echo "When every check is green: scripts/promote $to --apply"
+    exit 0
+fi
+
+head=$(gh pr view "$pr" -R "$repo" --json headRefOid -q .headRefOid)
+if [ "$head" != "$from_sha" ]; then
+    echo "error: the pull request is at $(printf %.7s "$head") but origin/$from is at $(git rev-parse --short "$from_sha"); wait for GitHub and run again." >&2
+    exit 1
+fi
+checks=$(gh pr checks "$pr" -R "$repo" 2>/dev/null || true)
+total=$(printf '%s\n' "$checks" | grep -c . || true)
+bad=$(printf '%s\n' "$checks" | awk -F'\t' '$2 != "pass" && $2 != "skipping"' | grep -c . || true)
+if [ "${total:-0}" -eq 0 ] || [ "${bad:-1}" -ne 0 ]; then
+    echo "NOT promoted: $total check(s), $bad not passed." >&2
+    printf '%s\n' "$checks" | awk -F'\t' '$2 != "pass" { print "  " $2 "\t" $1 }' >&2
+    exit 1
+fi
+# "None failed" is not enough: a workflow that never started reports nothing.
+# Every required check must be there by name, and passed.
+list="$here/required-checks"
+[ -s "$list" ] || { echo "error: $list is missing or empty" >&2; exit 1; }
+missing=$(printf '%s\n' "$checks" | awk -F'\t' -v list="$list" '
+    $2 == "pass" { passed[$1] = 1 }
+    END { while ((getline want < list) > 0) if (want != "" && !(want in passed)) print "  " want }')
+if [ -n "$missing" ]; then
+    echo "NOT promoted: these required checks have not passed on this pull request:" >&2
+    printf '%s\n' "$missing" >&2
+    exit 1
+fi
+if [ "$to" = master ] && gh pr view "$pr" -R "$repo" --json body -q .body | grep -q 'TO FILL'; then
+    echo "NOT promoted: pull request #$pr still says TO FILL. Write what was tried on testing first." >&2
+    exit 1
+fi
+if [ "$to" = master ]; then
+    printf 'Move master to %s (%s commits)? Releases are cut from master. [type yes] ' "$(git rev-parse --short "$from_sha")" "$count"
+    read -r answer
+    [ "$answer" = yes ] || { echo "Cancelled."; exit 1; }
+fi
+# The expected old value makes the push fail if the branch moved meanwhile.
+git push --force-with-lease="$to:$to_sha" origin "$from_sha:refs/heads/$to"
+echo "$to is now at $(git rev-parse --short "$from_sha"). GitHub closes pull request #$pr as merged."

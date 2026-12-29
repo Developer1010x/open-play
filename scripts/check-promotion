@@ -1,0 +1,74 @@
+#!/bin/sh
+# Checks that a pull request goes the one way code is allowed to go:
+#
+#   feature branch  ->  dev  ->  testing  ->  master
+#
+#   scripts/check-promotion <base> <head> <same-repo: yes|no>
+#   scripts/check-promotion --self-test
+#
+# - Into `master`: only from `testing`, and only the branch of this repository.
+# - Into `testing`: only from `dev`, and only the branch of this repository.
+# - Into `dev`: any branch except `testing` and `master` (nothing goes backwards).
+# - Into any other branch: not checked.
+#
+# "Same repo" matters because a fork can also have a branch called `dev`.
+# Run by .github/workflows/promotion.yml for every pull request, and by
+# scripts/promote before it moves a branch. Pure POSIX sh, no network.
+set -eu
+
+verdict() {
+    base=$1 head=$2 same=$3
+    case "$base" in
+        master)
+            if [ "$head" = testing ] && [ "$same" = yes ]; then echo ok
+            else echo "into master only from this repository's testing branch; open the pull request against dev"; fi ;;
+        testing)
+            if [ "$head" = dev ] && [ "$same" = yes ]; then echo ok
+            else echo "into testing only from this repository's dev branch; open the pull request against dev"; fi ;;
+        dev)
+            case "$head" in
+                testing | master)
+                    if [ "$same" = yes ]; then echo "nothing goes back from $head into dev"; else echo ok; fi ;;
+                *) echo ok ;;
+            esac ;;
+        *) echo ok ;;
+    esac
+}
+
+if [ "${1:-}" = --self-test ]; then
+    pass=0 fail=0
+    t() { # t <want: ok|reject> <base> <head> <same>
+        if [ "$(verdict "$2" "$3" "$4")" = ok ]; then got=ok; else got=reject; fi
+        if [ "$got" = "$1" ]; then pass=$((pass + 1)); printf 'ok      %s <- %s (same repo: %s) is %s\n' "$2" "$3" "$4" "$1"
+        else fail=$((fail + 1)); printf 'FAILED  %s <- %s (same repo: %s): wanted %s, got %s\n' "$2" "$3" "$4" "$1" "$got"; fi
+    }
+    t ok dev feat/someone-thing yes
+    t ok dev feat/someone-thing no
+    t ok dev dev no
+    t reject dev testing yes
+    t reject dev master yes
+    t ok testing dev yes
+    t reject testing dev no
+    t reject testing feat/someone-thing yes
+    t reject testing master yes
+    t ok master testing yes
+    t reject master testing no
+    t reject master dev yes
+    t reject master feat/someone-thing yes
+    t reject master fix/someone-thing no
+    t ok feat/someone-base feat/someone-thing yes
+    printf '\n%s passed, %s failed\n' "$pass" "$fail"
+    [ "$fail" -eq 0 ]
+    exit
+fi
+
+[ $# -eq 3 ] || { echo "usage: scripts/check-promotion <base> <head> <same-repo: yes|no>" >&2; exit 2; }
+case "$3" in yes | no) ;; *) echo "third argument must be yes or no" >&2; exit 2 ;; esac
+v=$(verdict "$1" "$2" "$3")
+if [ "$v" = ok ]; then
+    printf 'Promotion path OK: %s <- %s\n' "$1" "$2"
+else
+    printf 'WRONG PATH: %s <- %s: %s.\n' "$1" "$2" "$v" >&2
+    printf 'Code goes feature branch -> dev -> testing -> master. See CONTRIBUTING.md, "Branches".\n' >&2
+    exit 1
+fi
