@@ -429,7 +429,14 @@ impl InputHub {
                     // Without the permission of macOS the person at this
                     // computer is told what to do, as the log is.
                     #[cfg(all(target_os = "macos", not(test)))]
-                    if !room_mode && !openplay_abilities::platform::accessibility_allowed() {
+                    static NOTE_SHOWN: AtomicBool = AtomicBool::new(false);
+                    #[cfg(all(target_os = "macos", not(test)))]
+                    if !room_mode
+                        && !openplay_abilities::platform::accessibility_allowed()
+                        // Once: a device may ask again and again, and the
+                        // person must be able to put the note away.
+                        && !NOTE_SHOWN.swap(true, Ordering::Relaxed)
+                    {
                         edit_view(&self.shared.view, |view| {
                             view.note = Some(
                                 "A device asked to control this computer, but macOS does not \
