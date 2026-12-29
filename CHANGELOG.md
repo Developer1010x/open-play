@@ -27,6 +27,25 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
   buttons open the Mac's own "choose" window. Built and unit tested; the window
   itself has not been opened by hand yet.
 
+- **Touch control of a Mac and of a Windows computer** (#199; built, never
+  tried: no key or mouse event has been played on either system yet). A phone
+  that shares its screen to a computer running macOS or Windows is no longer
+  answered "The computer cannot do this" when it asks to control it. The same
+  question, "Let this device control this computer?", is asked first, nothing
+  is granted until a person answers, and the "being controlled" bar with Stop
+  and every limit of the Linux version apply: which keys and buttons, how
+  fast, everything let go at Stop or at the end of the cast. The pointer is
+  kept on the main screen. On a Mac, OpenPlay must first be allowed by hand
+  in System Settings, Privacy & Security, Accessibility; OpenPlay never opens
+  that dialog itself and changes no setting, and until it is allowed the
+  request is still refused, with a note in the window and one line in the log
+  saying where to allow it. Three more key combinations are never played on
+  a Mac: lock the screen, log out and Force Quit. On Windows, a window of a
+  program run as administrator cannot be controlled. The Windows part has
+  never been run on a Windows computer: it is compiled and its pointer and
+  key tables are tested by CI only. On the Mac only the permission check has
+  been run.
+
 - **Notice Sync on a Mac and on Windows** (#198; built, never tried with a
   phone): a computer running macOS or Windows no longer refuses to show a
   phone's notifications during a cast. The same question is asked first and the

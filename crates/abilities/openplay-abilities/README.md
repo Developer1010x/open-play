@@ -80,13 +80,14 @@ first, in the session; this crate never sees the code.
 
 `UrlOpener`, `Clipboard`, `Notifier`, `InputInjector`, `InputCapture`,
 `VirtualDisplay`. Each has a fake in `platform::fake`. The real implementations
-are Linux only: `PortalUrlOpener` (XDG OpenURI portal through `ashpd`),
+on Linux are `PortalUrlOpener` (XDG OpenURI portal through `ashpd`),
 `PortalInputInjector` (RemoteDesktop portal) and `DesktopNotifications` (which
 does not implement the `Notifier` trait). The other traits have only fakes, and
 their shape may change.
 
-The one piece of macOS and Windows code is `DesktopNotifications`, for Notice
-Sync, with the same three calls as on Linux:
+macOS and Windows have two pieces: `DesktopNotifications`, for Notice Sync,
+with the same three calls as on Linux, and `SystemInputInjector`, for touch
+control (below).
 
 - **macOS** (`platform/macos.rs`): `/usr/bin/osascript` runs a fixed script
   that reads the texts from its arguments, after `--`; no text is part of the
@@ -103,12 +104,44 @@ Sync, with the same three calls as on Linux:
   and taken down. **Never run on Windows by a person**: compiled for a Windows
   target on a Mac, and its one test (the XML only) is left to CI.
 
+`SystemInputInjector` plays the events of touch control: `connect()`, the
+`InputInjector` trait, and `close()`, which lets go of every key and button it
+still holds down (so does dropping it). It asks nobody anything: the question
+on screen and every limit are `input::InputHost`'s, before an event reaches
+it. **It has never played an event on either system.** What it posts is
+decided by functions in `platform/input_map.rs` that make no system call and
+are tested on every system: a step that is not a number moves nothing, a step
+is cut to the host's limit again, the pointer is kept on the main screen, only
+the left, right and middle buttons are played, and a key with no place in the
+system's table is not played.
+
+- **macOS** (`platform/macos.rs`): `CGEventPost` through the `core-graphics`
+  crate. macOS takes events only from a program the person allowed under
+  Privacy & Security, Accessibility, and drops them silently otherwise, so
+  `connect()` and every event first ask `AXIsProcessTrusted` and fail with
+  the way to allow it. That call shows no dialog; the one that does is not
+  declared. Keys go by place (Ctrl is Control, Alt is Option, Super is
+  Command); an event carries only the modifiers the session holds, never one
+  held at the Mac's own keyboard; Command+Q with Control or Shift (lock, log
+  out) and Command+Option+Esc (Force Quit) are never played. On 29 December
+  2026 only the permission question ran, on one Mac: whether the pointer
+  moves, a click lands, a key types or a page scrolls the right way is not
+  known.
+- **Windows** (`platform/windows.rs`): `SendInput`, with keys as scan codes
+  and the pointer as an absolute place on the primary screen (a relative step
+  would be changed by the person's pointer speed). One pixel of scrolling is
+  one wheel unit, a guess. Windows does not let a program play into a window
+  of a program run as administrator. **Never run on a Windows computer**:
+  type-checked for a Windows target on a Mac, compiled and tested (the
+  functions of `input_map.rs` only) by CI.
+
 ## Shared Keyboard and Mouse (`input`, card #90, first slice)
 
 EXPERIMENTAL, off by default. **The rules are unit-tested with the fake
 injector and an injected clock. The receiver wires them to the `input` data
-channel and the RemoteDesktop portal (`net/input.rs`). Never tried with a real
-phone or a real desktop.** Rules, each tested in `tests/shared_input.rs`: input is session-only and never "always"; a session
+channel and to the RemoteDesktop portal on Linux, `CGEventPost` on macOS and
+`SendInput` on Windows (`net/input.rs`). Tried only briefly with one tablet on
+GNOME; the macOS and Windows ways have never played an event.** Rules, each tested in `tests/shared_input.rs`: input is session-only and never "always"; a session
 is bound to a receiver-minted token and epoch, never the sender's claimed id;
 Active only after grant, backend and a drawn indicator; one controlling
 session (`Busy` for a second); a consent prompt pauses it and releases keys;

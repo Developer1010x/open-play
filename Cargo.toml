@@ -155,6 +155,11 @@ tray-icon = { version = "0.24", default-features = false }
 # Win32 (Windows only — primary display metrics for the capture stub)
 windows = { version = "0.58", features = ["Win32_UI_WindowsAndMessaging"] }
 
+# CoreGraphics (macOS only: touch control posts keyboard and mouse events with
+# it). MIT OR Apache-2.0; already in the tree through winit, at this version.
+# `highsierra` is the scroll event without C varargs.
+core-graphics = { version = "0.23", features = ["highsierra"] }
+
 # POSIX open flags (Unix only — Quick Send opens files with O_NOFOLLOW).
 # MIT OR Apache-2.0; already in the tree through other crates.
 libc = "0.2"

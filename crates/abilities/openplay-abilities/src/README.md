@@ -14,6 +14,6 @@ Source of the `openplay-abilities` crate: what a paired device may ask to do, th
 | `camera_link/` | Camera Link: the rules for using a phone as this computer's webcam. |
 | `input/` | Shared Keyboard and Mouse, and touch control: the session rules and the `input` channel messages. |
 | `notice_sync/` | Notice Sync: the rules for showing a phone's notifications here. |
-| `platform/` | One small trait per OS service an ability needs, with fakes and the Linux implementations. |
+| `platform/` | One small trait per OS service an ability needs, with fakes and the Linux, macOS and Windows implementations. |
 
 Status and usage are in the crate's README: [../README.md](../README.md).

@@ -1,12 +1,20 @@
 //! Touch control (#199), receiving side: "Let this device control this
 //! computer?", the `input` data channel, and the events it carries played
-//! into this desktop through the XDG RemoteDesktop portal (Linux only).
+//! into this desktop: through the XDG RemoteDesktop portal on Linux, with
+//! `CGEventPost` on macOS and with `SendInput` on Windows. The macOS and
+//! Windows ways have never played an event (`platform/macos.rs` and
+//! `platform/windows.rs` in `openplay-abilities` say what was run).
 //!
 //! The rules are `openplay_abilities::input::InputHost`'s: one controlling
-//! device at a time, Allow first, then the portal's own dialog, then the
-//! indicator on screen, and only then is anything played. Every exit
+//! device at a time, Allow first, then (on Linux) the portal's own dialog,
+//! then the indicator on screen, and only then is anything played. Every exit
 //! (Stop, the device's Stop, the end of the session, a malformed message, a
-//! silent sender, a portal failure) releases every key and button held.
+//! silent sender, a backend failure) releases every key and button held.
+//!
+//! On macOS the person must have allowed OpenPlay under Privacy & Security,
+//! Accessibility. This never asks macOS to show that dialog and changes no
+//! setting: without the permission a request is answered "unsupported" and
+//! the log says once where to allow it.
 //!
 //! The code every time: `input/mod.rs` leaves open whether this ability needs
 //! the 6-digit code each time. That is the owner's decision and it is left as
@@ -80,12 +88,21 @@ impl InputInjector for Queue {
 #[derive(Clone)]
 pub(super) enum Backend {
     /// No injector on this system: touch control is refused as unsupported.
-    // Made only where there is no backend (not Linux).
-    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    // Made only where there is no backend, and in the tests on macOS and
+    // Windows.
+    #[cfg_attr(
+        any(target_os = "linux", target_os = "macos", target_os = "windows"),
+        allow(dead_code)
+    )]
     None,
     /// The XDG RemoteDesktop portal.
     #[cfg(target_os = "linux")]
     Portal,
+    /// `CGEventPost` on macOS, `SendInput` on Windows. Not in a test build:
+    /// a test that forgot its fake must not move the pointer of the person
+    /// at this computer.
+    #[cfg(all(any(target_os = "macos", target_os = "windows"), not(test)))]
+    System,
     /// The fake injector; `bool`: whether it starts. Tests and the
     /// `probe` feature (examples/receiver_probe) only.
     #[cfg(any(test, feature = "probe"))]
@@ -99,12 +116,40 @@ impl Backend {
     fn system() -> Self {
         #[cfg(target_os = "linux")]
         return Backend::Portal;
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(all(any(target_os = "macos", target_os = "windows"), not(test)))]
+        return Backend::System;
+        #[cfg(not(any(
+            target_os = "linux",
+            all(any(target_os = "macos", target_os = "windows"), not(test))
+        )))]
         Backend::None
     }
 
+    /// False if this computer cannot play input now. It only ever refuses:
+    /// the question to the person comes after it.
     fn available(&self) -> bool {
-        !matches!(self, Backend::None)
+        match self {
+            Backend::None => false,
+            #[cfg(target_os = "linux")]
+            Backend::Portal => true,
+            #[cfg(all(any(target_os = "macos", target_os = "windows"), not(test)))]
+            Backend::System => {
+                match openplay_abilities::platform::SystemInputInjector::connect() {
+                    Ok(_) => true,
+                    Err(e) => {
+                        // Once: a device may ask again and again. The text
+                        // is the system's state, nothing from the device.
+                        static TOLD: AtomicBool = AtomicBool::new(false);
+                        if !TOLD.swap(true, Ordering::Relaxed) {
+                            warn!("Touch control is refused on this computer: {e}");
+                        }
+                        false
+                    }
+                }
+            }
+            #[cfg(any(test, feature = "probe"))]
+            Backend::Fake(..) => true,
+        }
     }
 }
 
@@ -138,6 +183,21 @@ async fn run_backend(
                 }
             }
         }
+        #[cfg(all(any(target_os = "macos", target_os = "windows"), not(test)))]
+        Backend::System => match openplay_abilities::platform::SystemInputInjector::connect() {
+            Err(e) => {
+                let _ = started.send(Err(e));
+            }
+            Ok(injector) => {
+                let _ = started.send(Ok(()));
+                if !play(&injector, events).await {
+                    failed();
+                }
+                // Lets go of whatever is still down, so nothing stays held
+                // even if a release was refused.
+                injector.close();
+            }
+        },
         #[cfg(any(test, feature = "probe"))]
         Backend::Fake(injector, starts) => {
             if !starts {
@@ -153,7 +213,13 @@ async fn run_backend(
 }
 
 /// False if an event was refused.
-#[cfg(any(target_os = "linux", test, feature = "probe"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "windows",
+    test,
+    feature = "probe"
+))]
 async fn play<J: InputInjector>(
     injector: &J,
     mut events: mpsc::UnboundedReceiver<InputEvent>,
@@ -260,7 +326,7 @@ impl InputShared {
                     flag.store(false, Ordering::SeqCst);
                 }
                 // The releases are queued already; dropping the queue lets
-                // the worker play them, then close the portal session.
+                // the worker play them, then close the backend.
                 self.queue.set(None);
                 let action = if owner.granted {
                     AbilityAction::Stop
@@ -360,6 +426,19 @@ impl InputHub {
                 // system with no injector says so.
                 if room_mode || !self.backend.available() {
                     deny(AbilityDenyReason::Unsupported);
+                    // Without the permission of macOS the person at this
+                    // computer is told what to do, as the log is.
+                    #[cfg(all(target_os = "macos", not(test)))]
+                    if !room_mode && !openplay_abilities::platform::accessibility_allowed() {
+                        edit_view(&self.shared.view, |view| {
+                            view.note = Some(
+                                "A device asked to control this computer, but macOS does not \
+                                 let OpenPlay do that yet. Allow OpenPlay in System Settings, \
+                                 Privacy & Security, Accessibility, then start it again."
+                                    .to_string(),
+                            );
+                        });
+                    }
                     return;
                 }
                 let key = grant_key(connection);

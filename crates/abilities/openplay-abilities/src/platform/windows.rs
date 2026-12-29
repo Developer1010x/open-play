@@ -1,9 +1,12 @@
-//! Windows: desktop notifications for Notice Sync, as WinRT toasts.
+//! Windows: desktop notifications for Notice Sync, as WinRT toasts, and the
+//! keyboard and mouse events of touch control, through `SendInput`.
 //!
-//! **Never run on Windows by a person.** It is compiled and its one test is
-//! run by CI; no toast has been seen on a screen.
+//! **Never run on a Windows computer by a person.** It is compiled and its
+//! one test is run by CI; no toast has been seen on a screen, and no key or
+//! mouse event has been played. What `SendInput` is given is decided in
+//! `input_map.rs`, whose tests run on every system.
 //!
-//! The texts come from another device. The toast's XML is a fixed string
+//! **Notices.** The texts come from another device. The toast's XML is a fixed string
 //! with empty `<text>` elements, and each text is put in as a text node
 //! through the DOM: no text is ever formatted into XML.
 //!
@@ -17,18 +20,38 @@
 //! A toast has no "do not keep" flag like the Linux `transient` hint: it is
 //! listed in the notification centre until it is taken down here (withdraw,
 //! the switch going off, the end of the channel) or the computer restarts.
+//!
+//! **Touch control.** [`SystemInputInjector`] plays into the primary screen
+//! only. Windows asks for no permission for `SendInput`; it does not let a
+//! program play into a window of a program with more rights than its own
+//! (one run as administrator), and does not always say so.
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Mutex;
 
 use windows::core::{h, w, HSTRING};
 use windows::Data::Xml::Dom::XmlDocument;
+use windows::Win32::Foundation::POINT;
 use windows::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE,
     REG_OPTION_NON_VOLATILE, REG_SZ,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
+    KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL,
+    MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP,
+    MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEINPUT,
+    MOUSE_EVENT_FLAGS, VIRTUAL_KEY,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN,
+};
 use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
 
-use super::ServiceError;
+use super::input_map::{absolute, button, moved_pixel, scan_code, Button, Rest};
+use super::{InputEvent, InputInjector, ServiceError};
+use crate::input::{MAX_MOTION_PER_TICK, MAX_SCROLL_PER_EVENT};
 
 /// The name Windows knows these toasts by.
 const APP_ID: &HSTRING = h!("OpenPlay.OpenPlay");
@@ -156,6 +179,255 @@ impl DesktopNotifications {
         .await
         .map_err(failed)?
         .map_err(failed)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Touch control (#199): keyboard and mouse events through `SendInput`.
+
+fn input_failed<E>(_: E) -> ServiceError {
+    ServiceError::Failed("Windows did not take the event".to_string())
+}
+
+/// Hands one event to Windows.
+fn send(input: INPUT) -> Result<(), ServiceError> {
+    // SAFETY: the slice is one `INPUT` that lives through the call, the size
+    // is that type's own, and Windows keeps no pointer to it.
+    let taken = unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) };
+    // 0: another program blocks input, or the window in front has more
+    // rights than OpenPlay.
+    if taken == 1 {
+        Ok(())
+    } else {
+        Err(input_failed(()))
+    }
+}
+
+fn mouse_input(dx: i32, dy: i32, data: i32, flags: MOUSE_EVENT_FLAGS) -> INPUT {
+    INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx,
+                dy,
+                // A wheel turned back is a negative number in this field.
+                mouseData: data as u32,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }
+}
+
+/// A key by its scan code, so that it is the same key on every layout.
+fn key_input(scan: u16, extended: bool, pressed: bool) -> INPUT {
+    let mut flags = KEYEVENTF_SCANCODE;
+    if extended {
+        flags |= KEYEVENTF_EXTENDEDKEY;
+    }
+    if !pressed {
+        flags |= KEYEVENTF_KEYUP;
+    }
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(0),
+                wScan: scan,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }
+}
+
+/// The flags of one button: down, up.
+fn button_flags(button: Button) -> (MOUSE_EVENT_FLAGS, MOUSE_EVENT_FLAGS) {
+    match button {
+        Button::Left => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
+        Button::Right => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
+        Button::Middle => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
+    }
+}
+
+/// Width and height of the primary screen, in pixels.
+fn screen() -> Result<(i32, i32), ServiceError> {
+    // SAFETY: two calls that take a constant and give a number.
+    let (width, height) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    if width > 0 && height > 0 {
+        Ok((width, height))
+    } else {
+        Err(ServiceError::Failed(
+            "Windows named no primary screen".to_string(),
+        ))
+    }
+}
+
+/// Where the pointer is now.
+fn pointer() -> Result<(i32, i32), ServiceError> {
+    let mut at = POINT::default();
+    // SAFETY: the pointer is to a `POINT` that lives through the call.
+    unsafe { GetCursorPos(&mut at) }.map_err(input_failed)?;
+    Ok((at.x, at.y))
+}
+
+/// What this session holds down, and what was asked for and not yet played.
+struct Played {
+    /// evdev codes of the keys and buttons sent as down and not yet as up.
+    keys: BTreeSet<u32>,
+    buttons: BTreeSet<u32>,
+    /// Parts of a pixel: across, down.
+    motion: (Rest, Rest),
+    scroll: (Rest, Rest),
+}
+
+impl Played {
+    fn key(&mut self, code: u32, pressed: bool) -> Result<(), ServiceError> {
+        let Some((scan, extended)) = scan_code(code) else {
+            return Ok(());
+        };
+        if pressed {
+            self.keys.insert(code);
+        } else if !self.keys.remove(&code) {
+            // Only what this session pressed is let go.
+            return Ok(());
+        }
+        send(key_input(scan, extended, pressed))
+    }
+
+    fn button(&mut self, code: u32, pressed: bool) -> Result<(), ServiceError> {
+        let Some(button) = button(code) else {
+            return Ok(());
+        };
+        let changed = if pressed {
+            self.buttons.insert(code)
+        } else {
+            self.buttons.remove(&code)
+        };
+        if !changed {
+            return Ok(());
+        }
+        let (down, up) = button_flags(button);
+        send(mouse_input(0, 0, 0, if pressed { down } else { up }))
+    }
+
+    fn motion(&mut self, dx: f64, dy: f64) -> Result<(), ServiceError> {
+        let across = self.motion.0.take(dx, MAX_MOTION_PER_TICK);
+        let down = self.motion.1.take(dy, MAX_MOTION_PER_TICK);
+        if across == 0 && down == 0 {
+            return Ok(());
+        }
+        let (width, height) = screen()?;
+        let (x, y) = pointer()?;
+        // An absolute place on the primary screen: a step counted by Windows
+        // itself would be changed by the person's pointer speed setting.
+        send(mouse_input(
+            absolute(moved_pixel(x, across, width), width),
+            absolute(moved_pixel(y, down, height), height),
+            0,
+            MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE,
+        ))
+    }
+
+    /// One pixel is one unit of the wheel (120 units are one notch). A guess:
+    /// how far a page moves for it has not been looked at.
+    fn scroll(&mut self, dx: f64, dy: f64) -> Result<(), ServiceError> {
+        let across = self.scroll.0.take(dx, MAX_SCROLL_PER_EVENT);
+        let down = self.scroll.1.take(dy, MAX_SCROLL_PER_EVENT);
+        // The wire counts down and right as more; the wheel counts up and
+        // right as more.
+        if down != 0 {
+            send(mouse_input(0, 0, -down, MOUSEEVENTF_WHEEL))?;
+        }
+        if across != 0 {
+            send(mouse_input(0, 0, across, MOUSEEVENTF_HWHEEL))?;
+        }
+        Ok(())
+    }
+
+    /// Lets go of everything held. What fails is passed over: every key and
+    /// button is tried.
+    fn release_all(&mut self) {
+        let buttons: Vec<u32> = self.buttons.iter().copied().collect();
+        for code in buttons {
+            let _ = self.button(code, false);
+        }
+        self.buttons.clear();
+        let keys: Vec<u32> = self.keys.iter().copied().collect();
+        for code in keys {
+            let _ = self.key(code, false);
+        }
+        self.keys.clear();
+    }
+}
+
+/// Plays keyboard and mouse events into this computer with `SendInput`, on
+/// the primary screen only: the pointer is kept on it.
+///
+/// It asks for nothing and shows nothing. The question "Let this device
+/// control this computer?" is the receiver's, before this is ever made.
+/// [`close`](Self::close) (or dropping it) lets go of every key and button
+/// it still holds down.
+///
+/// Never run on a Windows computer: CI compiles it and runs the tests of
+/// `input_map.rs`, and no event has been played.
+pub struct SystemInputInjector {
+    state: Mutex<Played>,
+}
+
+impl std::fmt::Debug for SystemInputInjector {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SystemInputInjector { .. }")
+    }
+}
+
+impl SystemInputInjector {
+    /// Checks that there is a primary screen. Plays nothing.
+    pub fn connect() -> Result<Self, ServiceError> {
+        screen()?;
+        Ok(Self {
+            state: Mutex::new(Played {
+                keys: BTreeSet::new(),
+                buttons: BTreeSet::new(),
+                motion: (Rest::default(), Rest::default()),
+                scroll: (Rest::default(), Rest::default()),
+            }),
+        })
+    }
+
+    fn play(&self, event: InputEvent) -> Result<(), ServiceError> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| ServiceError::Failed("the input state is broken".to_string()))?;
+        match event {
+            InputEvent::Key { code, pressed } => state.key(code, pressed),
+            InputEvent::Button { code, pressed } => state.button(code, pressed),
+            InputEvent::PointerMotion { dx, dy } => state.motion(dx, dy),
+            InputEvent::Scroll { dx, dy } => state.scroll(dx, dy),
+        }
+    }
+
+    /// Lets go of every key and button still held down. Safe to call more
+    /// than once.
+    pub fn close(&self) {
+        // A poisoned lock still holds what must be let go.
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.release_all();
+    }
+}
+
+impl Drop for SystemInputInjector {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+impl InputInjector for SystemInputInjector {
+    async fn inject(&self, event: InputEvent) -> Result<(), ServiceError> {
+        self.play(event)
     }
 }
 
