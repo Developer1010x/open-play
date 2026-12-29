@@ -15,6 +15,10 @@ Everything below is on `master` and is **not in any release yet**. When the
 version is chosen, move these lines under `## [x.y.z] - date` (see
 `docs/releasing.md`).
 
+### Added
+
+- **The sender keeps a Mac or a Windows computer awake while it casts**, as it already did on Linux. On macOS it runs the system's `caffeinate` for as long as a cast runs: seen on one Mac during a cast to a tablet, where the display and idle-sleep holds were listed by `pmset` and were gone after the cast and after the app was killed. On Windows it uses `SetThreadExecutionState`: a test in the Windows CI job makes the call, nobody has watched a Windows screen stay on.
+
 ## [0.3.0-beta] - 2026-12-27
 
 ### Added
