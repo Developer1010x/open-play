@@ -16,16 +16,8 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 `docs/releasing.md`).
 
 ### Added
+
 - **"Share computer sound" from a Windows computer (built, never run on Windows).** The sender captures what the default output plays through WASAPI loopback (`wasapi2src`, else `wasapisrc`), not the microphone. A test in the Windows CI job checks that the element exists and takes the setting; no cast with sound from Windows has been made.
-
-- **The sender keeps a Mac or a Windows computer awake while it casts**, as it already did on Linux. On macOS it runs the system's `caffeinate` for as long as a cast runs: seen on one Mac during a cast to a tablet, where the display and idle-sleep holds were listed by `pmset` and were gone after the cast and after the app was killed. On Windows it uses `SetThreadExecutionState`: a test in the Windows CI job makes the call, nobody has watched a Windows screen stay on.
-
-- **An OpenPlay icon in the macOS menu bar and the Windows task bar (built; tried by script on one Mac, never run on Windows).** It has the same menu as the Linux tray icon: the screens found, Stop casting, Receive on or off, Disconnect, Mute, quality, Settings and Quit. Closing the window now hides it while the icon is there; **Quit** in the menu ends the app. The icon never accepts a cast for you: a request only opens the window with the prompt.
-
-- **macOS: "Send files..." and "Send a folder..." during a cast**, as on Linux
-  and Windows. Until now files could only be dropped on the window there. The
-  buttons open the Mac's own "choose" window. Built and unit tested; the window
-  itself has not been opened by hand yet.
 
 ### Fixed
 
