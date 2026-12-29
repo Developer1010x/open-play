@@ -1,8 +1,8 @@
 //! Touch control (#199), receiving side: "Let this device control this
 //! computer?", the `input` data channel, and the events it carries played
 //! into this desktop: through the XDG RemoteDesktop portal on Linux, with
-//! `CGEventPost` on macOS and with `SendInput` on Windows. The macOS and
-//! Windows ways have never played an event (`platform/macos.rs` and
+//! `CGEventPost` on macOS and with `SendInput` on Windows. On one Mac a
+//! tablet's swipes moved the pointer; Windows has played no event (`platform/macos.rs` and
 //! `platform/windows.rs` in `openplay-abilities` say what was run).
 //!
 //! The rules are `openplay_abilities::input::InputHost`'s: one controlling

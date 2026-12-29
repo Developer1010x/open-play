@@ -16,8 +16,9 @@
 //! Accessibility, and drops them without a word otherwise, so that is asked
 //! (`AXIsProcessTrusted`, which shows nothing and changes nothing) before a
 //! session starts and before every event. What is posted is decided in
-//! `input_map.rs`. **No event has ever been posted by this code:** only the
-//! question has run, on one Mac.
+//! `input_map.rs`. **Tried once, on one Mac on 29 December 2026:** a tablet's
+//! swipes moved the pointer. A click, a key, a drag and scrolling were not
+//! tried.
 
 use std::collections::BTreeSet;
 use std::process::Stdio;
@@ -195,9 +196,9 @@ struct Played {
 /// [`close`](Self::close) (or dropping it) lets go of every key and button
 /// it still holds down.
 ///
-/// Never run with a real event: on 29 December 2026 only
-/// [`accessibility_allowed`] ran, on one Mac. Whether the pointer moves, a
-/// click lands, a key types or the page scrolls the right way is not known.
+/// On 29 December 2026, on one Mac, a tablet's swipes moved the pointer the
+/// right way. Whether a click lands, a key types, a drag works or the page
+/// scrolls the right way is not known.
 pub struct SystemInputInjector {
     state: Mutex<Played>,
 }

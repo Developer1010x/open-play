@@ -16,8 +16,8 @@
 //! implementation is written; the fake is what keeps them honest until then.
 //! The macOS and Windows code is `DesktopNotifications` (`macos.rs`, run by
 //! hand on one Mac; `windows.rs`, never run on Windows by a person) and
-//! `SystemInputInjector` for touch control, which has posted no event on
-//! either system yet: what it posts is decided in `input_map.rs`, whose tests
+//! `SystemInputInjector` for touch control, which has moved the pointer of
+//! one Mac from a tablet (29 December 2026) and has run on no Windows computer: what it posts is decided in `input_map.rs`, whose tests
 //! run everywhere.
 //!
 //! **Privacy:** the payload types ([`InputEvent`], [`Notice`]) have a `Debug`

@@ -11,7 +11,7 @@ The network side of the receiver: it advertises over mDNS, serves TLS signaling,
 | `files.rs` | Quick Send, receiving side: the prompt, the `files` data channel and one transfer at a time into Downloads. |
 | `clipboard.rs` | Shared Clipboard, receiving side: the question, the `clipboard` data channel and text going both ways. |
 | `camera.rs` | Camera Link, receiving side: the question, the `camera` data channel and its H.264 decoded into a virtual camera (Linux). |
-| `input.rs` | Touch control, receiving side: the question, the `input` data channel and its events played into the desktop: the XDG RemoteDesktop portal on Linux, `CGEventPost` on macOS (needs the Accessibility permission) and `SendInput` on Windows. The macOS and Windows ways have never played an event. |
+| `input.rs` | Touch control, receiving side: the question, the `input` data channel and its events played into the desktop: the XDG RemoteDesktop portal on Linux, `CGEventPost` on macOS (needs the Accessibility permission) and `SendInput` on Windows. On one Mac a tablet's swipes moved the pointer (29 December 2026), nothing else was tried; Windows has played no event. |
 | `notices.rs` | Notice Sync, receiving side: the question, the `notices` data channel and each notice shown as a desktop notification (Linux; macOS, where a shown notice cannot be taken down; Windows, never run there by a person). |
 | `reach.rs` | Reach, the receiver's side: holds a place at a relay and shows its ID; a sender that brings the ID becomes one more signaling connection. |
 | `reach/` | Tests of `reach.rs`. |

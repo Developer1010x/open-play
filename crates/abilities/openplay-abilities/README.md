@@ -108,7 +108,7 @@ control (below).
 `InputInjector` trait, and `close()`, which lets go of every key and button it
 still holds down (so does dropping it). It asks nobody anything: the question
 on screen and every limit are `input::InputHost`'s, before an event reaches
-it. **It has never played an event on either system.** What it posts is
+it. **On one Mac on 29 December 2026 a tablet's swipes moved the pointer; a click, a key, a drag and scrolling have not been tried; nothing has been played on Windows.** What it posts is
 decided by functions in `platform/input_map.rs` that make no system call and
 are tested on every system: a step that is not a number moves nothing, a step
 is cut to the host's limit again, the pointer is kept on the main screen, only
@@ -141,7 +141,7 @@ EXPERIMENTAL, off by default. **The rules are unit-tested with the fake
 injector and an injected clock. The receiver wires them to the `input` data
 channel and to the RemoteDesktop portal on Linux, `CGEventPost` on macOS and
 `SendInput` on Windows (`net/input.rs`). Tried only briefly with one tablet on
-GNOME; the macOS and Windows ways have never played an event.** Rules, each tested in `tests/shared_input.rs`: input is session-only and never "always"; a session
+GNOME; on one Mac on 29 December 2026 a tablet's swipes moved the pointer and nothing else was tried; nothing has been played on Windows.** Rules, each tested in `tests/shared_input.rs`: input is session-only and never "always"; a session
 is bound to a receiver-minted token and epoch, never the sender's claimed id;
 Active only after grant, backend and a drawn indicator; one controlling
 session (`Busy` for a second); a consent prompt pauses it and releases keys;
