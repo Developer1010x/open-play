@@ -74,6 +74,8 @@ GStreamer must be installed before building. On Linux, PipeWire and XDG Desktop 
 
 CI (`.github/workflows/ci.yml`) runs `fmt --check`, then `clippy -D warnings`, then `scripts/check-agents`, `scripts/check-docs` and the QA sheet checks in the lint job; `cargo test --all` on Ubuntu; a `Windows build and test` job (clippy and every test on Windows); a `cross-platform-check` on macOS and Windows; an `MSRV` job pinned to 1.88.0; `cargo deny check`; and, after lint and tests pass, a release build and the `.deb`. Formatting gates linting — a fmt failure hides every clippy finding behind it. A separate workflow (`pr-body.yml`) fails a pull request whose body lacks a heading of `.github/PULL_REQUEST_TEMPLATE.md`.
 
+**Branches: your branch → `dev` → `testing` → `master`.** A pull request goes into `dev`; `testing` and `master` only move forward by `scripts/promote` (a fast-forward, never the merge button), and releases are cut from `master` only. `promotion.yml` fails a pull request that goes another way (`scripts/check-promotion`). CI runs for a pull request into any of the three and for a push to `dev` or `master`.
+
 ## Project status
 
 Do not assume a feature works because a type for it exists. Equally, do not assume it is unwired because this file once said so. As of this writing:
