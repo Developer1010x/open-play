@@ -15,6 +15,10 @@ Everything below is on `master` and is **not in any release yet**. When the
 version is chosen, move these lines under `## [x.y.z] - date` (see
 `docs/releasing.md`).
 
+### Fixed
+
+- **Shared Clipboard on a Mac: text from the other device no longer waits for the OpenPlay window (#239).** On macOS the text is put on the clipboard as soon as it arrives, also while another app is in front or the window is on another desktop. Before, it waited until the OpenPlay window had focus and was dropped after 60 seconds. Tried between a Mac and an Android tablet on 29 December 2026. Linux and Windows still wait for focus: Wayland ignores a write from a window without focus, and Windows is not tried.
+
 ## [0.3.0-beta] - 2026-12-27
 
 ### Added
