@@ -83,7 +83,25 @@ first, in the session; this crate never sees the code.
 are Linux only: `PortalUrlOpener` (XDG OpenURI portal through `ashpd`),
 `PortalInputInjector` (RemoteDesktop portal) and `DesktopNotifications` (which
 does not implement the `Notifier` trait). The other traits have only fakes, and
-their shape may change. No macOS or Windows code.
+their shape may change.
+
+The one piece of macOS and Windows code is `DesktopNotifications`, for Notice
+Sync, with the same three calls as on Linux:
+
+- **macOS** (`platform/macos.rs`): `/usr/bin/osascript` runs a fixed script
+  that reads the texts from its arguments, after `--`; no text is part of the
+  script and no shell is started. At most two run at once (a notice that finds
+  both busy is dropped) and one still running after 5 seconds is killed. A
+  notice cannot be replaced or taken down, and macOS lists it under "Script
+  Editor". Run on one Mac on 29 December 2026 with a harmless and a hostile
+  text: `osascript` ended without an error; nobody looked at the banners, and
+  it has never run in a cast from a phone.
+- **Windows** (`platform/windows.rs`): a WinRT toast whose texts are set as
+  text nodes through the XML DOM, under the AppUserModelID `OpenPlay.OpenPlay`,
+  which it registers with one `DisplayName` value under
+  `HKEY_CURRENT_USER\Software\Classes\AppUserModelId`. A toast can be replaced
+  and taken down. **Never run on Windows by a person**: compiled for a Windows
+  target on a Mac, and its one test (the XML only) is left to CI.
 
 ## Shared Keyboard and Mouse (`input`, card #90, first slice)
 

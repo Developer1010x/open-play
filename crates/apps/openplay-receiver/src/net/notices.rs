@@ -1,7 +1,8 @@
 //! Notice Sync (#198), receiving side: "Show this device's notifications
 //! here?", the `notices` data channel, and each cleaned notice shown as a
-//! desktop notification with the phone's name (Linux, through the
-//! desktop's `org.freedesktop.Notifications` service).
+//! desktop notification with the phone's name: on Linux through the
+//! desktop's `org.freedesktop.Notifications` service, on macOS through
+//! `osascript`, on Windows as a toast (never run on Windows by a person).
 //!
 //! Two yeses are needed before anything is shown: Allow on the question, for
 //! this cast only, and the device's "Show this phone's notices" switch, which
@@ -12,6 +13,11 @@
 //! or nothing). Withdraw on the phone takes the notice down here. The end of
 //! the channel, a Stop on either side or the end of the session takes down
 //! every notice of that phone.
+//!
+//! **macOS cannot take a notice down or replace one** (the system gives no
+//! handle): there a withdraw, the switch going off and the end of the cast
+//! stop new notices only, and what was shown stays in Notification Centre
+//! till the person clears it.
 //!
 //! No notice text, id or app name is logged.
 
@@ -61,11 +67,15 @@ impl std::fmt::Debug for DesktopCall {
 #[derive(Clone)]
 pub(super) enum Desktop {
     /// Nowhere: Notice Sync is refused as unsupported.
-    // Made only where there is no backend (not Linux).
-    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    // Made only where there is no backend.
+    #[cfg_attr(
+        any(target_os = "linux", target_os = "macos", target_os = "windows"),
+        allow(dead_code)
+    )]
     None,
-    #[cfg(target_os = "linux")]
-    Dbus,
+    /// This system's notifications (`platform::DesktopNotifications`).
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    System,
     /// Records the calls, for tests and the `probe` feature. A shown notice
     /// gets the next number.
     #[cfg(any(test, feature = "probe"))]
@@ -74,22 +84,33 @@ pub(super) enum Desktop {
 
 impl Desktop {
     fn system() -> Self {
-        #[cfg(target_os = "linux")]
-        return Desktop::Dbus;
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        return Desktop::System;
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         Desktop::None
     }
 
     fn available(&self) -> bool {
         !matches!(self, Desktop::None)
     }
+
+    /// Whether the texts are read as markup. Only the Linux service does;
+    /// macOS and Windows show every character as it is. The fake is given
+    /// what Linux is given.
+    fn reads_markup(&self) -> bool {
+        match self {
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+            Desktop::System => cfg!(target_os = "linux"),
+            _ => true,
+        }
+    }
 }
 
 /// The desktop's side of one channel: the ids it gave the notices shown.
 struct Shown {
     desktop: Desktop,
-    #[cfg(target_os = "linux")]
-    dbus: Option<openplay_abilities::platform::DesktopNotifications>,
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    system: Option<openplay_abilities::platform::DesktopNotifications>,
     /// The phone's id and the desktop's, oldest first.
     ids: VecDeque<(String, u32)>,
     #[cfg(any(test, feature = "probe"))]
@@ -100,8 +121,8 @@ impl Shown {
     fn new(desktop: Desktop) -> Self {
         Self {
             desktop,
-            #[cfg(target_os = "linux")]
-            dbus: None,
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+            system: None,
             ids: VecDeque::new(),
             #[cfg(any(test, feature = "probe"))]
             next_fake: 0,
@@ -159,14 +180,18 @@ impl Shown {
                 let _ = (replaces, app, summary, body);
                 None
             }
-            #[cfg(target_os = "linux")]
-            Desktop::Dbus => {
-                if self.dbus.is_none() {
-                    self.dbus = openplay_abilities::platform::DesktopNotifications::connect()
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+            Desktop::System => {
+                if self.system.is_none() {
+                    self.system = openplay_abilities::platform::DesktopNotifications::connect()
                         .await
                         .ok();
                 }
-                let shown = self.dbus.as_ref()?.show(app, replaces, summary, body).await;
+                let shown = self
+                    .system
+                    .as_ref()?
+                    .show(app, replaces, summary, body)
+                    .await;
                 if shown.is_err() {
                     debug!("The desktop did not show a notice");
                 }
@@ -192,10 +217,11 @@ impl Shown {
             Desktop::None => {
                 let _ = desktop_id;
             }
-            #[cfg(target_os = "linux")]
-            Desktop::Dbus => {
-                if let Some(dbus) = &self.dbus {
-                    let _ = dbus.close(desktop_id).await;
+            // On macOS this does nothing: a shown notice has no handle.
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+            Desktop::System => {
+                if let Some(system) = &self.system {
+                    let _ = system.close(desktop_id).await;
                 }
             }
             #[cfg(any(test, feature = "probe"))]
@@ -212,6 +238,7 @@ impl Shown {
 
 /// The phone writes these texts, and a desktop may read markup in them
 /// (links, images): `&`, `<` and `>` are escaped so all of it shows as text.
+/// Only for a desktop that reads markup ([`Desktop::reads_markup`]).
 fn escape_markup(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -229,16 +256,24 @@ fn escape_markup(text: &str) -> String {
 /// under the grants' lock and the desktop is called after.
 struct Collect {
     phone: String,
+    /// Whether the desktop reads markup, so the texts must be escaped.
+    markup: bool,
     calls: std::cell::RefCell<Vec<DesktopCall>>,
 }
 
 impl NoticeSink for Collect {
     fn show(&self, notice: &Notice) -> Result<(), SinkError> {
+        let summary = format!("{}: {}", notice.app_label(), notice.title());
+        let (summary, body) = if self.markup {
+            (escape_markup(&summary), escape_markup(notice.body()))
+        } else {
+            (summary, notice.body().to_string())
+        };
         self.calls.borrow_mut().push(DesktopCall::Show {
             id: notice.id().to_string(),
             app_name: format!("{} (OpenPlay)", self.phone),
-            summary: escape_markup(&format!("{}: {}", notice.app_label(), notice.title())),
-            body: escape_markup(notice.body()),
+            summary,
+            body,
         });
         Ok(())
     }
@@ -593,6 +628,7 @@ impl NoticeTask {
                     };
                     let collect = Collect {
                         phone: self.phone.clone(),
+                        markup: self.desktop.reads_markup(),
                         calls: Default::default(),
                     };
                     {
@@ -662,19 +698,36 @@ mod tests {
             body: "<a href=\"https://example.invalid\">open</a> <img src=\"x\">".into(),
             posted_at_ms: 1,
         };
-        let sink = Collect {
-            phone: "Guest".into(),
-            calls: Default::default(),
+        let shown = |markup| {
+            let sink = Collect {
+                phone: "Guest".into(),
+                markup,
+                calls: Default::default(),
+            };
+            sink.show(&sanitize(&raw).unwrap()).unwrap();
+            match sink.calls.into_inner().remove(0) {
+                DesktopCall::Show { summary, body, .. } => (summary, body),
+                DesktopCall::Withdraw { .. } => panic!("a notice is shown"),
+            }
         };
-        sink.show(&sanitize(&raw).unwrap()).unwrap();
-        let calls = sink.calls.into_inner();
-        let DesktopCall::Show { summary, body, .. } = &calls[0] else {
-            panic!("a notice is shown");
-        };
+        let (summary, body) = shown(true);
         assert_eq!(summary, "Chat &lt;b&gt;: Tom &amp; Jerry");
         assert_eq!(
             body,
             "&lt;a href=\"https://example.invalid\"&gt;open&lt;/a&gt; &lt;img src=\"x\"&gt;"
         );
+        // A desktop that reads no markup is given the text as it is, or it
+        // would show "&amp;" on the screen.
+        let (summary, body) = shown(false);
+        assert_eq!(summary, "Chat <b>: Tom & Jerry");
+        assert_eq!(body, raw.body);
+    }
+
+    /// Only Linux reads markup; the fake is given what Linux is given.
+    #[test]
+    fn only_a_desktop_that_reads_markup_is_escaped_for() {
+        assert!(Desktop::Fake(Default::default()).reads_markup());
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        assert_eq!(Desktop::System.reads_markup(), cfg!(target_os = "linux"));
     }
 }

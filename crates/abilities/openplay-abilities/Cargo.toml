@@ -24,6 +24,24 @@ openplay-protocol = { workspace = true }
 ashpd = { workspace = true }
 tokio = { workspace = true }
 
+# `/usr/bin/osascript` for Notice Sync's notifications: tokio runs it, with a
+# limit on how many and for how long (platform/macos.rs).
+[target.'cfg(target_os = "macos")'.dependencies]
+tokio = { workspace = true }
+
+# WinRT toasts for Notice Sync's notifications (platform/windows.rs); the
+# registry value is the name they are shown under. tokio keeps the calls off
+# the runtime's threads.
+[target.'cfg(target_os = "windows")'.dependencies]
+tokio = { workspace = true }
+windows = { workspace = true, features = [
+    "Data_Xml_Dom",
+    "UI_Notifications",
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Registry",
+] }
+
 # O_NOFOLLOW for the files Quick Send sends (quick_send/send.rs).
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
