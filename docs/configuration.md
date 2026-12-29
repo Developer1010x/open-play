@@ -248,7 +248,13 @@ This is separate from the config directory on Linux and Windows. On macOS the
 `directories` crate gives the same folder for both.
 
 - Linux: `$XDG_DATA_HOME/openplay/` (usually `~/.local/share/openplay/`)
-- macOS and Windows: the `directories` crate's data directory
+- macOS: the `directories` crate's data directory
+- Windows: `%APPDATA%\openplay\OpenPlay\data\`
+
+"Owner only, 0600" below is the rule on Linux and macOS. On Windows the files
+get no access list of their own; they take the one of this folder, which a
+normal user profile limits to the user, SYSTEM and Administrators (see
+"Remembered devices" in `docs/crypto.md`).
 
 | File | Written by | What it is |
 |---|---|---|
