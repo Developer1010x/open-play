@@ -220,6 +220,24 @@ fn mouse_input(dx: i32, dy: i32, data: i32, flags: MOUSE_EVENT_FLAGS) -> INPUT {
     }
 }
 
+/// Brings the pointer back to the primary screen if the person at the
+/// computer moved it to another one: a click or a turn of the wheel carries
+/// no place of its own and would land wherever the pointer is.
+fn confine() -> Result<(), ServiceError> {
+    let (width, height) = screen()?;
+    let (x, y) = pointer()?;
+    let (to_x, to_y) = (moved_pixel(x, 0, width), moved_pixel(y, 0, height));
+    if (to_x, to_y) == (x, y) {
+        return Ok(());
+    }
+    send(mouse_input(
+        absolute(to_x, width),
+        absolute(to_y, height),
+        0,
+        MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE,
+    ))
+}
+
 /// A key by its scan code, so that it is the same key on every layout.
 fn key_input(scan: u16, extended: bool, pressed: bool) -> INPUT {
     let mut flags = KEYEVENTF_SCANCODE;
@@ -309,6 +327,9 @@ impl Played {
         if !changed {
             return Ok(());
         }
+        if pressed {
+            confine()?;
+        }
         let (down, up) = button_flags(button);
         send(mouse_input(0, 0, 0, if pressed { down } else { up }))
     }
@@ -336,6 +357,10 @@ impl Played {
     fn scroll(&mut self, dx: f64, dy: f64) -> Result<(), ServiceError> {
         let across = self.scroll.0.take(dx, MAX_SCROLL_PER_EVENT);
         let down = self.scroll.1.take(dy, MAX_SCROLL_PER_EVENT);
+        if across == 0 && down == 0 {
+            return Ok(());
+        }
+        confine()?;
         // The wire counts down and right as more; the wheel counts up and
         // right as more.
         if down != 0 {

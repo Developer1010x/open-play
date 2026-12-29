@@ -386,6 +386,19 @@ impl Played {
         if across == 0 && down == 0 {
             return Ok(());
         }
+        // A turn of the wheel lands where the pointer is: bring it back if
+        // the person at the Mac moved it to another screen.
+        let at = pointer()?;
+        let on_screen = screen()?.clamp(at);
+        if on_screen != at {
+            post_mouse(
+                CGEventType::MouseMoved,
+                on_screen,
+                CGMouseButton::Left,
+                None,
+                self.mods(),
+            )?;
+        }
         // The wire counts down and right as more; CoreGraphics counts up
         // and left as more.
         let event =
