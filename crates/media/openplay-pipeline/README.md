@@ -9,7 +9,7 @@ GStreamer pipeline construction for all screen casting paths. Wraps GStreamer el
 
 `videocrop` is there only when the size of the picture is known.
 `add_audio()` (before `start()`) adds
-`pulsesrc → queue → audioconvert → audioresample → opusenc → rtpopuspay → rtp capsfilter → webrtcbin`.
+`pulsesrc` (Linux; `wasapi2src` or `wasapisrc` with `loopback` on Windows, never run there) `→ queue → audioconvert → audioresample → opusenc → rtpopuspay → rtp capsfilter → webrtcbin`.
 `system_audio_source()` gives the Linux source; other platforms return an error.
 
 **`SoundSenderPipeline`** (WebRTC sender, "Sound Only")

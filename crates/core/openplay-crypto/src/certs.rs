@@ -188,11 +188,17 @@ impl CertificateManager {
 /// On Unix the mode applies to every path component created by this call. All
 /// of them are inside the user's own data home, so 0700 is correct for each.
 ///
-/// On Windows the directory takes the parent's ACL, and under `%LOCALAPPDATA%`
-/// that already gives access to the user only. We do not set an owner-only ACL
-/// explicitly. Doing it properly needs the security APIs of the `windows`
-/// crate, which this crate does not depend on. Better to say this clearly than
-/// to suggest a guarantee which is not there.
+/// On Windows nothing is set here: the directory and every file in it take the
+/// parent's access list. Both apps pass `openplay_common::data_dir()`, which is
+/// `%APPDATA%\openplay\OpenPlay\data`, inside the user's profile (a test in
+/// `openplay-common/src/paths.rs` holds it there). A profile as Windows creates
+/// it gives access to the user, SYSTEM and Administrators, so that is who can
+/// read the key. It is not owner-only: an administrator can read it, `%APPDATA%`
+/// is the part of a profile that a domain may copy to a server or redirect to a
+/// network share, and a key moved in from another folder keeps the access list
+/// it had there. Setting and checking an owner-only list needs the security
+/// APIs of the `windows` crate, which this crate does not depend on. Better to
+/// say this clearly than to suggest a guarantee which is not there.
 fn create_data_dir(data_dir: &Path) -> Result<()> {
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
@@ -325,7 +331,9 @@ fn enforce_key_permissions(key_path: &Path) -> Result<()> {
         .with_context(|| format!("Failed to restrict permissions on {}", key_path.display()))
 }
 
-/// Windows has no mode bits to check. See [`create_data_dir`].
+/// Windows has no mode bits, and the key's access list is not read: a key that
+/// other users can read is loaded without a warning. See [`create_data_dir`]
+/// for what protects it there.
 #[cfg(not(unix))]
 fn enforce_key_permissions(_key_path: &Path) -> Result<()> {
     Ok(())

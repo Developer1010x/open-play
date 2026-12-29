@@ -362,10 +362,10 @@ A status icon with a small menu and a quick panel, on Linux, macOS and Windows.
   eframe event loop), `crates/ui/openplay-ui` (palette; a light twin for
   window polish), and the sender and receiver app crates for the actions the
   menu triggers.
-- **Will live in:** not settled in the plan book. The tray has to sit beside
-  the eframe event loop, which points to a module in `crates/apps/openplay-app`.
-  Libraries: `tray-icon` and `muda` on macOS and Windows, `ksni` on Linux
-  (none of these is a dependency yet).
+- **Lives in:** `crates/apps/openplay-app`: `tray_model.rs` (the menu, free of
+  any tray library), `tray.rs` (Linux, `ksni`, its own thread) and
+  `tray_native.rs` (macOS and Windows, `tray-icon` with `muda`, on the window's
+  thread). The quick panel is not built.
 - **Must not touch:** consent. The tray never offers **Allow** as a menu item;
   "someone wants to cast" opens the real prompt window. Closing the window
   hides it and does not quit; Quit really quits.

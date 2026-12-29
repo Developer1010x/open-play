@@ -7,14 +7,15 @@
 //! |---|---|---|
 //! | [`UrlOpener`] | `PortalUrlOpener` (Linux, XDG OpenURI portal) | [`fake::FakeUrlOpener`] |
 //! | [`Clipboard`] | none yet — Shared Clipboard job | [`fake::FakeClipboard`] |
-//! | [`Notifier`] | none (Notice Sync uses `DesktopNotifications` on Linux, which can replace and withdraw) | [`fake::FakeNotifier`] |
+//! | [`Notifier`] | none (Notice Sync uses `DesktopNotifications`: D-Bus on Linux, `osascript` on macOS, toasts on Windows) | [`fake::FakeNotifier`] |
 //! | [`InputInjector`] | `PortalInputInjector` (Linux, XDG RemoteDesktop portal) | [`fake::FakeInputInjector`] |
 //! | [`InputCapture`] | none yet — Shared Keyboard and Mouse job | [`fake::FakeInputCapture`] |
 //! | [`VirtualDisplay`] | none yet — Second Screen job | [`fake::FakeVirtualDisplay`] |
 //!
 //! The traits without a real implementation may change shape when that
 //! implementation is written; the fake is what keeps them honest until then.
-//! No macOS or Windows code exists until someone owns and tests that platform.
+//! The only macOS and Windows code is `DesktopNotifications` (`macos.rs`,
+//! run by hand on one Mac; `windows.rs`, never run on Windows by a person).
 //!
 //! **Privacy:** the payload types ([`InputEvent`], [`Notice`]) have a `Debug`
 //! that prints no content, so a stray `{:?}` cannot put a keystroke or a
@@ -29,10 +30,18 @@ use url::Url;
 pub mod fake;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "windows")]
+mod windows;
 #[cfg(target_os = "linux")]
 pub use linux::{
     is_v4l2loopback, loopback_devices, DesktopNotifications, PortalInputInjector, PortalUrlOpener,
 };
+#[cfg(target_os = "macos")]
+pub use macos::DesktopNotifications;
+#[cfg(target_os = "windows")]
+pub use windows::DesktopNotifications;
 
 /// Why an OS service did not do what was asked. Never holds the payload.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]

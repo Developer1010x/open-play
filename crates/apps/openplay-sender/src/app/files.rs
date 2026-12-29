@@ -117,14 +117,14 @@ fn result(ui: &mut egui::Ui, control: &CastControl, text: &str, colour: egui::Co
 }
 
 /// Beside the buttons, or in their place where there is no file chooser yet.
-const DROP_HINT: &str = if cfg!(any(target_os = "linux", windows)) {
+const DROP_HINT: &str = if cfg!(any(target_os = "linux", target_os = "macos", windows)) {
     "or drop files on this window"
 } else {
     "Drop files on this window to send them"
 };
 
 /// The system's own "choose files" window: the desktop portal's on Linux.
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn choose_buttons(ui: &mut egui::Ui, control: &CastControl, rt: &tokio::runtime::Handle) {
     for (label, folder) in [("Send files...", false), ("Send a folder...", true)] {
         if ui.button(label).clicked() {
@@ -149,11 +149,13 @@ fn choose_buttons(ui: &mut egui::Ui, control: &CastControl, rt: &tokio::runtime:
 }
 
 /// Elsewhere there is no chooser yet: files are dropped on the window.
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn choose_buttons(_ui: &mut egui::Ui, _control: &CastControl, _rt: &tokio::runtime::Handle) {}
 
 #[cfg(windows)]
 use super::file_dialog::choose;
+#[cfg(target_os = "macos")]
+use super::file_dialog_macos::choose;
 
 /// What the person chose. Nothing, if they closed the chooser.
 #[cfg(target_os = "linux")]
