@@ -13,8 +13,7 @@ mod casts;
 mod clipboard;
 #[cfg(windows)]
 mod file_dialog;
-// On other Unix systems only for its tests, which need no Mac.
-#[cfg(any(target_os = "macos", all(unix, test)))]
+#[cfg(target_os = "macos")]
 mod file_dialog_macos;
 mod files;
 mod list;

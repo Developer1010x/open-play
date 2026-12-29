@@ -48,6 +48,14 @@ zbus = { workspace = true }
 # The desktop's own "choose files" window, for Quick Send.
 ashpd = { workspace = true }
 
+# The Mac's own "choose files" window (`NSOpenPanel`), for Quick Send.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { workspace = true }
+objc2-app-kit = { workspace = true }
+objc2-foundation = { workspace = true }
+block2 = { workspace = true }
+dispatch2 = { workspace = true }
+
 # The system's own "choose files" window, for Quick Send, and keeping the
 # screen awake while casting (Win32_System_Power).
 [target.'cfg(target_os = "windows")'.dependencies]
