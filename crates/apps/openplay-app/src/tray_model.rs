@@ -1,8 +1,9 @@
 //! What the status icon shows and what its clicks mean, kept free of any tray
 //! library so it can be tested on every system. `tray.rs` draws this model with
-//! `ksni` on Linux; there is no tray on macOS or Windows yet, so there the app
-//! never builds a [`TrayLink`].
-#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+//! `ksni` on Linux, and `tray_native.rs` with `tray-icon` in the macOS menu bar
+//! and the Windows task bar. Each of the two uses a few helpers the other does
+//! not, hence the `dead_code` allowance.
+#![allow(dead_code)]
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
@@ -59,6 +60,70 @@ pub fn argb(mut rgba: Vec<u8>) -> Vec<u8> {
 /// and marks the next letter as a key to press.
 pub fn escape_label(label: &str) -> String {
     label.replace('_', "__")
+}
+
+/// A label as the macOS and Windows menus want it: there a single `&` is not
+/// shown and marks the next letter as a key to press, so a name from the
+/// network with an `&` in it would be shown wrongly.
+pub fn native_label(label: &str) -> String {
+    label.replace('&', "&&")
+}
+
+/// What the icon's text says about the app, or nothing when it is idle.
+pub fn description(state: &TrayState) -> &'static str {
+    if state.cast_request {
+        "A device is waiting for an answer"
+    } else if !state.casts.is_empty() {
+        "Sharing your screen"
+    } else if state.receiving {
+        "Receiving is on"
+    } else {
+        ""
+    }
+}
+
+/// The commands of one built menu, for trays that report a click as the id of
+/// an entry (macOS, Windows).
+///
+/// Every built menu gets the next `generation`, and an id carries it. A click
+/// can arrive after the menu was replaced; its place in the list then means
+/// another entry, so a click of an older generation is dropped and never
+/// looked up.
+#[derive(Debug, Default)]
+pub struct MenuTable {
+    generation: u64,
+    commands: Vec<TrayCommand>,
+}
+
+impl MenuTable {
+    /// An empty table for the menu built after this one.
+    pub fn next(&self) -> Self {
+        Self {
+            generation: self.generation.wrapping_add(1),
+            commands: Vec::new(),
+        }
+    }
+
+    /// Stores the command of one entry and returns the id to give that entry.
+    pub fn add(&mut self, command: TrayCommand) -> String {
+        self.commands.push(command);
+        format!("openplay-{}-{}", self.generation, self.commands.len() - 1)
+    }
+
+    /// The command of entry `index`, if `generation` is this table's.
+    pub fn command(&self, generation: u64, index: usize) -> Option<TrayCommand> {
+        if generation != self.generation {
+            return None;
+        }
+        self.commands.get(index).cloned()
+    }
+}
+
+/// Reads an id made by [`MenuTable::add`] back into generation and index.
+/// Anything else (an id of the system's own entries, for one) gives `None`.
+pub fn parse_menu_id(id: &str) -> Option<(u64, usize)> {
+    let (generation, index) = id.strip_prefix("openplay-")?.split_once('-')?;
+    Some((generation.parse().ok()?, index.parse().ok()?))
 }
 
 /// The most screens listed in the menu; the rest are in the window.
@@ -779,5 +844,53 @@ mod tests {
         }
         assert_eq!(argb(vec![1, 2, 3, 4, 5, 6, 7, 8]), [4, 1, 2, 3, 8, 5, 6, 7]);
         assert_eq!(escape_label("my_tv__2"), "my__tv____2");
+        assert_eq!(native_label("Tom & Jerry's TV"), "Tom && Jerry's TV");
+        assert_eq!(native_label("A&&B"), "A&&&&B");
+    }
+
+    #[test]
+    fn a_click_on_a_replaced_menu_is_dropped() {
+        let mut first = MenuTable::default().next();
+        let stop = first.add(TrayCommand::StopAllCasts);
+        let quit = first.add(TrayCommand::Quit);
+        let (generation, index) = parse_menu_id(&stop).expect("an id the table made");
+        assert_eq!(
+            first.command(generation, index),
+            Some(TrayCommand::StopAllCasts)
+        );
+        let (g2, i2) = parse_menu_id(&quit).expect("an id the table made");
+        assert_eq!(first.command(g2, i2), Some(TrayCommand::Quit));
+
+        // The menu is rebuilt with Quit where "Stop all" was. The old click
+        // must not become Quit.
+        let mut second = first.next();
+        second.add(TrayCommand::Quit);
+        assert_eq!(second.command(generation, index), None);
+        // Past the end of the table, and ids that are not the table's.
+        assert_eq!(second.command(generation + 1, 7), None);
+        for id in [
+            "",
+            "quit",
+            "openplay-",
+            "openplay-1",
+            "openplay-x-0",
+            "openplay-1--1",
+            "openplay-1-0-0",
+            "1001",
+        ] {
+            assert_eq!(parse_menu_id(id), None, "{id:?}");
+        }
+    }
+
+    #[test]
+    fn the_icon_text_puts_a_waiting_device_first() {
+        let mut state = TrayState::default();
+        assert_eq!(description(&state), "");
+        state.receiving = true;
+        assert_eq!(description(&state), "Receiving is on");
+        state.casts = vec![("tv".into(), "TV".into())];
+        assert_eq!(description(&state), "Sharing your screen");
+        state.cast_request = true;
+        assert_eq!(description(&state), "A device is waiting for an answer");
     }
 }

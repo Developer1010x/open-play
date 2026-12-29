@@ -8,6 +8,8 @@ mod shortcut_actions;
 #[cfg(target_os = "linux")]
 mod tray;
 mod tray_model;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod tray_native;
 
 use clap::Parser;
 use openplay_common::AppConfig;
@@ -57,8 +59,12 @@ struct App {
     /// Why receiving could not be started.
     receive_error: Option<String>,
     remote: remote_view::RemoteView,
-    /// The status icon; Linux only, and `None` elsewhere.
+    /// The app's end of the status icon: Linux tray, macOS menu bar or Windows
+    /// task bar. `None` on any other system.
     tray: Option<TrayLink>,
+    /// The macOS or Windows icon itself, which must stay on this thread.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    native_tray: Option<tray_native::NativeTray>,
     /// Whether this window system can hide the window and show it again.
     can_hide: bool,
     /// Set by the tray's Quit, so the close that follows is not cancelled.
@@ -197,6 +203,10 @@ impl App {
         };
         if let Some(tray) = &mut self.tray {
             tray.publish(state);
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            if let Some(native) = &mut self.native_tray {
+                native.pump();
+            }
             // Keep the icon current while the window is hidden.
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
@@ -387,7 +397,12 @@ fn main() -> anyhow::Result<()> {
             let shell = theme::Shell::new(&cc.egui_ctx, theme::Host::App, &config, config_path);
             #[cfg(target_os = "linux")]
             let tray = Some(tray::start(&cc.egui_ctx));
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            let (tray, native_tray) = {
+                let (link, native) = tray_native::start(&cc.egui_ctx);
+                (Some(link), native)
+            };
+            #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
             let tray: Option<TrayLink> = None;
             let can_hide = tray_model::can_hide_window(
                 std::env::var("WAYLAND_DISPLAY").ok().as_deref(),
@@ -408,6 +423,8 @@ fn main() -> anyhow::Result<()> {
                 remote: remote_view::RemoteView::new(None, false),
                 receive_error: None,
                 tray,
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
+                native_tray,
                 can_hide,
                 quitting: false,
             }))
