@@ -17,7 +17,17 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 
 ### Added
 
+- **"Share computer sound" from a Windows computer (built, never run on Windows).** The sender captures what the default output plays through WASAPI loopback (`wasapi2src`, else `wasapisrc`), not the microphone. A test in the Windows CI job checks that the element exists and takes the setting; no cast with sound from Windows has been made.
+
+- **The sender keeps a Mac or a Windows computer awake while it casts**, as it already did on Linux. On macOS it runs the system's `caffeinate` for as long as a cast runs: seen on one Mac during a cast to a tablet, where the display and idle-sleep holds were listed by `pmset` and were gone after the cast and after the app was killed. On Windows it uses `SetThreadExecutionState`: a test in the Windows CI job makes the call, nobody has watched a Windows screen stay on.
+
 - **An OpenPlay icon in the macOS menu bar and the Windows task bar (built; tried by script on one Mac, never run on Windows).** It has the same menu as the Linux tray icon: the screens found, Stop casting, Receive on or off, Disconnect, Mute, quality, Settings and Quit. Closing the window now hides it while the icon is there; **Quit** in the menu ends the app. The icon never accepts a cast for you: a request only opens the window with the prompt.
+
+### Fixed
+
+- **Shared Clipboard on a Mac: text from the other device no longer waits for the OpenPlay window (#239).** On macOS the text is put on the clipboard as soon as it arrives, also while another app is in front or the window is on another desktop. Before, it waited until the OpenPlay window had focus and was dropped after 60 seconds. Tried between a Mac and an Android tablet on 29 December 2026. Linux and Windows still wait for focus: Wayland ignores a write from a window without focus, and Windows is not tried.
+
+- **A Mac no longer offers two options that could not work.** "Share computer sound" was offered on macOS and the cast then failed, because nothing there can capture the computer's sound yet: the box is greyed out and says so, and the keyboard shortcut and the status icon cannot switch it on. "Choose another screen or window" is shown on Linux only, where the desktop asks what to share; on macOS and Windows it did nothing. Seen in the window on one Mac.
 
 ## [0.3.0-beta] - 2026-12-27
 

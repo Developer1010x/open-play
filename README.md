@@ -180,7 +180,7 @@ The full table, with the files behind each row, is in [docs/REQUIREMENTS.md](doc
 - **Cast to up to 5 receivers at once** (only one AirPlay and one Miracast among them).
 - **Quick Send** and **Shared Clipboard** during an OpenPlay cast: send files or share the clipboard, each only after the person at the receiver allows it.
 - **Remote view**: see another computer's screen over VNC, view only.
-- **Computer sound** as Opus, from the default output and not the microphone. Or **Sound Only**, without the screen, to an OpenPlay receiver or an AirPlay speaker (from Linux).
+- **Computer sound** as Opus, from the default output and not the microphone (from Linux; built for Windows but never run there; not from a Mac). Or **Sound Only**, without the screen, to an OpenPlay receiver or an AirPlay speaker (from Linux).
 - **No time limit** unless you set "Stop after N min". A lost OpenPlay cast reconnects until you press Stop (Allow is asked again); a Reach cast does not.
 - **Pauses the sender's notifications while casting** on KDE and GNOME, and restores them after (never tried on a real desktop).
 - **A better receiver for a board**: up to 5 senders in a grid, each with its own Allow and Disconnect; presenter control (spotlight one, swap, remove); drawing over the video with colours, undo and tidy shapes; touch-friendly buttons; fullscreen (F11) and a stats overlay (S); a locked **room mode** behind an admin PIN with a waiting page that dims when idle.

@@ -131,11 +131,21 @@ impl SenderApp {
             // box is shown ticked and cannot be changed while it is on.
             let sound_only_openplay = self.sound_only && openplay && cfg!(target_os = "linux");
             let mut share_audio = self.share_audio || sound_only_openplay;
+            // Not offered where the sound cannot be captured: a cast with it
+            // ticked would only fail there.
+            let can_capture_sound = openplay_pipeline::system_audio_supported();
+            if !can_capture_sound {
+                share_audio = false;
+            }
             ui.add_enabled(
-                openplay && !sound_only_openplay,
+                openplay && !sound_only_openplay && can_capture_sound,
                 egui::Checkbox::new(&mut share_audio, "Share computer sound"),
             )
-            .on_disabled_hover_text("Only OpenPlay receivers can play sound");
+            .on_disabled_hover_text(if can_capture_sound {
+                "Only OpenPlay receivers can play sound"
+            } else {
+                "Sharing computer sound is not built for this system yet"
+            });
             if !sound_only_openplay {
                 self.share_audio = share_audio;
             }
@@ -228,10 +238,13 @@ impl SenderApp {
             });
             ui.separator();
 
-            if ui
-                .button("Choose another screen or window")
-                .on_hover_text("The desktop will ask again when the next cast starts")
-                .clicked()
+            // Only Linux has a choice to forget: there the desktop asks what
+            // to share. macOS and Windows always share the main screen.
+            if cfg!(target_os = "linux")
+                && ui
+                    .button("Choose another screen or window")
+                    .on_hover_text("The desktop will ask again when the next cast starts")
+                    .clicked()
             {
                 self.status = match openplay_capture::forget_screen_choice() {
                     Ok(_) => "You will be asked what to share at the next cast".to_string(),
