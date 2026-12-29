@@ -289,10 +289,11 @@ mod tests {
         );
     }
 
-    /// A window without focus is not written to: some systems drop the write
-    /// and say nothing. The text waits, and no notice claims it was copied.
+    /// A window without focus is not written to where the system drops such
+    /// a write and says nothing: the text waits, and no notice claims it was
+    /// copied. On macOS the write is taken, so the text does not wait (#239).
     #[test]
-    fn text_waits_while_the_window_has_no_focus() {
+    fn text_waits_for_focus_only_where_the_system_needs_it() {
         let control = shared();
         control.set_clipboard_arrived("from the board".into());
         let ctx = egui::Context::default();
@@ -307,8 +308,12 @@ mod tests {
             });
             (output.platform_output.copied_text, notice.is_some())
         };
-        assert_eq!(frame(false), (String::new(), false));
-        assert_eq!(frame(true), ("from the board".to_string(), true));
+        if theme::CLIPBOARD_WRITE_NEEDS_FOCUS {
+            assert_eq!(frame(false), (String::new(), false));
+            assert_eq!(frame(true), ("from the board".to_string(), true));
+        } else {
+            assert_eq!(frame(false), ("from the board".to_string(), true));
+        }
     }
 
     /// Two receivers' texts in one frame, or one written by the receiving

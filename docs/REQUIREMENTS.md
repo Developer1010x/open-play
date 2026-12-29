@@ -38,7 +38,7 @@ defect affects it. Paths are relative to `crates/`.
 | F14 | Check a new OpenPlay sender with a 6-digit code, and remember devices | Implemented | `openplay-crypto/src/pairing.rs`, `receiver/src/net/`, `sender/src/casting/openplay/handshake.rs` |
 | F15 | Stop a cast from the sender | Implemented | `openplay-sender/src/control.rs` (`CastControl`) |
 | F16 | Optional time limit; no limit by default (all protocols) | Implemented | `openplay-sender/src/control.rs`, `app/options.rs` |
-| F17 | Share computer sound | OpenPlay from Linux only, off by default. AirPlay: sound without the screen only ("Sound only", F23). Miracast: not implemented | `openplay-pipeline/src/sender_pipeline.rs`, `receiver_pipeline.rs` |
+| F17 | Share computer sound | OpenPlay only, off by default. From Linux; from Windows by code (WASAPI loopback), never run on a Windows computer; not from macOS (the option is greyed out). AirPlay: sound without the screen only ("Sound only", F23). Miracast: not implemented | `openplay-pipeline/src/sender_pipeline.rs`, `receiver_pipeline.rs` |
 | F18 | Crop the picture and choose a quality preset | Crop and 720p scaling are OpenPlay only; preset bitrate and frame rate apply to all | `openplay-sender/src/app/options.rs`, `openplay-pipeline/src/capture_config.rs` |
 | F19 | Reconnect after a lost OpenPlay session | Implemented; Allow is asked again | `openplay-sender/src/casting/openplay/mod.rs` |
 | F20 | Receiver fullscreen and stats; sender live numbers | Implemented | `openplay-receiver/src/window/video.rs`, `openplay-sender/src/app/cast_view.rs` |

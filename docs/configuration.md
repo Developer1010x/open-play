@@ -133,7 +133,7 @@ movements. The desktop's reduced-motion setting is not read yet.
 **`icon_colour`** chooses one of the seven pictures in `data/icons/variants/`.
 It changes the picture in the window, the opening animation, the window icon
 (at once in a title bar on X11 and Windows; the macOS Dock and the Windows task
-bar take it at the next start) and the Linux tray icon. Choosing a colour other
+bar take it at the next start) and the status icon (Linux tray, macOS menu bar, Windows task bar). Choosing a colour other
 than indigo on the settings page also writes the same SVG to
 `~/.local/share/icons/hicolor/scalable/apps/org.openplay.OpenPlay.svg`, which
 the Linux launcher prefers to the installed icon. That file is removed again on
