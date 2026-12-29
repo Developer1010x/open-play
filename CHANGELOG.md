@@ -15,6 +15,12 @@ Everything below is on `master` and is **not in any release yet**. When the
 version is chosen, move these lines under `## [x.y.z] - date` (see
 `docs/releasing.md`).
 
+### Added
+- **macOS: "Send files..." and "Send a folder..." during a cast**, as on Linux
+  and Windows. Until now files could only be dropped on the window there. The
+  buttons open the Mac's own "choose" window. Built and unit tested; the window
+  itself has not been opened by hand yet.
+
 ## [0.3.0-beta] - 2026-12-27
 
 ### Added
