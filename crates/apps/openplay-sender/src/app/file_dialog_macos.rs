@@ -1,81 +1,77 @@
 //! macOS' own "choose files" window, for Quick Send.
 //!
-//! The window is shown by `/usr/bin/osascript` running a script that never
-//! changes: nothing the person or the network typed is put into it.
+//! The window is an `NSOpenPanel` shown by OpenPlay's own process, so it is in
+//! front when OpenPlay is. It is made on the main thread, which AppKit needs,
+//! and does not block it: the window's event loop goes on while it is open.
 
-use std::ffi::OsStr;
-use std::os::unix::ffi::OsStrExt;
+use std::cell::Cell;
 use std::path::PathBuf;
 
-/// The whole of the script, around the one line that opens the window.
-/// Closing the window (error -128) gives no output. A name with a line break
-/// in it is refused, so that one line of the output is always one chosen path.
-#[cfg(target_os = "macos")]
-macro_rules! script {
-    ($choose:literal) => {
-        concat!(
-            "try\n",
-            "set chosen to ",
-            $choose,
-            " with multiple selections allowed\n",
-            "on error number -128\n",
-            "return \"\"\n",
-            "end try\n",
-            "set out to \"\"\n",
-            "repeat with one in chosen\n",
-            "set p to POSIX path of (contents of one)\n",
-            "if p contains linefeed then error \"A name has a line break in it\"\n",
-            "set out to out & p & linefeed\n",
-            "end repeat\n",
-            "return out",
-        )
-    };
-}
-
-#[cfg(target_os = "macos")]
-const CHOOSE_FILES: &str = script!("choose file with prompt \"Choose files to send\"");
-#[cfg(target_os = "macos")]
-const CHOOSE_FOLDERS: &str = script!("choose folder with prompt \"Choose a folder to send\"");
+use block2::RcBlock;
+use dispatch2::DispatchQueue;
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSModalResponse, NSModalResponseCancel, NSModalResponseOK, NSOpenPanel};
+use objc2_foundation::{NSArray, NSString, NSURL};
+use tokio::sync::oneshot;
 
 /// What the person chose. Nothing, if they closed the window.
-#[cfg(target_os = "macos")]
 pub(super) async fn choose(folder: bool) -> anyhow::Result<Vec<PathBuf>> {
-    use anyhow::Context;
-
-    // The window blocks `osascript` till it is closed.
-    tokio::task::spawn_blocking(move || {
-        let script = if folder { CHOOSE_FOLDERS } else { CHOOSE_FILES };
-        let output = std::process::Command::new("/usr/bin/osascript")
-            .arg("-e")
-            .arg(script)
-            .stdin(std::process::Stdio::null())
-            .output()
-            .context("osascript could not be started")?;
-        if !output.status.success() {
-            anyhow::bail!(
-                "osascript: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            );
-        }
-        parse_paths(&output.stdout)
-    })
-    .await?
+    let (chosen_tx, chosen_rx) = oneshot::channel();
+    // The main queue is served by the window's event loop.
+    DispatchQueue::main().exec_async(move || show(folder, chosen_tx));
+    chosen_rx
+        .await
+        .map_err(|_| anyhow::anyhow!("the file chooser was not shown"))
 }
 
-/// The paths in the script's output: one on each line, each from the root.
-/// Read as bytes and split at line ends only, so spaces, commas and any
-/// Unicode in a name are kept as they are.
-fn parse_paths(output: &[u8]) -> anyhow::Result<Vec<PathBuf>> {
-    output
-        .split(|byte| *byte == b'\n')
-        .filter(|line| !line.is_empty())
-        .map(|line| {
-            anyhow::ensure!(
-                line.starts_with(b"/"),
-                "the file chooser gave a line that is not a full path"
-            );
-            Ok(PathBuf::from(OsStr::from_bytes(line)))
-        })
+/// Opens the window and returns at once. `chosen` gets the answer when the
+/// person closes it; it is dropped unanswered when the window could not be
+/// shown.
+fn show(folder: bool, chosen: oneshot::Sender<Vec<PathBuf>>) {
+    // Blocks run on the main queue are on the main thread. Should that ever
+    // not hold, no AppKit call is made.
+    let Some(main_thread) = MainThreadMarker::new() else {
+        return;
+    };
+    let panel = NSOpenPanel::openPanel(main_thread);
+    panel.setCanChooseFiles(!folder);
+    panel.setCanChooseDirectories(folder);
+    panel.setAllowsMultipleSelection(true);
+    panel.setMessage(Some(&NSString::from_str(if folder {
+        "Choose a folder to send"
+    } else {
+        "Choose files to send"
+    })));
+    panel.setPrompt(Some(&NSString::from_str("Send")));
+
+    // AppKit's block type may be called more than once; this one answers once.
+    let chosen = Cell::new(Some(chosen));
+    let shown = panel.clone();
+    let closed = RcBlock::new(move |response: NSModalResponse| {
+        let Some(chosen) = chosen.take() else {
+            return;
+        };
+        let paths = if response == NSModalResponseOK {
+            file_paths(&shown.URLs())
+        } else if response == NSModalResponseCancel {
+            Vec::new()
+        } else {
+            // The window was not shown: dropping `chosen` reports it.
+            return;
+        };
+        // Nobody is waiting any more when the cast's task has gone.
+        let _ = chosen.send(paths);
+    });
+    panel.beginWithCompletionHandler(&closed);
+}
+
+/// The chosen items as paths from the root. One that is not a file on this
+/// computer is left out.
+fn file_paths(urls: &NSArray<NSURL>) -> Vec<PathBuf> {
+    urls.iter()
+        // `to_file_path` gives the path part of any address, a web one too.
+        .filter(|url| url.isFileURL())
+        .filter_map(|url| url.to_file_path())
         .collect()
 }
 
@@ -83,43 +79,25 @@ fn parse_paths(output: &[u8]) -> anyhow::Result<Vec<PathBuf>> {
 mod tests {
     use super::*;
 
-    /// Compiled only, never run: running one opens a window and waits for a
-    /// person.
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn both_scripts_are_valid_applescript() {
-        for (name, script) in [("files", CHOOSE_FILES), ("folders", CHOOSE_FOLDERS)] {
-            let compiled = std::env::temp_dir().join(format!(
-                "openplay-choose-{name}-{}.scpt",
-                std::process::id()
-            ));
-            let output = std::process::Command::new("/usr/bin/osacompile")
-                .arg("-o")
-                .arg(&compiled)
-                .arg("-e")
-                .arg(script)
-                .output()
-                .unwrap();
-            let _ = std::fs::remove_file(&compiled);
-            assert!(
-                output.status.success(),
-                "{name}: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
+    // No test here opens the window: that needs a person.
+
+    fn urls(paths: &[&str]) -> objc2::rc::Retained<NSArray<NSURL>> {
+        let urls: Vec<_> = paths
+            .iter()
+            .map(|path| NSURL::from_file_path(path).unwrap())
+            .collect();
+        NSArray::from_retained_slice(&urls)
     }
 
     #[test]
     fn nothing_chosen_is_no_paths() {
-        assert!(parse_paths(b"").unwrap().is_empty());
-        assert!(parse_paths(b"\n").unwrap().is_empty());
+        assert!(file_paths(&urls(&[])).is_empty());
     }
 
     #[test]
-    fn one_path_on_each_line() {
-        let paths = parse_paths(b"/Users/a/one.txt\n/Users/a/two.txt\n\n").unwrap();
+    fn one_path_for_each_item_in_order() {
         assert_eq!(
-            paths,
+            file_paths(&urls(&["/Users/a/one.txt", "/Users/a/two.txt"])),
             [
                 PathBuf::from("/Users/a/one.txt"),
                 PathBuf::from("/Users/a/two.txt")
@@ -129,10 +107,11 @@ mod tests {
 
     #[test]
     fn spaces_commas_and_unicode_stay_in_the_name() {
-        let output = "/Users/a/My Files/a, b.txt\n/Users/a/r\u{e9}sum\u{e9} \u{6587}\u{4ef6}.pdf\n";
-        let paths = parse_paths(output.as_bytes()).unwrap();
         assert_eq!(
-            paths,
+            file_paths(&urls(&[
+                "/Users/a/My Files/a, b.txt",
+                "/Users/a/r\u{e9}sum\u{e9} \u{6587}\u{4ef6}.pdf"
+            ])),
             [
                 PathBuf::from("/Users/a/My Files/a, b.txt"),
                 PathBuf::from("/Users/a/r\u{e9}sum\u{e9} \u{6587}\u{4ef6}.pdf")
@@ -142,30 +121,21 @@ mod tests {
 
     #[test]
     fn a_folder_keeps_its_name() {
-        let paths = parse_paths(b"/Users/a/Holiday photos/\n").unwrap();
+        let paths = file_paths(&urls(&["/Users/a/Holiday photos/"]));
         assert_eq!(paths[0].file_name().unwrap(), "Holiday photos");
     }
 
     #[test]
-    fn no_path_has_a_line_break_in_it() {
-        let paths = parse_paths(b"/a/one\r.txt\n/a/two\n").unwrap();
-        assert_eq!(paths.len(), 2);
-        for path in paths {
-            assert!(!path.as_os_str().as_bytes().contains(&b'\n'));
-        }
-    }
-
-    /// What a name with a line break would look like, had the script let it
-    /// through: its second half must not be taken for a file of its own.
-    #[test]
-    fn a_line_that_is_not_a_full_path_is_refused() {
-        assert!(parse_paths(b"/a/one\ntwo.txt\n").is_err());
-        assert!(parse_paths(b"relative.txt\n").is_err());
+    fn a_line_break_in_a_name_does_not_make_two_files() {
+        let paths = file_paths(&urls(&["/a/one\ntwo.txt"]));
+        assert_eq!(paths, [PathBuf::from("/a/one\ntwo.txt")]);
     }
 
     #[test]
-    fn a_name_that_is_not_unicode_is_kept() {
-        let paths = parse_paths(b"/a/\xff.bin\n").unwrap();
-        assert_eq!(paths[0].as_os_str().as_bytes(), b"/a/\xff.bin");
+    fn an_item_that_is_not_a_file_is_left_out() {
+        let web = NSURL::URLWithString(&NSString::from_str("https://example.org/a.txt")).unwrap();
+        let file = NSURL::from_file_path("/Users/a/one.txt").unwrap();
+        let paths = file_paths(&NSArray::from_retained_slice(&[web, file]));
+        assert_eq!(paths, [PathBuf::from("/Users/a/one.txt")]);
     }
 }

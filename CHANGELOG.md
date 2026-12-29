@@ -39,6 +39,8 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 
 ### Fixed
 
+- **macOS: the "choose files" window of Quick Send no longer opens behind OpenPlay.** "Send files..." and "Send a folder..." showed it through a helper program, which is not the app in front: on one Mac on 29 December 2026 it did not come forward and could be hidden by the OpenPlay window. OpenPlay now shows the window itself (`NSOpenPanel`), so it is in front when OpenPlay is. Built and unit tested (the chosen items become paths); the new window has not been opened or seen by a person yet. Linux and Windows are unchanged.
+
 - **Shared Clipboard on a Mac: text from the other device no longer waits for the OpenPlay window (#239).** On macOS the text is put on the clipboard as soon as it arrives, also while another app is in front or the window is on another desktop. Before, it waited until the OpenPlay window had focus and was dropped after 60 seconds. Tried between a Mac and an Android tablet on 29 December 2026. Linux and Windows still wait for focus: Wayland ignores a write from a window without focus, and Windows is not tried.
 
 - **A Mac no longer offers two options that could not work.** "Share computer sound" was offered on macOS and the cast then failed, because nothing there can capture the computer's sound yet: the box is greyed out and says so, and the keyboard shortcut and the status icon cannot switch it on. "Choose another screen or window" is shown on Linux only, where the desktop asks what to share; on macOS and Windows it did nothing. Seen in the window on one Mac.
