@@ -17,6 +17,11 @@ pub fn config_dir() -> PathBuf {
 }
 
 /// Returns `$XDG_DATA_HOME/openplay/` (e.g. `~/.local/share/openplay/`).
+///
+/// On Windows it is `%APPDATA%\openplay\OpenPlay\data`. The key and the
+/// remembered-device files get no access list of their own there, so being
+/// inside the user's profile is what keeps other users out
+/// (`openplay-crypto/src/certs.rs`). No setting or option moves this folder.
 pub fn data_dir() -> PathBuf {
     project_dirs().data_dir().to_path_buf()
 }
@@ -51,4 +56,32 @@ pub fn ensure_dirs() -> std::io::Result<()> {
     std::fs::create_dir_all(config_dir())?;
     std::fs::create_dir_all(data_dir())?;
     Ok(())
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::data_dir;
+    use std::path::Path;
+
+    /// The secret files have no access list of their own on Windows. They are
+    /// private only because this folder is inside the user's profile.
+    #[test]
+    fn the_data_dir_is_inside_the_users_profile() {
+        let profile = directories::BaseDirs::new()
+            .expect("a user profile")
+            .home_dir()
+            .to_path_buf();
+        let data = data_dir();
+        assert!(
+            data.starts_with(&profile),
+            "{} is outside the profile {}",
+            data.display(),
+            profile.display()
+        );
+        assert!(
+            data.ends_with(Path::new("openplay").join("OpenPlay").join("data")),
+            "unexpected data folder: {}",
+            data.display()
+        );
+    }
 }
