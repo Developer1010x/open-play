@@ -25,13 +25,17 @@ ashpd = { workspace = true }
 tokio = { workspace = true }
 
 # `/usr/bin/osascript` for Notice Sync's notifications: tokio runs it, with a
-# limit on how many and for how long (platform/macos.rs).
+# limit on how many and for how long (platform/macos.rs). CoreGraphics posts
+# the keyboard and mouse events of touch control (same file).
 [target.'cfg(target_os = "macos")'.dependencies]
 tokio = { workspace = true }
+core-graphics = { workspace = true }
 
 # WinRT toasts for Notice Sync's notifications (platform/windows.rs); the
 # registry value is the name they are shown under. tokio keeps the calls off
-# the runtime's threads.
+# the runtime's threads. `SendInput` plays the keyboard and mouse events of
+# touch control (same file); the cursor's place and the screen's size come
+# from `Win32_UI_WindowsAndMessaging`, which the workspace already turns on.
 [target.'cfg(target_os = "windows")'.dependencies]
 tokio = { workspace = true }
 windows = { workspace = true, features = [
@@ -40,6 +44,7 @@ windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_System_Registry",
+    "Win32_UI_Input_KeyboardAndMouse",
 ] }
 
 # O_NOFOLLOW for the files Quick Send sends (quick_send/send.rs).

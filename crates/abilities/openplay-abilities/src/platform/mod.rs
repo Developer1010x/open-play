@@ -8,14 +8,17 @@
 //! | [`UrlOpener`] | `PortalUrlOpener` (Linux, XDG OpenURI portal) | [`fake::FakeUrlOpener`] |
 //! | [`Clipboard`] | none yet — Shared Clipboard job | [`fake::FakeClipboard`] |
 //! | [`Notifier`] | none (Notice Sync uses `DesktopNotifications`: D-Bus on Linux, `osascript` on macOS, toasts on Windows) | [`fake::FakeNotifier`] |
-//! | [`InputInjector`] | `PortalInputInjector` (Linux, XDG RemoteDesktop portal) | [`fake::FakeInputInjector`] |
+//! | [`InputInjector`] | `PortalInputInjector` (Linux, XDG RemoteDesktop portal); `SystemInputInjector` (macOS, `CGEventPost`; Windows, `SendInput`) | [`fake::FakeInputInjector`] |
 //! | [`InputCapture`] | none yet — Shared Keyboard and Mouse job | [`fake::FakeInputCapture`] |
 //! | [`VirtualDisplay`] | none yet — Second Screen job | [`fake::FakeVirtualDisplay`] |
 //!
 //! The traits without a real implementation may change shape when that
 //! implementation is written; the fake is what keeps them honest until then.
-//! The only macOS and Windows code is `DesktopNotifications` (`macos.rs`,
-//! run by hand on one Mac; `windows.rs`, never run on Windows by a person).
+//! The macOS and Windows code is `DesktopNotifications` (`macos.rs`, run by
+//! hand on one Mac; `windows.rs`, never run on Windows by a person) and
+//! `SystemInputInjector` for touch control, which has moved the pointer of
+//! one Mac from a tablet (29 December 2026) and has run on no Windows computer: what it posts is decided in `input_map.rs`, whose tests
+//! run everywhere.
 //!
 //! **Privacy:** the payload types ([`InputEvent`], [`Notice`]) have a `Debug`
 //! that prints no content, so a stray `{:?}` cannot put a keystroke or a
@@ -28,6 +31,8 @@ use thiserror::Error;
 use url::Url;
 
 pub mod fake;
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+mod input_map;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -39,9 +44,9 @@ pub use linux::{
     is_v4l2loopback, loopback_devices, DesktopNotifications, PortalInputInjector, PortalUrlOpener,
 };
 #[cfg(target_os = "macos")]
-pub use macos::DesktopNotifications;
+pub use macos::{accessibility_allowed, DesktopNotifications, SystemInputInjector};
 #[cfg(target_os = "windows")]
-pub use windows::DesktopNotifications;
+pub use windows::{DesktopNotifications, SystemInputInjector};
 
 /// Why an OS service did not do what was asked. Never holds the payload.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
