@@ -62,7 +62,9 @@ impl SenderApp {
             Action::StopAllCasts => self.stop_all_casts(),
             Action::ToggleSound => {
                 self.set_shares_sound(!self.share_audio);
-                self.status = if self.share_audio {
+                self.status = if !openplay_pipeline::system_audio_supported() {
+                    "Sharing computer sound is not built for this system yet"
+                } else if self.share_audio {
                     "The next cast shares the computer's sound"
                 } else {
                     "The next cast is without the computer's sound"
@@ -120,9 +122,11 @@ impl SenderApp {
         self.share_audio
     }
 
-    /// Sets whether the next cast shares the computer's sound.
+    /// Sets whether the next cast shares the computer's sound. Stays off
+    /// where the sound cannot be captured, whoever asks (the window, a
+    /// keyboard shortcut or the status icon's menu).
     pub fn set_shares_sound(&mut self, share: bool) {
-        self.share_audio = share;
+        self.share_audio = share && openplay_pipeline::system_audio_supported();
     }
 
     /// Whether notifications are paused while casting.

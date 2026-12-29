@@ -218,7 +218,9 @@ fixed with keepalive pings; if you see it, check that both ends are new builds.
 ### Picture but no sound
 
 - "Share computer sound" must be ticked before you start. It is off by default.
-- Linux sender only. PulseAudio or `pipewire-pulse` must be running. The sound
+- Not from a Mac: the box is greyed out there. From Windows it is built
+  (WASAPI loopback) but has never been run.
+- On a Linux sender PulseAudio or `pipewire-pulse` must be running. The sound
   comes from the monitor of the default output, not the microphone.
 - Check `gst-inspect-1.0 pulsesrc` and `opusenc` on the sender, and `opusdec` and
   `rtpopusdepay` on the receiver.

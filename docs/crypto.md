@@ -434,12 +434,24 @@ What this gives:
 The receiver stores it under the sender's ID (only if "Remember this device" is
 ticked) in `paired-senders.json`. The sender stores it under the receiver's
 fingerprint in `paired-receivers.json`. Both are in the data directory, mode
-`0600` on Unix. Later, each end proves the secret with fresh nonces from both
-sides. The Allow button is still needed. **Forget remembered devices** on the
-receiver deletes its file.
+`0600` on Unix (for Windows see below). Later, each end proves the secret with
+fresh nonces from both sides. The Allow button is still needed. **Forget
+remembered devices** on the receiver deletes its file.
 
 The secrets are stored as plain text, protected only by file permissions. Anyone
 who can read them can skip the code, but not the Allow button.
+
+**On Windows there is no owner-only rule.** The receiver's private key
+(`openplay.key.pem`) and the two files above get no access list of their own and
+none is checked: they take the one of the data directory,
+`%APPDATA%\openplay\OpenPlay\data`, which is inside the user's profile. A
+profile as Windows creates it gives access to that user, SYSTEM and
+Administrators. So another ordinary user of the PC cannot read the files, but an
+administrator can, a domain that roams or redirects `%APPDATA%` copies them to
+its server, and a file moved in from another folder keeps the access list it had
+there. On Unix a key found readable by others is tightened with a warning
+(`enforce_key_permissions` in `openplay-crypto/src/certs.rs`); on Windows that
+check does nothing. Not tried on a Windows PC with two user accounts.
 
 This is not a replacement for the Allow button, and it has not been reviewed by
 an outside security expert or tried between two machines.

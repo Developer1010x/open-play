@@ -619,6 +619,16 @@ fn recut_on_resize(videocrop: &gst::Element, asked: Crop) -> Result<()> {
     Ok(())
 }
 
+/// Whether this build can capture the sound playing on the computer at all.
+/// The window asks this before it offers "Share computer sound", so the box
+/// is not offered where a cast with it would only fail.
+///
+/// Linux: yes. Windows: yes by code (WASAPI loopback), never run on a Windows
+/// computer. macOS: no, GStreamer has no element for it.
+pub fn system_audio_supported() -> bool {
+    cfg!(any(target_os = "linux", target_os = "windows"))
+}
+
 /// Element which captures the sound playing on the computer.
 pub fn system_audio_source() -> Result<gst::Element> {
     #[cfg(target_os = "linux")]
@@ -630,9 +640,30 @@ pub fn system_audio_source() -> Result<gst::Element> {
             .build()
             .map_err(|e| PipelineError::MissingElement(format!("pulsesrc: {e}")).into())
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
     {
-        Err(PipelineError::MissingElement("sharing system audio needs Linux".to_string()).into())
+        // What the default output device plays, by WASAPI loopback. It is not
+        // the microphone. `wasapi2src` is the current element (its `loopback`
+        // is there from GStreamer 1.20); `wasapisrc` is the older one with
+        // the same property. Never run on a Windows computer.
+        let loopback = |factory: &str| {
+            gst::ElementFactory::make(factory)
+                .property("loopback", true)
+                .property("low-latency", true)
+                .build()
+        };
+        loopback("wasapi2src")
+            .or_else(|_| loopback("wasapisrc"))
+            .map_err(|e| {
+                PipelineError::MissingElement(format!("wasapi2src, wasapisrc: {e}")).into()
+            })
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        Err(PipelineError::MissingElement(
+            "sharing computer sound is not built for this system".to_string(),
+        )
+        .into())
     }
 }
 
@@ -706,6 +737,36 @@ impl Drop for SenderPipeline {
 mod tests {
     use super::*;
     use gstreamer_app as gst_app;
+
+    /// Where the window does not offer "Share computer sound", asking for the
+    /// source fails with a sentence, it does not panic or give another device.
+    #[test]
+    fn the_sound_source_is_refused_where_it_is_not_supported() {
+        gst::init().unwrap();
+        assert_eq!(
+            system_audio_supported(),
+            cfg!(any(target_os = "linux", target_os = "windows"))
+        );
+        if !system_audio_supported() {
+            let refused = system_audio_source().unwrap_err().to_string();
+            assert!(refused.contains("not built for this system"), "{refused}");
+        }
+    }
+
+    /// On Windows the source is the loopback of the output device, never the
+    /// microphone: the element exists and takes both properties.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn the_windows_sound_source_is_a_wasapi_loopback() {
+        gst::init().unwrap();
+        let source = system_audio_source().expect("wasapi2src or wasapisrc with loopback");
+        assert!(source.property::<bool>("loopback"));
+        let factory = source.factory().expect("a factory").name();
+        assert!(
+            factory == "wasapi2src" || factory == "wasapisrc",
+            "{factory}"
+        );
+    }
 
     fn config(width: u32, height: u32, max_height: Option<u32>, known: bool) -> CaptureConfig {
         #[cfg(target_os = "linux")]

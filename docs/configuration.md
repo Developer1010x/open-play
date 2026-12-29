@@ -133,7 +133,7 @@ movements. The desktop's reduced-motion setting is not read yet.
 **`icon_colour`** chooses one of the seven pictures in `data/icons/variants/`.
 It changes the picture in the window, the opening animation, the window icon
 (at once in a title bar on X11 and Windows; the macOS Dock and the Windows task
-bar take it at the next start) and the Linux tray icon. Choosing a colour other
+bar take it at the next start) and the status icon (Linux tray, macOS menu bar, Windows task bar). Choosing a colour other
 than indigo on the settings page also writes the same SVG to
 `~/.local/share/icons/hicolor/scalable/apps/org.openplay.OpenPlay.svg`, which
 the Linux launcher prefers to the installed icon. That file is removed again on
@@ -248,7 +248,13 @@ This is separate from the config directory on Linux and Windows. On macOS the
 `directories` crate gives the same folder for both.
 
 - Linux: `$XDG_DATA_HOME/openplay/` (usually `~/.local/share/openplay/`)
-- macOS and Windows: the `directories` crate's data directory
+- macOS: the `directories` crate's data directory
+- Windows: `%APPDATA%\openplay\OpenPlay\data\`
+
+"Owner only, 0600" below is the rule on Linux and macOS. On Windows the files
+get no access list of their own; they take the one of this folder, which a
+normal user profile limits to the user, SYSTEM and Administrators (see
+"Remembered devices" in `docs/crypto.md`).
 
 | File | Written by | What it is |
 |---|---|---|

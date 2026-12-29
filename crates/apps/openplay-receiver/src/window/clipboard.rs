@@ -69,8 +69,9 @@ impl ReceiverWindow {
             return;
         }
         theme::copy_text(ctx, arrived.text.clone());
-        // Only a focused window writes (see `theme::clipboard_free`); the
-        // system does not say whether the write worked.
+        // Where the system needs it, only a focused window writes (see
+        // `theme::clipboard_free`); the system does not say whether the write
+        // worked.
         self.clipboard.arrived = Some(theme::Notice::new(theme::clipboard_arrival_text(
             &arrived.sender_name,
             &arrived.text,
@@ -548,7 +549,7 @@ mod tests {
     /// A window without focus is not written to: some systems drop the write
     /// and say nothing. The text waits and no notice claims it was copied.
     #[test]
-    fn text_waits_while_the_window_has_no_focus() {
+    fn text_waits_for_focus_only_where_the_system_needs_it() {
         let ctx = egui::Context::default();
         let view = SharedClipboardView::default();
         view.lock().unwrap().arrived = Some(ArrivedText {
@@ -568,10 +569,15 @@ mod tests {
                 .platform_output
                 .copied_text
         };
-        assert_eq!(run(&mut window, false), "");
-        assert!(view.lock().unwrap().arrived.is_some(), "still waiting");
-        assert!(window.clipboard.arrived.is_none(), "no claim it was copied");
-        assert_eq!(run(&mut window, true), "from the guest");
+        if theme::CLIPBOARD_WRITE_NEEDS_FOCUS {
+            assert_eq!(run(&mut window, false), "");
+            assert!(view.lock().unwrap().arrived.is_some(), "still waiting");
+            assert!(window.clipboard.arrived.is_none(), "no claim it was copied");
+            assert_eq!(run(&mut window, true), "from the guest");
+        } else {
+            // macOS takes the write from a window without focus (#239).
+            assert_eq!(run(&mut window, false), "from the guest");
+        }
         assert!(window.clipboard.arrived.is_some());
     }
 
