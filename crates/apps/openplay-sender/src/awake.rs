@@ -5,6 +5,10 @@
 //! Only the idle timer is held back. Locking by hand still works, and the
 //! desktop's own settings are not changed: the request is dropped with the last
 //! cast, or by the desktop itself when this program goes away.
+//!
+//! Linux asks `org.freedesktop.ScreenSaver`. macOS runs its own `caffeinate`
+//! for as long as a cast runs. Windows uses `SetThreadExecutionState` (never
+//! run on a Windows computer).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -125,7 +129,7 @@ fn run(mut system: Box<dyn KeepAwake>, changes: Receiver<bool>, failed: &AtomicB
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 fn this_system() -> Option<Box<dyn KeepAwake>> {
     info!("Keeping the screen awake while casting is not supported on this system");
     None
@@ -134,6 +138,98 @@ fn this_system() -> Option<Box<dyn KeepAwake>> {
 #[cfg(target_os = "linux")]
 fn this_system() -> Option<Box<dyn KeepAwake>> {
     Some(Box::new(linux::ScreenSaver::default()))
+}
+
+#[cfg(target_os = "macos")]
+fn this_system() -> Option<Box<dyn KeepAwake>> {
+    Some(Box::new(macos::Caffeinate::default()))
+}
+
+#[cfg(target_os = "windows")]
+fn this_system() -> Option<Box<dyn KeepAwake>> {
+    Some(Box::new(windows::ExecutionState))
+}
+
+#[cfg(target_os = "macos")]
+mod macos {
+    use super::KeepAwake;
+    use std::process::{Child, Command, Stdio};
+
+    /// macOS's own `caffeinate`, run for as long as a cast runs. `-d` keeps
+    /// the display on and `-i` the computer from idle sleep; `-w` with our
+    /// process id makes it leave when this program goes away for any reason,
+    /// so nothing is held after a crash. The full path is used, never `PATH`.
+    #[derive(Default)]
+    pub(super) struct Caffeinate {
+        held: Option<Child>,
+    }
+
+    impl KeepAwake for Caffeinate {
+        fn hold(&mut self) -> Result<(), String> {
+            if self.held.is_some() {
+                return Ok(());
+            }
+            let child = Command::new("/usr/bin/caffeinate")
+                .args(["-d", "-i", "-w", &std::process::id().to_string()])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|e| format!("caffeinate: {e}"))?;
+            self.held = Some(child);
+            Ok(())
+        }
+
+        fn release(&mut self) -> Result<(), String> {
+            let Some(mut child) = self.held.take() else {
+                return Ok(());
+            };
+            // Already gone is fine: the wait below still collects it.
+            let killed = child.kill();
+            child.wait().map_err(|e| format!("caffeinate: {e}"))?;
+            killed.map_err(|e| format!("caffeinate: {e}"))
+        }
+    }
+
+    impl Drop for Caffeinate {
+        fn drop(&mut self) {
+            let _ = self.release();
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod windows {
+    use super::KeepAwake;
+    use ::windows::Win32::System::Power::{
+        SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
+        EXECUTION_STATE,
+    };
+
+    /// `SetThreadExecutionState`. The request belongs to the calling thread
+    /// and ends with it, so both calls are made on the one keep-awake thread,
+    /// and Windows drops the request by itself if this program goes away.
+    /// Never run on a Windows computer.
+    pub(super) struct ExecutionState;
+
+    fn set(flags: u32) -> Result<(), String> {
+        // SAFETY: the call takes a plain flag value and touches no memory of ours.
+        let before = unsafe { SetThreadExecutionState(EXECUTION_STATE(flags)) };
+        if before.0 == 0 {
+            return Err("SetThreadExecutionState failed".into());
+        }
+        Ok(())
+    }
+
+    impl KeepAwake for ExecutionState {
+        fn hold(&mut self) -> Result<(), String> {
+            set(ES_CONTINUOUS.0 | ES_DISPLAY_REQUIRED.0 | ES_SYSTEM_REQUIRED.0)
+        }
+
+        fn release(&mut self) -> Result<(), String> {
+            set(ES_CONTINUOUS.0)
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -185,6 +281,46 @@ mod linux {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The real macOS way: while held there is a `caffeinate` that watches
+    /// this process, and after release there is none.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_holds_with_a_caffeinate_that_watches_this_process() {
+        let ours = || {
+            let out = std::process::Command::new("/bin/ps")
+                .args(["-axo", "ppid=,command="])
+                .output()
+                .unwrap();
+            let me = std::process::id().to_string();
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .filter(|line| {
+                    let mut words = line.split_whitespace();
+                    words.next() == Some(me.as_str())
+                        && line.contains("/usr/bin/caffeinate -d -i -w")
+                        && line.trim_end().ends_with(&me)
+                })
+                .count()
+        };
+        let mut system = macos::Caffeinate::default();
+        assert_eq!(ours(), 0);
+        system.hold().unwrap();
+        system.hold().unwrap();
+        assert_eq!(ours(), 1, "one helper, also when asked twice");
+        system.release().unwrap();
+        assert_eq!(ours(), 0);
+        system.release().unwrap();
+    }
+
+    /// The real Windows call is accepted, to hold and to release.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_takes_the_hold_and_the_release() {
+        let mut system = windows::ExecutionState;
+        system.hold().unwrap();
+        system.release().unwrap();
+    }
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
 

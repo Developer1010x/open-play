@@ -112,15 +112,7 @@ impl ksni::Tray for OpenPlayTray {
     }
 
     fn tool_tip(&self) -> ksni::ToolTip {
-        let description = if self.state.cast_request {
-            "A device is waiting for an answer"
-        } else if !self.state.casts.is_empty() {
-            "Sharing your screen"
-        } else if self.state.receiving {
-            "Receiving is on"
-        } else {
-            ""
-        };
+        let description = tray_model::description(&self.state);
         ksni::ToolTip {
             icon_name: ksni::Tray::icon_name(self),
             icon_pixmap: self.pixmap.clone(),

@@ -10,6 +10,7 @@ The source of the `openplay` binary: the window that holds the Share and Receive
 | `remote_view_model.rs` | The parts of Remote View that need no window: reading the address, choosing how to authenticate, the connection states, the banner text and sizing the picture. |
 | `shortcut_actions.rs` | Which half of the window (Share or Receive) acts on each shortcut. |
 | `tray.rs` | The Linux status icon, a StatusNotifierItem over D-Bus, on its own thread. |
+| `tray_native.rs` | The status icon in the macOS menu bar and the Windows task bar, through `tray-icon`, on the window's thread. |
 | `tray_model.rs` | What the status icon shows and what its clicks mean, free of any tray library. |
 
 For status and usage see [the crate README](../README.md).

@@ -62,7 +62,7 @@ The 720p scaling of Light works for OpenPlay only.
 
 **`remembered.rs`** — receivers added by address, kept across restarts.
 
-**`awake.rs`** — keeps the computer awake while it casts.
+**`awake.rs`** — keeps the computer awake while it casts: `org.freedesktop.ScreenSaver` on Linux, the system's `caffeinate` on macOS, `SetThreadExecutionState` on Windows (never run on a Windows computer).
 
 ## Files and settings
 
