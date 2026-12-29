@@ -15,6 +15,14 @@ Everything below is on `master` and is **not in any release yet**. When the
 version is chosen, move these lines under `## [x.y.z] - date` (see
 `docs/releasing.md`).
 
+### Added
+
+- **"Share computer sound" from a Windows computer (built, never run on Windows).** The sender captures what the default output plays through WASAPI loopback (`wasapi2src`, else `wasapisrc`), not the microphone. A test in the Windows CI job checks that the element exists and takes the setting; no cast with sound from Windows has been made.
+
+### Fixed
+
+- **A Mac no longer offers two options that could not work.** "Share computer sound" was offered on macOS and the cast then failed, because nothing there can capture the computer's sound yet: the box is greyed out and says so, and the keyboard shortcut and the status icon cannot switch it on. "Choose another screen or window" is shown on Linux only, where the desktop asks what to share; on macOS and Windows it did nothing. Seen in the window on one Mac.
+
 ## [0.3.0-beta] - 2026-12-27
 
 ### Added
