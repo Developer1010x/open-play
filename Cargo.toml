@@ -152,6 +152,29 @@ ksni = { version = "0.3.9", features = ["blocking"] }
 # where `ksni` is used instead.
 tray-icon = { version = "0.24", default-features = false }
 
+# AppKit (macOS only — the sender's "choose files" window for Quick Send, shown
+# from the app's own process). MIT, or Zlib OR Apache-2.0 OR MIT; all five are
+# already in the tree through eframe. Only the classes that window needs.
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "NSApplication",
+    "NSOpenPanel",
+    "NSPanel",
+    "NSResponder",
+    "NSSavePanel",
+    "NSWindow",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSString",
+    "NSURL",
+] }
+block2 = "0.6"
+dispatch2 = { version = "0.3", default-features = false, features = ["std"] }
+
 # Win32 (Windows only — primary display metrics for the capture stub)
 windows = { version = "0.58", features = ["Win32_UI_WindowsAndMessaging"] }
 
