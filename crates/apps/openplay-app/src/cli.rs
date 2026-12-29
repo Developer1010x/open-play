@@ -28,8 +28,11 @@ use openplay_sender::{
 use tokio::sync::mpsc;
 use tracing::warn;
 
-/// How long `cast --to <name>` looks for the receiver.
-const FIND_LIMIT: Duration = Duration::from_secs(5);
+/// How long `cast --to <name>` looks for the receiver. Only a name that is not
+/// there costs all of it. A receiver whose first packet has no usable address is
+/// asked for one over the next 3 seconds, so there must be time for that also
+/// when the first packet itself is late.
+const FIND_LIMIT: Duration = Duration::from_secs(10);
 /// Once the receiver is seen, wait this much more. mDNS gives the addresses bit
 /// by bit, and the first event often has only link-local ones.
 const SETTLE: Duration = Duration::from_secs(1);

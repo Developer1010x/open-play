@@ -16,14 +16,34 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 `docs/releasing.md`).
 
 ### Added
-
 - **"Share computer sound" from a Windows computer (built, never run on Windows).** The sender captures what the default output plays through WASAPI loopback (`wasapi2src`, else `wasapisrc`), not the microphone. A test in the Windows CI job checks that the element exists and takes the setting; no cast with sound from Windows has been made.
+
+- **The sender keeps a Mac or a Windows computer awake while it casts**, as it already did on Linux. On macOS it runs the system's `caffeinate` for as long as a cast runs: seen on one Mac during a cast to a tablet, where the display and idle-sleep holds were listed by `pmset` and were gone after the cast and after the app was killed. On Windows it uses `SetThreadExecutionState`: a test in the Windows CI job makes the call, nobody has watched a Windows screen stay on.
+
+- **An OpenPlay icon in the macOS menu bar and the Windows task bar (built; tried by script on one Mac, never run on Windows).** It has the same menu as the Linux tray icon: the screens found, Stop casting, Receive on or off, Disconnect, Mute, quality, Settings and Quit. Closing the window now hides it while the icon is there; **Quit** in the menu ends the app. The icon never accepts a cast for you: a request only opens the window with the prompt.
+
+- **macOS: "Send files..." and "Send a folder..." during a cast**, as on Linux
+  and Windows. Until now files could only be dropped on the window there. The
+  buttons open the Mac's own "choose" window. Built and unit tested; the window
+  itself has not been opened by hand yet.
+
+- **Notice Sync on a Mac and on Windows** (#198; built, never tried with a
+  phone): a computer running macOS or Windows no longer refuses to show a
+  phone's notifications during a cast. The same question is asked first and the
+  "Show this phone's notices" switch still starts off. On a Mac a notice is
+  listed under "Script Editor" and cannot be taken down again from OpenPlay:
+  turning the switch off or ending the cast stops new ones only. On Windows a
+  notice is taken down as on Linux. The Mac part was run once on one Mac with
+  test texts (the system took them without an error; nobody looked at the
+  banners). The Windows part has never been run on Windows by a person.
 
 ### Fixed
 
 - **Shared Clipboard on a Mac: text from the other device no longer waits for the OpenPlay window (#239).** On macOS the text is put on the clipboard as soon as it arrives, also while another app is in front or the window is on another desktop. Before, it waited until the OpenPlay window had focus and was dropped after 60 seconds. Tried between a Mac and an Android tablet on 29 December 2026. Linux and Windows still wait for focus: Wayland ignores a write from a window without focus, and Windows is not tried.
 
 - **A Mac no longer offers two options that could not work.** "Share computer sound" was offered on macOS and the cast then failed, because nothing there can capture the computer's sound yet: the box is greyed out and says so, and the keyboard shortcut and the status icon cannot switch it on. "Choose another screen or window" is shown on Linux only, where the desktop asks what to share; on macOS and Windows it did nothing. Seen in the window on one Mac.
+
+- **A cast by name no longer fails now and then for a receiver that is there.** A receiver's link-local addresses and its usable address can arrive in separate packets; when the second was lost, the record was dropped as "invalid" and never completed. The browser now asks for the address itself (at most 16 lookups at a time), logs an incomplete record at debug level only, and `openplay cast --to <name>` looks for up to 10 seconds. What is accepted did not change: a usable address and a valid fingerprint are both still needed. Seen from one Linux laptop with one Mac: listed in 14 of 14 runs with the fix, missed in 1 of 10 before.
 
 ## [0.3.0-beta] - 2026-12-27
 
