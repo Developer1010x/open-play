@@ -5,14 +5,21 @@ name: Promotion path
 # for example), as scripts/check-promotion decides. It runs for every pull
 # request so that it can be a required check on all three branches.
 #
-# `pull_request_target`, and the base branch is what gets checked out: the
-# workflow and scripts/check-promotion that run are the base branch's, so a
-# pull request cannot pass by editing the rule it is judged by. Nothing from
-# the pull request is checked out or run. The branch names are passed through
-# `env`, never pasted into the script text: a branch name is typed by whoever
-# opens the pull request. The job has no secrets and read-only access.
+# `pull_request`, not `pull_request_target`: GitHub blocks `pull_request_target`
+# by default in public repositories since 2 December 2026, and a blocked run
+# ends as a "startup failure" with no check at all, so this check silently
+# never ran. The job needs no secret and no write access, which is the case
+# GitHub says to use `pull_request` for.
+#
+# What that costs: with `pull_request` this file is read from the pull
+# request, so a pull request that edits this file changes its own check. Such
+# an edit shows in the diff under review, and CODEOWNERS covers `.github/`.
+# The script that decides is still the base branch's: the base commit is what
+# gets checked out, and nothing from the pull request is run. The branch names
+# are passed through `env`, never pasted into the script text: a branch name is
+# typed by whoever opens the pull request.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, synchronize, reopened]
 
 permissions:
