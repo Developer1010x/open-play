@@ -26,6 +26,13 @@ pub fn data_dir() -> PathBuf {
     project_dirs().data_dir().to_path_buf()
 }
 
+/// Like [`data_dir`], for what must stay on this computer. Only Windows has
+/// another folder for it, `%LOCALAPPDATA%\openplay\OpenPlay\data`: the one
+/// above can be copied to other computers with a roaming profile.
+pub fn local_data_dir() -> PathBuf {
+    project_dirs().data_local_dir().to_path_buf()
+}
+
 /// The folder received files are saved in: the user's Downloads folder
 /// (`$XDG_DOWNLOAD_DIR`, usually `~/Downloads`). If the system names none,
 /// `Downloads` in the home folder; with no home folder either, a `received`

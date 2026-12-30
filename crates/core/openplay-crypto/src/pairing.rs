@@ -350,7 +350,10 @@ fn normalise_key(peer: &str) -> String {
         .collect()
 }
 
-fn write_private(path: &Path, contents: &[u8]) -> io::Result<()> {
+/// Writes a secret to the file at `path`, readable by its owner only, in place
+/// of an older one and in one step. On Windows, being inside the user's profile
+/// is what keeps other users out.
+pub fn write_private(path: &Path, contents: &[u8]) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }

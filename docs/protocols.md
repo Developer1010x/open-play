@@ -291,6 +291,10 @@ its one offer by hand after the pipeline plays, never reconnects, and sends
 `SessionEnd` when the transfer is final. Tested in one process, and by hand
 between two machines (`docs/evidence/quick-send-files-only/`).
 
+Another program on the sender's computer can ask the PC app for such a session,
+over a protocol of its own on 127.0.0.1: [local-send.md](local-send.md). A
+person there answers first; for the receiver nothing is different.
+
 Rejections: `VersionMismatch`, `NoCompatibleCodecs` (no H.264; also the answer
 to a files-only request that cannot be served), `Busy`,
 `Denied`, `WrongCode`, and `NotPaired` (the remembered secret did not match; the

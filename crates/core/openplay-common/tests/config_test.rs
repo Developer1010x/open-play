@@ -37,6 +37,8 @@ fn save_and_load_roundtrip() {
         room_admin_pin: "2468".to_string(),
         reach_relay: "relay.example.org".into(),
         reach_stun_server: "stun://stun.example.org:3478".into(),
+        local_send_enabled: true,
+        local_send_port: 7300,
         reduce_motion: true,
         icon_colour: "coral".to_string(),
         shortcuts: [("mute".to_string(), "Ctrl+J".to_string())].into(),
@@ -54,6 +56,8 @@ fn save_and_load_roundtrip() {
     assert!(!loaded.airplay_enabled);
     assert!(!loaded.miracast_enabled);
     assert!(!loaded.do_not_disturb_while_casting);
+    assert!(loaded.local_send_enabled);
+    assert_eq!(loaded.local_send_port, 7300);
     assert!(loaded.reduce_motion);
     assert_eq!(loaded.icon_colour, "coral");
     assert_eq!(loaded.shortcuts, original.shortcuts);
@@ -479,7 +483,38 @@ fn ui_settings(shortcuts: Vec<(&'static str, Option<String>)>) -> UiSettings<'st
         reduce_motion: Some(true),
         icon_colour: Some("teal"),
         shortcuts,
+        ..Default::default()
     }
+}
+
+/// Other programs on the computer can ask for nothing till a person says so.
+#[test]
+fn local_send_is_off_by_default_and_its_switch_is_saved_alone() {
+    let default = AppConfig::default();
+    assert!(!default.local_send_enabled);
+    assert_eq!(default.local_send_port, 7295);
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    fs::write(&path, "port = 7300 # mine\n").unwrap();
+    assert!(!AppConfig::load_from(&path).unwrap().local_send_enabled);
+    for on in [true, false] {
+        let settings = UiSettings {
+            local_send_enabled: Some(on),
+            ..Default::default()
+        };
+        save_ui_settings(&path, &settings).unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("port = 7300 # mine\nlocal_send_enabled = {on}\n")
+        );
+    }
+
+    let no_port = AppConfig {
+        local_send_port: 0,
+        ..default
+    };
+    assert!(no_port.validate().is_err());
 }
 
 #[test]
