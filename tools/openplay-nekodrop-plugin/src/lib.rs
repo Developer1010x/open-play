@@ -30,6 +30,10 @@ use std::thread;
 use bridge::{Bridge, Event};
 use host::{HostLine, Read, MAX_HOST_LINE};
 
+/// Most lines and messages that wait for the bridge. With that many waiting,
+/// the threads that read stop reading.
+const WAITING_EVENTS: usize = 64;
+
 /// Writes one line to the log NekoDrop keeps for the plugin. Only a sentence
 /// written in this crate can get there.
 fn log(sentence: &'static str) {
@@ -44,7 +48,9 @@ where
     R: BufRead + Send + 'static,
     W: Write,
 {
-    let (events, inbox) = mpsc::channel();
+    // Bounded: while the bridge is busy, lines wait in NekoDrop's pipe and not
+    // in this program's memory.
+    let (events, inbox) = mpsc::sync_channel(WAITING_EVENTS);
     let from_host = events.clone();
     let reading = thread::Builder::new().spawn(move || read(input, &from_host));
     if reading.is_err() {
@@ -55,7 +61,7 @@ where
 }
 
 /// Hands NekoDrop's lines to the bridge, until `quit` or the end of `input`.
-fn read<R: BufRead>(mut input: R, bridge: &mpsc::Sender<Event>) {
+fn read<R: BufRead>(mut input: R, bridge: &mpsc::SyncSender<Event>) {
     let mut line = Vec::new();
     loop {
         match host::read_line(&mut input, MAX_HOST_LINE, &mut line) {

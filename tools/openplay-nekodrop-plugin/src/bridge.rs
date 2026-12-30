@@ -4,7 +4,7 @@
 use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -72,7 +72,7 @@ struct Connection {
 pub struct Bridge<W> {
     events: Events<W>,
     /// For the threads this one starts.
-    back: Sender<Event>,
+    back: SyncSender<Event>,
     token: Option<Token>,
     port: u16,
     look: bool,
@@ -85,10 +85,12 @@ pub struct Bridge<W> {
     sends: Vec<Open>,
     retry_at: Instant,
     retry_after: Duration,
+    /// Why the last try to reach OpenPlay failed.
+    refused: &'static str,
 }
 
 impl<W: Write> Bridge<W> {
-    pub fn new(out: W, back: Sender<Event>) -> Self {
+    pub fn new(out: W, back: SyncSender<Event>) -> Self {
         Self {
             events: Events::new(out),
             back,
@@ -101,6 +103,7 @@ impl<W: Write> Bridge<W> {
             sends: Vec::new(),
             retry_at: Instant::now(),
             retry_after: FIRST_RETRY,
+            refused: NOT_RUNNING,
         }
     }
 
@@ -209,6 +212,7 @@ impl<W: Write> Bridge<W> {
         };
         self.retry_at = Instant::now() + self.retry_after;
         self.retry_after = (self.retry_after * 2).min(LONGEST_RETRY);
+        self.refused = refused;
         Some(refused)
     }
 
@@ -270,6 +274,7 @@ impl<W: Write> Bridge<W> {
         }
         self.retry_after = FIRST_RETRY;
         self.retry_at = Instant::now() + self.retry_after;
+        self.refused = NOT_RUNNING;
     }
 
     fn fail(&mut self, id: &SendId, reason: &str) {
@@ -310,6 +315,11 @@ impl<W: Write> Bridge<W> {
             files.push(outgoing);
         }
         if self.connection.is_none() {
+            // No more often than the wait between two tries allows, however
+            // many sends come.
+            if Instant::now() < self.retry_at {
+                return self.fail(&host, self.refused);
+            }
             if let Some(refused) = self.reach() {
                 return self.fail(&host, refused);
             }
@@ -423,7 +433,7 @@ impl<W: Write> Bridge<W> {
 }
 
 /// Reads what OpenPlay says until the connection is over.
-fn listen(mut reader: ClientReader, number: u64, back: &Sender<Event>) {
+fn listen(mut reader: ClientReader, number: u64, back: &SyncSender<Event>) {
     while let Ok(Some(message)) = reader.next() {
         if back.send(Event::Server(number, message)).is_err() {
             return;

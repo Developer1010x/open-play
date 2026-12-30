@@ -641,3 +641,53 @@ fn the_plugin_stops_on_quit_and_when_stdin_ends() {
         openplay.endpoint().question().is_none().then_some(())
     });
 }
+
+#[test]
+fn lines_that_come_faster_than_they_are_answered_wait_outside_the_plugin() {
+    const LINES: usize = 200_000;
+    let (stdin, mut input) = std::io::pipe().unwrap();
+    let (output, stdout) = std::io::pipe().unwrap();
+    std::thread::spawn(move || openplay_nekodrop_plugin::run(BufReader::new(stdin), stdout));
+    // Each line gets an answer, and nobody reads the answers yet.
+    let writing = std::thread::spawn(move || {
+        for id in 0..LINES {
+            let line = format!("{}\n", json!({"do": "send", "id": id}));
+            input.write_all(line.as_bytes()).unwrap();
+        }
+    });
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(
+        !writing.is_finished(),
+        "the plugin took in lines that it could not answer"
+    );
+    // Once NekoDrop reads, every line is answered.
+    assert_eq!(BufReader::new(output).lines().count(), LINES);
+    writing.join().unwrap();
+}
+
+#[test]
+fn sends_do_not_knock_on_openplay_more_often_than_the_wait_allows() {
+    // Something that takes every caller and hangs up.
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (told, callers) = mpsc::channel();
+    std::thread::spawn(move || {
+        for caller in listener.incoming() {
+            drop(caller);
+            if told.send(()).is_err() {
+                return;
+            }
+        }
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(dir.path(), "a.txt", b"hello");
+    let token = Token::generate();
+    let mut plugin = Plugin::start(vec![token.expose().to_string()]);
+    plugin.say(&json!({"do": "config", "values": {"token": token.expose(), "port": port}}));
+    for id in 0..30 {
+        plugin.send(json!(id), "x", &[&path]);
+        assert!(plugin.failed(&json!(id)).contains("Start OpenPlay"));
+    }
+    assert_eq!(callers.try_iter().count(), 1);
+    plugin.end();
+}
