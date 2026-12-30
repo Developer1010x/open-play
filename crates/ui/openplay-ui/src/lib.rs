@@ -325,6 +325,19 @@ pub fn digit_pad(ui: &mut Ui, text: &mut String, max: usize) -> Vec<(char, egui:
     rects
 }
 
+/// A size for a person: "512 bytes", "3.4 MB", "1.20 GB".
+pub fn bytes_text(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = 1024 * KB;
+    const GB: u64 = 1024 * MB;
+    match bytes {
+        0..KB => format!("{bytes} bytes"),
+        KB..MB => format!("{:.0} KB", bytes as f64 / KB as f64),
+        MB..GB => format!("{:.1} MB", bytes as f64 / MB as f64),
+        _ => format!("{:.2} GB", bytes as f64 / GB as f64),
+    }
+}
+
 /// Small coloured label.
 pub fn badge(ui: &mut Ui, text: &str, colour: Color32) {
     egui::Frame::none()
@@ -521,6 +534,16 @@ mod tests {
     use super::*;
 
     /// One line of text may be a password on a wall screen: it is not shown.
+    #[test]
+    fn sizes_read_naturally() {
+        assert_eq!(bytes_text(0), "0 bytes");
+        assert_eq!(bytes_text(1023), "1023 bytes");
+        assert_eq!(bytes_text(1024), "1 KB");
+        assert_eq!(bytes_text(3 * 1024 * 1024 + 400 * 1024), "3.4 MB");
+        assert_eq!(bytes_text(2 * 1024 * 1024 * 1024), "2.00 GB");
+        assert_eq!(bytes_text(u64::MAX), "17179869184.00 GB");
+    }
+
     #[test]
     fn single_line_arrival_text_is_not_shown() {
         let said = clipboard_arrival_text("Guest", "hunter2");

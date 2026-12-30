@@ -24,7 +24,7 @@ settings, the approval code and the remembered devices.
 
 **`client_config_unpinned()`** — accepts any certificate and records its fingerprint. Only for a receiver added by IP, where the approval code does the checking.
 
-**`pairing`** (`pairing.rs`) — `generate_code()` (6 digits), `CodeExchange` (SPAKE2, tied to the certificate fingerprint), `auth_proof()` / `verify_auth_proof()` for remembered devices, and `PairedStore`, an owner-only JSON file of secrets.
+**`pairing`** (`pairing.rs`) — `generate_code()` (6 digits), `CodeExchange` (SPAKE2, tied to the certificate fingerprint), `auth_proof()` / `verify_auth_proof()` for remembered devices, `PairedStore`, an owner-only JSON file of secrets, and `write_private()`, which writes such a file.
 
 ## Why a dedicated crate
 

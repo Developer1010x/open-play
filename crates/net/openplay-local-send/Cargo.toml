@@ -1,0 +1,28 @@
+[package]
+name = "openplay-local-send"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "Quick Send for helper programs on the same computer: the local endpoint and its client"
+
+[dependencies]
+# The default port, which is also the default of the app's config.
+openplay-common = { workspace = true }
+# The proofs, the random values and the owner-only file.
+openplay-crypto = { workspace = true }
+# The file-name rule, the limits and the cool-down of Quick Send.
+openplay-abilities = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+# One socket option, so that no other program can share the port.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { workspace = true, features = ["Win32_Networking_WinSock"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }

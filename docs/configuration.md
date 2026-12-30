@@ -35,6 +35,8 @@ airplay_enabled  = true          # enable AirPlay support
 miracast_enabled = true          # enable Miracast support
 max_screens      = 4             # senders a receiver shows together
 do_not_disturb_while_casting = true  # sender: silence notifications during a cast
+local_send_enabled = false       # PC app: other programs here may ask to Quick Send
+local_send_port  = 7295          # the port for that, on 127.0.0.1 only
 reduce_motion    = false         # no opening animation
 icon_colour      = "indigo"      # colour of the app icon
 
@@ -57,6 +59,8 @@ mute = "F9"
 | `room_admin_pin` | string | "" (not set) | empty, or 4–12 digits |
 | `reach_relay` | string | "" (none) | no spaces; a relay such as `relay.example.org:8443` |
 | `reach_stun_server` | string | "" (none) | empty, or `stun://host:port` |
+| `local_send_enabled` | boolean | false | — (PC app only; see [local-send.md](local-send.md)) |
+| `local_send_port` | integer | 7295 | 1–65535 (0 rejected); not the same as `port` |
 | `reduce_motion` | boolean | false | — |
 | `icon_colour` | string | "indigo" | `indigo`, `blue`, `teal`, `lime`, `sunset`, `violet`, `coral` |
 | `shortcuts` | table | empty | action name = keys, see below |
@@ -266,6 +270,11 @@ normal user profile limits to the user, SYSTEM and Administrators (see
 | `manual-receivers.json` | Sender | Receivers added by address: name, protocol and address |
 | `paired-apple-devices.json` | Receiver | Remembered Apple devices (owner only, 0600) |
 | `airplay-receiver-key.json` | Receiver | The AirPlay receiver's own key (owner only, 0600) |
+| `local-send-token` | PC app, when "Quick Send from other programs" is first switched on | The token a program must have (owner only, 0600) |
+| `local-send-spool-*` | PC app, during such a send | A folder with the files on their way; deleted when the send is over |
+
+The last two are in the folder that stays on this computer. It is the same one
+on Linux and macOS; on Windows it is `%LOCALAPPDATA%\openplay\OpenPlay\data\`.
 
 To forget remembered devices, use **Forget remembered devices** on the receiver,
 or delete the paired file. The next cast will ask for a code again.
