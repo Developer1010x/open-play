@@ -9,6 +9,7 @@ use egui::{RichText, Vec2};
 use openplay_common::AppConfig;
 use openplay_ui as theme;
 
+use super::page::{panel_width, sized};
 use super::video::CONTROLS_TIMEOUT;
 use super::{overlay, ReceiverWindow};
 use crate::net::{ReachSettings, ReachView};
@@ -33,7 +34,7 @@ pub(super) enum Ask {
 #[derive(Default)]
 pub(super) struct ReachPanel {
     /// The notice is open.
-    asking: bool,
+    pub(super) asking: bool,
     relay: String,
     stun: String,
     error: Option<String>,
@@ -81,14 +82,19 @@ impl ReachPanel {
     fn notice(&mut self, ui: &mut egui::Ui) -> Option<Ask> {
         ui.label(RichText::new(LABEL).strong());
         ui.label(RichText::new(NOTICE).small().color(theme::TEXT));
-        egui::Grid::new("reach").num_columns(2).show(ui, |ui| {
-            ui.label("Relay address");
-            ui.add(egui::TextEdit::singleline(&mut self.relay).hint_text("relay.example.org"));
-            ui.end_row();
-            ui.label("STUN server");
-            ui.add(egui::TextEdit::singleline(&mut self.stun).hint_text("none"));
-            ui.end_row();
-        });
+        // Each label over its field: side by side they leave a narrow window.
+        for (name, text, hint) in [
+            ("Relay address", &mut self.relay, "relay.example.org"),
+            ("STUN server", &mut self.stun, "none"),
+        ] {
+            let label = ui.label(name).id;
+            let field = egui::TextEdit::singleline(text)
+                .hint_text(hint)
+                .vertical_align(egui::Align::Center)
+                .min_size(theme::touch_size(ui, Vec2::ZERO))
+                .desired_width(f32::INFINITY);
+            ui.add(field).labelled_by(label);
+        }
         ui.label(
             RichText::new(
                 "Without a STUN server the cast connects only if the two computers can \
@@ -127,7 +133,7 @@ fn card<R>(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
 fn off_note(relayed_cast: bool) -> &'static str {
     if relayed_cast {
         "Reach is off and its ID no longer works. The cast that came through the relay \
-         carries on till you disconnect it."
+         carries on till you press Stop."
     } else {
         "Reach is off and its ID no longer works."
     }
@@ -141,10 +147,15 @@ fn show_view(ui: &mut egui::Ui, view: &ReachView) {
     let left = |until: &Instant| until.saturating_duration_since(Instant::now()).as_secs();
     match view {
         ReachView::Off => {}
-        ReachView::Connecting => line(ui, "Reach: asking the relay for an ID...".into()),
+        ReachView::Connecting => line(ui, "Reach: getting an ID...".into()),
         ReachView::Ready { id, until } => {
             ui.label("Reach ID (EXPERIMENTAL), for one person to cast over the internet");
-            ui.label(RichText::new(id.to_text()).monospace().size(44.0).strong());
+            ui.label(
+                RichText::new(id.to_text())
+                    .monospace()
+                    .size(sized(ui, 44.0))
+                    .strong(),
+            );
             let left = left(until);
             line(ui, format!("New ID in {}:{:02}", left / 60, left % 60));
         }
@@ -160,7 +171,18 @@ fn show_view(ui: &mut egui::Ui, view: &ReachView) {
 }
 
 impl ReceiverWindow {
-    /// The panel on the waiting page.
+    /// For the waiting page while "More" is closed: the ID and the switch
+    /// while Reach is on, and what turning it off did.
+    pub(super) fn reach_state(&mut self, ui: &mut egui::Ui) {
+        let on = |net: &crate::net::NetHandle| !matches!(net.reach(), ReachView::Off);
+        if self.net.as_ref().is_some_and(on) {
+            self.reach_ui(ui);
+        } else if let Some(note) = self.reach.off_note.filter(|_| !self.config.room_mode) {
+            ui.label(RichText::new(note).small().color(theme::MUTED));
+        }
+    }
+
+    /// The panel under "More".
     pub(super) fn reach_ui(&mut self, ui: &mut egui::Ui) {
         let Some(net) = &self.net else { return };
         if self.config.room_mode {
@@ -185,7 +207,16 @@ impl ReceiverWindow {
             return;
         }
         let corner = egui::Align2::CENTER_TOP;
-        overlay(ctx, "reach", corner, [0.0, 16.0], |ui| self.reach_ui(ui));
+        // Beside Mute and the volume of the picture, or below them.
+        let top = if ctx.screen_rect().width() < 1000.0 {
+            72.0
+        } else {
+            16.0
+        };
+        overlay(ctx, "reach", corner, [0.0, top], |ui| {
+            ui.set_max_width(panel_width(ctx, 440.0));
+            self.reach_ui(ui);
+        });
     }
 }
 
@@ -300,6 +331,9 @@ mod tests {
         let (texts, _) = draw(&mut panel, &ctx, &ReachView::Off, &config, vec![]);
         assert!(texts.iter().any(|(text, _)| text == off_note(false)));
         assert!(off_note(true).contains("carries on"));
+        // It names the button there is over the picture.
+        let button = format!("press {}.", super::super::video::STOP);
+        assert!(off_note(true).contains(&button), "{}", off_note(true));
     }
 
     /// The person at the screen must see that it is not someone in the building.
@@ -311,8 +345,9 @@ mod tests {
         for via_relay in [true, false] {
             window.remember = true; // must not carry over to a relayed sender
             let mut prompt = |ctx: &egui::Context| {
-                egui::CentralPanel::default()
-                    .show(ctx, |ui| window.consent(ui, "Someone", id, via_relay));
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    window.consent(ui, "Someone", id, via_relay, false)
+                });
             };
             let _ = ctx.run(Default::default(), &mut prompt);
             let output = ctx.run(Default::default(), &mut prompt);

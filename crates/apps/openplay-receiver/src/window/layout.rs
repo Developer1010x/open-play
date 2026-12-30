@@ -89,14 +89,14 @@ pub(super) fn picture_rect(area: Rect, image: egui::Vec2, pixels_per_point: f32)
     Rect::from_min_size((min / pixels_per_point).to_pos2(), size / pixels_per_point)
 }
 
-/// Width of the Disconnect and Make large buttons, and the space at the edge.
+/// Width of the Stop and Make large buttons, and the space at the edge.
 const BUTTON_W: f32 = 142.0;
 const EDGE: f32 = 8.0;
 
-/// Where the per-tile buttons go in `tile`: Disconnect, then Make large to its
+/// Where the per-tile buttons go in `tile`: Stop, then Make large to its
 /// left. A button which does not fit inside its own tile is left out, so that
 /// buttons of neighbouring tiles never overlap and a tap cannot reach the
-/// wrong sender. (A tile too small for Disconnect can still be made full
+/// wrong sender. (A tile too small for Stop can still be made full
 /// window by a double tap.)
 pub(super) fn tile_buttons(tile: Rect) -> (Option<Rect>, Option<Rect>) {
     let at = |right: f32| {
@@ -152,7 +152,7 @@ mod tests {
             assert!(big.contains_rect(mute) && big.contains_rect(slider));
             assert!(!mute.intersects(slider));
         }
-        // Below the tile's buttons, so no overlap with Disconnect.
+        // Below the tile's buttons, so no overlap with Stop.
         let (buttons, _) = tile_buttons(big);
         let (mute, _) = audio_controls(big, true).unwrap();
         assert!(!buttons.unwrap().intersects(mute));

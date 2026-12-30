@@ -43,7 +43,7 @@ sealed interface GateStatus {
         val senderName: String,
         val connection: ConnectionId,
         val prompt: PromptId,
-        val viaRelay: Boolean = false,
+        val viaRelay: Boolean,
     ) : GateStatus
 
     /**
@@ -55,7 +55,7 @@ sealed interface GateStatus {
         val code: String,
         val connection: ConnectionId,
         val prompt: PromptId,
-        val viaRelay: Boolean = false,
+        val viaRelay: Boolean,
     ) : GateStatus {
         /** Never the code: a status written to a log or an exception must not give it away. */
         override fun toString() =
@@ -348,7 +348,9 @@ class Gate(
             deliver(connection, SignalingMessage.SessionReject(RejectReason.VERSION_MISMATCH))
             return
         }
-        if ("h264" !in r.capabilities.videoCodecs) {
+        // A files-only request is not served here: refused, whatever codecs it
+        // names, so nobody is asked about a cast for it.
+        if (r.filesOnly || "h264" !in r.capabilities.videoCodecs) {
             deliver(connection, SignalingMessage.SessionReject(RejectReason.NO_COMPATIBLE_CODECS))
             return
         }

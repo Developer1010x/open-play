@@ -16,6 +16,7 @@ use tracing::{debug, error, info, trace, warn};
 use crate::bitrate::NetworkSample;
 use crate::encoder::build_decoder_element;
 use crate::stats::StreamCounters;
+use crate::webrtc::stop_pipeline;
 use crate::PipelineError;
 
 /// One decoded frame in tightly packed RGBA, ready for upload.
@@ -266,6 +267,19 @@ impl ReceiverPipeline {
     /// The appsink is set to drop and not queue, so a slow handler loses frames
     /// but latency does not increase.
     pub fn with_frame_handler(on_frame: FrameHandler) -> Result<Self> {
+        Self::build(Some(on_frame))
+    }
+
+    /// Creates a receiver pipeline for a connection that may carry data
+    /// channels only ("Quick Send" without a cast). A picture or sound pad
+    /// is never linked to a decoder, a sink or a frame handler, so nothing is
+    /// shown or played even if the sender's offer has such a section. The
+    /// unlinked pad makes the stream fail, which ends the session.
+    pub fn data_only() -> Result<Self> {
+        Self::build(None)
+    }
+
+    fn build(on_frame: Option<FrameHandler>) -> Result<Self> {
         let pipeline = gst::Pipeline::with_name("openplay-receiver");
 
         let webrtcbin = gst::ElementFactory::make("webrtcbin")
@@ -298,6 +312,10 @@ impl ReceiverPipeline {
                 return;
             };
 
+            let Some(on_frame) = on_frame.as_ref() else {
+                warn!("A media pad on a data-only connection: not linked");
+                return;
+            };
             allow_quick_feedback(webrtcbin);
             let media = Self::pad_media(pad);
 
@@ -761,8 +779,7 @@ impl ReceiverPipeline {
 
     /// Sets the pipeline to Null, which stops it.
     pub fn stop(&self) -> Result<()> {
-        self.pipeline
-            .set_state(gst::State::Null)
+        stop_pipeline(&self.pipeline, &self.webrtcbin)
             .map_err(|e| PipelineError::StateChange(format!("Failed to stop pipeline: {e}")))?;
         info!("Receiver pipeline stopped");
         Ok(())
@@ -905,7 +922,7 @@ fn give_video_time_to_repair(webrtcbin: &gst::Element, pad: &gst::Pad) {
 
 impl Drop for ReceiverPipeline {
     fn drop(&mut self) {
-        if let Err(e) = self.pipeline.set_state(gst::State::Null) {
+        if let Err(e) = stop_pipeline(&self.pipeline, &self.webrtcbin) {
             error!("Failed to stop pipeline on drop: {e}");
         }
     }

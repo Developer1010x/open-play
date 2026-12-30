@@ -18,11 +18,11 @@ pub fn run(
     // Start discovery and signaling before the window, so mDNS is registered by
     // the time the "waiting" page shows. If it fails, we do not abort. The window
     // shows the error, because even then it is useful to tell why.
-    let net = match net::start(&config) {
-        Ok(handle) => Some(handle),
+    let (net, start_error) = match net::start(&config) {
+        Ok(handle) => (Some(handle), None),
         Err(e) => {
             error!("Failed to start discovery and signaling: {e:#}");
-            None
+            (None, Some(format!("{e:#}")))
         }
     };
 
@@ -40,9 +40,11 @@ pub fn run(
         native_options,
         Box::new(|cc| {
             let host = openplay_ui::Host::Receiver;
+            openplay_ui::use_system_clipboard(&cc.egui_ctx);
             let shell = openplay_ui::Shell::new(&cc.egui_ctx, host, &config, config_path)
                 .with_locked(locked);
             let window = ReceiverWindow::new(&cc.egui_ctx, config, net, fullscreen)
+                .with_start_error(start_error)
                 .with_room_mode(&cc.egui_ctx)
                 .with_shell(shell);
             // Captions are in a build only if a packager asked for them.

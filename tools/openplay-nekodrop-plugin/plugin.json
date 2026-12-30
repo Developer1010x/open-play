@@ -1,0 +1,32 @@
+{
+  "api": 2,
+  "id": "org.openplay.quick-send",
+  "name": "OpenPlay Quick Send",
+  "description": "Shows the OpenPlay receivers on your network as devices and passes files on to them through the OpenPlay app of this PC. OpenPlay asks you before each send.",
+  "version": "0.3.0",
+  "kind": "transport",
+  "category": "protocol",
+  "minNekodrop": "2.8.0",
+  "entry": { "type": "exe", "program": "openplay-nekodrop-plugin.exe", "args": [] },
+  "permissions": ["send-files", "local-apps"],
+  "settings": [
+    {
+      "key": "token",
+      "type": "secret",
+      "label": "Token from OpenPlay",
+      "hint": "In OpenPlay: Settings, Quick Send from other programs, Copy.",
+      "maxLength": 64
+    },
+    {
+      "key": "port",
+      "type": "number",
+      "label": "Port of OpenPlay",
+      "hint": "7295 unless you changed local_send_port in OpenPlay's config.toml.",
+      "default": 7295,
+      "min": 1024,
+      "max": 65535
+    }
+  ],
+  "publisher": "OpenPlay",
+  "homepage": "https://github.com/Developer1010x/open-play"
+}

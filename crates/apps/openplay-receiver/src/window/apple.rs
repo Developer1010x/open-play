@@ -13,6 +13,7 @@ use egui::RichText;
 use openplay_ui as theme;
 use tracing::{info, warn};
 
+use super::page::{question_window, sized};
 use crate::firewall::{self, Firewall, Helper, Local};
 use crate::uxplay::{self, Confirmation, Event, Phase, Pin, PinFile, Rotation, Seen, Supervisor};
 
@@ -320,24 +321,24 @@ impl ApplePanel {
     /// The PIN, in the middle of the screen over the waiting page, while a
     /// device asks for it. It used to be the last line of that page, under the
     /// firewall help, where a laptop screen cut it off.
-    pub(super) fn pin_window(&self, ctx: &egui::Context) {
+    pub(super) fn pin_window(&self, ctx: &egui::Context, room: bool) {
         if !self.showing_code() {
             return;
         }
         let Some(pin) = self.confirmed_code() else {
             return;
         };
-        super::files::question_window(ctx, "apple-pin", |ui| {
+        question_window(ctx, "apple-pin", room, |ui| {
             ui.label(
                 RichText::new("Type this code on the iPhone or Mac")
-                    .size(22.0)
+                    .size(sized(ui, 22.0))
                     .strong(),
             );
             theme::card(ui, |ui| {
                 ui.vertical_centered(|ui| {
                     ui.label(
                         RichText::new(pin.digits())
-                            .size(72.0)
+                            .size(sized(ui, 72.0))
                             .strong()
                             .monospace()
                             .color(theme::ACCENT),
@@ -353,6 +354,53 @@ impl ApplePanel {
                 .color(theme::MUTED),
             );
         });
+    }
+
+    /// Whether it stopped or did not start. What happened is in [`Self::ui`].
+    pub(super) fn has_failed(&self) -> bool {
+        self.error.is_some()
+    }
+
+    /// For the waiting page while "More" is closed: the code, or why there is
+    /// none now. That it is on, and that Allow is not asked, stays in sight.
+    pub(super) fn state_ui(&self, ui: &mut egui::Ui) {
+        if !self.on {
+            return;
+        }
+        ui.ctx().request_repaint_after(Duration::from_millis(500));
+        self.code_line(ui);
+        ui.label(
+            RichText::new(
+                "Allow is not asked for iPhone and Mac: anyone who sees this code can connect.",
+            )
+            .small()
+            .color(theme::WARNING),
+        );
+    }
+
+    /// The code UxPlay confirmed, or why none is shown.
+    fn code_line(&self, ui: &mut egui::Ui) {
+        if let Some(wait) = self.rotation.locked_for(Instant::now()) {
+            ui.label(
+                RichText::new(format!(
+                    "Too many wrong codes. A new code in {} s.",
+                    uxplay::whole_seconds(wait).max(1)
+                ))
+                .size(sized(ui, 20.0))
+                .color(theme::WARNING),
+            );
+        } else if let Some(pin) = self.confirmed_code() {
+            ui.label(
+                RichText::new(format!("Code for an iPhone or Mac: {}", pin.digits()))
+                    .size(sized(ui, 24.0))
+                    .strong(),
+            );
+        } else if self.running.is_some() {
+            ui.label(
+                RichText::new("Starting. The code for iPhone and Mac shows in a moment.")
+                    .color(theme::MUTED),
+            );
+        }
     }
 
     /// The switch and its status, for the waiting page. Draws nothing where
@@ -402,28 +450,7 @@ impl ApplePanel {
             if let Some(help) = &mut self.help {
                 firewall_ui(help, ui);
             }
-            let now = Instant::now();
-            if let Some(wait) = self.rotation.locked_for(now) {
-                ui.label(
-                    RichText::new(format!(
-                        "Too many wrong codes. A new code in {} s.",
-                        uxplay::whole_seconds(wait).max(1)
-                    ))
-                    .size(20.0)
-                    .color(theme::WARNING),
-                );
-            } else if let Some(pin) = self.confirmed_code() {
-                ui.label(
-                    RichText::new(format!("Code for an iPhone or Mac: {}", pin.digits()))
-                        .size(24.0)
-                        .strong(),
-                );
-            } else if self.running.is_some() {
-                ui.label(
-                    RichText::new("Starting: the code shows once UxPlay confirms it.")
-                        .color(theme::MUTED),
-                );
-            }
+            self.code_line(ui);
             // From UxPlay's events, not its output. No device name is shown:
             // none reaches OpenPlay by a path a device cannot write to.
             let text = match self.seen.phase {

@@ -90,6 +90,7 @@ async fn sender(relay: &str, id: &str) -> Result<(), Failure> {
         capabilities: Capabilities::default(),
         // Over a relay nothing is remembered.
         paired: false,
+        files_only: false,
     };
     println!("SENT {}", serde_json::to_string(&request)?);
     tx.send(request)

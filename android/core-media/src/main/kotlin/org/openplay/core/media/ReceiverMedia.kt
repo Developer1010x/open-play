@@ -12,6 +12,8 @@ import org.openplay.core.protocol.MAX_CANDIDATE_BYTES
 import org.openplay.core.protocol.MAX_MLINE_INDEX
 import org.openplay.core.protocol.SdpCodecs
 import org.openplay.core.protocol.SignalingMessage
+import org.webrtc.AudioTrack
+import org.webrtc.AudioTrackSink
 import org.webrtc.DataChannel
 import org.webrtc.IceCandidate
 import org.webrtc.MediaConstraints
@@ -43,7 +45,9 @@ import org.webrtc.VideoTrack
  * never sent, and the media fails instead.
  *
  * No STUN or TURN server: host candidates only, as on the computer (LAN casts
- * must not tell a third party a cast is happening).
+ * must not tell a third party a cast is happening). The one exception is a sender
+ * that came through a Reach relay, with a STUN server the user typed
+ * ([iceServers], from `ReachReceiver.iceServers`).
  *
  * Data channels (#195-#197): the sender's base channel (`openplay`) is kept and
  * carries nothing; any other channel is kept only if [acceptChannel] says yes
@@ -52,6 +56,9 @@ import org.webrtc.VideoTrack
  * closed, as `accept_data_channels` in openplay-pipeline does. A kept channel
  * goes to [Listener.onDataChannel] as a [WebRtcDataChannel] whose messages are
  * handed to [channelThread]. [close] frees every channel before the connection.
+ *
+ * Sound plays through libwebrtc by itself. [setAudioSink] additionally hands the
+ * decoded sound to one listener (live captions); without one it goes nowhere else.
  *
  * Everything runs on one thread of its own, so callers may call from any thread.
  * Logs ([log]) carry states and sizes, never SDP, candidates, addresses, labels
@@ -67,6 +74,8 @@ class ReceiverMedia(
     private val acceptChannel: (String) -> Boolean = { false },
     /** Where a kept channel's messages and close are delivered: the thread that owns its driver. */
     private val channelThread: Executor? = null,
+    /** STUN servers as libwebrtc takes them. Empty for every cast on this network. */
+    private val iceServers: List<String> = emptyList(),
 ) : Closeable {
     /** What the screen may want to know. Called on the media thread. */
     interface Listener {
@@ -79,6 +88,9 @@ class ReceiverMedia(
         fun onFailed(reason: String) {}
 
         fun onDisconnected() {}
+
+        /** The offer has a sound track. */
+        fun onSoundTrack() {}
 
         /** The sender opened a channel and [acceptChannel] kept it. Called on the media thread. */
         fun onDataChannel(channel: WebRtcDataChannel) {}
@@ -93,6 +105,13 @@ class ReceiverMedia(
     private val offerAt = AtomicLong(0)
     private val frames = AtomicLong(0)
     private var videoTrack: VideoTrack? = null
+    private var audioTrack: AudioTrack? = null
+    private var audioSink: AudioTrackSink? = null
+
+    /** Whether the cast has a sound track. Any thread. */
+    @Volatile
+    var hasSound = false
+        private set
     private var lastStats: MediaStats? = null
     private var lastStatsAt = 0L
     private var localCandidates = 0
@@ -128,6 +147,22 @@ class ReceiverMedia(
         }
     }
 
+    /**
+     * Also hands the cast's decoded sound to [sink], or to nobody when `null`. The
+     * sink is called on libwebrtc's audio thread, on the way to the speaker: it
+     * must copy what it needs and return at once, and must not throw.
+     */
+    fun setAudioSink(sink: AudioTrackSink?) = post {
+        audioSink?.let { audioTrack?.removeSink(it) }
+        audioSink = sink
+        sink?.let { attach(it) }
+    }
+
+    /** A tap that cannot be attached costs the captions, never the cast. */
+    private fun attach(sink: AudioTrackSink) {
+        runCatching { audioTrack?.addSink(sink) }.onFailure { log("sound tap: ${it.javaClass.simpleName}") }
+    }
+
     /** The current numbers, on the media thread. Nothing is delivered before an offer. */
     fun stats(callback: (MediaStats) -> Unit) = post {
         val pc = connection ?: return@post
@@ -156,6 +191,9 @@ class ReceiverMedia(
                 }
                 videoTrack?.removeSink(countingSink)
                 videoTrack = null
+                audioSink?.let { audioTrack?.removeSink(it) }
+                audioSink = null
+                audioTrack = null
                 connection?.dispose()
                 connection = null
             }.get()
@@ -173,7 +211,8 @@ class ReceiverMedia(
         }
         offerAt.set(SystemClock.elapsedRealtime())
         log("offer received, ${sdp.length} bytes")
-        val config = PeerConnection.RTCConfiguration(emptyList()).apply {
+        val servers = iceServers.map { PeerConnection.IceServer.builder(it).createIceServer() }
+        val config = PeerConnection.RTCConfiguration(servers).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
             rtcpMuxPolicy = PeerConnection.RtcpMuxPolicy.REQUIRE
@@ -315,6 +354,13 @@ class ReceiverMedia(
                 post {
                     videoTrack = track
                     track.addSink(countingSink)
+                }
+            } else if (track is AudioTrack) {
+                post {
+                    audioTrack = track
+                    audioSink?.let { attach(it) }
+                    hasSound = true
+                    listener.onSoundTrack()
                 }
             }
         }

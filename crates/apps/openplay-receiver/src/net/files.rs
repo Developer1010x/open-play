@@ -246,11 +246,21 @@ impl SessionLoop {
             return;
         };
         let name = active.display_name.clone();
+        // The person let this device in to send files. It gets no question
+        // about the clipboard, control, the camera, notices or links on that
+        // yes.
+        if active.files_only && ability.kind != FILES_CHANNEL_LABEL {
+            if let Some(answer) = ability.unsupported_reply() {
+                debug!(%connection, kind = %ability.kind, "Ability asked for on a files-only session");
+                reply.send(answer);
+            }
+            return;
+        }
         if ability.kind == CLIPBOARD_CHANNEL_LABEL {
             self.handle_clipboard_ability(connection, reply, &name, ability.action);
             return;
         }
-        // Touch control, Camera Link and Notice Sync (`abilities.rs`).
+        // Touch control, Camera Link, Notice Sync and Pick Up (`abilities.rs`).
         if self.handle_phone_ability(connection, reply, &name, &ability) {
             return;
         }

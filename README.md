@@ -26,7 +26,7 @@ OpenPlay casts a screen from a computer to a TV, a smart board or another comput
   </tr>
   <tr>
     <td align="center"><img src="docs/images/receive-page.png" alt="The Receive page of the PC app" width="320"><br><sub><b>Receive</b>: off until you press Start receiving</sub></td>
-    <td align="center"><img src="docs/images/receiver-waiting.png" alt="A receiver waiting for a cast" width="420"><br><sub><b>Receiver</b>: for a smart board or TV, with fullscreen and stats</sub></td>
+    <td align="center"><img src="docs/images/receiver-waiting.png" alt="A receiver waiting for a cast" width="420"><br><sub><b>Receiver</b>: for a smart board or TV, with its name and what to do in three steps</sub></td>
   </tr>
 </table>
 
@@ -155,6 +155,8 @@ OpenPlay is under active development. **Wired** means the code path is there. **
 | Receiving from iPhones and Macs (vendored UxPlay) | Built separately with `scripts/build-uxplay`; the receiver can start it (Linux only, off by default, a 4-digit PIN). Tried once with one iPhone (16 December 2026): it paired and mirrored, a little laggy ([record](docs/uxplay-wiring.md)) |
 | Receiving from iPhones and Macs with OpenPlay's own receiver (Rust; behind Allow and a 4-digit code, off by default) | Tested over loopback. On the desktop **never tried with an Apple device**; in the Android app one Apple device has mirrored to one tablet, picture only ([record](docs/airplay-rust-receiver.md)) |
 | **Quick Send** (files) and **Shared Clipboard** during an OpenPlay cast | Built and tested in one process; not confirmed between two machines |
+| **Pick Up** (a web link to the other device) during an OpenPlay cast | Built and tested in one process; never between two running apps, and no real browser opened by it yet |
+| **Quick Send** to a receiver with no cast running (desktop apps) | Built; tried by hand on 30 December 2026 on one Mac and between a Mac and a Linux laptop (`docs/evidence/quick-send-files-only/`); never on Windows |
 | **Remote view** (see another computer over VNC, view only) | Built and tested in one process; never tried against a real VNC server |
 | Android app (`android/`): receive on a phone, tablet or board, and share the phone's screen | Built; tried on an emulator, and by hand on one tablet: casts to it, the tablet sharing its screen, and AirPlay receiving ([#188](https://github.com/Developer1010x/open-play/issues/188), [#190](https://github.com/Developer1010x/open-play/issues/190); no full log or photo kept). Never on a phone. Not released. See [android/README.md](android/README.md) |
 | Screen capture on macOS and Windows | Written, **not tested** |
@@ -179,6 +181,7 @@ The full table, with the files behind each row, is in [docs/REQUIREMENTS.md](doc
 - **Share a part of the picture** by cropping pixels from the edges (OpenPlay only).
 - **Cast to up to 5 receivers at once** (only one AirPlay and one Miracast among them).
 - **Quick Send** and **Shared Clipboard** during an OpenPlay cast: send files or share the clipboard, each only after the person at the receiver allows it.
+- **Pick Up** during an OpenPlay cast: send one web link to the other device, either way. It is shown there with its full host and opens only when somebody presses **Open**.
 - **Remote view**: see another computer's screen over VNC, view only.
 - **Computer sound** as Opus, from the default output and not the microphone (from Linux; built for Windows but never run there; not from a Mac). Or **Sound Only**, without the screen, to an OpenPlay receiver or an AirPlay speaker (from Linux).
 - **No time limit** unless you set "Stop after N min". A lost OpenPlay cast reconnects until you press Stop (Allow is asked again); a Reach cast does not.
@@ -410,7 +413,7 @@ On Linux, `scripts/check` builds a Debian package (`dist/openplay_<version>_amd6
 
 ## Repository layout
 
-A Cargo workspace of 23 crates (21 under `crates/`, grouped by layer, and 2 in `tools/`). The programs are `openplay`, `openplay-sender` and `openplay-receiver`; the rest are libraries.
+A Cargo workspace of 25 crates (22 under `crates/`, grouped by layer, and 3 in `tools/`). The programs are `openplay`, `openplay-sender` and `openplay-receiver`; the rest are libraries, but for two programs in `tools/`.
 
 ```
 open-play/
@@ -422,6 +425,7 @@ open-play/
     net/         openplay-signaling    TLS WebSocket signaling, client and server
                  openplay-discovery    mDNS advertisement and browsing
                  openplay-reach        Reach through a relay, client side (experimental)
+                 openplay-local-send   Quick Send for helper programs on the same computer
     media/       openplay-capture      Screen capture (XDG Portal / PipeWire on Linux)
                  openplay-pipeline     GStreamer pipelines, encoder probing, WebRTC
                  openplay-captions     Live captions on the device (off by default)
@@ -436,7 +440,8 @@ open-play/
     apps/        openplay-app          Program: PC app, share and receive, tray, command line
                  openplay-sender       Program: sender window, receiver list, casting
                  openplay-receiver     Program: receiver window, Allow and code gate, video
-  tools/         openplay-relay (the self-hosted Reach relay), uxplay-ref (test-only)
+  tools/         openplay-relay (the self-hosted Reach relay), openplay-nekodrop-plugin
+                 (a plugin for the Windows app NekoDrop, never run under it), uxplay-ref (test-only)
   android/       The Android app (Kotlin; see android/README.md)
   data/          Desktop entries, icon, AppStream metainfo, autostart entry, D-Bus policy file
   docs/          Documentation (and docs/images for the pictures above)

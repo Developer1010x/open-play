@@ -277,7 +277,26 @@ sender                                           receiver
   │────── SessionEnd ──────────────────────────────▶│  (either side may send)
 ```
 
-Rejections: `VersionMismatch`, `NoCompatibleCodecs` (no H.264), `Busy`,
+A **files-only session** ("Quick Send" without a cast) is the same exchange
+with `SessionRequest { files_only: true }` and no codec named. The Allow prompt
+then asks about files, the code or remembered proof is the same, and the
+offer has a data section only: no H.264 and no Opus line. The receiver ends
+such a session if its offer names any section other than `m=application`
+(whatever the port: a bundled section is written with port 0), builds a
+pipeline that links no picture or sound, answers every ability other than
+`files` with `deny/unsupported`, and refuses the request before any prompt
+when it came through a relay or when the SCTP elements are missing. The
+session takes one of the receiver's `max_screens` places. The sender asks for
+its one offer by hand after the pipeline plays, never reconnects, and sends
+`SessionEnd` when the transfer is final. Tested in one process, and by hand
+between two machines (`docs/evidence/quick-send-files-only/`).
+
+Another program on the sender's computer can ask the PC app for such a session,
+over a protocol of its own on 127.0.0.1: [local-send.md](local-send.md). A
+person there answers first; for the receiver nothing is different.
+
+Rejections: `VersionMismatch`, `NoCompatibleCodecs` (no H.264; also the answer
+to a files-only request that cannot be served), `Busy`,
 `Denied`, `WrongCode`, and `NotPaired` (the remembered secret did not match; the
 sender forgets it and asks for a code next time).
 
@@ -293,7 +312,8 @@ retry it. `Busy` or a dropped link may be retried while reconnecting.
 WebSocket.
 
 **Session negotiation**
-- `SessionRequest { sender_id, display_name, protocol_version, capabilities, paired }`
+- `SessionRequest { sender_id, display_name, protocol_version, capabilities, paired, files_only }`
+  (`files_only` is left out when false; a request with it names no codec)
 - `SessionAccept { receiver_id, negotiated, data_channels }`
 - `SessionReject { reason }`
 
@@ -360,7 +380,8 @@ WebRTC **data channel** on the peer connection the cast already has
   the same test carries sound with them and zero bytes without). So the
   receiver says in `SessionAccept { data_channels }` whether it has them, and
   the sender adds the data section only if that is `true` and it has them too.
-  Without it the cast runs as before and abilities are not available. A
+  Without it the cast runs as before and abilities are not available (a
+  files-only session has nothing else to carry, so it ends with a reason). A
   receiver that is offered a data section it cannot carry ends the session with
   that reason.
 - The sender opens one channel, labelled `openplay`, before it makes the offer.
@@ -390,12 +411,12 @@ WebRTC **data channel** on the peer connection the cast already has
 
 **Status.** The messages and the channels exist and are tested in-process
 (`tests/data_channel_loopback.rs`, `tests/protocol_test.rs`, the signaling
-loopback). **Five abilities use them: `files` (Quick Send), `clipboard`
-(Shared Clipboard), `input` (touch control), `camera` (Camera Link) and
-`notices` (Notice Sync).** The desktop sender asks for the first two; the
-Android app asks for the other three (their messages are in
+loopback). **Six abilities use them: `files` (Quick Send), `clipboard`
+(Shared Clipboard), `link` (Pick Up), `input` (touch control),
+`camera` (Camera Link) and `notices` (Notice Sync).** The desktop sender asks
+for the first three; the Android app asks for the other three (their messages are in
 [architecture.md](architecture.md#ability-data-channels-input-camera-notices)).
-During a cast the
+During a cast, or in a files-only session, the
 sender asks for `files`; the receiver asks its user, answers `grant` or `deny`,
 and only after a grant keeps a `files` channel that sender opens
 (`crates/apps/openplay-receiver/src/net/files.rs`,
@@ -419,7 +440,26 @@ presses "Send clipboard". There is no automatic mode yet. Text that arrives
 stays on the clipboard after the cast, so a receiver in room mode (a shared
 board) answers `unsupported`. It has run only in tests, in one process.
 
-A device that takes its open `files` or `clipboard` question back (`stop` before
+Pick Up works the same way with the kind `link`: the receiver asks "Send web
+links to and from this device?", and after a grant the sender opens one `link`
+channel that stays open and carries links both ways
+(`crates/apps/openplay-receiver/src/net/link.rs`,
+`crates/apps/openplay-sender/src/casting/openplay/link.rs`,
+`LinkPipe` in `crates/abilities/openplay-abilities/src/link.rs`). One message is
+one link: its normalised text in UTF-8, at most 2048 characters (8192 bytes),
+with nothing around it. There is no reply: neither end is told whether a link was
+shown, refused, dropped or opened. The end that gets a link checks it again and
+shows it with its host; it opens only when a person there presses Open. One link
+waits at a time and another is dropped. Each direction is limited to 5 links in
+10 seconds. Three refused links in a row, or 20 over the limit, close the
+channel, with a `stop` on signaling. So do three links in a row that the person
+dismissed; the receiver then answers `denied` for the rest of the cast. A host
+name over 253 characters is refused. A receiver in room mode answers
+`unsupported`, since a browser would be a way out of the locked window. It has
+run only in tests, in one process. The Android app reads the same channel, with
+a stricter check: it refuses `xn--` hosts, for example.
+
+A device that takes its open `files`, `clipboard` or `link` question back (`stop` before
 a person answered) three times in one cast is answered `denied` from then on.
 
 **Password managers.** The mark a password manager puts on a secret copy is
@@ -470,6 +510,14 @@ repaired (at most one each 300 ms, or each second to a sender that offered no
 NACK; one that comes sooner is held and sent when the time is up), and waits up to 200 ms for a resent packet. A sender whose receiver
 answered NACK sends a regular keyframe every 3 s, else every second. Peers
 from before this negotiate none of it, so no `PROTOCOL_VERSION` change.
+
+`SessionRequest.files_only` did not change `PROTOCOL_VERSION` either. A
+receiver from before it ignores the field, finds no H.264 in the request and
+answers `NoCompatibleCodecs` before it asks anyone (the `no_codecs` case in
+`fixtures/protocol/inputs.json` pins that), so nobody is shown a prompt about
+a screen for a request that was about files. The Android app reads the field
+and does not serve such a session: its gate answers `NoCompatibleCodecs` before
+any prompt, whatever codecs the request names (`Gate.kt`).
 
 The `Pong` carries a real clock reading from the receiver. The sender uses only
 its own echoed timestamp to show the round trip.

@@ -197,10 +197,11 @@ because it exercises the whole Foundation.
   direction-changing characters, 2048 characters at most; the normalised host
   is shown in full, `xn--` names are flagged) and `LinkPrompt` (one link at a
   time, `Busy` for a second, a grant never skips the prompt, no timeout,
-  nothing opens until a person answers). **Not built:** the transport (data
-  channel and v3 envelope), the prompt UI in each app, and `openplay-platform`.
-  The Linux portal opener (`PortalUrlOpener`) has never been tried on a real
-  desktop, and nothing has run between two devices.
+  nothing opens until a person answers). `LinkPipe` is one end of the `link`
+  data channel, and both desktop apps use it during a cast (`net/link.rs`,
+  `casting/openplay/link.rs`). `SystemUrlOpener` hands the link to the OpenURI
+  portal, `/usr/bin/open` or `ShellExecuteExW`. No opener has been tried on a
+  real desktop, and nothing has run between two devices.
 - **Touches today:** `crates/media/openplay-pipeline/src/webrtc.rs` (data
   channel); `crates/core/openplay-protocol`; a prompt in each app crate.
 - **Will live in:** a link module in `openplay-abilities`; `UrlOpener`
@@ -247,7 +248,7 @@ quality. It is disabled for Miracast and off Linux (the CLI-level start reports
   portal, no encoder probe), so its SDP offer has an `m=audio` line and no
   `m=video` line. The receiver reads that (`offer_has_video` in
   `net/session.rs`) and shows a "Sound Only" card on the tile: sender name,
-  volume slider, Mute, Disconnect. It needed no `PROTOCOL_VERSION` change, and the sender
+  volume slider, Mute, Stop. It needed no `PROTOCOL_VERSION` change, and the sender
   still advertises `video_codecs: ["h264"]` plus `audio_codecs: ["opus"]`, so
   the receiver's gate is untouched.
 - **Consent is unchanged:** Allow, then the 6-digit code (or the remembered
@@ -309,7 +310,7 @@ The same OpenPlay session carried across the internet.
 - **R1** — the receiver side is **built**: it detects a VPN address
   (Tailscale CGNAT `100.64.0.0/10`, or a `tailscale*`/`tun*`/`wg*`/`utun*`/`zt*`
   interface) in `crates/apps/openplay-receiver/src/window/netaddr.rs` and shows
-  it on the waiting page (`window/waiting.rs`). Not confirmed across real
+  it on the waiting page, under "Not listed there?" (`window/waiting.rs`). Not confirmed across real
   networks. Still to do: label a VPN-reached receiver in
   `crates/apps/openplay-sender`. See [reach.md](reach.md).
 - **R2** is **built, EXPERIMENTAL**, and never tried between two networks:

@@ -2,6 +2,8 @@
 //! command line instead (`cli.rs`), and no window opens.
 
 mod cli;
+mod local_send;
+mod local_send_question;
 mod remote_view;
 mod remote_view_model;
 mod shortcut_actions;
@@ -59,6 +61,8 @@ struct App {
     /// Why receiving could not be started.
     receive_error: Option<String>,
     remote: remote_view::RemoteView,
+    /// Quick Send for other programs on this computer. Off by default.
+    local_send: local_send::LocalSend,
     /// The app's end of the status icon: Linux tray, macOS menu bar or Windows
     /// task bar. `None` on any other system.
     tray: Option<TrayLink>,
@@ -189,6 +193,7 @@ impl App {
                 .receiver
                 .as_ref()
                 .is_some_and(ReceiverWindow::wants_attention),
+            send_request: self.local_send.has_question(),
             screens: self.sender.receiver_choices(),
             senders: self
                 .receiver
@@ -245,6 +250,13 @@ impl App {
         {
             self.page = Page::Receive;
         }
+        if self.page != Page::Share
+            && self.sender.link_waits()
+            && ui.button("A link is waiting — show").clicked()
+        {
+            self.page = Page::Share;
+        }
+        self.local_send.incoming_row(ui);
         if self.page == Page::Receive && self.sender.is_casting() {
             ui.label(
                 egui::RichText::new("You are sharing your screen also")
@@ -252,6 +264,28 @@ impl App {
                     .color(theme::WARNING),
             );
         }
+    }
+
+    /// Whether another question is open. A program's question waits for it:
+    /// two at once would have their buttons in the same place.
+    fn asks_something_else(&self) -> bool {
+        let receiver = self.receiver.as_ref();
+        another_question(
+            self.sender.wants_code(),
+            self.sender.link_waits(),
+            receiver.is_some_and(ReceiverWindow::wants_attention),
+        )
+    }
+
+    /// Whether another device controls this computer now.
+    fn is_controlled(&self) -> bool {
+        let receiver = self.receiver.as_ref();
+        receiver.is_some_and(ReceiverWindow::is_controlled)
+    }
+
+    /// Whether a program's question is on screen.
+    fn asks_local_send(&self) -> bool {
+        self.local_send.has_question() && !self.asks_something_else()
     }
 
     fn start_page(&mut self, ctx: &egui::Context) {
@@ -294,6 +328,11 @@ impl eframe::App for App {
         self.handle_close(ctx);
         // Casting carries on while the other page is shown.
         self.sender.poll();
+        self.local_send.poll(&mut self.sender);
+        // Keys are for buttons of the page below, not for the question over it.
+        if self.asks_local_send() {
+            theme::block_button_keys(ctx);
+        }
         // Text from the other device goes on the clipboard on the next frame,
         // whichever page is on screen; one text per frame across both sides
         // (`openplay_ui::clipboard_free`), the other waits. A hidden window
@@ -309,6 +348,7 @@ impl eframe::App for App {
         if let Some(receiver) = &mut self.receiver {
             receiver.poll_background(ctx);
         }
+        self.sender.set_controlled(self.is_controlled());
         self.handle_shortcuts(ctx);
 
         let fullscreen_video = self.page == Page::Receive
@@ -342,8 +382,20 @@ impl eframe::App for App {
             },
         }
         self.show_shell(ctx);
+        let covered = self.asks_something_else();
+        let controlled = self.is_controlled();
+        if self.local_send.question(ctx, covered, controlled) {
+            // Where the session is shown, and the receiver's code is typed.
+            self.page = Page::Share;
+        }
         self.publish_tray_state(ctx);
     }
+}
+
+/// Whether a question of the two sides is open: a code to type, a link that
+/// waits for Open, or anything the receiver asks.
+fn another_question(code: bool, link: bool, receiver: bool) -> bool {
+    code || link || receiver
 }
 
 fn main() -> anyhow::Result<()> {
@@ -394,6 +446,13 @@ fn main() -> anyhow::Result<()> {
         Box::new(|cc| {
             let sender = SenderApp::new(cc, config.clone());
             theme::apply_touch_sizes(&cc.egui_ctx);
+            theme::use_system_clipboard(&cc.egui_ctx);
+            let local_send = local_send::LocalSend::new(
+                &cc.egui_ctx,
+                sender.runtime(),
+                &config,
+                config_path.clone(),
+            );
             let shell = theme::Shell::new(&cc.egui_ctx, theme::Host::App, &config, config_path);
             #[cfg(target_os = "linux")]
             let tray = Some(tray::start(&cc.egui_ctx));
@@ -422,6 +481,7 @@ fn main() -> anyhow::Result<()> {
                 receiver: None,
                 remote: remote_view::RemoteView::new(None, false),
                 receive_error: None,
+                local_send,
                 tray,
                 #[cfg(any(target_os = "macos", target_os = "windows"))]
                 native_tray,

@@ -8,6 +8,8 @@ The source of the `openplay` binary: the window that holds the Share and Receive
 | `cli.rs` | The command line: `openplay list`, `openplay cast --to` and `openplay view`. Finds the receiver and uses the sender library's cast functions. |
 | `remote_view.rs` | The Remote View window: looks at another computer's screen over VNC, view only. |
 | `remote_view_model.rs` | The parts of Remote View that need no window: reading the address, choosing how to authenticate, the connection states, the banner text and sizing the picture. |
+| `local_send.rs` | Quick Send from other programs on this computer: the switch and the token on the settings page, and the session after a person pressed Send. The endpoint is [`openplay-local-send`](../../../net/openplay-local-send/README.md). |
+| `local_send_question.rs` | The question for such a send, and when its buttons can be pressed. |
 | `shortcut_actions.rs` | Which half of the window (Share or Receive) acts on each shortcut. |
 | `tray.rs` | The Linux status icon, a StatusNotifierItem over D-Bus, on its own thread. |
 | `tray_native.rs` | The status icon in the macOS menu bar and the Windows task bar, through `tray-icon`, on the window's thread. |

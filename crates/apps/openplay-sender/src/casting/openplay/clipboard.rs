@@ -36,10 +36,10 @@ use crate::control::{CastControl, ClipboardShare};
 const RECEIVER: &str = "receiver";
 
 /// How long a new `clipboard` channel may take to open.
-const OPEN_WAIT: Duration = Duration::from_secs(15);
+pub(super) const OPEN_WAIT: Duration = Duration::from_secs(15);
 
 /// How long the receiver's close is waited for after it said stop.
-const ENDING_WAIT: Duration = Duration::from_secs(3);
+pub(super) const ENDING_WAIT: Duration = Duration::from_secs(3);
 
 /// How long after telling the receiver "stop" no new request is sent. An
 /// answer to the request that was just withdrawn may still be on its way,
@@ -50,7 +50,7 @@ const ENDING_WAIT: Duration = Duration::from_secs(3);
 /// permission away on our "stop", and its accept rule refuses a `clipboard`
 /// channel until someone allows the new question. The cost is a channel that
 /// does not open.
-const QUIET_AFTER_STOP: Duration = Duration::from_secs(2);
+pub(super) const QUIET_AFTER_STOP: Duration = Duration::from_secs(2);
 
 enum Stage {
     Off,
@@ -432,7 +432,7 @@ fn refusal_text(why: Refused) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     //! The sharing glue over a real data channel: two `webrtcbin`s in one
     //! process, this module on the sending end and a `ClipboardLink` on the
     //! other. The test plays the receiver's user: it answers the request.
@@ -448,19 +448,21 @@ mod tests {
     use std::sync::Arc;
     use tokio::time::timeout;
 
-    const DEADLINE: Duration = Duration::from_secs(60);
+    pub(in super::super) const DEADLINE: Duration = Duration::from_secs(60);
 
-    struct Cast {
-        sender: SoundSenderPipeline,
+    /// Also what the tests of `link.rs` run on.
+    pub(in super::super) struct Cast {
+        pub(in super::super) sender: SoundSenderPipeline,
         receiver: ReceiverPipeline,
-        /// The receiver's accept rule: `clipboard` only once this is set.
-        allowed: Arc<AtomicBool>,
-        incoming: mpsc::UnboundedReceiver<OpenedChannel>,
+        /// The receiver's accept rule: `clipboard` and `link` only once this
+        /// is set.
+        pub(in super::super) allowed: Arc<AtomicBool>,
+        pub(in super::super) incoming: mpsc::UnboundedReceiver<OpenedChannel>,
         _peers: (WebRtcPeer, WebRtcPeer),
         _base: Vec<OpenedChannel>,
     }
 
-    async fn connect() -> Cast {
+    pub(in super::super) async fn connect() -> Cast {
         gst::init().expect("GStreamer init");
         let receiver = ReceiverPipeline::new().expect("receiver pipeline");
         let allowed = Arc::new(AtomicBool::new(false));
@@ -470,7 +472,8 @@ mod tests {
             receiver.webrtcbin(),
             move |label| {
                 label == BASE_CHANNEL_LABEL
-                    || (label == CLIPBOARD_CHANNEL_LABEL && rule.load(Ordering::SeqCst))
+                    || ([CLIPBOARD_CHANNEL_LABEL, "link"].contains(&label)
+                        && rule.load(Ordering::SeqCst))
             },
             incoming_tx,
         );

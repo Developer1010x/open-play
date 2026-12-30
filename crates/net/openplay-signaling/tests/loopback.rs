@@ -199,6 +199,7 @@ async fn full_session_exchange_over_loopback_tls() {
                 ..Capabilities::default()
             },
             paired: false,
+            files_only: false,
         },
         "SessionRequest",
     )
@@ -214,6 +215,7 @@ async fn full_session_exchange_over_loopback_tls() {
             protocol_version,
             capabilities,
             paired,
+            files_only: _,
         } => {
             assert!(!paired);
             assert_eq!(sender_id, "loopback-sender");
@@ -439,6 +441,7 @@ async fn the_server_drops_messages_that_fail_validation() {
             protocol_version: PROTOCOL_VERSION,
             capabilities: Capabilities::default(),
             paired: false,
+            files_only: false,
         },
         "an over-long SessionRequest",
     )
@@ -483,6 +486,7 @@ async fn ability_messages_cross_signaling_both_ways() {
             protocol_version: PROTOCOL_VERSION,
             capabilities: Capabilities::default(),
             paired: false,
+            files_only: false,
         },
         "SessionRequest",
     )
@@ -759,6 +763,7 @@ async fn a_connection_which_asked_for_a_session_is_not_dropped_by_the_deadline()
             protocol_version: PROTOCOL_VERSION,
             capabilities: Capabilities::default(),
             paired: false,
+            files_only: false,
         },
         "SessionRequest",
     )

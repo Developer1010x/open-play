@@ -54,6 +54,7 @@ impl Sender {
             protocol_version: 3,
             capabilities: Capabilities::default(),
             paired: false,
+            files_only: false,
         })
         .await;
     }

@@ -17,13 +17,23 @@ package org.openplay.core.captions
  *   `EXTRA_PREFER_OFFLINE` (since 23) is set as well, but it is only a preference
  *   and is never the guard.
  * - The cast has a sound track.
+ * - The app does **not** hold `RECORD_AUDIO`. A recogniser that does not take the
+ *   fed audio is free to open the microphone instead; without the permission
+ *   Android refuses that for this app. The phone build holds it once "Share phone
+ *   sound" was used; the board build never declares it.
  *
  * Returns `null` when captions may be offered, else why not.
  */
-fun captionsUnavailable(sdkInt: Int, onDeviceRecognitionAvailable: Boolean, castHasSound: Boolean): Notice? = when {
+fun captionsUnavailable(
+    sdkInt: Int,
+    onDeviceRecognitionAvailable: Boolean,
+    castHasSound: Boolean,
+    microphoneAllowed: Boolean,
+): Notice? = when {
     !castHasSound -> Notice.NO_SOUND
     sdkInt < MIN_SDK -> Notice.NEEDS_NEWER_ANDROID
     !onDeviceRecognitionAvailable -> Notice.NO_ON_DEVICE_RECOGNITION
+    microphoneAllowed -> Notice.MICROPHONE_ALLOWED
     else -> null
 }
 
