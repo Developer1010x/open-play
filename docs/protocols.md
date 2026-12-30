@@ -491,8 +491,9 @@ from before this negotiate none of it, so no `PROTOCOL_VERSION` change.
 receiver from before it ignores the field, finds no H.264 in the request and
 answers `NoCompatibleCodecs` before it asks anyone (the `no_codecs` case in
 `fixtures/protocol/inputs.json` pins that), so nobody is shown a prompt about
-a screen for a request that was about files. The Android app is such a
-receiver until the field is mirrored there.
+a screen for a request that was about files. The Android app reads the field
+and does not serve such a session: its gate answers `NoCompatibleCodecs` before
+any prompt, whatever codecs the request names (`Gate.kt`).
 
 The `Pong` carries a real clock reading from the receiver. The sender uses only
 its own echoed timestamp to show the round trip.

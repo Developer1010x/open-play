@@ -3,7 +3,7 @@
 The signaling messages, their codec and checks, and the receiver gate.
 
 - `BitrateController.kt`: Works out the bit rate the sender should encode at from what the network did to the video; with `NetworkSample` and `BitrateTarget`.
-- `Gate.kt`: The receiver gate: Allow, then the code or the proof of a remembered sender. Also what the screen shows (`GateStatus`), `GateTransport`, `GateConfig` and the Reach prompt texts.
+- `Gate.kt`: The receiver gate: Allow, then the code or the proof of a remembered sender. A files-only request (`filesOnly`) is refused before any prompt. Also what the screen shows (`GateStatus`), `GateTransport`, `GateConfig` and the Reach prompt texts.
 - `PairingEngine.kt`: The interfaces the gate calls for the code exchange and the remembered-device check (`PairingEngine`), and for the store of remembered senders (`RememberedSenders`).
 - `SdpCodecs.kt`: The codec rule for the SDP answer an Android receiver sends, checked on the answer before it is applied or sent.
 - `SignalingCodec.kt`: JSON text to and from `SignalingMessage`, matching the Rust side, and `ParseException`.
