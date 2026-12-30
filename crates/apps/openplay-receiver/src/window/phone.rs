@@ -13,12 +13,18 @@ use openplay_abilities::Ability;
 use openplay_ui as theme;
 
 use super::files::{question_window, two_buttons};
+use super::page::{panel_width, sized};
 use super::question::Question;
 use super::ReceiverWindow;
 use crate::net::{PhoneAsk, PhoneView};
 
 /// How long a note stays on screen.
 const NOTE_TIME: Duration = Duration::from_secs(6);
+
+/// The bar with "Stop control" and "Stop camera". A question starts below it.
+pub(super) fn indicators_id() -> egui::Id {
+    egui::Id::new("phone-indicators")
+}
 
 impl ReceiverWindow {
     /// What to show about the phone abilities.
@@ -51,7 +57,7 @@ impl ReceiverWindow {
 
         // The indicators: top of the screen, above everything.
         if view.input.is_some() || view.camera.is_some() {
-            egui::Area::new(egui::Id::new("phone-indicators"))
+            egui::Area::new(indicators_id())
                 .order(egui::Order::Foreground)
                 .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, 12.0))
                 .show(ctx, |ui| {
@@ -59,7 +65,7 @@ impl ReceiverWindow {
                         .fill(theme::SURFACE)
                         .stroke(egui::Stroke::new(2.0_f32, theme::WARNING))
                         .show(ui, |ui| {
-                            ui.set_max_width(560.0);
+                            ui.set_max_width(panel_width(ctx, 560.0));
                             if let Some(input) = &view.input {
                                 ui.label(RichText::new(&input.text).strong().color(theme::WARNING));
                                 if input.paused {
@@ -128,12 +134,12 @@ impl ReceiverWindow {
     }
 
     fn phone_ask(&mut self, ui: &mut egui::Ui, ask: &PhoneAsk) {
-        ui.label(RichText::new(ask.question()).size(22.0).strong());
+        ui.label(RichText::new(ask.question()).size(sized(ui, 22.0)).strong());
         theme::card(ui, |ui| {
             ui.vertical_centered(|ui| {
                 ui.label(
                     RichText::new(&ask.sender_name)
-                        .size(24.0)
+                        .size(sized(ui, 24.0))
                         .strong()
                         .color(theme::ACCENT),
                 );

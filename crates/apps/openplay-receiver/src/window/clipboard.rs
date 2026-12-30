@@ -15,6 +15,7 @@ use openplay_signaling::ConnectionId;
 use openplay_ui as theme;
 
 use super::files::{question_window, two_buttons};
+use super::page::sized;
 use super::question::Question;
 use super::ReceiverWindow;
 use crate::net::{ClipboardAsk, ClipboardPeer, ClipboardView};
@@ -174,14 +175,14 @@ impl ReceiverWindow {
     fn clipboard_ask(&mut self, ui: &mut egui::Ui, ask: &ClipboardAsk) {
         ui.label(
             RichText::new("Share clipboards with this device?")
-                .size(22.0)
+                .size(sized(ui, 22.0))
                 .strong(),
         );
         theme::card(ui, |ui| {
             ui.vertical_centered(|ui| {
                 ui.label(
                     RichText::new(&ask.sender_name)
-                        .size(24.0)
+                        .size(sized(ui, 24.0))
                         .strong()
                         .color(theme::ACCENT),
                 );

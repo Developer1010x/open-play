@@ -9,6 +9,7 @@ use std::time::Instant;
 use egui::{RichText, Vec2};
 use openplay_ui as theme;
 
+use super::page::{answer_size, sized};
 use super::question::Question;
 use super::ReceiverWindow;
 use crate::net::{FilesAsk, FilesView, TransferStage, TransferView};
@@ -64,14 +65,14 @@ impl ReceiverWindow {
     fn files_ask(&mut self, ui: &mut egui::Ui, ask: &FilesAsk) {
         ui.label(
             RichText::new("Allow this device to send you files?")
-                .size(22.0)
+                .size(sized(ui, 22.0))
                 .strong(),
         );
         theme::card(ui, |ui| {
             ui.vertical_centered(|ui| {
                 ui.label(
                     RichText::new(&ask.sender_name)
-                        .size(24.0)
+                        .size(sized(ui, 24.0))
                         .strong()
                         .color(theme::ACCENT),
                 );
@@ -110,7 +111,11 @@ impl ReceiverWindow {
         } else {
             &format!("{count} files")
         };
-        ui.label(RichText::new(format!("Accept {what}?")).size(22.0).strong());
+        ui.label(
+            RichText::new(format!("Accept {what}?"))
+                .size(sized(ui, 22.0))
+                .strong(),
+        );
         ui.label(
             RichText::new(format!(
                 "From {}, {}",
@@ -127,8 +132,8 @@ impl ReceiverWindow {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(RichText::new(bytes_text(*size)).color(theme::MUTED));
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.add(egui::Label::new(RichText::new(name).monospace()).truncate())
-                                .on_hover_text(name);
+                            // Cut short, it shows the whole name on hover.
+                            ui.add(egui::Label::new(RichText::new(name).monospace()).truncate());
                         });
                     });
                 });
@@ -241,22 +246,14 @@ impl ReceiverWindow {
 
 /// A question in the middle of the screen, over whatever is shown.
 pub(super) fn question_window(ctx: &egui::Context, id: &str, contents: impl FnOnce(&mut egui::Ui)) {
-    egui::Window::new(id)
-        .title_bar(false)
-        .resizable(false)
-        .collapsible(false)
-        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-        .show(ctx, |ui| {
-            ui.set_width(460.0);
-            ui.vertical_centered(contents);
-        });
+    super::page::question_window(ctx, id, false, contents);
 }
 
 /// A green and a red button, centred. Returns which was clicked.
 pub(super) fn two_buttons(ui: &mut egui::Ui, yes: &str, no: &str, enabled: bool) -> (bool, bool) {
     let mut clicked = (false, false);
     ui.horizontal(|ui| {
-        let button = Vec2::new(140.0, theme::TOUCH_TARGET);
+        let button = answer_size(ui);
         ui.add_space(((ui.available_width() - 2.0 * button.x - 16.0) / 2.0).max(0.0));
         clicked.0 =
             theme::marked_button(ui, theme::Mark::Check, yes, theme::SUCCESS, button, enabled)

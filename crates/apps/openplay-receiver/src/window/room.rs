@@ -200,40 +200,57 @@ impl ReceiverWindow {
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.vertical_centered(|ui| {
-                    ui.label(RichText::new("Type the admin PIN to unlock this screen").size(18.0));
-                    ui.label(RichText::new(if shown.is_empty() { " " } else { &shown }).size(32.0));
-                    if let Some(message) = room.message {
-                        ui.label(RichText::new(message).color(theme::WARNING));
-                    }
-                });
-                let key = Vec2::new(84.0, 64.0);
-                egui::Grid::new("room-pin-keys")
-                    .spacing([8.0, 8.0])
-                    .show(ui, |ui| {
-                        for row in ["123", "456", "789"] {
-                            for d in row.chars() {
-                                if pad_key(ui, &d.to_string(), key) {
-                                    pressed = Some(d);
-                                }
-                            }
-                            ui.end_row();
+                // Scrolls in a window too low for it, so that OK and Cancel
+                // can always be reached.
+                ui.spacing_mut().scroll = egui::style::ScrollStyle::thin();
+                let most = (ui.ctx().screen_rect().height() - 72.0).max(120.0);
+                let area = egui::ScrollArea::vertical().max_height(most);
+                area.min_scrolled_height(most).show(ui, |ui| {
+                    ui.set_width(308.0);
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            RichText::new("Type the admin PIN to unlock this screen").size(18.0),
+                        );
+                        ui.label(
+                            RichText::new(if shown.is_empty() { " " } else { &shown }).size(32.0),
+                        );
+                        if let Some(message) = room.message {
+                            ui.label(RichText::new(message).color(theme::WARNING));
                         }
-                        if pad_key(ui, "⌫", key) {
-                            back = true;
-                        }
-                        if pad_key(ui, "0", key) {
-                            pressed = Some('0');
-                        }
-                        if pad_key(ui, "OK", key) {
-                            submit = true;
-                        }
-                        ui.end_row();
                     });
-                ui.vertical_centered(|ui| {
-                    if ui.button("Cancel").clicked() {
-                        close = true;
-                    }
+                    let key = Vec2::new(84.0, 64.0);
+                    // In the middle, also when the text above is wider than the keys.
+                    let side = (ui.available_width() - 3.0 * key.x - 16.0) / 2.0;
+                    ui.horizontal(|ui| {
+                        ui.add_space(side.max(0.0));
+                        egui::Grid::new("room-pin-keys")
+                            .spacing([8.0, 8.0])
+                            .show(ui, |ui| {
+                                for row in ["123", "456", "789"] {
+                                    for d in row.chars() {
+                                        if pad_key(ui, &d.to_string(), key) {
+                                            pressed = Some(d);
+                                        }
+                                    }
+                                    ui.end_row();
+                                }
+                                if pad_key(ui, "Delete", key) {
+                                    back = true;
+                                }
+                                if pad_key(ui, "0", key) {
+                                    pressed = Some('0');
+                                }
+                                if pad_key(ui, "OK", key) {
+                                    submit = true;
+                                }
+                                ui.end_row();
+                            });
+                    });
+                    ui.vertical_centered(|ui| {
+                        if ui.button("Cancel").clicked() {
+                            close = true;
+                        }
+                    });
                 });
             });
 
@@ -252,7 +269,7 @@ impl ReceiverWindow {
     }
 
     /// Buttons on the waiting page in room mode: open the pad while locked;
-    /// the normal view buttons and "Lock" while unlocked.
+    /// Fullscreen and "Lock" while unlocked.
     pub(super) fn room_buttons(&mut self, ui: &mut egui::Ui) {
         let Some(room) = &mut self.room else { return };
         if room.is_locked() {
@@ -266,14 +283,17 @@ impl ReceiverWindow {
             if ui.button("Lock room mode").clicked() {
                 room.lock();
             }
-            self.view_buttons(ui);
+            self.fullscreen_button(ui);
         }
     }
 }
 
 fn pad_key(ui: &mut egui::Ui, text: &str, size: Vec2) -> bool {
+    // "Delete" fits a key as wide as the others: the fonts have no sign for it.
+    ui.spacing_mut().button_padding.x = 4.0;
+    let points = if text.len() > 2 { 18.0 } else { 24.0 };
     let button =
-        egui::Button::new(RichText::new(text).size(24.0).strong()).fill(Color32::from_gray(40));
+        egui::Button::new(RichText::new(text).size(points).strong()).fill(Color32::from_gray(40));
     ui.add_sized(size, button).clicked()
 }
 

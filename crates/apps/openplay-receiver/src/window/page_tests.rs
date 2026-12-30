@@ -1,0 +1,682 @@
+//! Draws every page and question at the sizes it must work at, without a
+//! screen, and looks at what was drawn: nothing leaves the window at a side,
+//! no control lies on another, every control has a name, a warning comes before
+//! Allow, and both answers can be reached and pressed.
+
+use std::collections::{BTreeSet, HashMap};
+
+use egui::accesskit::Role;
+use egui::{vec2, Event, Id, LayerId, Rect, Vec2};
+use openplay_ui as theme;
+
+use super::errors::tests::technical_words;
+use super::scenes::{scene, Scene, NAMES};
+use super::waiting::{MORE, NOT_LISTED};
+
+/// Window sizes in points, from the smallest window to a 4K board.
+const SIZES: [(f32, f32); 6] = [
+    (480.0, 360.0),
+    (480.0, 760.0),
+    (800.0, 600.0),
+    (1280.0, 720.0),
+    (1920.0, 1080.0),
+    (3840.0, 2160.0),
+];
+const SCALES: [f32; 3] = [1.0, 1.5, 2.0];
+
+/// Text on the window, with the part of the window it may be drawn in.
+#[derive(Debug, Clone)]
+struct Text {
+    text: String,
+    rect: Rect,
+    clip: Rect,
+    /// The smallest letters in it, in points.
+    points: f32,
+}
+
+/// Something to press, tick or type in.
+#[derive(Debug, Clone)]
+struct Control {
+    name: String,
+    rect: Rect,
+    /// The part of it that is not scrolled or cut away.
+    shown: Rect,
+    layer: LayerId,
+    id: Id,
+}
+
+#[derive(Debug, Default)]
+struct Page {
+    texts: Vec<Text>,
+    controls: Vec<Control>,
+}
+
+impl Page {
+    fn control(&self, name: &str) -> &Control {
+        let found = self.controls.iter().find(|c| c.name == name);
+        found.unwrap_or_else(|| panic!("no {name:?} in {:?}", self.names()))
+    }
+
+    fn names(&self) -> Vec<&str> {
+        self.controls.iter().map(|c| c.name.as_str()).collect()
+    }
+
+    fn text(&self, part: &str) -> &Text {
+        let found = self.texts.iter().find(|t| t.text.contains(part));
+        found.unwrap_or_else(|| panic!("no {part:?} in {:?}", self.texts))
+    }
+
+    fn all_text(&self) -> String {
+        let texts: Vec<&str> = self.texts.iter().map(|t| t.text.as_str()).collect();
+        texts.join("\n")
+    }
+}
+
+/// One scene in a window of a size, drawn frame by frame.
+struct Screen {
+    ctx: egui::Context,
+    scene: Scene,
+    size: Vec2,
+    scale: f32,
+    time: f64,
+    what: String,
+}
+
+impl Screen {
+    fn new(name: &str, size: (f32, f32), scale: f32, touch: bool) -> Self {
+        let ctx = egui::Context::default();
+        let scene = scene(&ctx, name).expect("a scene of that name");
+        if !touch {
+            // The window sets touch sizes when it is made. Back to the theme's
+            // own, for a computer with a mouse.
+            ctx.set_style(egui::Style::default());
+            theme::apply_theme(&ctx);
+        }
+        let mut screen = Self {
+            ctx,
+            scene,
+            size: vec2(size.0, size.1),
+            scale,
+            time: 0.0,
+            what: format!("{name} at {}x{} x{scale} touch {touch}", size.0, size.1),
+        };
+        // The names and kinds a screen reader gets.
+        screen.ctx.enable_accesskit();
+        // An egui window takes a few frames to find its size.
+        for _ in 0..4 {
+            screen.frame(vec![]);
+        }
+        screen
+    }
+
+    fn frame(&mut self, events: Vec<Event>) -> Page {
+        self.time += 0.1;
+        let mut input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, self.size)),
+            time: Some(self.time),
+            events,
+            ..Default::default()
+        };
+        input
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .native_pixels_per_point = Some(self.scale);
+        let scene = &mut self.scene;
+        let output = self.ctx.run(input, |ctx| scene.draw(ctx));
+        let mut page = Page::default();
+        for clipped in &output.shapes {
+            if let egui::Shape::Text(t) = &clipped.shape {
+                if t.galley.text().trim().is_empty() {
+                    continue;
+                }
+                let sections = &t.galley.job.sections;
+                page.texts.push(Text {
+                    text: t.galley.text().to_string(),
+                    rect: t.galley.rect.translate(t.pos.to_vec2()),
+                    clip: clipped.clip_rect,
+                    points: sections
+                        .iter()
+                        .map(|s| s.format.font_id.size)
+                        .fold(f32::INFINITY, f32::min),
+                });
+            }
+        }
+        let nodes: HashMap<_, _> = output
+            .platform_output
+            .accesskit_update
+            .iter()
+            .flat_map(|update| &update.nodes)
+            .map(|(id, node)| (id.0, node))
+            .collect();
+        self.ctx.viewport(|v| {
+            // The frame that just ended.
+            for (layer, rects) in v.prev_pass.widgets.layers() {
+                for w in rects {
+                    let Some(node) = nodes.get(&w.id.value()) else {
+                        continue;
+                    };
+                    if !matches!(
+                        node.role(),
+                        Role::Button
+                            | Role::CheckBox
+                            | Role::RadioButton
+                            | Role::Slider
+                            | Role::TextInput
+                    ) {
+                        continue;
+                    }
+                    let label = node.labelled_by().first().and_then(|id| nodes.get(&id.0));
+                    let name = node.name().or_else(|| label.and_then(|l| l.name()));
+                    page.controls.push(Control {
+                        name: name.unwrap_or_default().to_string(),
+                        rect: w.rect,
+                        shown: w.interact_rect,
+                        layer: *layer,
+                        id: w.id,
+                    });
+                }
+            }
+        });
+        page
+    }
+
+    fn click(&mut self, at: egui::Pos2) {
+        let button = |pressed| Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        self.frame(vec![Event::PointerMoved(at)]);
+        self.frame(vec![button(true)]);
+        self.frame(vec![button(false)]);
+    }
+
+    /// Turns the wheel over the text `on`, down to the end.
+    fn scroll_down(&mut self, on: &str) -> Page {
+        let page = self.frame(vec![]);
+        let text = page.text(on);
+        self.scroll_at(text.rect.intersect(text.clip).center())
+    }
+
+    fn scroll_at(&mut self, at: egui::Pos2) -> Page {
+        self.frame(vec![
+            Event::PointerMoved(at),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, -4000.0),
+                modifiers: Default::default(),
+            },
+        ]);
+        for _ in 0..12 {
+            self.frame(vec![]);
+        }
+        self.frame(vec![])
+    }
+
+    /// What is wrong with the way `page` lies in the window.
+    fn faults(&self, page: &Page, touch: bool) -> Vec<String> {
+        let mut faults = Vec::new();
+        let mut fault = |text: String| faults.push(format!("{}: {text}", self.what));
+        for t in &page.texts {
+            let side = |r: Rect| t.rect.left() < r.left() - 1.0 || t.rect.right() > r.right() + 1.0;
+            if t.rect.left() < -0.5 || t.rect.right() > self.size.x + 0.5 || side(t.clip) {
+                fault(format!("text cut off at a side: {t:?}"));
+            }
+            if t.points < 13.9 {
+                fault(format!("{} points is too small: {:?}", t.points, t.text));
+            }
+        }
+        for (n, a) in page.controls.iter().enumerate() {
+            if a.rect.left() < -0.5 || a.rect.right() > self.size.x + 0.5 {
+                fault(format!("control cut off at a side: {a:?}"));
+            }
+            if a.name.trim().is_empty() {
+                fault(format!("control without a name: {a:?}"));
+            }
+            if touch && a.rect.height() < 47.5 {
+                fault(format!("too low for a finger: {a:?}"));
+            }
+            for b in &page.controls[n + 1..] {
+                let both = a.rect.intersect(b.rect);
+                let on_top = both.width() > 0.5 && both.height() > 0.5;
+                if a.id != b.id && a.layer == b.layer && on_top {
+                    fault(format!("{:?} lies on {:?}", a.name, b.name));
+                }
+            }
+        }
+        faults
+    }
+}
+
+/// Runs `check` on `names` at every size, scale and with touch sizes on and off.
+fn everywhere(names: &[&str], check: impl Fn(&mut Screen, &Page, bool) -> Vec<String> + Sync) {
+    let faults = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|threads| {
+        for touch in [true, false] {
+            for scale in SCALES {
+                let (faults, check) = (&faults, &check);
+                threads.spawn(move || {
+                    for name in names {
+                        for size in SIZES {
+                            let mut screen = Screen::new(name, size, scale, touch);
+                            let page = screen.frame(vec![]);
+                            let found = check(&mut screen, &page, touch);
+                            faults.lock().unwrap().extend(found);
+                        }
+                    }
+                });
+            }
+        }
+    });
+    let faults = faults.into_inner().unwrap();
+    let shown: Vec<_> = faults.iter().take(25).cloned().collect();
+    assert!(
+        faults.is_empty(),
+        "{} faults:\n{}",
+        faults.len(),
+        shown.join("\n")
+    );
+}
+
+#[test]
+fn every_page_fits_its_window() {
+    everywhere(NAMES, |screen, page, touch| {
+        let mut faults = screen.faults(page, touch);
+        // And what was below the edge.
+        let end = screen.scroll_at((screen.size * 0.5).to_pos2());
+        faults.extend(screen.faults(&end, touch));
+        faults
+    });
+}
+
+/// A question, its warnings in order, and its yes and no.
+struct Asked {
+    scene: &'static str,
+    warnings: &'static [&'static str],
+    yes: &'static str,
+    no: &'static str,
+}
+
+const NAME_WARNING: &str = "The name is chosen by the sender. Allow only a device you know.";
+const RELAY_WARNING: &str = "It is NOT from this network.";
+
+const ASKED: &[Asked] = &[
+    Asked {
+        scene: "consent",
+        warnings: &["Allow this device to cast?", NAME_WARNING],
+        yes: "Allow",
+        no: "Deny",
+    },
+    Asked {
+        scene: "consent-room",
+        warnings: &["Allow this device to cast?", NAME_WARNING],
+        yes: "Allow",
+        no: "Deny",
+    },
+    Asked {
+        scene: "consent-files",
+        warnings: &[
+            "to send files?",
+            "It will not show its screen.",
+            NAME_WARNING,
+        ],
+        yes: "Allow",
+        no: "Deny",
+    },
+    Asked {
+        scene: "consent-relay",
+        warnings: &["Allow this device to cast?", NAME_WARNING, RELAY_WARNING],
+        yes: "Allow",
+        no: "Deny",
+    },
+    Asked {
+        scene: "consent-long",
+        warnings: &["Allow this device to cast?", NAME_WARNING],
+        yes: "Allow",
+        no: "Deny",
+    },
+    Asked {
+        scene: "consent-over-video",
+        warnings: &["Allow this device to cast?", NAME_WARNING, RELAY_WARNING],
+        yes: "Allow",
+        no: "Deny",
+    },
+    Asked {
+        scene: "apple-consent",
+        warnings: &[
+            "Allow this device to cast?",
+            "Allow only if someone here is casting.",
+        ],
+        yes: "Allow",
+        no: "Deny",
+    },
+    Asked {
+        scene: "files-ask",
+        warnings: &["send you files?", "nothing is saved until you accept."],
+        yes: "Allow",
+        no: "Deny",
+    },
+    Asked {
+        scene: "files-ask-controlled",
+        warnings: &["send you files?", "nothing is saved until you accept."],
+        yes: "Allow",
+        no: "Deny",
+    },
+    Asked {
+        scene: "files-offer",
+        warnings: &["Accept 12 files?", "The names are chosen by the sender."],
+        yes: "Accept",
+        no: "Decline",
+    },
+    Asked {
+        scene: "clipboard-ask",
+        warnings: &[
+            "Share clipboards",
+            "stays there after the cast",
+            "through a relay",
+        ],
+        yes: "Allow",
+        no: "Deny",
+    },
+    Asked {
+        scene: "input-ask",
+        warnings: &[
+            "control this computer?",
+            "It can type and click here.",
+            "through a relay",
+        ],
+        yes: "Allow",
+        no: "Deny",
+    },
+    Asked {
+        scene: "camera-ask",
+        warnings: &[
+            "webcam?",
+            "virtual camera",
+            "any app using that camera",
+            "through a relay",
+        ],
+        yes: "Allow",
+        no: "Deny",
+    },
+    Asked {
+        scene: "notices-ask",
+        warnings: &[
+            "notifications here?",
+            "Nothing is shown until",
+            "through a relay",
+        ],
+        yes: "Allow",
+        no: "Deny",
+    },
+];
+
+/// A question's warnings stand above its buttons, its first line is in sight
+/// when it comes up, and scrolling reaches both answers.
+#[test]
+fn a_warning_comes_before_the_answers_and_both_can_be_reached() {
+    for asked in ASKED {
+        everywhere(&[asked.scene], |screen, page, _| {
+            let mut faults = Vec::new();
+            let mut fault = |text: String| faults.push(format!("{}: {text}", screen.what));
+            let (yes, no) = (page.control(asked.yes).rect, page.control(asked.no).rect);
+            let mut last = f32::NEG_INFINITY;
+            for warning in asked.warnings {
+                let rect = page.text(warning).rect;
+                if rect.bottom() > yes.top() || rect.bottom() > no.top() {
+                    fault(format!("{warning:?} is not above the answers"));
+                }
+                if rect.top() < last - 0.5 {
+                    fault(format!("{warning:?} is out of order"));
+                }
+                last = rect.top();
+            }
+            let first = page.text(asked.warnings[0]);
+            if !first.clip.expand(1.0).contains_rect(first.rect) {
+                fault(format!("the question is out of sight at first: {first:?}"));
+            }
+            let end = screen.scroll_down(asked.warnings[0]);
+            for answer in [asked.yes, asked.no] {
+                let c = end.control(answer);
+                if !c.shown.expand(1.0).contains_rect(c.rect) {
+                    faults.push(format!("{}: {answer} is not in sight: {c:?}", screen.what));
+                }
+            }
+            faults
+        });
+    }
+}
+
+/// Presses the answers in the smallest window, where they may be scrolled to,
+/// and in a common one. It proves that nothing lies over them.
+#[test]
+fn both_answers_can_be_pressed() {
+    for asked in ASKED {
+        for size in [SIZES[0], SIZES[1], SIZES[3]] {
+            for (answer, yes) in [(asked.yes, true), (asked.no, false)] {
+                let mut screen = Screen::new(asked.scene, size, 1.0, true);
+                let page = screen.scroll_down(asked.warnings[0]);
+                let at = page.control(answer).rect.center();
+                screen.click(at);
+                let what = format!("{} {answer} at {size:?}", asked.scene);
+                if asked.scene == "apple-consent" {
+                    let view = screen.scene.window().apple_rx.view();
+                    assert!(view.ask.is_none(), "{what}: not answered");
+                    continue;
+                }
+                let cast: Vec<bool> = {
+                    let given = &screen.scene.window().decisions;
+                    given.iter().map(|(_, yes)| *yes).collect()
+                };
+                let other: Vec<String> = std::iter::from_fn(&mut screen.scene.sent)
+                    .map(|(_, said)| said)
+                    .collect();
+                if asked.scene.starts_with("consent") {
+                    assert_eq!(cast, [yes], "{what}");
+                } else {
+                    assert_eq!(other.len(), 1, "{what}: {other:?}");
+                    assert!(other[0].ends_with(&yes.to_string()), "{what}: {other:?}");
+                }
+            }
+        }
+    }
+}
+
+/// The code is in sight at once, and Cancel can be reached.
+#[test]
+fn a_code_is_in_sight_and_can_be_cancelled() {
+    for (name, code) in [
+        ("code", "123 456"),
+        ("code-relay", "123 456"),
+        ("code-room", "123 456"),
+        ("code-over-video", "123 456"),
+        ("apple-code", "1234"),
+    ] {
+        everywhere(&[name], |screen, page, _| {
+            let mut faults = Vec::new();
+            let shown = page.text(code);
+            if !shown.clip.contains_rect(shown.rect) {
+                faults.push(format!("{}: the code is cut off: {shown:?}", screen.what));
+            }
+            let end = screen.scroll_down("Type this code");
+            let cancel = end.control("Cancel");
+            if !cancel.shown.expand(1.0).contains_rect(cancel.rect) {
+                faults.push(format!("{}: Cancel is not in sight", screen.what));
+            }
+            faults
+        });
+    }
+}
+
+/// The next question must not start where the last one was scrolled to: its
+/// warning would be out of sight above.
+#[test]
+fn a_new_question_starts_at_its_top() {
+    // Lower than any window may be, so that it has to scroll.
+    let mut screen = Screen::new("consent-relay", (480.0, 240.0), 1.0, true);
+    let end = screen.scroll_down("Allow this device to cast?");
+    assert!(
+        !end.all_text().contains("Allow this device to cast?"),
+        "this test needs a question that scrolls"
+    );
+    let status = screen.scene.window().status.clone().unwrap();
+    if let crate::net::Status::PendingConsent { connection, .. } = &mut *status.lock().unwrap() {
+        *connection = openplay_signaling::ConnectionId::for_test(77);
+    }
+    screen.frame(vec![]);
+    let page = screen.frame(vec![]);
+    let heading = page.text("Allow this device to cast?");
+    assert!(heading.clip.contains_rect(heading.rect), "{heading:?}");
+}
+
+/// What a person must see on opening the page is there without scrolling, in
+/// the smallest window too.
+#[test]
+fn the_name_and_the_steps_need_no_scrolling() {
+    for name in ["waiting", "waiting-long-name", "waiting-version"] {
+        everywhere(&[name], |screen, page, _| {
+            let mut faults = Vec::new();
+            for part in ["Ready", "Open OpenPlay.", "Press Share.", "Pick \""] {
+                let t = page.text(part);
+                if t.rect.bottom() > screen.size.y {
+                    faults.push(format!("{}: {part:?} needs scrolling", screen.what));
+                }
+            }
+            faults
+        });
+    }
+}
+
+/// The first level speaks to a person who knows no networks.
+#[test]
+fn the_first_level_has_no_technical_words() {
+    for name in [
+        "waiting",
+        "waiting-on",
+        "waiting-version",
+        "waiting-long-name",
+        "waiting-apple-failed",
+        "room",
+        "failed-not-listed",
+        "failed-lost",
+        "failed-no-way",
+        "failed-start",
+        "failed-port",
+    ] {
+        let mut screen = Screen::new(name, (800.0, 600.0), 1.0, true);
+        let text = screen.frame(vec![]).all_text();
+        assert_eq!(technical_words(&text), [""; 0], "{name}: {text}");
+    }
+    // They are one press away.
+    let mut screen = Screen::new("waiting", (800.0, 600.0), 1.0, true);
+    let at = screen.frame(vec![]).control(NOT_LISTED).rect.center();
+    screen.click(at);
+    let text = screen.frame(vec![]).all_text();
+    assert!(technical_words(&text).contains(&"port"), "{text}");
+}
+
+/// Everything the page had before is still there, one press down.
+#[test]
+fn more_holds_what_the_first_level_leaves_out() {
+    let mut screen = Screen::new("waiting", (800.0, 600.0), 1.0, true);
+    let page = screen.frame(vec![]);
+    let first: BTreeSet<_> = page.names().into_iter().map(String::from).collect();
+    let wanted: BTreeSet<_> = ["Fullscreen (F11)", NOT_LISTED, MORE]
+        .map(String::from)
+        .into();
+    assert_eq!(first, wanted, "the first level");
+    screen.click(page.control(MORE).rect.center());
+    let page = screen.frame(vec![]);
+    for part in [
+        "Receive from iPhone",
+        "Reach (EXPERIMENTAL)",
+        "Show stats",
+        "Settings",
+        "Keyboard shortcuts",
+    ] {
+        assert!(
+            page.names().iter().any(|n| n.starts_with(part)),
+            "no {part:?} in {:?}",
+            page.names()
+        );
+    }
+}
+
+/// While others can reach this computer, the page says so with "More" closed.
+#[test]
+fn what_is_on_is_seen_without_opening_more() {
+    let mut screen = Screen::new("waiting-on", (800.0, 600.0), 1.0, true);
+    let page = screen.frame(vec![]);
+    assert!(!screen.scene.window().open.more);
+    page.text("Reach ID");
+    page.text("New ID in");
+    page.control("Turn Reach off");
+    page.text("Screen Mirroring");
+    // Not twice when it is open.
+    let mut screen = Screen::new("waiting-on-more", (800.0, 600.0), 1.0, true);
+    let text = screen.frame(vec![]).all_text();
+    assert_eq!(text.matches("Reach ID").count(), 1, "{text}");
+}
+
+/// Room mode keeps what it hid: Reach, and everything of the admin.
+#[test]
+fn a_locked_room_offers_no_more_than_before() {
+    let mut screen = Screen::new("room-more", (1920.0, 1080.0), 1.0, true);
+    let page = screen.frame(vec![]);
+    page.control("Admin");
+    for hidden in [
+        "Settings",
+        "Keyboard shortcuts",
+        "Show stats",
+        "Fullscreen",
+        "Reach",
+    ] {
+        assert!(
+            !page.names().iter().any(|n| n.starts_with(hidden)),
+            "{hidden} on a locked room screen"
+        );
+    }
+    // Its text is not smaller than it was.
+    let name = page.text("Living room");
+    assert!(name.points >= 72.0, "{name:?}");
+    assert!(page.text("Open OpenPlay.").points >= 30.0);
+    let mut screen = Screen::new("room-unlocked", (1920.0, 1080.0), 1.0, true);
+    let page = screen.frame(vec![]);
+    page.control("Lock room mode");
+    page.control("Settings");
+}
+
+/// OK and Cancel of the PIN pad can be reached in the smallest window too.
+#[test]
+fn the_pin_pad_can_be_reached_to_its_end() {
+    everywhere(&["room-pin"], |screen, _, _| {
+        let end = screen.scroll_at((screen.size * 0.5).to_pos2());
+        let shown = |name| {
+            let c = end.control(name);
+            c.shown.expand(1.0).contains_rect(c.rect)
+        };
+        if shown("OK") && shown("Cancel") {
+            return Vec::new();
+        }
+        vec![format!("{}: OK or Cancel is not in sight", screen.what)]
+    });
+}
+
+/// The bar over the picture: the few things a person needs, the rest a press
+/// away, and short again when it comes up the next time.
+#[test]
+fn the_bar_over_the_picture_is_short_until_more_is_pressed() {
+    let mut screen = Screen::new("video", (1280.0, 720.0), 1.0, true);
+    let page = screen.frame(vec![]);
+    let names: BTreeSet<_> = page.names().into_iter().map(String::from).collect();
+    let wanted: BTreeSet<_> = ["Stop", "Draw", "Fullscreen (F11)", MORE, "Mute", "Volume"]
+        .map(String::from)
+        .into();
+    assert_eq!(names, wanted);
+    screen.click(page.control(MORE).rect.center());
+    let page = screen.frame(vec![]);
+    page.control("Second screen");
+    page.control("Show stats (S)");
+}

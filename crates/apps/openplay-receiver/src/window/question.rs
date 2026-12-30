@@ -79,6 +79,8 @@ pub(super) fn pending(
 #[derive(Debug, Default)]
 pub(super) struct QuestionSlot {
     shown: Option<(Question, Instant)>,
+    /// Counts the questions shown so far.
+    number: u64,
 }
 
 impl QuestionSlot {
@@ -87,7 +89,26 @@ impl QuestionSlot {
     pub(super) fn show(&mut self, waiting: &[Question], now: Instant) -> Option<Question> {
         let kept = self.shown.filter(|(q, _)| waiting.contains(q));
         self.shown = kept.or_else(|| waiting.first().map(|q| (*q, now)));
+        if kept.is_none() && self.shown.is_some() {
+            self.number += 1;
+        }
         self.shown.map(|(q, _)| q)
+    }
+
+    /// Another number for every question put on screen, so that each starts
+    /// at its top (`page::set_question_number`).
+    pub(super) fn number(&self) -> u64 {
+        self.number
+    }
+
+    /// As if the question had been on screen long enough to be answered.
+    #[cfg(any(test, feature = "probe"))]
+    pub(super) fn arm_for_test(&mut self) {
+        if let Some((_, since)) = &mut self.shown {
+            *since = Instant::now()
+                .checked_sub(ARM_AFTER)
+                .expect("a running clock");
+        }
     }
 
     /// Whether the shown question has been up long enough to be answered.

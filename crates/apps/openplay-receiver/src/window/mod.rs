@@ -1,6 +1,8 @@
 //! The receiver's egui window.
 //!
 //! - `waiting` — the page shown with no sender, and the failure page;
+//! - `errors` — what those pages say when something went wrong;
+//! - `page` — the column, the text sizes and the question frame they share;
 //! - `prompt` — the consent prompt and the code page, the gates a sender
 //!   crosses before reaching this screen;
 //! - `video` — the grid of senders' tiles, the controls over them and stats;
@@ -25,14 +27,20 @@ mod apple_rx;
 #[cfg(feature = "captions")]
 mod captions;
 mod clipboard;
+mod errors;
 mod files;
 mod layout;
 mod netaddr;
+mod page;
+#[cfg(test)]
+mod page_tests;
 mod phone;
 mod prompt;
 mod question;
 mod reach;
 mod room;
+#[cfg(any(test, feature = "probe"))]
+pub mod scenes;
 mod video;
 mod waiting;
 
@@ -78,6 +86,12 @@ pub struct ReceiverWindow {
     /// The one question on screen.
     questions: question::QuestionSlot,
     show_stats: bool,
+    /// The sections of the waiting page and of the page of a fault that are open.
+    open: waiting::Sections,
+    /// "More" on the bar over the picture is open.
+    bar_more: bool,
+    /// Why the network side did not start, as the program words it.
+    start_error: Option<String>,
     /// Reach: the switch, and what is typed for it.
     reach: reach::ReachPanel,
     last_pointer_move: Instant,
@@ -146,6 +160,9 @@ impl ReceiverWindow {
             phone_note: None,
             questions: Default::default(),
             show_stats: false,
+            open: Default::default(),
+            bar_more: false,
+            start_error: None,
             reach: Default::default(),
             last_pointer_move: Instant::now(),
             local_address: local_address(),
@@ -163,6 +180,13 @@ impl ReceiverWindow {
             #[cfg(feature = "captions")]
             model_setup: None,
         }
+    }
+
+    /// Says why the network side did not start, for a window built without it.
+    /// The page tells what to do; `error` itself is under "Details".
+    pub fn with_start_error(mut self, error: Option<String>) -> Self {
+        self.start_error = error;
+        self
     }
 
     /// Turns on room mode if the config asks for it. Only the receive-only
@@ -197,7 +221,7 @@ impl ReceiverWindow {
                     reason: "Status unavailable".to_string(),
                 }),
             None => Status::Failed {
-                reason: "Discovery and signaling failed to start — see the log".to_string(),
+                reason: self.start_error.clone().unwrap_or_default(),
             },
         }
     }
@@ -311,27 +335,6 @@ fn toggle_fullscreen(ctx: &egui::Context) {
     ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(next));
 }
 
-/// Column in the middle of the window, with a comfortable reading width.
-fn centred_column(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
-    centred_column_width(ui, 520.0, contents);
-}
-
-/// [`centred_column`] at most `max_width` wide.
-fn centred_column_width(ui: &mut egui::Ui, max_width: f32, contents: impl FnOnce(&mut egui::Ui)) {
-    let width = ui.available_width().min(max_width);
-    ui.vertical_centered(|ui| {
-        ui.add_space(ui.available_height() * 0.18);
-        ui.allocate_ui_with_layout(
-            Vec2::new(width, 0.0),
-            egui::Layout::top_down(egui::Align::Center),
-            |ui| {
-                ui.spacing_mut().item_spacing.y = 14.0;
-                contents(ui);
-            },
-        );
-    });
-}
-
 /// Semi-transparent box over the video.
 fn overlay(
     ctx: &egui::Context,
@@ -360,6 +363,12 @@ fn local_address() -> Option<std::net::IpAddr> {
 }
 
 impl ReceiverWindow {
+    /// Reads the addresses for "Not listed there?" from the system again.
+    fn find_addresses(&mut self) {
+        self.local_address = local_address();
+        self.vpn_address = netaddr::vpn_address();
+    }
+
     /// Room mode's part of a frame: keep the window fullscreen and open while
     /// locked, and track idleness. Returns whether to dim this frame. A code
     /// for an iPhone or Mac on screen counts as activity: it is never dimmed.
@@ -430,6 +439,12 @@ impl eframe::App for ReceiverWindow {
 impl ReceiverWindow {
     /// One frame of the whole window.
     fn draw(&mut self, ctx: &egui::Context) {
+        let texts = page::raise_text(ctx);
+        self.draw_all(ctx);
+        page::restore_text(ctx, texts);
+    }
+
+    fn draw_all(&mut self, ctx: &egui::Context) {
         // First, so that a code which just appeared is never dimmed.
         self.poll_background(ctx);
         let status = self.current_status();
@@ -468,6 +483,7 @@ impl ReceiverWindow {
         let mut waiting = question::pending(&status, &files, &clipboard, &phone, streaming);
         waiting.extend(question::apple(&apple));
         let question = self.questions.show(&waiting, Instant::now());
+        page::set_question_number(ctx, self.questions.number());
         if let Some(net) = &self.net {
             net.set_question_on_screen(question.is_some());
         }
@@ -476,8 +492,7 @@ impl ReceiverWindow {
             self.block_answer_keys(ctx);
         }
 
-        // The room's code is large, to be read from across the room.
-        let code_width = if self.room.is_some() { 900.0 } else { 520.0 };
+        let room = self.room.is_some();
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(fill))
             .show(ctx, |ui| {
@@ -489,12 +504,12 @@ impl ReceiverWindow {
                 match (question, &apple.ask, &apple.code) {
                     (Some(question::Question::AppleCast(t)), Some(ask), _) if ask.id == t => {
                         let ask = ask.clone();
-                        centred_column(ui, |ui| self.apple_consent(ui, &ask));
+                        page::question_page(ui, room, |ui| self.apple_consent(ui, &ask));
                         return;
                     }
                     (Some(question::Question::AppleCode(t)), _, Some((id, code))) if *id == t => {
                         let code = code.clone();
-                        centred_column_width(ui, code_width, |ui| self.apple_code(ui, t, &code));
+                        page::question_page(ui, room, |ui| self.apple_code(ui, t, &code));
                         return;
                     }
                     _ => {}
@@ -510,7 +525,7 @@ impl ReceiverWindow {
                         connection,
                         via_relay,
                         files_only,
-                    } => centred_column(ui, |ui| {
+                    } => page::question_page(ui, room, |ui| {
                         self.consent(ui, sender_name, *connection, *via_relay, *files_only)
                     }),
                     Status::ShowingCode {
@@ -518,7 +533,7 @@ impl ReceiverWindow {
                         code,
                         connection,
                         via_relay,
-                    } => centred_column_width(ui, code_width, |ui| {
+                    } => page::question_page(ui, room, |ui| {
                         self.code(ui, sender_name, code, *connection, *via_relay);
                     }),
                     Status::Failed { reason } => self.failed_page(ui, reason),
