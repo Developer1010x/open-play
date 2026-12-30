@@ -44,8 +44,10 @@ data class GrantView(
     val connection: ConnectionId,
     val sender: String,
     val ability: Ability,
-    /** For the clipboard: its channel is open, so text can cross. */
+    /** For the clipboard and links: the channel is open, so something can cross. */
     val connected: Boolean,
+    /** As [AbilityQuestion.viaRelay]. */
+    val viaRelay: Boolean,
 )
 
 /** The Quick Send transfer on screen: its sender and the stage it is at. */

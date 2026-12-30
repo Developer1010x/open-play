@@ -18,6 +18,8 @@ import org.openplay.BuildConfig
 import org.openplay.app.receive.captions.CaptionsControls
 import org.openplay.app.receive.links.AbilityQuestion
 import org.openplay.app.receive.links.AndroidLinks
+import org.openplay.app.receive.links.GrantView
+import org.openplay.app.ui.LinkEntry
 import org.openplay.app.receive.links.LinkView
 import org.openplay.app.receive.links.LinksView
 import org.openplay.app.receive.links.TransferStage
@@ -156,6 +158,12 @@ class ReceiverScreen(
     private var linksQuestion: Any? = null
     private var linksSince = 0L
 
+    /** Only the phone sends links; the board shows the ones it gets. */
+    private val sendsLinks = BuildConfig.FLAVOR == "phone"
+
+    /** The "Send link" box of each sender Pick Up is on with: it keeps what is typed while pages change. */
+    private val linkEntries = HashMap<Long, LinkEntry>()
+
     private var remember = false
     private var rememberFor: QuestionSlot.Question? = null
     private var note: String? = null
@@ -176,6 +184,7 @@ class ReceiverScreen(
         last = state
         main.removeCallbacks(rearm)
         val running = state as? ReceiverController.State.Running
+        forgetLinks(running?.links?.grants.orEmpty())
         val cast = running?.casts?.firstOrNull()
         // A prompt or code for another sender, or a links question, always comes first: it needs the person.
         val shown = cast != null && running.egl != null && running.status == GateStatus.Waiting && !running.links.asks
@@ -209,6 +218,12 @@ class ReceiverScreen(
             content.removeAllViews()
         }
         kit.show(content, nodes + muted("${activity.getString(R.string.app_name)} ${BuildConfig.VERSION_NAME} ($role)"))
+    }
+
+    /** A box whose Pick Up stopped is emptied and dropped: a link typed for one grant is not kept for the next. */
+    private fun forgetLinks(grants: List<GrantView>) {
+        val on = grants.filter { it.ability == Ability.LINK && it.connected }.map { it.connection }.toSet()
+        linkEntries.keys.filter { it !in on }.forEach { linkEntries.remove(it)?.forget() }
     }
 
     private fun running(state: ReceiverController.State.Running) {
@@ -270,7 +285,7 @@ class ReceiverScreen(
                 when (q.ability) {
                     Ability.FILES -> "Allow files from this device?"
                     Ability.CLIPBOARD -> "Share clipboards with this device?"
-                    Ability.LINK -> "Allow this device to send links?"
+                    Ability.LINK -> if (sendsLinks) "Send web links to and from this device?" else "Allow this device to send links?"
                     else -> "Allow this?"
                 },
             ),
@@ -310,7 +325,7 @@ class ReceiverScreen(
         name(l.text),
         Node.Text(TextStyle.MONO, l.url),
         if (l.lookAlike) Node.Text(TextStyle.WARNING, "Careful: this address may imitate another one.") else null,
-        if (l.localNetwork) text("This address is on this device or your local network.") else null,
+        if (l.localNetwork) text("This address may be on this device or your local network.") else null,
         text("Nothing opens unless you press Open."),
         overInternet(l.viaRelay),
         yesNo("Open", "Dismiss", linksArmed(l.id)) { yes -> linksAnswer(l.id) { ReceiverController.decideLink(l.id, yes) } },
@@ -328,6 +343,22 @@ class ReceiverScreen(
     private fun linksControls(links: LinksView): List<Node> {
         val out = mutableListOf<Node>()
         fun buttons(vararg b: Node) = out.add(Node.Group(Node.Kind.ROW, *b))
+        // First, so that a box being typed in does not move when other lines come and go.
+        if (sendsLinks) {
+            for (g in links.grants.filter { it.ability == Ability.LINK }) {
+                if (!g.connected) {
+                    out += text("Pick Up allowed for ${g.sender}. Waiting for it to connect.")
+                    continue
+                }
+                out += text("Send a link to ${g.sender}")
+                val entry = linkEntries.getOrPut(g.connection) {
+                    LinkEntry(activity, kit) { typed -> ReceiverController.sendLink(g.connection, typed) }
+                }
+                // Keyed by the box itself: a new grant's box never leaves the old one in its place.
+                out += Node.Custom(entry) { entry.view }
+                if (g.viaRelay) out += Node.Text(TextStyle.WARNING, "${ReachWording.VIA_INTERNET} Links cross the internet.")
+            }
+        }
         links.transfer?.let { t ->
             fun ok() = Node.Action("OK", key = "transfer") { ReceiverController.dismissTransfer() }
             when (val stage = t.stage) {

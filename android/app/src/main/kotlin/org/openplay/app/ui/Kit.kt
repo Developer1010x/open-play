@@ -286,6 +286,14 @@ sealed class Node {
         override val shape get() = listOf(label, key)
     }
 
+    /**
+     * A view the page owns and keeps, such as a box with typed text. [view]
+     * gives the same one each time; [key] says which it is, as for [Action].
+     */
+    class Custom(val key: Any, val view: () -> View) : Node() {
+        override val shape get() = key
+    }
+
     /** How a [Group] holds its children: in a card, one under another, or side by side. */
     enum class Kind { CARD, STACK, ROW }
 
@@ -324,6 +332,7 @@ private fun Kit.make(node: Node): View = when (node) {
     is Node.Text -> label(node.style)
     is Node.Action -> button(node.label, node.style)
     is Node.Check -> check(node.label)
+    is Node.Custom -> node.view().also { (it.parent as? ViewGroup)?.removeView(it) }
     is Node.Group -> when (node.kind) {
         Node.Kind.CARD -> card()
         Node.Kind.STACK -> stack()
@@ -344,6 +353,7 @@ private fun Kit.update(v: View, node: Node) {
             it.isChecked = node.checked
             it.setOnCheckedChangeListener { _, on -> node.onChange(on) }
         }
+        is Node.Custom -> {}
         is Node.Group -> show(v as LinearLayout, node.children, row = node.kind == Node.Kind.ROW)
     }
 }

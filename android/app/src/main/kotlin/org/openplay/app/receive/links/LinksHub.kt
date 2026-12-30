@@ -1,8 +1,6 @@
 package org.openplay.app.receive.links
 
 import java.io.IOException
-import java.nio.charset.CharacterCodingException
-import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -18,6 +16,8 @@ import org.openplay.core.links.DataChannel
 import org.openplay.core.links.LinkAbility
 import org.openplay.core.links.LinkClock
 import org.openplay.core.links.LinkGrants
+import org.openplay.core.links.Flush
+import org.openplay.core.links.Outbox
 import org.openplay.core.links.clipboard.ClipboardChannel
 import org.openplay.core.links.clipboard.ClipboardEnded
 import org.openplay.core.links.clipboard.ClipboardItem
@@ -30,13 +30,16 @@ import org.openplay.core.links.files.FilesReceiveChannel
 import org.openplay.core.links.files.QuickSend
 import org.openplay.core.links.files.Receiver
 import org.openplay.core.links.files.ReceiverEvent
+import org.openplay.core.links.pickup.LinkArrival
+import org.openplay.core.links.pickup.LinkCheck
 import org.openplay.core.links.pickup.LinkOpener
 import org.openplay.core.links.pickup.LinkOutcome
+import org.openplay.core.links.pickup.LinkPipe
 import org.openplay.core.links.pickup.LinkPrompt
 import org.openplay.core.links.pickup.LinkPromptId
-import org.openplay.core.links.pickup.MAX_LINK_CHARS
-import org.openplay.core.links.pickup.OfferError as LinkOfferError
-import org.openplay.core.links.pickup.OfferResult as LinkOfferResult
+import org.openplay.core.links.pickup.LinkSend
+import org.openplay.core.links.pickup.MAX_DISMISSED_LINKS_IN_A_ROW
+import org.openplay.core.links.pickup.validateLink
 import org.openplay.core.protocol.AbilityAction
 import org.openplay.core.protocol.AbilityDenyReason
 import org.openplay.core.protocol.AbilityMessage
@@ -65,13 +68,12 @@ import org.openplay.core.abilities.PromptId as AbilityPromptId
  * - Quick Send: every transfer is offered to a person (Accept, Decline), never
  *   opened, and written as `.part` files that get their names only once
  *   verified ([ReceivedFiles]). Shared Clipboard is on demand: text leaves only
- *   on a press ([sendClipboard]). Pick Up shows a link and opens it only on Open.
+ *   on a press ([sendClipboard]). Pick Up shows a link and opens it only on Open,
+ *   and sends one only on a press ([sendLink]).
  *
- * Pick Up's channel: Rust has no transport for Pick Up yet (`link.rs` has the
- * check and the prompt only). This build reads a channel labelled `link`, the
- * ability's wire name as protocol 3 says, carrying one link per message as
- * UTF-8 text. That framing is this app's and the `cast_to_android` example's
- * only; the desktop receiver answers `link` with `unsupported`.
+ * Pick Up's channel is labelled `link` and carries one link per message as
+ * UTF-8 text, both ways (core-links' `LinkPipe`; `net/link.rs`). Three links
+ * dismissed in a row, or three refused in a row, stop it for the rest of the cast.
  *
  * **Threading.** Every method but [accepts] runs on one thread, the links
  * thread; [post] puts work back on it. No clipboard text, file name, link or
@@ -121,7 +123,8 @@ class LinksHub(
     private class ClipRun(val channel: DataChannel, val driver: ClipboardChannel)
 
     private class LinkRun(val channel: DataChannel) {
-        var refusedInARow = 0
+        val pipe = LinkPipe()
+        val outbox = Outbox()
     }
 
     private class Peer(val connection: ConnectionId, var name: String, val viaRelay: Boolean) {
@@ -133,6 +136,8 @@ class LinksHub(
         var clipboard: ClipRun? = null
         var link: LinkRun? = null
         var clipboardOpens = 0
+        /** Links dismissed here since the last one that was opened. */
+        var dismissed = 0
     }
 
     private val abilities = Abilities(RememberedDevices { false })
@@ -268,7 +273,11 @@ class LinksHub(
             it.driver.stop()
             peer.clipboard = null
         }
-        peer.link?.takeIf { it.channel === channel }?.let { peer.link = null }
+        // The permission is the open channel: it ends with it (net/link.rs).
+        if (peer.link?.channel === channel) {
+            stopAndTell(connection, Ability.LINK)
+            note("Pick Up is off for ${peer.name}.")
+        }
         publish()
     }
 
@@ -495,39 +504,72 @@ class LinksHub(
 
     private fun onLinkMessage(peer: Peer, run: LinkRun, message: ByteArray) {
         if (peer.link !== run) return
-        val raw = if (message.size > MAX_LINK_BYTES) null else strictUtf8(message)
-        val result = if (raw == null) null else linkPrompt.offer(grants, peer.key, peer.name, raw)
-        when {
-            result is LinkOfferResult.Prompted -> {
-                run.refusedInARow = 0
-                val o = result.offer
+        when (val arrival = run.pipe.onMessage(linkPrompt, grants, peer.key, peer.name, message, clock.nowMs())) {
+            is LinkArrival.Prompt -> {
+                log("a link arrived; asking the user")
+                val o = arrival.offer
                 view = view.copy(link = LinkView(peer.connection, o.id, o.text, o.url, o.lookAlikeWarning, o.localNetworkWarning, peer.viaRelay))
             }
-            // Another link waits; it is never replaced. Busy is not the sender's fault.
-            result is LinkOfferResult.Refused && result.error == LinkOfferError.Busy -> {}
-            else -> {
-                val reason = (result as? LinkOfferResult.Refused)?.error
-                    ?.let { (it as? LinkOfferError.InvalidLink)?.error?.reason }
-                    ?: "the link is not a valid web address"
-                note("A link from ${peer.name} was refused: $reason.")
-                if (++run.refusedInARow >= MAX_BAD_LINKS_IN_A_ROW) {
-                    log("too many refused links in a row; closing the link channel")
-                    peer.denied += Ability.LINK
-                    stopAndTell(peer.connection, Ability.LINK)
+            LinkArrival.Busy -> note("Another link from ${peer.name} was not shown: one is waiting already.")
+            is LinkArrival.Refused -> note("A link from ${peer.name} was refused: ${arrival.reason}.")
+            LinkArrival.Dropped -> {}
+            is LinkArrival.CloseChannel -> {
+                log("too many links that cannot be shown; closing the link channel")
+                if (!arrival.askAgain) peer.denied += Ability.LINK
+                stopAndTell(peer.connection, Ability.LINK)
+                note("Pick Up is off for ${peer.name}.")
+            }
+        }
+        publish()
+    }
+
+    /**
+     * The person pressed "Send link" with [typed] in the box. It is checked
+     * again here, and only its normalised form is sent.
+     */
+    fun sendLink(connection: ConnectionId, typed: String) {
+        val peer = peers[connection] ?: return
+        val run = peer.link
+        val check = validateLink(typed.trim())
+        when {
+            run == null -> note("Links are no longer shared with that device.")
+            check is LinkCheck.Refused -> note("This cannot be sent: ${check.error.reason}.")
+            check is LinkCheck.Ok -> when (val sent = run.pipe.send(grants, peer.key, check.link, clock.nowMs())) {
+                is LinkSend.NotSent -> note(sent.text)
+                is LinkSend.Message -> {
+                    log("sending a link")
+                    note("Link sent to ${peer.name}. It opens there only if someone presses Open.")
+                    run.outbox.queue(listOf(sent.bytes))
+                    flushLink(peer, run)
                 }
             }
         }
         publish()
     }
 
+    private fun flushLink(peer: Peer, run: LinkRun) {
+        if (run.outbox.flush(run.channel) == Flush.CLOSED) channelClosed(peer.connection, run.channel)
+    }
+
     /** The person pressed Open or Dismiss on the link named [id]. */
     fun decideLink(id: LinkPromptId, allow: Boolean) {
-        if (view.link?.id != id) return
+        val shown = view.link?.takeIf { it.id == id } ?: return
         view = view.copy(link = null)
-        when (val outcome = linkPrompt.decide(grants, platform.opener, id, allow)) {
+        val outcome = linkPrompt.decide(grants, platform.opener, id, allow)
+        when (outcome) {
             LinkOutcome.Opened -> log("link opened after Open")
             is LinkOutcome.OpenFailed -> note("The link could not be opened: ${outcome.reason}.")
             LinkOutcome.Dismissed, LinkOutcome.Stale -> {}
+        }
+        val peer = peers[shown.connection]
+        if (peer != null && outcome != LinkOutcome.Stale) {
+            peer.dismissed = if (allow) 0 else peer.dismissed + 1
+            if (peer.dismissed >= MAX_DISMISSED_LINKS_IN_A_ROW) {
+                log("too many links dismissed in a row; Pick Up is stopped")
+                peer.denied += Ability.LINK
+                stopAndTell(peer.connection, Ability.LINK)
+                note("Pick Up is off for ${peer.name}: too many links were dismissed.")
+            }
         }
         publish()
     }
@@ -627,6 +669,7 @@ class LinksHub(
                 }
             }
             peer.clipboard?.driver?.flush()
+            peer.link?.let { flushLink(peer, it) }
         }
         publish()
     }
@@ -647,7 +690,12 @@ class LinksHub(
         }
         val grantViews = peers.values.flatMap { peer ->
             SUPPORTED.filter { abilities.isGranted(peer.key, it) }.map {
-                GrantView(peer.connection, peer.name, it, connected = it != Ability.CLIPBOARD || peer.clipboard != null)
+                val connected = when (it) {
+                    Ability.CLIPBOARD -> peer.clipboard != null
+                    Ability.LINK -> peer.link != null
+                    else -> true
+                }
+                GrantView(peer.connection, peer.name, it, connected, peer.viaRelay)
             }
         }
         view = view.copy(question = question, grants = grantViews)
@@ -676,22 +724,6 @@ class LinksHub(
 
         /** clipboard.rs `MAX_CHANNELS_PER_CAST`. */
         const val MAX_CLIPBOARD_CHANNELS_PER_CAST = 20
-
-        /** Refused links in a row before the link channel closes (clipboard's `MAX_BAD_ITEMS_IN_A_ROW`). */
-        const val MAX_BAD_LINKS_IN_A_ROW = 3
-
-        /** A link of [MAX_LINK_CHARS] characters in UTF-8 at the most; longer is refused unread. */
-        const val MAX_LINK_BYTES = MAX_LINK_CHARS * 4
-
-        private fun strictUtf8(bytes: ByteArray): String? = try {
-            StandardCharsets.UTF_8.newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(java.nio.ByteBuffer.wrap(bytes))
-                .toString()
-        } catch (_: CharacterCodingException) {
-            null
-        }
 
         /** files.rs `failure_text`, with Downloads as this app says it. */
         fun failureText(code: FailCode): String = when (code) {
