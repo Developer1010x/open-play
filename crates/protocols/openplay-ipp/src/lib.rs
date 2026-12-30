@@ -7,6 +7,10 @@
 //!
 //! - [`attr`]: IPP messages, encode and decode.
 //! - [`http`]: the request head, the body and the response.
+//! - [`printer`]: what the printer says about itself and about a job.
+//! - [`advertise`]: the mDNS announcement.
 
+pub mod advertise;
 pub mod attr;
 pub mod http;
+pub mod printer;

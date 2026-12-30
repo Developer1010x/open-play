@@ -17,6 +17,8 @@ use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::time::{timeout, timeout_at, Instant};
 
+use crate::attr::{AttrError, Message, Scanner};
+
 /// Longest request head, with its final empty line.
 pub const MAX_HEAD: usize = 8 * 1024;
 /// Longest body: the IPP attributes and the document together.
@@ -111,6 +113,8 @@ pub enum HttpError {
     BadChunk,
     #[error("the body is larger than {MAX_BODY} bytes")]
     BodyTooLarge,
+    #[error("not an IPP message: {0}")]
+    Attr(#[from] AttrError),
     #[error("connection error: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -501,6 +505,27 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
                     body.state = BodyState::Done;
                 }
             }
+        }
+    }
+
+    /// Reads the IPP header and attributes a body starts with. Returns the
+    /// message and the bytes already read past it: the start of the document.
+    pub async fn read_ipp(&mut self, body: &mut Body) -> Result<(Message, Vec<u8>), HttpError> {
+        let mut bytes = Vec::new();
+        let mut scanner = Scanner::new();
+        let mut step = [0u8; 4096];
+        loop {
+            // The scanner refuses a section over its limit, so `bytes` stays
+            // within that limit plus one step.
+            if let Some(end) = scanner.advance(&bytes)? {
+                let rest = bytes.split_off(end);
+                return Ok((Message::decode(&bytes)?, rest));
+            }
+            let n = self.read_body(body, &mut step).await?;
+            if n == 0 {
+                return Err(HttpError::Truncated);
+            }
+            bytes.extend_from_slice(&step[..n]);
         }
     }
 
@@ -1063,6 +1088,62 @@ mod tests {
         ));
         assert_eq!(started.elapsed(), IDLE_TIMEOUT);
         drop(client);
+    }
+
+    #[tokio::test]
+    async fn the_ipp_message_is_split_from_the_document() {
+        use crate::attr::{op, tag, Attr, Value};
+        let mut message = Message::new([2, 0], op::PRINT_JOB, 9);
+        message.push(Attr::new("job-name", Value::name("a")));
+        let mut body_bytes = message.encode();
+        body_bytes.extend_from_slice(b"%PDF-1.7 and more");
+        let framed = |body: &[u8]| {
+            let length: &'static str = format!("Content-Length: {}", body.len()).leak();
+            let mut sent = head(&swap("Content-Length", &[length]));
+            sent.extend_from_slice(body);
+            sent
+        };
+        let read = |sent: Vec<u8>| async move {
+            let (mut client, server) = duplex(256 * 1024);
+            client.write_all(&sent).await.unwrap();
+            client.shutdown().await.unwrap();
+            let mut conn = Conn::new(server);
+            let head = RawHead::parse(&conn.read_head().await.unwrap()).unwrap();
+            let mut body = Body::new(head.framing().unwrap());
+            let (message, mut rest) = conn.read_ipp(&mut body).await?;
+            let mut step = [0u8; 64];
+            loop {
+                let n = conn.read_body(&mut body, &mut step).await?;
+                if n == 0 {
+                    return Ok::<_, HttpError>((message, rest));
+                }
+                rest.extend_from_slice(&step[..n]);
+            }
+        };
+        let (got, document) = read(framed(&body_bytes)).await.unwrap();
+        assert_eq!(got, message);
+        assert_eq!(document, b"%PDF-1.7 and more");
+
+        // Cut inside the attributes.
+        assert!(matches!(
+            read(framed(&body_bytes[..20])).await,
+            Err(HttpError::Truncated)
+        ));
+        // No end tag within the limit: refused, not read for ever.
+        let mut endless = vec![2, 0, 0, 2, 0, 0, 0, 1, tag::OPERATION];
+        for _ in 0..200 {
+            endless.extend_from_slice(&[tag::TEXT, 0, 1, b'a', 0x03, 0xe8]);
+            endless.extend_from_slice(&[b'x'; 1000]);
+        }
+        assert!(matches!(
+            read(framed(&endless)).await,
+            Err(HttpError::Attr(AttrError::TooLong))
+        ));
+        // Not IPP at all.
+        assert!(matches!(
+            read(framed(b"name=value&other=1")).await,
+            Err(HttpError::Attr(_) | HttpError::Truncated)
+        ));
     }
 
     #[tokio::test]
