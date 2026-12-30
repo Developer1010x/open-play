@@ -207,7 +207,7 @@ mod tests {
         for path in [
             stream.as_str(),
             r"\\.\pipe\openplay-test",
-            r"\\.\NUL",
+            r"\\.\NUL\x",
             r"\\localhost\C$\Windows\win.ini",
             r"\\?\UNC\localhost\C$\Windows\win.ini",
             r"\Windows\win.ini",
@@ -217,6 +217,10 @@ mod tests {
             let refused = open(Path::new(path)).map(|_| ()).unwrap_err();
             assert_eq!(refused, Refused::Elsewhere, "{path}");
         }
+        // A device with nothing after it has no file name at all: it is
+        // refused before the place is looked at, and never opened.
+        let refused = open(Path::new(r"\\.\NUL")).map(|_| ()).unwrap_err();
+        assert_eq!(refused, Refused::NotAFile);
     }
 
     #[test]
