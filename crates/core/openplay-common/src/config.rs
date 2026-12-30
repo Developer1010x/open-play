@@ -67,6 +67,10 @@ pub struct AppConfig {
     /// runs, so pop-ups do not show on the shared screen.
     pub do_not_disturb_while_casting: bool,
 
+    /// Sender only: offer to send Quick Send files compressed. Used only when
+    /// the receiver can unpack them.
+    pub compress_files: bool,
+
     /// Room mode for a board or meeting-room screen (receiver only): fullscreen,
     /// not closable without [`AppConfig::room_admin_pin`]. Never accepts a sender
     /// by itself; the Allow prompt and the code are unchanged.
@@ -152,6 +156,7 @@ impl Default for AppConfig {
             miracast_enabled: true,
             max_screens: DEFAULT_SCREENS,
             do_not_disturb_while_casting: true,
+            compress_files: false,
             room_mode: false,
             room_admin_pin: String::new(),
             reach_relay: String::new(),

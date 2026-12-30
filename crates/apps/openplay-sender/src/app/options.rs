@@ -190,6 +190,23 @@ impl SenderApp {
                 );
             }
 
+            if ui
+                .add_enabled(
+                    openplay,
+                    egui::Checkbox::new(
+                        &mut self.config.compress_files,
+                        "Compress files while sending",
+                    ),
+                )
+                .on_hover_text("Used only if the receiver can unpack them")
+                .on_disabled_hover_text("Files can be sent only to OpenPlay receivers")
+                .changed()
+            {
+                for cast in &self.casts {
+                    cast.control.set_compress_files(self.config.compress_files);
+                }
+            }
+
             // Shown unticked where it does nothing; the setting itself is kept.
             let can_pause = self.dnd.is_supported();
             let mut pause = self.config.do_not_disturb_while_casting && can_pause;
