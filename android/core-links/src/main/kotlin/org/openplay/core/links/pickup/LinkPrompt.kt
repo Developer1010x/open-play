@@ -34,11 +34,13 @@ class LinkOffer internal constructor(
     val id: LinkPromptId,
     /** "<name> (name chosen by the sender) wants to open <host>". */
     val text: String,
+    /** The full host, as in [text], to show large. */
+    val host: String,
     /** The full normalised link, to show under the text. */
     val url: String,
     /** The host has an `xn--` label: show a look-alike warning. */
     val lookAlikeWarning: Boolean,
-    /** The host is on this device or the local network: say so. */
+    /** The host may reach this device or the local network: say so. */
     val localNetworkWarning: Boolean,
 ) {
     override fun toString() = "LinkOffer { .. }"
@@ -121,9 +123,10 @@ class LinkPrompt {
             LinkOffer(
                 id = id,
                 text = "$displayName (name chosen by the sender) wants to open ${link.displayHost}",
+                host = link.displayHost,
                 url = link.url,
                 lookAlikeWarning = link.isIdn,
-                localNetworkWarning = link.isLocalAddress,
+                localNetworkWarning = link.mayReachLocalNetwork,
             ),
         )
     }

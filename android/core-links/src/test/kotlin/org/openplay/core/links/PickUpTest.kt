@@ -51,6 +51,36 @@ class PickUpTest {
     }
 
     @Test
+    fun a_host_name_over_253_characters_is_refused() {
+        val label = "a".repeat(63)
+        val longest = "$label.$label.$label.${"a".repeat(61)}"
+        assertEquals(253, longest.length)
+        assertTrue(validateLink("https://$longest/") is LinkCheck.Ok)
+        assertTrue(validateLink("https://$longest:8443/") is LinkCheck.Ok, "the port is not the host")
+        assertEquals(LinkError.TOO_LONG, refused("https://a$longest/"))
+        // As in Rust, a user name is reported before the length of the host.
+        assertEquals(LinkError.USERINFO, refused("https://me@a$longest/"))
+    }
+
+    @Test
+    fun the_prompt_warns_for_more_ways_to_the_local_network() {
+        fun warns(raw: String): Boolean {
+            val grants = FakeGrants("dev" to LinkAbility.LINK)
+            val result = LinkPrompt().offer(grants, "dev", "Laptop", raw)
+            return (result as OfferResult.Prompted).offer.localNetworkWarning
+        }
+        for (raw in listOf(
+            "https://router/", "https://intranet:8080/a", "http://100.64.0.1/", "http://100.127.255.255/",
+            "http://[::ffff:c0a8:101]/", "http://[::ffff:7f00:1]/", "http://[::ffff:6440:1]/", "http://192.168.1.1/",
+        )) {
+            assertTrue(warns(raw), raw)
+        }
+        for (raw in listOf("https://example.org/", "http://100.63.255.255/", "http://100.128.0.1/", "http://[::ffff:808:808]/", "http://8.8.8.8/")) {
+            assertFalse(warns(raw), raw)
+        }
+    }
+
+    @Test
     fun a_clipboard_or_files_grant_is_not_a_link_grant() {
         val grants = FakeGrants("dev" to LinkAbility.CLIPBOARD, "dev" to LinkAbility.FILES)
         assertEquals(

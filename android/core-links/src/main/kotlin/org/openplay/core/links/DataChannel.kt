@@ -13,7 +13,7 @@ import java.util.ArrayDeque
  * thread that owns the driver.
  */
 interface DataChannel {
-    /** `clipboard` or `files`: the wire name of the ability. */
+    /** `clipboard`, `files` or `link`: the wire name of the ability. */
     val label: String
 
     /**
@@ -46,9 +46,8 @@ enum class Flush {
 }
 
 /**
- * The abilities this module checks grants for, with their wire names. For the
- * two that run on a data channel, `clipboard` and `files`, the name is also the
- * channel label. `link` (Pick Up) has no channel of its own.
+ * The abilities this module checks grants for, with their wire names. Each runs
+ * on a data channel whose label is that name.
  */
 enum class LinkAbility(val wire: String) {
     CLIPBOARD("clipboard"),

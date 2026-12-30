@@ -41,6 +41,9 @@ import org.openplay.core.protocol.isHiddenOrMisleading
 /** Longest link text accepted, in characters (code points), before and after normalising. */
 const val MAX_LINK_CHARS = 2048
 
+/** Longest host name, without a final dot: the limit of DNS (`MAX_HOST_CHARS`). */
+private const val MAX_HOST_CHARS = 253
+
 /** Why a link was refused. Never holds the link. */
 enum class LinkError(val reason: String, val rustName: String?) {
     TOO_LONG("the link is too long", "too_long"),
@@ -67,9 +70,16 @@ class PickUpLink internal constructor(
     val isIdn: Boolean,
     /** True for this device or a private network address (loopback, private, link-local, `localhost`, `.local`). */
     val isLocalAddress: Boolean,
+    /**
+     * [isLocalAddress], and other ways to get there: an IPv4 address written as
+     * IPv6, the shared range of carriers and VPNs (100.64.0.0/10), and a name of
+     * one word, which is looked up on the local network. For the prompt's
+     * warning only; the shared vectors pin [isLocalAddress].
+     */
+    val mayReachLocalNetwork: Boolean,
 ) {
     override fun equals(other: Any?) = other is PickUpLink && other.url == url &&
-        other.displayHost == displayHost && other.isIdn == isIdn && other.isLocalAddress == isLocalAddress
+        other.displayHost == displayHost && other.isIdn == isIdn && other.isLocalAddress == isLocalAddress && other.mayReachLocalNetwork == mayReachLocalNetwork
 
     override fun hashCode() = url.hashCode()
 
@@ -142,7 +152,7 @@ private fun check(raw: String): PickUpLink {
     val hostPort = authority.substring(at + 1)
     if (credentials != null && '@' in credentials) refuse(LinkError.UNSUPPORTED)
 
-    val (host, local, portText) = parseHost(hostPort)
+    val (host, local, wider, portText) = parseHost(hostPort)
     val port = portText?.let(::parsePort)
     val shownPort = port?.takeUnless { (scheme == "http" && it == 80) || (scheme == "https" && it == 443) }
 
@@ -163,8 +173,10 @@ private fun check(raw: String): PickUpLink {
         if (url.length + userinfo > MAX_LINK_CHARS) refuse(LinkError.TOO_LONG)
         refuse(LinkError.USERINFO)
     }
+    // Only a name can be this long; an address in either form is short.
+    if (host.length > MAX_HOST_CHARS) refuse(LinkError.TOO_LONG)
     if (url.length > MAX_LINK_CHARS) refuse(LinkError.TOO_LONG)
-    return PickUpLink(url, hostAndPort, isIdn = false, isLocalAddress = local)
+    return PickUpLink(url, hostAndPort, isIdn = false, isLocalAddress = local, mayReachLocalNetwork = local || wider)
 }
 
 /**
@@ -194,7 +206,8 @@ private fun otherSchemeParses(scheme: String, rest: String, raw: String): Boolea
     return labels.last()[0].isLetter()
 }
 
-private data class ParsedHost(val host: String, val local: Boolean, val port: String?)
+/** [wider]: not local by [PickUpLink.isLocalAddress], but it may reach the local network. */
+private data class ParsedHost(val host: String, val local: Boolean, val wider: Boolean, val port: String?)
 
 private fun parseHost(hostPort: String): ParsedHost {
     if (hostPort.startsWith('[')) {
@@ -203,7 +216,12 @@ private fun parseHost(hostPort: String): ParsedHost {
         val afterHost = hostPort.substring(close + 1)
         if (afterHost.isNotEmpty() && afterHost[0] != ':') refuse(LinkError.MALFORMED)
         val pieces = parseIpv6(hostPort.substring(1, close))
-        return ParsedHost("[" + serializeIpv6(pieces) + "]", isLocalIpv6(pieces), afterHost.takeIf { it.isNotEmpty() }?.substring(1))
+        return ParsedHost(
+            "[" + serializeIpv6(pieces) + "]",
+            isLocalIpv6(pieces),
+            isLocalMappedIpv4(pieces),
+            afterHost.takeIf { it.isNotEmpty() }?.substring(1),
+        )
     }
     val sep = hostPort.indexOf(':')
     val text = if (sep < 0) hostPort else hostPort.substring(0, sep)
@@ -215,10 +233,11 @@ private fun parseHost(hostPort: String): ParsedHost {
     if (labels.any { it.isEmpty() }) refuse(LinkError.UNSUPPORTED)
     if (endsInANumber(labels.last())) {
         val ip = parseIpv4(labels)
-        return ParsedHost(formatIpv4(ip), isLocalIpv4(ip), port)
+        return ParsedHost(formatIpv4(ip), isLocalIpv4(ip), isSharedIpv4(ip), port)
     }
     if (labels.any { it.startsWith("xn--") }) refuse(LinkError.UNSUPPORTED)
-    return ParsedHost(lower, isLocalName(lower), port)
+    // A trailing dot is refused above, so a name with no dot is one word.
+    return ParsedHost(lower, isLocalName(lower), '.' !in lower, port)
 }
 
 /** The WHATWG port: digits only, at most 65535 (leading zeros allowed). Empty means none. */
@@ -320,6 +339,16 @@ private fun isLocalIpv4(ip: Long): Boolean {
     val b = ((ip shr 16) and 0xFF).toInt()
     return a == 127 || a == 10 || (a == 172 && b in 16..31) || (a == 192 && b == 168) ||
         (a == 169 && b == 254) || ip == 0L
+}
+
+/** 100.64.0.0/10. */
+private fun isSharedIpv4(ip: Long): Boolean = (ip shr 24) == 100L && ((ip shr 16) and 0xFF) in 64..127
+
+/** `::ffff:a.b.c.d` whose IPv4 address is local or shared. */
+private fun isLocalMappedIpv4(p: IntArray): Boolean {
+    if ((0 until 5).any { p[it] != 0 } || p[5] != 0xffff) return false
+    val ip = (p[6].toLong() shl 16) or p[7].toLong()
+    return isLocalIpv4(ip) || isSharedIpv4(ip)
 }
 
 /** The WHATWG IPv6 parser without the embedded-IPv4 form (refused before this is called). */

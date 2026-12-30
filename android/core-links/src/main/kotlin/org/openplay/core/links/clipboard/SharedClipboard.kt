@@ -136,7 +136,7 @@ sealed class Outgoing {
 }
 
 /** A fixed-size window of recent timestamps. */
-private class RateLimit {
+internal class RateLimit {
     private val times = ArrayDeque<Long>()
 
     fun allow(now: Long): Boolean {
