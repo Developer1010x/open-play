@@ -131,35 +131,24 @@ impl ReceiverWindow {
             .color(theme::MUTED),
         );
         let armed = self.questions.armed(Instant::now());
+        // The files scroll by themselves when there is no room for all, and
+        // leave it for the buttons below them.
+        let buttons = answer_size(ui).y + ui.spacing().interact_size.y.max(36.0);
+        let left = ui.available_height()
+            - buttons
+            - 3.0 * ui.spacing().item_spacing.y
+            - 28.0
+            - sized(ui, 16.0);
+        theme::card(ui, |ui| {
+            let left = left.max(ui.spacing().interact_size.y);
+            egui::ScrollArea::vertical()
+                .id_salt(("offer", offer))
+                .auto_shrink([false, true])
+                .max_height(left)
+                .min_scrolled_height(left)
+                .show(ui, |ui| offered_files(ui, names, count));
+        });
         let (accept, decline, stop) = answers(ui, |ui| {
-            theme::card(ui, |ui| {
-                for (name, size) in names {
-                    ui.horizontal(|ui| {
-                        // The size is drawn first, on the right, so a very long
-                        // name is cut short instead of pushing the buttons away.
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(RichText::new(bytes_text(*size)).color(theme::MUTED));
-                            ui.with_layout(
-                                egui::Layout::left_to_right(egui::Align::Center),
-                                |ui| {
-                                    // Cut short, it shows the whole name on hover.
-                                    ui.add(
-                                        egui::Label::new(RichText::new(name).monospace())
-                                            .truncate(),
-                                    );
-                                },
-                            );
-                        });
-                    });
-                }
-                if count > names.len() {
-                    ui.label(
-                        RichText::new(format!("and {} more", count - names.len()))
-                            .color(theme::MUTED),
-                    );
-                }
-            });
-            ui.add_space(4.0);
             let (accept, decline) = two_buttons(ui, "Accept", "Decline", armed);
             let stop = ui
                 .add_enabled(armed, egui::Button::new("Stop files from this device"))
@@ -250,6 +239,26 @@ impl ReceiverWindow {
                 net.dismiss_transfer();
             }
         }
+    }
+}
+
+/// The first names of an offer, with their sizes, and how many more there are.
+fn offered_files(ui: &mut egui::Ui, names: &[(String, u64)], count: usize) {
+    for (name, size) in names {
+        ui.horizontal(|ui| {
+            // The size is drawn first, on the right, so a very long
+            // name is cut short instead of pushing the buttons away.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(RichText::new(bytes_text(*size)).color(theme::MUTED));
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    // Cut short, it shows the whole name on hover.
+                    ui.add(egui::Label::new(RichText::new(name).monospace()).truncate());
+                });
+            });
+        });
+    }
+    if count > names.len() {
+        ui.label(RichText::new(format!("and {} more", count - names.len())).color(theme::MUTED));
     }
 }
 

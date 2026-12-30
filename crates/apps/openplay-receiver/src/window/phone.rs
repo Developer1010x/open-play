@@ -58,9 +58,10 @@ impl ReceiverWindow {
 
         // The indicators: top of the screen, above everything.
         if view.input.is_some() || view.camera.is_some() {
+            let from_top = if is_low(ctx) { 4.0 } else { 12.0 };
             egui::Area::new(indicators_id())
                 .order(egui::Order::Foreground)
-                .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, 12.0))
+                .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, from_top))
                 .show(ctx, |ui| {
                     egui::Frame::popup(ui.style())
                         .fill(theme::SURFACE)
@@ -68,29 +69,31 @@ impl ReceiverWindow {
                         .show(ui, |ui| {
                             ui.set_max_width(panel_width(ctx, 560.0));
                             if let Some(input) = &view.input {
-                                let says = |ui: &mut egui::Ui| {
+                                let who = |ui: &mut egui::Ui| {
                                     ui.label(
                                         RichText::new(&input.text).strong().color(theme::WARNING),
                                     );
-                                    if input.paused {
-                                        ui.label(
-                                            RichText::new("Paused while a question is on screen.")
-                                                .small()
-                                                .color(theme::MUTED),
-                                        );
-                                    }
-                                    ui.label(RichText::new(input.hint).small().color(theme::MUTED));
                                 };
+                                let pause = "Paused while a question is on screen.";
+                                let small = |ui: &mut egui::Ui, text: &str| {
+                                    ui.label(RichText::new(text).small().color(theme::MUTED));
+                                };
+                                // In a low window the question needs the room.
                                 let stop = if input.paused && is_low(ctx) {
-                                    // Side by side: the question below needs the room.
-                                    ui.horizontal_top(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 4.0;
+                                    let stop = ui.horizontal_top(|ui| {
                                         let stop = stop_button(ui, "Stop control");
-                                        ui.vertical(says);
+                                        ui.vertical(who);
                                         stop
-                                    })
-                                    .inner
+                                    });
+                                    small(ui, &format!("{pause} {}", input.hint));
+                                    stop.inner
                                 } else {
-                                    says(ui);
+                                    who(ui);
+                                    if input.paused {
+                                        small(ui, pause);
+                                    }
+                                    small(ui, input.hint);
                                     stop_button(ui, "Stop control")
                                 };
                                 if stop {
@@ -151,7 +154,13 @@ impl ReceiverWindow {
     }
 
     fn phone_ask(&mut self, ui: &mut egui::Ui, ask: &PhoneAsk) {
-        ui.label(RichText::new(ask.question()).size(sized(ui, 22.0)).strong());
+        // The longest of them on one line in a low window.
+        let points = if is_low(ui.ctx()) { 18.0 } else { 22.0 };
+        ui.label(
+            RichText::new(ask.question())
+                .size(sized(ui, points))
+                .strong(),
+        );
         theme::card(ui, |ui| {
             ui.vertical_centered(|ui| {
                 device_name(ui, &ask.sender_name, 24.0);

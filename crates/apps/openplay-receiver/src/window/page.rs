@@ -88,7 +88,7 @@ fn apply_scale(ui: &mut Ui, scale: f32, window_height: f32) {
     spacing.icon_width *= scale;
     spacing.icon_width_inner *= scale;
     spacing.item_spacing.y = if window_height < LOW {
-        6.0
+        4.0
     } else {
         12.0 * scale
     };
@@ -264,7 +264,7 @@ pub(super) fn question_window(
     let top = below_the_bar(ctx);
     let scale = scale(screen.size(), room);
     let width = (QUESTION * scale).min(screen.width() - 2.5 * EDGE);
-    let height = screen.height() - top - 2.0 * EDGE;
+    let height = screen.height() - top - 28.0;
     let shown = egui::Window::new(id)
         .title_bar(false)
         .resizable(false)

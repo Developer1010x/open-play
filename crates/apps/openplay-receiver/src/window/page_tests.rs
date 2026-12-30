@@ -456,6 +456,7 @@ fn a_warning_comes_before_the_answers_and_both_can_be_reached() {
             // The name and every warning are in sight at first, and still are
             // once the answers are scrolled to.
             let window = Rect::from_min_size(egui::Pos2::ZERO, screen.size);
+            let bar = super::page::below_the_bar(&screen.ctx);
             let mut fault = |text: String| faults.push(format!("{}: {text}", screen.what));
             for (when, page) in [("at first", page), ("at the answers", &end)] {
                 let mut wanted = asked.warnings.to_vec();
@@ -465,14 +466,14 @@ fn a_warning_comes_before_the_answers_and_both_can_be_reached() {
                     if !t.clip.intersect(window).expand(1.0).contains_rect(t.rect) {
                         fault(format!("{part:?} is out of sight {when}: {t:?}"));
                     }
+                    if t.rect.top() < bar {
+                        fault(format!("{part:?} is behind the control bar: {t:?}"));
+                    }
                 }
             }
             for answer in [asked.yes, asked.no] {
                 let c = end.control(answer);
-                // "Stop control" and three warnings in the smallest window leave a strip
-                // of the buttons, wide enough for a finger's centre.
-                let strip = asked.scene == "camera-ask-controlled" && c.shown.height() >= 24.0;
-                if !strip && !c.shown.expand(1.0).contains_rect(c.rect) {
+                if !c.shown.expand(1.0).contains_rect(c.rect) {
                     faults.push(format!("{}: {answer} is not in sight: {c:?}", screen.what));
                 }
             }
@@ -530,6 +531,24 @@ fn the_warnings_stay_when_the_answers_scroll() {
     }
 }
 
+/// The files on offer scroll by themselves: Accept and Decline are in sight at
+/// once, on a small window and on a board.
+#[test]
+fn many_files_do_not_push_the_answers_out_of_sight() {
+    everywhere(&["files-offer", "files-offer-room"], |screen, page, _| {
+        let hidden = |name: &&str| {
+            let c = page.control(name);
+            !c.shown.expand(1.0).contains_rect(c.rect)
+        };
+        let names = ["Accept", "Decline", "Stop files from this device"];
+        let hidden: Vec<_> = names.iter().filter(|n| hidden(n)).collect();
+        if hidden.is_empty() {
+            return Vec::new();
+        }
+        vec![format!("{}: {hidden:?} not in sight", screen.what)]
+    });
+}
+
 /// The code is in sight at once, and Cancel can be reached.
 #[test]
 fn a_code_is_in_sight_and_can_be_cancelled() {
@@ -561,7 +580,7 @@ fn a_code_is_in_sight_and_can_be_cancelled() {
 #[test]
 fn a_new_question_starts_at_its_top() {
     // Lower than the window may be, so that it has to scroll.
-    let mut screen = Screen::new("consent-long", (480.0, 260.0), 1.0, true);
+    let mut screen = Screen::new("consent-long", (480.0, 200.0), 1.0, true);
     let remember = "Remember this device (no code next time)";
     let in_sight = |page: &Page| {
         let c = page.control(remember);
