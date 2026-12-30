@@ -31,6 +31,7 @@ const NO_TOKEN: &str =
 const NOT_RUNNING: &str =
     "OpenPlay does not answer. Start OpenPlay on this PC and switch on \"Quick Send from other programs\" in its settings";
 const WRONG_TOKEN: &str = "The token in this plugin's settings is not the one OpenPlay shows now";
+const ONE_AT_A_TIME: &str = "One send at a time: wait until the one before is over";
 const CLOSED: &str = "OpenPlay closed the connection";
 const BAD_REQUEST: &str = "The request for this send could not be read";
 const NOT_A_FILE: &str = "Only files can be sent, no folders and no links";
@@ -61,6 +62,8 @@ struct Open {
     files: Option<Vec<Outgoing>>,
     /// Tells the pump to stop.
     stop: Arc<AtomicBool>,
+    /// OpenPlay was asked to take it back. It is asked once.
+    cancelled: bool,
 }
 
 struct Connection {
@@ -83,6 +86,7 @@ pub struct Bridge<W> {
     connections: u64,
     /// The receivers NekoDrop was told about, by OpenPlay's id.
     peers: Vec<String>,
+    /// One at most.
     sends: Vec<Open>,
     retry_at: Instant,
     retry_after: Duration,
@@ -160,8 +164,10 @@ impl<W: Write> Bridge<W> {
             }
             HostLine::Send { id, peer, files } => self.send(id, &peer, &files),
             HostLine::Cancel { id } => {
-                if let Some(open) = self.sends.iter().find(|open| open.host == id) {
+                let open = self.sends.iter_mut().find(|open| open.host == id);
+                if let Some(open) = open.filter(|open| !open.cancelled) {
                     // OpenPlay answers with `cancelled`, which ends it here.
+                    open.cancelled = true;
                     open.stop.store(true, Ordering::Relaxed);
                     let id = open.id;
                     self.say(|writer| writer.cancel(id));
@@ -288,6 +294,11 @@ impl<W: Write> Bridge<W> {
             log("A send with an id that is in use was ignored");
             return;
         }
+        // OpenPlay has one send open at a time. Refused here, a further one
+        // opens no file and costs OpenPlay nothing.
+        if !self.sends.is_empty() {
+            return self.fail(&host, ONE_AT_A_TIME);
+        }
         let (Some(peer), Some(paths)) = (peer.as_str(), paths.as_array()) else {
             return self.fail(&host, BAD_REQUEST);
         };
@@ -352,6 +363,7 @@ impl<W: Write> Bridge<W> {
             id,
             files: Some(files),
             stop: Arc::new(AtomicBool::new(false)),
+            cancelled: false,
         });
         // Until OpenPlay's user has answered there is nothing more to tell.
         self.events.send(&host, SendState::Sending, 0, total, "");

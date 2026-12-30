@@ -691,3 +691,31 @@ fn sends_do_not_knock_on_openplay_more_often_than_the_wait_allows() {
     assert_eq!(callers.try_iter().count(), 1);
     plugin.end();
 }
+
+#[test]
+fn one_send_at_a_time_and_one_cancel_for_each() {
+    let openplay = openplay();
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(dir.path(), "a.txt", b"hello");
+    let mut plugin = openplay.plugin();
+    let board = plugin.board();
+    plugin.send(json!("first"), &board, &[&path]);
+    let question = openplay.question();
+
+    // While it is open, others are refused here: no file of theirs is opened
+    // and OpenPlay hears nothing of them.
+    for id in 0..200 {
+        plugin.send(json!(id), &board, &[&path]);
+        assert!(plugin.failed(&json!(id)).contains("One send at a time"));
+    }
+    assert_eq!(openplay.question().ticket, question.ticket);
+
+    // However often NekoDrop cancels, OpenPlay is told once. More would be a
+    // flood, for which OpenPlay hangs up.
+    for _ in 0..200 {
+        plugin.say(&json!({"do": "cancel", "id": "first"}));
+    }
+    plugin.state(&json!("first"), "cancelled");
+    assert!(openplay.endpoint().question().is_none());
+    plugin.end();
+}
