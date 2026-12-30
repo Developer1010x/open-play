@@ -324,7 +324,7 @@ impl Media {
     fn label(&self) -> &'static str {
         match self {
             Media::Screen(p) => p.encoder_type().label(),
-            Media::Sound(_) => "Sound only",
+            Media::Sound(_) => CastStats::SOUND_ONLY,
             Media::Files(_) => "Files only",
         }
     }

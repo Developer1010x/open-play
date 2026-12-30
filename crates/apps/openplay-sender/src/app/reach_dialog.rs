@@ -1,20 +1,21 @@
-//! "Reach ID": cast once to a receiver on another network. EXPERIMENTAL.
+//! The "Not listed?" dialog, second half: share once to a receiver on another
+//! network with a Reach ID. EXPERIMENTAL.
 
-use egui::{RichText, Vec2};
+use egui::RichText;
 use openplay_common::AppConfig;
 use openplay_reach::ReachId;
 use openplay_ui as theme;
 
-use super::SenderApp;
+use super::add_dialog::{field, way, TITLE};
+use super::{errors, SenderApp};
 use crate::casting::ReachTarget;
 use crate::receiver_list::DiscoveredReceiver;
 
 /// Read before every cast through a relay.
-const NOTICE: &str =
-    "For a screen on another network. This connects through a relay server you choose. It \
+const NOTICE: &str = "EXPERIMENTAL. This connects through a relay server you choose. It \
      will see your IP address, when you connect and how much data flows, but not what you \
-     cast. If you give a STUN server, that one will also see your IP address. You will need \
-     the code shown on the receiver, each time. It has not been tried across real networks.";
+     share. If you give a STUN server, that one will also see your IP address. You will need \
+     the code shown on the other screen, each time. It has not been tried across real networks.";
 
 const MISTYPED: &str = "This ID has a typing mistake";
 
@@ -42,36 +43,26 @@ impl ReachDialog {
     }
 
     /// Draws the dialog. Gives the target when the user has agreed and all is right.
-    fn show(&mut self, ctx: &egui::Context) -> Option<ReachTarget> {
+    /// `leave` is set when the other half of the dialog was asked for.
+    fn show(&mut self, ctx: &egui::Context, leave: &mut bool) -> Option<ReachTarget> {
         let mut open = self.shown;
-        let mut cast = false;
-        egui::Window::new("Cast with a Reach ID (EXPERIMENTAL)")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .open(&mut open)
-            .show(ctx, |ui| {
-                ui.set_max_width(400.0);
-                ui.label(RichText::new(NOTICE).small());
-                egui::Grid::new("reach").num_columns(2).show(ui, |ui| {
-                    let field = |ui: &mut egui::Ui, label: &str, text: &mut String, hint: &str| {
-                        ui.label(label);
-                        ui.add(egui::TextEdit::singleline(text).hint_text(hint));
-                        ui.end_row();
-                    };
-                    field(ui, "Reach ID", &mut self.id, "XXXX-XXXX-XXX");
-                    field(ui, "Relay address", &mut self.relay, "relay.example.org");
-                    field(ui, "STUN server", &mut self.stun, "none");
-                });
-                let problem = mistyped(&self.id).then_some(MISTYPED);
-                if let Some(error) = problem.or(self.error.as_deref()) {
-                    ui.label(RichText::new(error).color(theme::DANGER));
-                }
-                let size = theme::touch_size(ui, Vec2::new(160.0, 32.0));
-                let ready = !self.id.trim().is_empty() && problem.is_none();
-                cast = theme::primary_button(ui, "Cast once", theme::ACCENT, size, ready).clicked();
-            });
-        self.shown = open;
+        let mut entered = false;
+        let pressed = theme::dialog(ctx, TITLE, &mut open, "Share once", |ui| {
+            *leave = way(ui, true) == Some(false);
+            ui.label(NOTICE);
+            entered |= field(ui, "Reach ID", &mut self.id, "XXXX-XXXX-XXX");
+            entered |= field(ui, "Relay address", &mut self.relay, "relay.example.org");
+            entered |= field(ui, "STUN server", &mut self.stun, "none");
+            let problem = mistyped(&self.id).then_some(MISTYPED);
+            if let Some(error) = problem.or(self.error.as_deref()) {
+                ui.label(RichText::new(errors::line(error)).color(theme::DANGER));
+            }
+            let ready = !self.id.trim().is_empty() && problem.is_none();
+            entered &= ready;
+            ready
+        });
+        let cast = pressed || entered;
+        self.shown = open && !*leave;
         if !cast {
             return None;
         }
@@ -102,7 +93,10 @@ impl SenderApp {
         if !self.reach.shown {
             return;
         }
-        if let Some(target) = self.reach.show(ctx) {
+        let mut leave = false;
+        let target = self.reach.show(ctx, &mut leave);
+        self.show_add |= leave;
+        if let Some(target) = target {
             // Not into the list of receivers: the ID works for this cast only.
             self.start_cast(DiscoveredReceiver::reach(target));
         }

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use egui::RichText;
 use openplay_ui as theme;
 
-use super::SenderApp;
+use super::{errors, SenderApp};
 use crate::control::{CastControl, ClipboardShare};
 
 /// How long the window waits for the system to hand over the clipboard.
@@ -128,12 +128,16 @@ pub(super) fn clipboard_row(ui: &mut egui::Ui, control: &CastControl, reading: b
                     control.start_clipboard();
                 }
                 if let ClipboardShare::NotShared(why) = &status {
-                    ui.label(RichText::new(why).small().color(theme::WARNING));
+                    ui.label(
+                        RichText::new(errors::line(why))
+                            .small()
+                            .color(theme::WARNING),
+                    );
                 }
             });
             if control.files_possible() {
                 ui.label(
-                    RichText::new("Text the receiver sends will replace what is copied here.")
+                    RichText::new("Text the other screen sends will replace what is copied here.")
                         .small()
                         .color(theme::MUTED),
                 );
@@ -141,27 +145,28 @@ pub(super) fn clipboard_row(ui: &mut egui::Ui, control: &CastControl, reading: b
             }
         }
         ClipboardShare::Asking => {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.spinner();
                 ui.label(
-                    RichText::new("Waiting for Allow on the receiver, for the clipboard...")
+                    RichText::new("Press Allow on the other screen, for the clipboard...")
                         .small()
                         .color(theme::MUTED),
                 );
-                if ui.small_button("Cancel").clicked() {
+                if ui.button("Cancel").clicked() {
                     control.stop_clipboard();
                 }
             });
         }
         ClipboardShare::On => {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(
                     RichText::new("Clipboard shared")
                         .small()
                         .color(theme::SUCCESS),
                 );
                 if ui
-                    .add_enabled(!reading, egui::Button::new("Send clipboard"))
+                    .scope(|ui| theme::small_button(ui, "Send clipboard", !reading))
+                    .inner
                     .clicked()
                 {
                     // The same request as Ctrl+V: the text comes back as a
@@ -170,7 +175,7 @@ pub(super) fn clipboard_row(ui: &mut egui::Ui, control: &CastControl, reading: b
                     ui.ctx()
                         .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
                 }
-                if ui.small_button("Stop").clicked() {
+                if ui.button("Stop").clicked() {
                     control.stop_clipboard();
                 }
             });
@@ -183,7 +188,12 @@ pub(super) fn clipboard_row(ui: &mut egui::Ui, control: &CastControl, reading: b
         }
     }
     if let Some(note) = control.clipboard_note() {
-        ui.label(RichText::new(note).small().color(theme::MUTED));
+        let text = if note.starts_with("Sending") {
+            "Sending the clipboard to the other screen.".to_string()
+        } else {
+            errors::line(&note)
+        };
+        ui.label(RichText::new(text).small().color(theme::MUTED));
     }
 }
 

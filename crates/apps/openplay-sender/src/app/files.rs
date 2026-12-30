@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use egui::RichText;
 use openplay_ui as theme;
 
-use super::SenderApp;
+use super::{errors, SenderApp};
 use crate::control::{CastControl, FileSend};
 use crate::receiver_list::DiscoveredReceiver;
 
@@ -48,12 +48,13 @@ impl SenderApp {
         match (able.next(), able.next()) {
             (Some(cast), None) => cast.control.send_files(dropped),
             (Some(_), Some(_)) => {
-                self.status =
-                    "Several casts can take files. Use \"Send files\" on the one you mean.".into();
+                self.status = "You are sharing to several screens. Press Send files on the one \
+                               you mean."
+                    .into();
             }
             (None, _) => {
-                self.status = "Dropped files go to a cast that can take files. With no cast, \
-                               select an OpenPlay receiver and use Quick Send."
+                self.status = "Files can be dropped here while you share to a device with \
+                               OpenPlay. Or choose a screen, open More options and use Quick Send."
                     .into();
             }
         }
@@ -62,8 +63,7 @@ impl SenderApp {
     /// "Quick Send" for the selected receiver, which has no cast: choose
     /// first, and only then is the receiver asked anything.
     pub(super) fn quick_send_row(&self, ui: &mut egui::Ui, receiver: &DiscoveredReceiver) {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Quick Send").strong());
+        ui.horizontal_wrapped(|ui| {
             quick_send_buttons(ui, receiver, &self.quick_send_tx, self.tokio_rt.handle());
         });
     }
@@ -74,7 +74,8 @@ impl SenderApp {
             match chosen {
                 Chosen::Files(receiver, paths) => self.start_quick_send(*receiver, paths),
                 Chosen::NoChooser => {
-                    self.status = "The file chooser could not be opened.".into();
+                    let raw = "The file chooser could not be opened.";
+                    self.tell(errors::problem("Quick Send", raw));
                 }
             }
         }
@@ -119,7 +120,7 @@ fn quick_send_buttons(
     _rt: &tokio::runtime::Handle,
 ) {
     ui.label(
-        RichText::new("needs a cast on this system")
+        RichText::new("On this system files can be sent only while you share.")
             .small()
             .color(theme::MUTED),
     );
@@ -134,7 +135,7 @@ pub(super) fn files_row(ui: &mut egui::Ui, control: &CastControl, rt: &tokio::ru
     ui.separator();
     match status {
         FileSend::Idle => {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 choose_buttons(ui, control, rt);
                 ui.label(RichText::new(DROP_HINT).small().color(theme::MUTED));
             });
@@ -143,14 +144,10 @@ pub(super) fn files_row(ui: &mut egui::Ui, control: &CastControl, rt: &tokio::ru
         FileSend::AskingReceiver => waiting(
             ui,
             control,
-            "Waiting for Allow to be pressed on the receiver, for files...",
+            "Press Allow on the other screen, for the files...",
         ),
         FileSend::WaitingForAccept => {
-            waiting(
-                ui,
-                control,
-                "Waiting for Accept to be pressed on the receiver...",
-            );
+            waiting(ui, control, "Press Accept on the other screen...");
         }
         FileSend::Sending { sent, total } => {
             let fraction = if total == 0 {
@@ -160,7 +157,7 @@ pub(super) fn files_row(ui: &mut egui::Ui, control: &CastControl, rt: &tokio::ru
             };
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Sending files").small());
-                if ui.small_button("Cancel").clicked() {
+                if ui.button("Cancel").clicked() {
                     control.cancel_files();
                 }
             });
@@ -174,15 +171,18 @@ pub(super) fn files_row(ui: &mut egui::Ui, control: &CastControl, rt: &tokio::ru
             };
             result(ui, control, &what, theme::SUCCESS);
         }
-        FileSend::NotSent(text) => result(ui, control, &text, theme::WARNING),
+        FileSend::NotSent(text) if text == "Cancelled." => {
+            result(ui, control, "The files were not sent.", theme::MUTED);
+        }
+        FileSend::NotSent(text) => result(ui, control, &errors::line(&text), theme::WARNING),
     }
 }
 
 fn waiting(ui: &mut egui::Ui, control: &CastControl, text: &str) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.spinner();
         ui.label(RichText::new(text).small().color(theme::MUTED));
-        if ui.small_button("Cancel").clicked() {
+        if ui.button("Cancel").clicked() {
             control.cancel_files();
         }
     });
@@ -191,7 +191,7 @@ fn waiting(ui: &mut egui::Ui, control: &CastControl, text: &str) {
 fn result(ui: &mut egui::Ui, control: &CastControl, text: &str, colour: egui::Color32) {
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(text).small().color(colour));
-        if ui.small_button("OK").clicked() {
+        if ui.button("OK").clicked() {
             control.dismiss_file_send();
         }
     });
