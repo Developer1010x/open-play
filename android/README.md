@@ -640,6 +640,9 @@ picture or sound over Reach, a real STUN server, a real network, a phone, API 26
   `core-net`'s `ReceiverTxt`, pinned to the Rust receiver's by
   `fixtures/discovery/txt_record.json`; holds a Wi-Fi multicast lock while
   registered. A failed registration is logged and the receiver carries on.
+- Every question's buttons are off for 800 ms after it appears, and again when
+  the app comes back to the front with it still up (`core-net`'s `QuestionSlot`
+  and `ArmedKey`).
 - `ReceiverScreen`: waiting page (name, addresses, short fingerprint, "Forget
   remembered devices"), the prompt (the sender's name, "The name is chosen by
   the sender", "Remember this device" unticked each time, Allow and Deny off for

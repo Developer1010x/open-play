@@ -7,7 +7,6 @@ import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
-import android.os.SystemClock
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
@@ -28,6 +27,7 @@ import org.openplay.app.ui.TextStyle
 import org.openplay.core.links.pickup.LinkOffer
 import org.openplay.core.links.pickup.LinkPromptId
 import org.openplay.core.links.pickup.linkForDisplay
+import org.openplay.core.net.ArmedKey
 import org.openplay.core.net.QuestionSlot
 import org.openplay.core.reach.ReachTarget
 import org.openplay.core.reach.ReachWording
@@ -63,7 +63,7 @@ class ShareActivity : Activity() {
     /** The computer's link that waits, above everything else. */
     private lateinit var question: LinearLayout
     private var asked: LinkPromptId? = null
-    private var askedAt = 0L
+    private val arming = ArmedKey()
     private var answers: List<Button> = emptyList()
     private lateinit var links: LinearLayout
     private lateinit var linksStatus: TextView
@@ -243,7 +243,7 @@ class ShareActivity : Activity() {
         }
         kit.put(question, kit.label(TextStyle.BODY, "Nothing opens unless you press Open."), 8)
         fun answer(open: Boolean) {
-            if (SystemClock.elapsedRealtime() - askedAt >= QuestionSlot.ARM_AFTER_MS) ShareAbilities.current?.decideLink(offer.id, open)
+            if (arming.armed(offer.id)) ShareAbilities.current?.decideLink(offer.id, open)
         }
         // Right above the buttons, so that Open is never on screen without the host.
         kit.put(question, kit.label(TextStyle.HOST_AT_ANSWER, offer.host), 8)
@@ -260,10 +260,12 @@ class ShareActivity : Activity() {
 
     /** The buttons go off and come on again after the arming delay: also when the page comes back into view. */
     private fun arm() {
-        askedAt = SystemClock.elapsedRealtime()
+        arming.show(asked)
+        arming.rearm()
         answers.forEach { it.isEnabled = false }
         val these = answers
-        question.postDelayed({ these.forEach { it.isEnabled = true } }, QuestionSlot.ARM_AFTER_MS)
+        val key = asked
+        question.postDelayed({ if (arming.armed(key)) these.forEach { it.isEnabled = true } }, QuestionSlot.ARM_AFTER_MS + 20)
     }
 
     /** "Reach ID...": closed till asked for. Nothing is filled in by the app, and nothing typed is saved. */

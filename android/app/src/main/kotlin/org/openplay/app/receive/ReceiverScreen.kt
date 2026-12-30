@@ -31,6 +31,7 @@ import org.openplay.app.ui.TextStyle
 import org.openplay.app.ui.show
 import org.openplay.core.abilities.Ability
 import org.openplay.R
+import org.openplay.core.net.ArmedKey
 import org.openplay.core.net.QuestionSlot
 import org.openplay.core.protocol.GateStatus
 import org.openplay.core.protocol.ReachText
@@ -154,9 +155,8 @@ class ReceiverScreen(
         addView(castLayer, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
 
-    /** The links question on screen and since when: its buttons work only after [QuestionSlot.ARM_AFTER_MS]. */
-    private var linksQuestion: Any? = null
-    private var linksSince = 0L
+    /** The links question on screen: its buttons work only after [QuestionSlot.ARM_AFTER_MS]. */
+    private val linksArm = ArmedKey()
 
     /** Only the phone sends links; the board shows the ones it gets. */
     private val sendsLinks = BuildConfig.FLAVOR == "phone"
@@ -171,6 +171,12 @@ class ReceiverScreen(
     private val rearm = Runnable { render(last) }
 
     val listener: (ReceiverController.State) -> Unit = { render(it) }
+
+    /** The activity is coming to the front again: a question that waited is disarmed. */
+    fun attach() {
+        slot.rearm()
+        linksArm.rearm()
+    }
 
     /** The activity stopped: let go of the video view (it is made again on the next state). */
     fun detach() {
@@ -242,10 +248,7 @@ class ReceiverScreen(
             links.link != null -> links.link.id
             else -> null
         }
-        if (linksKey != linksQuestion) {
-            linksQuestion = linksKey
-            linksSince = now()
-        }
+        linksArm.show(linksKey)
         when (val status = state.status) {
             is GateStatus.PendingConsent -> prompt(status, question)
             is GateStatus.ShowingCode -> code(status)
@@ -258,21 +261,17 @@ class ReceiverScreen(
             }
         }
         if (question != null && !slot.armed(question)) main.postDelayed(rearm, slot.msUntilArmed() + 20)
-        if (linksKey != null && !linksArmed(linksKey)) main.postDelayed(rearm, linksMsUntilArmed() + 20)
+        if (linksKey != null && !linksArmed(linksKey)) main.postDelayed(rearm, linksArm.msUntilArmed() + 20)
         // The countdown on the Reach card.
         if (state.reach is ReachView.Ready || state.reach is ReachView.Pause) main.postDelayed(rearm, 1_000)
     }
 
-    private fun now() = System.nanoTime() / 1_000_000
-
-    private fun linksArmed(key: Any?) = key != null && key == linksQuestion && now() - linksSince >= QuestionSlot.ARM_AFTER_MS
-
-    private fun linksMsUntilArmed() = (QuestionSlot.ARM_AFTER_MS - (now() - linksSince)).coerceAtLeast(0)
+    private fun linksArmed(key: Any?) = linksArm.armed(key)
 
     /** A tap counts only for the question on screen, once its buttons are armed. */
     private fun linksAnswer(key: Any?, action: () -> Unit) {
         if (!linksArmed(key)) return
-        linksQuestion = null
+        linksArm.answered()
         action()
     }
 

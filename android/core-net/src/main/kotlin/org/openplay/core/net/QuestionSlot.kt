@@ -32,6 +32,11 @@ class QuestionSlot(private val clock: () -> Long = { System.nanoTime() / 1_000_0
         return shown
     }
 
+    /** The page is coming back into view: the question on it waits again. */
+    fun rearm() {
+        since = clock()
+    }
+
     /** Whether [question] is the one on screen and has been up long enough to be answered. */
     fun armed(question: Question?): Boolean =
         question != null && question == shown && clock() - since >= ARM_AFTER_MS

@@ -2,6 +2,7 @@
 
 The receiver's identity, signaling server and session loop.
 
+- `ArmedKey.kt`: The same arming wait for any other question, and the wait again after the page was away.
 - `QuestionSlot.kt`: Which question (the Allow prompt or the code) is on screen, and whether its buttons can be pressed already.
 - `ReceiverAdvertiser.kt`: The interface for advertising the receiver over mDNS; the implementation needs an Android API and is in the app.
 - `ReceiverIdentity.kt`: The receiver's self-signed certificate and key, saved and loaded (`ReceiverIdentity`), the `Fingerprint` helper, and the builder of the certificate's DER.
