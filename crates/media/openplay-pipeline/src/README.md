@@ -9,7 +9,7 @@ The source of `openplay-pipeline`: one file for each pipeline, plus the parts th
 | `sound_sender_pipeline.rs` | `SoundSenderPipeline`, the "Sound Only" sender: an audio source, Opus, `webrtcbin`, no video. |
 | `data_only_pipeline.rs` | `DataOnlyPipeline`, the sender with no media: a `webrtcbin` alone, for a connection that carries data channels only. |
 | `receiver_pipeline.rs` | `ReceiverPipeline`, the OpenPlay receiver: `webrtcbin`, H.264 decode to RGBA frames, Opus playback with volume, and the tap for captions. |
-| `webrtc.rs` | `WebRtcPeer`, the WebRTC session layer: SDP offer and answer, trickle ICE, and `webrtcbin` signals turned into events. |
+| `webrtc.rs` | `WebRtcPeer`, the WebRTC session layer: SDP offer and answer, trickle ICE, and `webrtcbin` signals turned into events. Also `stop_pipeline`, the one way a pipeline with a `webrtcbin` is stopped. |
 | `data_channel.rs` | WebRTC data channels on the peer connection a cast already has, one channel for each ability. |
 | `quick_send_channel.rs` | Lets a Quick Send transfer from `openplay-abilities` run on a real data channel. |
 | `airplay_sender_pipeline.rs` | `AirPlaySenderPipeline`: the screen as H.264 in byte-stream form on an appsink. |

@@ -7,15 +7,15 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use openplay_abilities::{Abilities, Ability, PromptId, Scope};
+use openplay_abilities::{Abilities, Ability, LinkPrompt, PromptId, Scope};
 use openplay_common::AppConfig;
 use openplay_signaling::ConnectionId;
 use openplay_ui as theme;
 
 use super::{ReceiverWindow, RoomLock};
 use crate::net::{
-    ClipboardAsk, FilesAsk, FilesView, InputShown, NetHandle, PhoneAsk, PhoneView, ReachView,
-    Status, Tile, TransferStage, TransferView, NOT_LISTED, NO_DIRECT,
+    ClipboardAsk, FilesAsk, FilesView, InputShown, LinkPeer, LinkShown, NetHandle, PhoneAsk,
+    PhoneView, ReachView, Status, Tile, TransferStage, TransferView, NOT_LISTED, NO_DIRECT,
 };
 
 /// Every scene, by the name [`scene`] takes.
@@ -64,10 +64,18 @@ pub const NAMES: &[&str] = &[
     "files-ask-controlled",
     "files-ask-controlled-room",
     "camera-ask-controlled",
+    "link-ask",
+    "link-open",
+    "link-open-room",
+    "link-open-controlled",
+    "video-link",
+    "video-link-controlled",
+    "video-link-two",
     "consent-over-video",
     "consent-over-video-room",
     "code-over-video",
     "video",
+    "video-room",
     "video-more",
     "video-drawing",
     "video-two",
@@ -79,6 +87,10 @@ pub const NAMES: &[&str] = &[
 /// The longest name a sender may give: 64 characters.
 const LONG_NAME: &str = "Conference laptop of the second floor meeting room, east wing 12";
 const NAME: &str = "Anna's laptop";
+/// Begins like a bank's, and is on this network. The end says so.
+pub(super) const LONG_HOST: &str = "www.bank.example.www.bank.example.www.bank.example.\
+     www.bank.example.www.bank.example.www.bank.example.www.bank.example.\
+     www.bank.example.www.bank.example.www.bank.example.xn--pple-43d.local";
 
 /// A window as one of [`NAMES`] says.
 pub struct Scene {
@@ -156,6 +168,23 @@ fn phone_ask(ability: Ability) -> PhoneView {
             via_internet: true,
         }),
         ..Default::default()
+    }
+}
+
+/// A link with the longest host and every warning, over a relayed cast.
+fn link_shown() -> LinkShown {
+    let store = openplay_crypto::pairing::PairedStore::new(std::path::PathBuf::new());
+    let mut grants = Abilities::new(store);
+    let ask = grants.request("1", LONG_NAME, Ability::Link, Scope::Session);
+    let ask = ask.expect("a prompt").id();
+    grants.decide(ask, true);
+    let url = format!("https://{LONG_HOST}/{}", "agenda/".repeat(60));
+    let offer = LinkPrompt::new().offer(&grants, "1", LONG_NAME, &url);
+    LinkShown {
+        connection: ConnectionId::for_test(1),
+        sender_name: LONG_NAME.into(),
+        via_internet: true,
+        offer: offer.expect("a link that may be shown"),
     }
 }
 
@@ -356,6 +385,37 @@ pub fn scene(ctx: &egui::Context, name: &str) -> Option<Scene> {
         "input-ask" => cast(one(), FilesView::default(), phone_ask(Ability::Input)),
         "camera-ask" => cast(one(), FilesView::default(), phone_ask(Ability::Camera)),
         "notices-ask" => cast(one(), FilesView::default(), phone_ask(Ability::Notices)),
+        "link-ask" => cast(one(), FilesView::default(), phone_ask(Ability::Link)),
+        "link-open" | "link-open-controlled" => cast(
+            one(),
+            FilesView::default(),
+            PhoneView {
+                link: Some(link_shown()),
+                input: controls().filter(|_| name == "link-open-controlled"),
+                ..Default::default()
+            },
+        ),
+        "video-link" | "video-link-controlled" | "video-link-two" => {
+            let two = name == "video-link-two";
+            let mut tiles = one();
+            tiles.extend(two.then(|| tile(2, LONG_NAME)));
+            let links = tiles.iter().map(|t| LinkPeer {
+                connection: t.id,
+                sender_name: t.sender_name.clone(),
+                connected: true,
+                via_internet: false,
+            });
+            let phone = PhoneView {
+                links: links.collect(),
+                input: controls()
+                    .filter(|_| name == "video-link-controlled")
+                    .map(|c| InputShown { paused: false, ..c }),
+                ..Default::default()
+            };
+            cast(tiles, FilesView::default(), phone);
+            let typed = "https://example.org".to_string();
+            w.link_drafts.insert(ConnectionId::for_test(1), typed);
+        }
         "consent-over-video" | "code-over-video" => {
             cast(one(), FilesView::default(), PhoneView::default());
             show(if name == "code-over-video" {

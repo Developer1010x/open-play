@@ -147,6 +147,11 @@ impl ReceiverWindow {
                     }
                 }
             }
+            Question::LinkOpen(connection, link) => {
+                if let Some(net) = &self.net {
+                    net.answer_link(connection, link, false);
+                }
+            }
             Question::AppleCast(id) | Question::AppleCode(id) => self.refuse_apple(id),
         }
     }

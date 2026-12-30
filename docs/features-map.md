@@ -197,10 +197,11 @@ because it exercises the whole Foundation.
   direction-changing characters, 2048 characters at most; the normalised host
   is shown in full, `xn--` names are flagged) and `LinkPrompt` (one link at a
   time, `Busy` for a second, a grant never skips the prompt, no timeout,
-  nothing opens until a person answers). **Not built:** the transport (data
-  channel and v3 envelope), the prompt UI in each app, and `openplay-platform`.
-  The Linux portal opener (`PortalUrlOpener`) has never been tried on a real
-  desktop, and nothing has run between two devices.
+  nothing opens until a person answers). `LinkPipe` is one end of the `link`
+  data channel, and both desktop apps use it during a cast (`net/link.rs`,
+  `casting/openplay/link.rs`). `SystemUrlOpener` hands the link to the OpenURI
+  portal, `/usr/bin/open` or `ShellExecuteExW`. No opener has been tried on a
+  real desktop, and nothing has run between two devices.
 - **Touches today:** `crates/media/openplay-pipeline/src/webrtc.rs` (data
   channel); `crates/core/openplay-protocol`; a prompt in each app crate.
 - **Will live in:** a link module in `openplay-abilities`; `UrlOpener`

@@ -1,6 +1,7 @@
 //! Touch control, Camera Link and Notice Sync on the receiver's screen: the
 //! question, the "being controlled" and "camera is on" indicators with their
-//! Stop buttons, and each device's "Show this phone's notices" switch.
+//! Stop buttons, and each device's "Show this phone's notices" switch. The
+//! same question and the same corner serve Pick Up (`link.rs`).
 //!
 //! The indicators are drawn on top of everything else, on every frame, for
 //! as long as the session says so. Touch control plays nothing until this
@@ -13,7 +14,9 @@ use openplay_abilities::Ability;
 use openplay_ui as theme;
 
 use super::files::two_buttons;
-use super::page::{answers, device_name, is_low, panel_width, question_window, sized};
+use super::page::{
+    answers, below_the_bar, device_name, is_low, panel_width, question_window, sized,
+};
 use super::question::Question;
 use super::ReceiverWindow;
 use crate::net::{PhoneAsk, PhoneView};
@@ -115,41 +118,68 @@ impl ReceiverWindow {
                 });
         }
 
-        if view.notices.is_empty() && self.phone_note.is_none() {
+        // Before the way out below: a link typed before a Stop must not be
+        // there when Pick Up is allowed again.
+        self.link_drafts
+            .retain(|id, _| view.links.iter().any(|p| p.connection == *id));
+        if view.notices.is_empty() && view.links.is_empty() && self.phone_note.is_none() {
             return;
         }
+        // Below Mute and the volume, which stand in the same corner, and below
+        // "Stop control". With several casts there is a row of buttons above.
+        let several = net.tiles().len() > 1;
+        let row = theme::TOUCH_TARGET + 6.0;
+        let top = if several { 2.0 * row } else { row } + 12.0;
+        let top = top.max(below_the_bar(ctx) + 4.0);
+        let screen = ctx.screen_rect().height();
+        // It leaves the bar with Stop free, or the buttons of the casts below,
+        // and scrolls instead.
+        let bottom = if several {
+            screen / 2.0
+        } else {
+            screen - 116.0
+        };
+        let most = (bottom - top).max(80.0);
+        let rows = |ui: &mut egui::Ui| {
+            // The switch lets notices in, so a device that types and
+            // clicks here must not reach it: it is off limits while
+            // touch control is on. Stop only ever takes access away.
+            let controlled = view.input.is_some();
+            for peer in &view.notices {
+                ui.label(RichText::new(&peer.sender_name).strong());
+                let mut show = peer.show;
+                let switch = egui::Checkbox::new(&mut show, "Show this phone's notices");
+                if ui.add_enabled(!controlled, switch).changed() {
+                    net.show_notices(peer.connection, show);
+                }
+                if controlled {
+                    ui.label(
+                        RichText::new("Locked while another device controls this computer.")
+                            .small()
+                            .color(theme::MUTED),
+                    );
+                }
+                if stop_button(ui, "Stop notices") {
+                    net.stop_phone(peer.connection, Ability::Notices);
+                }
+            }
+            super::link::link_rows(ui, net, &view.links, &mut self.link_drafts, controlled);
+            if let Some((text, _)) = &self.phone_note {
+                ui.label(RichText::new(text).small().color(theme::MUTED));
+            }
+        };
         egui::Window::new("phone-notices")
             .title_bar(false)
             .resizable(false)
             .collapsible(false)
-            .anchor(egui::Align2::RIGHT_TOP, Vec2::new(-16.0, 16.0))
+            .anchor(egui::Align2::RIGHT_TOP, Vec2::new(-16.0, top))
             .show(ctx, |ui| {
                 ui.set_width(320.0);
-                // The switch lets notices in, so a device that types and
-                // clicks here must not reach it: it is off limits while
-                // touch control is on. Stop only ever takes access away.
-                let controlled = view.input.is_some();
-                for peer in &view.notices {
-                    ui.label(RichText::new(&peer.sender_name).strong());
-                    let mut show = peer.show;
-                    let switch = egui::Checkbox::new(&mut show, "Show this phone's notices");
-                    if ui.add_enabled(!controlled, switch).changed() {
-                        net.show_notices(peer.connection, show);
-                    }
-                    if controlled {
-                        ui.label(
-                            RichText::new("Locked while another device controls this computer.")
-                                .small()
-                                .color(theme::MUTED),
-                        );
-                    }
-                    if stop_button(ui, "Stop notices") {
-                        net.stop_phone(peer.connection, Ability::Notices);
-                    }
-                }
-                if let Some((text, _)) = &self.phone_note {
-                    ui.label(RichText::new(text).small().color(theme::MUTED));
-                }
+                ui.spacing_mut().scroll = egui::style::ScrollStyle::thin();
+                egui::ScrollArea::vertical()
+                    .max_height(most)
+                    .min_scrolled_height(most)
+                    .show(ui, rows);
             });
     }
 
@@ -174,7 +204,7 @@ impl ReceiverWindow {
                 }
                 if ask.via_internet {
                     ui.label(
-                        RichText::new("This cast comes over the internet, through a relay.")
+                        RichText::new(theme::RELAYED_CAST)
                             .small()
                             .color(theme::WARNING),
                     );
@@ -207,6 +237,10 @@ fn explanation(ability: Ability) -> &'static str {
         Ability::Notices => {
             "For this cast only. Nothing is shown until you turn on \"Show this phone's \
              notices\"; the text is shown on this screen."
+        }
+        Ability::Link => {
+            "For this cast only. Each link it sends is shown here first, and opens only \
+             if you press Open. You can send links to it as well."
         }
         _ => "For this cast only.",
     }

@@ -411,10 +411,10 @@ WebRTC **data channel** on the peer connection the cast already has
 
 **Status.** The messages and the channels exist and are tested in-process
 (`tests/data_channel_loopback.rs`, `tests/protocol_test.rs`, the signaling
-loopback). **Five abilities use them: `files` (Quick Send), `clipboard`
-(Shared Clipboard), `input` (touch control), `camera` (Camera Link) and
-`notices` (Notice Sync).** The desktop sender asks for the first two; the
-Android app asks for the other three (their messages are in
+loopback). **Six abilities use them: `files` (Quick Send), `clipboard`
+(Shared Clipboard), `link` (Pick Up), `input` (touch control),
+`camera` (Camera Link) and `notices` (Notice Sync).** The desktop sender asks
+for the first three; the Android app asks for the other three (their messages are in
 [architecture.md](architecture.md#ability-data-channels-input-camera-notices)).
 During a cast, or in a files-only session, the
 sender asks for `files`; the receiver asks its user, answers `grant` or `deny`,
@@ -440,7 +440,26 @@ presses "Send clipboard". There is no automatic mode yet. Text that arrives
 stays on the clipboard after the cast, so a receiver in room mode (a shared
 board) answers `unsupported`. It has run only in tests, in one process.
 
-A device that takes its open `files` or `clipboard` question back (`stop` before
+Pick Up works the same way with the kind `link`: the receiver asks "Send web
+links to and from this device?", and after a grant the sender opens one `link`
+channel that stays open and carries links both ways
+(`crates/apps/openplay-receiver/src/net/link.rs`,
+`crates/apps/openplay-sender/src/casting/openplay/link.rs`,
+`LinkPipe` in `crates/abilities/openplay-abilities/src/link.rs`). One message is
+one link: its normalised text in UTF-8, at most 2048 characters (8192 bytes),
+with nothing around it. There is no reply: neither end is told whether a link was
+shown, refused, dropped or opened. The end that gets a link checks it again and
+shows it with its host; it opens only when a person there presses Open. One link
+waits at a time and another is dropped. Each direction is limited to 5 links in
+10 seconds. Three refused links in a row, or 20 over the limit, close the
+channel, with a `stop` on signaling. So do three links in a row that the person
+dismissed; the receiver then answers `denied` for the rest of the cast. A host
+name over 253 characters is refused. A receiver in room mode answers
+`unsupported`, since a browser would be a way out of the locked window. It has
+run only in tests, in one process. The Android app reads the same channel, with
+a stricter check: it refuses `xn--` hosts, for example.
+
+A device that takes its open `files`, `clipboard` or `link` question back (`stop` before
 a person answered) three times in one cast is answered `denied` from then on.
 
 **Password managers.** The mark a password manager puts on a secret copy is

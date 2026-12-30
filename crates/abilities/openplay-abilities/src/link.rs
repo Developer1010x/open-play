@@ -1,7 +1,7 @@
 //! Pick Up: a link sent from another device, shown to a person, opened only
 //! after they say yes.
 //!
-//! Two parts, neither carrying anything over a network:
+//! Three parts, none of which opens a connection:
 //!
 //! - [`validate_link`] turns untrusted text into a [`PickUpLink`], or refuses
 //!   it. Whatever transport later carries the text calls this first.
@@ -10,6 +10,9 @@
 //!   Every link gets its own prompt, even under an "always" grant. There is no
 //!   timeout: the exits are a person's decision, [`LinkPrompt::cancel`], or
 //!   [`LinkPrompt::end_session`].
+//! - [`LinkPipe`] is one end of the `link` data channel: one message is one
+//!   link as UTF-8 text, with nothing around it and no reply. It limits how
+//!   often links cross, and says when a channel must be closed.
 //!
 //! **Privacy:** no type here prints a link in `Debug`, and nothing logs.
 //!
@@ -21,14 +24,40 @@
 //! flagged ([`PickUpLink::is_idn`]). The Unicode form is not shown: that needs
 //! the `idna` crate, which is not a direct dependency.
 
+use std::net::Ipv4Addr;
+
 use thiserror::Error;
 use url::{Host, Url};
 
+use crate::clipboard::RateLimit;
+use crate::input::Millis;
 use crate::platform::{ServiceError, UrlOpener};
 use crate::{Abilities, Ability};
 
+/// Label of Pick Up's data channel, and its name in an ability message.
+pub const LINK_CHANNEL_LABEL: &str = "link";
+
 /// Longest link text accepted, in characters, checked before parsing.
 pub const MAX_LINK_CHARS: usize = 2048;
+
+/// Longest message accepted on the `link` channel: [`MAX_LINK_CHARS`]
+/// characters are never more than this in UTF-8. A longer one is not read.
+pub const MAX_LINK_BYTES: usize = MAX_LINK_CHARS * 4;
+
+/// Longest host name, without a final dot: the limit of DNS.
+const MAX_HOST_CHARS: usize = 253;
+
+/// Refused links in a row before the channel is closed for good: a device
+/// that checks its links before sending, as OpenPlay's do, sends none.
+pub const MAX_BAD_LINKS_IN_A_ROW: u32 = 3;
+
+/// Links in a row that a person dismissed before the ability is stopped, so
+/// that a device cannot keep a question on the screen.
+pub const MAX_DISMISSED_LINKS_IN_A_ROW: u32 = 3;
+
+/// Links in a row over the rate limit before the channel is closed. The
+/// device may ask again.
+pub const MAX_LIMITED_LINKS_IN_A_ROW: u32 = 20;
 
 /// Why a link was refused. Never holds the link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -93,8 +122,28 @@ impl PickUpLink {
     /// True when the host is this computer or a private network address
     /// (loopback, private, link-local, `localhost`, `.local`): opening it
     /// reaches a device or service on the person's own network.
+    ///
+    /// The shared vectors (`fixtures/links/pickup.json`) pin this answer, and
+    /// the Android app gives the same one. A prompt warns for more:
+    /// [`Self::may_reach_local_network`].
     pub fn is_local_address(&self) -> bool {
         self.local
+    }
+
+    /// [`Self::is_local_address`], and other ways to get there: an IPv4
+    /// address written as IPv6, the shared range of carriers and VPNs
+    /// (100.64.0.0/10), and a name of one word, which is looked up on the
+    /// local network.
+    pub fn may_reach_local_network(&self) -> bool {
+        self.local
+            || match self.url.host() {
+                Some(Host::Domain(d)) => !d.trim_end_matches('.').contains('.'),
+                Some(Host::Ipv4(ip)) => is_shared_ipv4(ip),
+                Some(Host::Ipv6(ip)) => ip
+                    .to_ipv4_mapped()
+                    .is_some_and(|ip| is_local_ipv4(ip) || is_shared_ipv4(ip)),
+                None => false,
+            }
     }
 }
 
@@ -131,11 +180,11 @@ pub fn validate_link(raw: &str) -> Result<PickUpLink, LinkError> {
     let (mut host, local) = match url.host() {
         None => return Err(LinkError::NoHost),
         Some(Host::Domain("")) => return Err(LinkError::NoHost),
+        Some(Host::Domain(d)) if d.trim_end_matches('.').len() > MAX_HOST_CHARS => {
+            return Err(LinkError::TooLong)
+        }
         Some(Host::Domain(d)) => (d.to_string(), is_local_name(d)),
-        Some(Host::Ipv4(ip)) => (
-            ip.to_string(),
-            ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified(),
-        ),
+        Some(Host::Ipv4(ip)) => (ip.to_string(), is_local_ipv4(ip)),
         Some(Host::Ipv6(ip)) => (
             Host::<&str>::Ipv6(ip).to_string(),
             ip.is_loopback()
@@ -156,6 +205,16 @@ pub fn validate_link(raw: &str) -> Result<PickUpLink, LinkError> {
     })
 }
 
+fn is_local_ipv4(ip: Ipv4Addr) -> bool {
+    ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified()
+}
+
+/// 100.64.0.0/10.
+fn is_shared_ipv4(ip: Ipv4Addr) -> bool {
+    let [a, b, ..] = ip.octets();
+    a == 100 && (64..128).contains(&b)
+}
+
 /// Names which reach this computer or the local network.
 fn is_local_name(domain: &str) -> bool {
     let d = domain.trim_end_matches('.');
@@ -173,6 +232,8 @@ pub struct LinkOffer {
     /// `<name> wants to open <host>`, with the name marked as the sender's
     /// own word.
     pub text: String,
+    /// The full host, as in `text`, to show large.
+    pub host: String,
     /// The full normalised link, to show under the text.
     pub url: String,
     /// The host has an `xn--` label: show a look-alike warning.
@@ -213,6 +274,18 @@ pub enum LinkOutcome {
     /// Denied, or the grant was stopped meanwhile. Nothing was opened.
     Dismissed,
     /// No such pending link (answered, cancelled or never existed).
+    Stale,
+}
+
+/// The person's answer, for the caller to carry out. Unlike [`LinkOutcome`]
+/// nothing was opened yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkAnswer {
+    /// Open this link, once. The prompt has forgotten it.
+    Open(PickUpLink),
+    /// As [`LinkOutcome::Dismissed`].
+    Dismissed,
+    /// As [`LinkOutcome::Stale`].
     Stale,
 }
 
@@ -272,9 +345,10 @@ impl LinkPrompt {
                 "{display_name} (name chosen by the sender) wants to open {}",
                 link.display_host()
             ),
+            host: link.display_host().to_string(),
             url: link.url().to_string(),
             look_alike_warning: link.is_idn(),
-            local_network_warning: link.is_local_address(),
+            local_network_warning: link.may_reach_local_network(),
         };
         self.pending = Some(Pending {
             id,
@@ -293,16 +367,27 @@ impl LinkPrompt {
         id: LinkPromptId,
         allow: bool,
     ) -> LinkOutcome {
+        match self.answer(abilities, id, allow) {
+            LinkAnswer::Stale => LinkOutcome::Stale,
+            LinkAnswer::Dismissed => LinkOutcome::Dismissed,
+            LinkAnswer::Open(link) => match opener.open_url(link.url()).await {
+                Ok(()) => LinkOutcome::Opened,
+                Err(e) => LinkOutcome::OpenFailed(e),
+            },
+        }
+    }
+
+    /// [`Self::decide`] for a caller that must not hold this prompt while the
+    /// system opens the link (a portal may ask first, for as long as it
+    /// likes): the link comes out here and the caller opens it.
+    pub fn answer(&mut self, abilities: &Abilities, id: LinkPromptId, allow: bool) -> LinkAnswer {
         let Some(pending) = self.pending.take_if(|p| p.id == id) else {
-            return LinkOutcome::Stale;
+            return LinkAnswer::Stale;
         };
         if !allow || !abilities.is_granted(&pending.device_id, Ability::Link) {
-            return LinkOutcome::Dismissed;
+            return LinkAnswer::Dismissed;
         }
-        match opener.open_url(pending.link.url()).await {
-            Ok(()) => LinkOutcome::Opened,
-            Err(e) => LinkOutcome::OpenFailed(e),
-        }
+        LinkAnswer::Open(pending.link)
     }
 
     /// The sender withdrew the link. True if it was the pending one.
@@ -314,5 +399,107 @@ impl LinkPrompt {
     /// device's link stays.
     pub fn end_session(&mut self, device_id: &str) {
         self.pending.take_if(|p| p.device_id == device_id);
+    }
+}
+
+/// What a message on the `link` channel led to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkArrival {
+    /// Show this to the person.
+    Prompt(LinkOffer),
+    /// Another link waits for an answer. This one is dropped, and that is not
+    /// the sender's fault.
+    Busy,
+    /// Not a link that may be shown, with the reason. Never the link.
+    Refused(&'static str),
+    /// Dropped: too many in a short time, or links were just stopped.
+    Dropped,
+    /// Close the channel. After [`MAX_BAD_LINKS_IN_A_ROW`] the device is not
+    /// to be asked about again in this session.
+    CloseChannel { ask_again: bool },
+}
+
+/// Why a link was not sent. Never holds the link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum LinkSendError {
+    #[error("Links are not shared with that device.")]
+    NotGranted,
+    #[error("Too many links in a short time. Wait a few seconds.")]
+    RateLimited,
+}
+
+/// One end of one `link` data channel: 5 links in 10 seconds in each
+/// direction, on the caller's clock (the limit of Shared Clipboard).
+#[derive(Debug, Default)]
+pub struct LinkPipe {
+    out_rate: RateLimit,
+    in_rate: RateLimit,
+    bad_in_a_row: u32,
+    limited_in_a_row: u32,
+}
+
+impl LinkPipe {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The one message that carries `link`. The other end checks it again.
+    pub fn send(
+        &mut self,
+        abilities: &Abilities,
+        device_id: &str,
+        link: &PickUpLink,
+        now: Millis,
+    ) -> Result<Vec<u8>, LinkSendError> {
+        if !abilities.is_granted(device_id, Ability::Link) {
+            return Err(LinkSendError::NotGranted);
+        }
+        if !self.out_rate.allow(now) {
+            return Err(LinkSendError::RateLimited);
+        }
+        Ok(link.url().as_str().as_bytes().to_vec())
+    }
+
+    /// One message from the device. Every link goes through
+    /// [`LinkPrompt::offer`], so none is shown before it is checked.
+    pub fn on_message(
+        &mut self,
+        prompt: &mut LinkPrompt,
+        abilities: &Abilities,
+        device_id: &str,
+        display_name: &str,
+        message: &[u8],
+        now: Millis,
+    ) -> LinkArrival {
+        if !self.in_rate.allow(now) {
+            self.limited_in_a_row += 1;
+            if self.limited_in_a_row >= MAX_LIMITED_LINKS_IN_A_ROW {
+                return LinkArrival::CloseChannel { ask_again: true };
+            }
+            return LinkArrival::Dropped;
+        }
+        self.limited_in_a_row = 0;
+        let offered = if message.len() > MAX_LINK_BYTES {
+            Err(LinkError::TooLong.into())
+        } else {
+            std::str::from_utf8(message)
+                .map_err(|_| LinkError::Malformed.into())
+                .and_then(|raw| prompt.offer(abilities, device_id, display_name, raw))
+        };
+        let reason = match offered {
+            Ok(offer) => {
+                self.bad_in_a_row = 0;
+                return LinkArrival::Prompt(offer);
+            }
+            Err(OfferError::Busy) => return LinkArrival::Busy,
+            Err(OfferError::NotGranted) => return LinkArrival::Dropped,
+            Err(OfferError::InvalidName) => "the device's name is not acceptable",
+            Err(OfferError::InvalidLink(e)) => e.reason(),
+        };
+        self.bad_in_a_row += 1;
+        if self.bad_in_a_row >= MAX_BAD_LINKS_IN_A_ROW {
+            return LinkArrival::CloseChannel { ask_again: false };
+        }
+        LinkArrival::Refused(reason)
     }
 }

@@ -39,6 +39,8 @@ cargo run -p openplay-local-send --example send_files -- "Board" a.txt
 
 - Only a click on Send says yes. No key does, no timer, not the status icon,
   and there is no "always".
+- Send is locked while another device controls this computer (touch control).
+  "Do not send" is not.
 - The buttons do nothing for the first 800 ms in a window that has the focus.
   Send also waits until the end of the list was on screen. "Do not send" does
   not wait for that.

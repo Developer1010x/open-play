@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 use openplay_ui as theme;
 
+use crate::pick_up::PickUp;
+
 /// Live figures of a running cast.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CastStats {
@@ -125,6 +127,7 @@ impl std::fmt::Debug for Clip {
 #[derive(Debug, Default)]
 struct Live {
     clip: Clip,
+    pick_up: PickUp,
     files: Files,
     code: Code,
     stats: Option<CastStats>,
@@ -132,6 +135,22 @@ struct Live {
     deadline: Option<Instant>,
     /// The cast goes through a relay, so what it carries crosses the internet.
     via_internet: bool,
+}
+
+/// [`CastControl::pick_up`]'s view into the lock.
+struct PickUpGuard<'a>(MutexGuard<'a, Live>);
+
+impl std::ops::Deref for PickUpGuard<'_> {
+    type Target = PickUp;
+    fn deref(&self) -> &PickUp {
+        &self.0.pick_up
+    }
+}
+
+impl std::ops::DerefMut for PickUpGuard<'_> {
+    fn deref_mut(&mut self) -> &mut PickUp {
+        &mut self.0.pick_up
+    }
 }
 
 /// Handle of one cast. All clones point to the same cast.
@@ -153,6 +172,12 @@ impl CastControl {
 
     fn live(&self) -> MutexGuard<'_, Live> {
         self.live.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Pick Up of this cast. Holds the lock of the whole handle: let go of it
+    /// before calling another method.
+    pub(crate) fn pick_up(&self) -> impl std::ops::DerefMut<Target = PickUp> + '_ {
+        PickUpGuard(self.live())
     }
 
     /// Whether `other` is a handle of the same cast.

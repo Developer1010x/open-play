@@ -222,16 +222,26 @@ pub(super) fn answers<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R 
 /// The name a device gave, on the card of a question. In a low window a long
 /// one is cut short, so that the warnings below it stay in sight.
 pub(super) fn device_name(ui: &mut Ui, name: &str, points: f32) {
-    let room = ui.ctx().screen_rect().height() - below_the_bar(ui.ctx());
-    let rows = match room {
+    let rows = match free_height(ui.ctx()) {
         r if r < 260.0 => 1,
         r if r < LOW => 2,
         _ => 4,
     };
+    name_in_rows(ui, name, points, theme::ACCENT, rows);
+}
+
+/// [`device_name`] in at most `rows` rows, for a question with more to say.
+pub(super) fn name_in_rows(
+    ui: &mut Ui,
+    name: &str,
+    points: f32,
+    colour: egui::Color32,
+    rows: usize,
+) {
     let text = RichText::new(name)
         .size(sized(ui, points))
         .strong()
-        .color(theme::ACCENT);
+        .color(colour);
     let mut job = egui::WidgetText::from(text).into_layout_job(
         ui.style(),
         TextStyle::Body.into(),
@@ -239,6 +249,11 @@ pub(super) fn device_name(ui: &mut Ui, name: &str, points: f32) {
     );
     job.wrap.max_rows = rows;
     ui.label(job);
+}
+
+/// The height of the window below the bar with "Stop control".
+pub(super) fn free_height(ctx: &egui::Context) -> f32 {
+    ctx.screen_rect().height() - below_the_bar(ctx)
 }
 
 /// How much of the window's top the bar with "Stop control" takes. It stays

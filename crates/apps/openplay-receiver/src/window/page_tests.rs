@@ -10,7 +10,7 @@ use egui::{vec2, Event, Id, LayerId, Rect, Vec2};
 use openplay_ui as theme;
 
 use super::errors::tests::technical_words;
-use super::scenes::{scene, Scene, NAMES};
+use super::scenes::{scene, Scene, LONG_HOST, NAMES};
 use super::waiting::{DETAILS, MORE, NOT_LISTED};
 
 /// Window sizes in points, from the smallest window to a 4K board.
@@ -237,10 +237,12 @@ impl Screen {
             if a.rect.left() < -0.5 || a.rect.right() > self.size.x + 0.5 {
                 fault(format!("control cut off at a side: {a:?}"));
             }
-            if a.name.trim().is_empty() {
+            // The box for a link is `openplay-ui`'s: it has no name and is low.
+            let link_box = self.what.starts_with("video-link") && a.name.is_empty();
+            if a.name.trim().is_empty() && !link_box {
                 fault(format!("control without a name: {a:?}"));
             }
-            if touch && a.rect.height() < 47.5 {
+            if touch && a.rect.height() < 47.5 && !link_box {
                 fault(format!("too low for a finger: {a:?}"));
             }
             for b in &page.controls[n + 1..] {
@@ -418,6 +420,52 @@ const ASKED: &[Asked] = &[
         no: "Deny",
     },
     Asked {
+        scene: "link-open",
+        warnings: &[
+            "Open this link?",
+            "name chosen by the sender",
+            "through a relay",
+            "letters of other alphabets",
+            "on this computer or its own network",
+        ],
+        yes: "Open",
+        no: "Dismiss",
+    },
+    Asked {
+        scene: "link-open-room",
+        warnings: &[
+            "Open this link?",
+            "name chosen by the sender",
+            "through a relay",
+            "letters of other alphabets",
+            "on this computer or its own network",
+        ],
+        yes: "Open",
+        no: "Dismiss",
+    },
+    Asked {
+        scene: "link-open-controlled",
+        warnings: &[
+            "Open this link?",
+            "name chosen by the sender",
+            "through a relay",
+            "letters of other alphabets",
+            "on this computer or its own network",
+        ],
+        yes: "Open",
+        no: "Dismiss",
+    },
+    Asked {
+        scene: "link-ask",
+        warnings: &[
+            "Send web links to and from",
+            "opens only if you press Open",
+            "through a relay",
+        ],
+        yes: "Allow",
+        no: "Deny",
+    },
+    Asked {
         scene: "notices-ask",
         warnings: &[
             "notifications here?",
@@ -550,6 +598,58 @@ fn many_files_do_not_push_the_answers_out_of_sight() {
         }
         vec![format!("{}: {hidden:?} not in sight", screen.what)]
     });
+}
+
+/// The end of a host says whose it is: it is in sight however long the host.
+#[test]
+fn the_end_of_a_long_host_is_in_sight() {
+    everywhere(
+        &["link-open", "link-open-room", "link-open-controlled"],
+        |screen, page, _| {
+            let host = page.texts.iter().find(|t| t.text == LONG_HOST);
+            let host = host.expect("the whole host");
+            let end = host.rect.bottom();
+            let line = Rect::from_x_y_ranges(host.rect.x_range(), end - 20.0..=end);
+            if host.clip.expand(1.0).contains_rect(line) {
+                return Vec::new();
+            }
+            vec![format!("{}: {host:?}", screen.what)]
+        },
+    );
+}
+
+/// "Send link" is there with the cast, without a press on "More", and lies on
+/// none of the other controls. It is dead while a device controls this one.
+#[test]
+fn a_link_can_be_sent_from_the_first_level() {
+    let scenes = ["video-link", "video-link-controlled", "video-link-two"];
+    everywhere(&scenes, |screen, page, _| {
+        let mut faults = Vec::new();
+        let send = page.control("Send link");
+        if !send.shown.expand(1.0).contains_rect(send.rect) {
+            faults.push(format!("{}: out of sight: {send:?}", screen.what));
+        }
+        let panel = |c: &&Control| c.layer == send.layer;
+        for a in page.controls.iter().filter(panel) {
+            for b in page.controls.iter().filter(|c| !panel(c)) {
+                let both = a.shown.intersect(b.shown);
+                if a.shown.is_positive() && both.width() > 0.5 && both.height() > 0.5 {
+                    faults.push(format!("{}: {:?} on {:?}", screen.what, a.name, b.name));
+                }
+            }
+        }
+        faults
+    });
+    for (scene, wanted) in [
+        ("video-link", Some("https://example.org/")),
+        ("video-link-controlled", None),
+    ] {
+        let mut screen = Screen::new(scene, (1280.0, 720.0), 1.0, true);
+        let at = screen.frame(vec![]).control("Send link").rect.center();
+        screen.click(at);
+        let sent = (screen.scene.sent)().map(|(_, link)| link);
+        assert_eq!(sent.as_deref(), wanted, "{scene}");
+    }
 }
 
 /// The code is in sight at once, and Cancel can be reached.
@@ -798,6 +898,13 @@ fn a_locked_room_offers_no_more_than_before() {
     let mut screen = Screen::new("failed-cast-details-room", (1920.0, 1080.0), 1.0, true);
     let text = screen.frame(vec![]).all_text();
     assert!(!text.contains("avdec_h264"), "{text}");
+
+    // With a cast: no link can be sent or opened (the network side refuses
+    // Pick Up in room mode), and nothing else came.
+    assert_eq!(
+        room_controls("video-room", false),
+        set(&["Stop", "Draw", "Fullscreen (F11)", MORE, "Mute", "Volume"])
+    );
 
     // The admin has what there was, on both pages.
     let admin = [
