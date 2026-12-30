@@ -12,7 +12,7 @@
 use std::io::BufRead;
 use std::path::PathBuf;
 
-use openplay_airdrop::{Config, Event, Question, Receiver, StartError};
+use openplay_airdrop::{Channels, Config, Event, Question, Receiver, StartError};
 use openplay_crypto::CertificateManager;
 use tokio::sync::mpsc;
 
@@ -40,7 +40,7 @@ async fn main() {
             std::process::exit(1);
         }
     };
-    let (receiver, mut events) = match Receiver::start(config, tls).await {
+    let (receiver, channels) = match Receiver::start(config, tls).await {
         Ok(started) => started,
         Err(e) => {
             eprintln!("could not start: {e}");
@@ -77,14 +77,18 @@ async fn main() {
         }
     });
 
+    let Channels {
+        mut events,
+        mut requests,
+    } = channels;
     let mut open: Option<Question> = None;
     loop {
         tokio::select! {
+            Some(note) = requests.recv() => {
+                println!("{}  {:?} -> {}", note.address, note.request, note.status);
+            }
             event = events.recv() => match event {
                 None => break,
-                Some(Event::Request { address, request, status }) => {
-                    println!("{address}  {request:?} -> {status}");
-                }
                 Some(Event::Question(question)) => {
                     println!("\n{}", question.text());
                     println!("Accept? Type y or n and Enter.");
@@ -93,7 +97,7 @@ async fn main() {
                 Some(Event::Withdrawn { id }) => {
                     if open.as_ref().is_some_and(|q| q.id == id) {
                         open = None;
-                        println!("Nobody answered in time: refused.");
+                        println!("No answer in time, or the sender left: refused.");
                     }
                 }
                 Some(Event::Saved { address, files }) => {

@@ -93,20 +93,36 @@ pub enum Request {
     Other,
 }
 
+/// A request that was answered, and the HTTP status it got. For a log or a
+/// probe; nothing depends on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RequestNote {
+    pub address: IpAddr,
+    pub request: Request,
+    pub status: u16,
+}
+
+/// The two channels of a running receiver.
+pub struct Channels {
+    /// Questions and the outcome of every transfer. None of these is ever
+    /// thrown away: the receiver waits until this channel has room, so read
+    /// it.
+    pub events: mpsc::Receiver<Event>,
+    /// A note for each answered request. When nobody reads them, or they
+    /// come faster than they are read, notes are dropped; a sender can make
+    /// as many as it likes, and that must not cost an [`Event`].
+    pub requests: mpsc::Receiver<RequestNote>,
+}
+
 /// What the receiver tells its caller. No event holds file bytes.
 #[derive(Debug)]
 pub enum Event {
-    /// A request was answered with this HTTP status.
-    Request {
-        address: IpAddr,
-        request: Request,
-        status: u16,
-    },
     /// A sender offers files. Answer with [`Question::accept`] or
     /// [`Question::refuse`]; until then nothing is received.
     Question(Question),
-    /// The question with this id is over without an answer (time limit):
-    /// take it off the screen. An answer to it now changes nothing.
+    /// The question with this id is over without an answer (its time is up,
+    /// or the sender left): take it off the screen. An answer to it now
+    /// changes nothing.
     Withdrawn { id: u64 },
     /// An accepted transfer was saved.
     Saved {
@@ -124,6 +140,7 @@ struct Shared {
     limits: Limits,
     gate: Gate,
     events: mpsc::Sender<Event>,
+    requests: mpsc::Sender<RequestNote>,
     /// How many connections each address has open now.
     per_address: Mutex<HashMap<IpAddr, usize>>,
 }
@@ -181,12 +198,13 @@ impl Receiver {
     /// certificate in `tls` (self-signed: `CertificateManager::server_config`
     /// of `openplay-crypto` fits), and announces the service.
     ///
-    /// Events arrive on the returned channel. If nobody reads it, offers get
-    /// no question and are turned away when their time is up.
+    /// Questions and outcomes arrive on [`Channels::events`]. If nobody
+    /// reads it, offers get no question and are turned away when their time
+    /// is up.
     pub async fn start(
         config: Config,
         tls: Arc<rustls::ServerConfig>,
-    ) -> Result<(Self, mpsc::Receiver<Event>), StartError> {
+    ) -> Result<(Self, Channels), StartError> {
         check_name("computer_name", &config.computer_name).map_err(|_| StartError::BadName)?;
         check_name("model_name", &config.model_name).map_err(|_| StartError::BadName)?;
         if !config.dest.is_dir() {
@@ -242,6 +260,7 @@ impl Receiver {
         };
 
         let (events, events_rx) = mpsc::channel(32);
+        let (requests, requests_rx) = mpsc::channel(64);
         let shared = Arc::new(Shared {
             computer_name: config.computer_name,
             model_name: config.model_name,
@@ -253,6 +272,7 @@ impl Receiver {
             ),
             limits: config.limits,
             events,
+            requests,
             per_address: Mutex::new(HashMap::new()),
         });
         let permits = Arc::new(Semaphore::new(shared.limits.max_connections));
@@ -276,7 +296,10 @@ impl Receiver {
                 tasks,
                 _advertiser: advertiser,
             },
-            events_rx,
+            Channels {
+                events: events_rx,
+                requests: requests_rx,
+            },
         ))
     }
 
@@ -475,7 +498,7 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(stream: S, address: IpAddr, sh
             Request::Upload => upload(&mut conn, &mut body, go, address, shared).await,
             Request::Other => Reply::status(404),
         };
-        let _ = shared.events.try_send(Event::Request {
+        let _ = shared.requests.try_send(RequestNote {
             address,
             request,
             status: reply.status,
@@ -584,9 +607,10 @@ async fn ask<S: AsyncRead + AsyncWrite + Unpin>(
         }) => Some(answered),
         () = conn.peer_left(limits.max_head_bytes) => None,
     };
+    // Never dropped: a prompt left on the screen for a question that is
+    // over would be answered for nothing.
     let withdraw = async {
-        let gone = shared.events.send(Event::Withdrawn { id });
-        let _ = timeout(Duration::from_secs(1), gone).await;
+        let _ = shared.events.send(Event::Withdrawn { id }).await;
     };
     let (outcome, reply) = match answered {
         Some(Ok(Some(true))) => (
@@ -631,14 +655,14 @@ async fn upload<S: AsyncRead + AsyncWrite + Unpin>(
     drop(turn);
     match result {
         Ok(files) => {
-            let _ = shared.events.try_send(Event::Saved { address, files });
+            let _ = shared.events.send(Event::Saved { address, files }).await;
             Reply {
                 close: true,
                 ..Reply::status(200)
             }
         }
         Err(error) => {
-            let _ = shared.events.try_send(Event::Failed { address, error });
+            let _ = shared.events.send(Event::Failed { address, error }).await;
             let status = match error {
                 UploadError::TooBig => 413,
                 UploadError::Stalled | UploadError::TooLong => 408,

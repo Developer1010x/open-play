@@ -9,7 +9,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use openplay_airdrop::cpio::write::{end, newc, FILE, FOLDER, SYMLINK};
-use openplay_airdrop::{gzip, Config, Event, Limits, Question, Receiver, Request, UploadError};
+use openplay_airdrop::{
+    gzip, Config, Event, Limits, Question, Receiver, Request, RequestNote, UploadError,
+};
 use openplay_crypto::CertificateManager;
 use plist::{Dictionary, Value};
 use rustls::pki_types::ServerName;
@@ -25,6 +27,7 @@ use tokio_rustls::TlsConnector;
 struct Rig {
     _receiver: Receiver,
     events: mpsc::Receiver<Event>,
+    requests: mpsc::Receiver<RequestNote>,
     dir: tempfile::TempDir,
     addr: SocketAddr,
 }
@@ -46,7 +49,7 @@ async fn rig(limits: Limits) -> Rig {
         .unwrap()
         .server_config()
         .unwrap();
-    let (receiver, events) = Receiver::start(config, tls).await.unwrap();
+    let (receiver, channels) = Receiver::start(config, tls).await.unwrap();
     let addr = *receiver
         .local_addrs()
         .iter()
@@ -54,14 +57,15 @@ async fn rig(limits: Limits) -> Rig {
         .expect("an IPv4 loopback address");
     Rig {
         _receiver: receiver,
-        events,
+        events: channels.events,
+        requests: channels.requests,
         dir,
         addr,
     }
 }
 
 impl Rig {
-    /// The next question, skipping the notes about answered requests.
+    /// The next question, skipping any other event.
     async fn question(&mut self) -> Question {
         loop {
             match timeout(Duration::from_secs(10), self.events.recv()).await {
@@ -72,14 +76,11 @@ impl Rig {
         }
     }
 
-    /// The next event that is not a note about an answered request.
+    /// The next event.
     async fn outcome(&mut self) -> Event {
-        loop {
-            match timeout(Duration::from_secs(10), self.events.recv()).await {
-                Ok(Some(Event::Request { .. })) => {}
-                Ok(Some(event)) => return event,
-                other => panic!("no event: {other:?}"),
-            }
+        match timeout(Duration::from_secs(10), self.events.recv()).await {
+            Ok(Some(event)) => event,
+            other => panic!("no event: {other:?}"),
         }
     }
 
@@ -450,14 +451,10 @@ async fn an_upload_with_no_accepted_offer_is_refused() {
     let packed = archive(&[("./a.txt", FILE, b"x")]);
     assert_eq!(post_chunked(&mut c, "/Upload", &packed).await.0, 403);
     assert!(rig.saved().is_empty());
-    assert!(rig.drain().iter().all(|e| matches!(
-        e,
-        Event::Request {
-            request: Request::Upload,
-            status: 403,
-            ..
-        }
-    )));
+    assert!(rig.drain().is_empty());
+    let note = rig.requests.try_recv().unwrap();
+    assert_eq!((note.request, note.status), (Request::Upload, 403));
+    assert!(note.address.is_loopback());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -531,6 +528,43 @@ async fn no_new_question_right_after_another() {
     assert!(!rig.drain().iter().any(|e| matches!(e, Event::Question(_))));
     sleep(Duration::from_millis(900)).await;
     assert_eq!(ask(&mut rig, &mut c, &files, true).await, 200);
+}
+
+/// However many requests are made while the caller is not reading, the
+/// news that files were saved is not lost.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_outcome_of_a_transfer_is_never_dropped_for_request_notes() {
+    let mut rig = rig(Limits {
+        max_requests: 200,
+        ..quick()
+    })
+    .await;
+    let mut c = connect(rig.addr).await;
+    assert_eq!(ask(&mut rig, &mut c, &[("a.txt", false)], true).await, 200);
+    rig.drain();
+    // Nobody reads while another connection makes 100 requests.
+    let mut noisy = connect(rig.addr).await;
+    for _ in 0..100 {
+        assert_eq!(post(&mut noisy, "/Discover", b"").await.0, 200);
+    }
+    let packed = archive(&[("./a.txt", FILE, b"hello")]);
+    let upload = tokio::spawn(async move { post_chunked(&mut c, "/Upload", &packed).await.0 });
+    sleep(Duration::from_millis(500)).await;
+    let mut seen = rig.drain();
+    // The notes are the ones that give way: at most a channel's worth is kept.
+    let mut notes = 0;
+    while rig.requests.try_recv().is_ok() {
+        notes += 1;
+    }
+    assert!(notes > 0 && notes < 100, "{notes} notes kept");
+    assert_eq!(upload.await.unwrap(), 200);
+    sleep(Duration::from_millis(200)).await;
+    seen.extend(rig.drain());
+    assert!(
+        seen.iter().any(|e| matches!(e, Event::Saved { .. })),
+        "the Saved event was lost"
+    );
+    assert_eq!(rig.saved(), ["a.txt"]);
 }
 
 // ── Hostile uploads, each after an accepted offer ──

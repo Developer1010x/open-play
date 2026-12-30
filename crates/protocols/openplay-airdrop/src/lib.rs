@@ -31,5 +31,7 @@ mod upload;
 pub use gate::Question;
 pub use limits::{Limits, MAX_PATH_BYTES, RATIO_SLACK};
 pub use message::{MessageError, OfferedFile};
-pub use server::{Config, Event, Receiver, Request, StartError, DEFAULT_PORT};
+pub use server::{
+    Channels, Config, Event, Receiver, Request, RequestNote, StartError, DEFAULT_PORT,
+};
 pub use upload::{gzip, unpack, SavedFile, UploadError};
