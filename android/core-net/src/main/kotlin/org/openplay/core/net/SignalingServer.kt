@@ -179,6 +179,8 @@ class SignalingServer private constructor(
     /** The raw TCP socket of each live connection, and its threads, so [close] can end them. */
     private val sockets = ConcurrentHashMap<ConnectionId, Socket>()
     private val threads = ConcurrentHashMap.newKeySet<Thread>()
+    /** The connections in [sockets] that came in through [feed]. */
+    private val fed = ConcurrentHashMap.newKeySet<ConnectionId>()
     // Cancelled alarms are dropped at once (every message and write sets one), not
     // kept until their delay ends.
     private val timers = ScheduledThreadPoolExecutor(1) { r -> Thread(r, "openplay-signaling-timers").apply { isDaemon = true } }
@@ -298,6 +300,18 @@ class SignalingServer private constructor(
 
     /** Stops accepting and drops every connection, including readers waiting on a full [events] queue. */
     override fun close() {
+    /**
+     * Ends every fed connection that [keep] does not name (Reach turned off):
+     * one past its upgrade as [ConnectionHandle.close] does, so that a refusal
+     * already queued still goes out, one still in its handshake at once.
+     */
+    fun closeFed(keep: (ConnectionId) -> Boolean) {
+        for (id in fed) {
+            if (keep(id)) continue
+            handles[id]?.close() ?: sockets[id]?.let(::kill)
+        }
+    }
+
         if (!stopped.compareAndSet(false, true)) return
         try {
             listener.close()
@@ -350,7 +364,9 @@ class SignalingServer private constructor(
         sockets[id] = raw
         val release = {
             sockets.remove(id)
+        if (viaFeed) fed += id
             giveIpSlot(ip)
+            fed -= id
             connectionSlots.release()
             releaseMore()
         }

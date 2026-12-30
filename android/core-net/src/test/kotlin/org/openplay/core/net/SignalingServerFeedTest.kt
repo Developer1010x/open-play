@@ -148,6 +148,57 @@ class SignalingServerFeedTest {
     }
 
     @Test
+    fun `closing the fed ones keeps those named and every TCP sender`() {
+        start()
+        val (kept, keptStream) = fedClient()
+        val (dropped, droppedStream) = fedClient()
+        val tcp = TestClient(server.port, identity.fingerprint).also { clients += it }
+        kept.sendText(SignalingServerTest.REQUEST)
+        val a = nextMessage()
+        dropped.sendText(SignalingServerTest.REQUEST)
+        val b = nextMessage()
+        tcp.sendText(SignalingServerTest.REQUEST)
+        val c = nextMessage()
+        server.transport.send(b.connection, SignalingMessage.SessionReject(RejectReason.BUSY))
+
+        server.closeFed { it == a.connection }
+        // What was already queued, a refusal among it, still goes out first.
+        assertEquals("""{"type":"session_reject","reason":"busy"}""", dropped.nextNotPing()!!.text())
+        val closed = generateSequence { events.poll(5, TimeUnit.SECONDS) }.filterIsInstance<ServerEvent.Closed>().first()
+        assertEquals(b.connection, closed.connection)
+        awaitAbort(droppedStream)
+        assertEquals(0, keptStream.aborts.get())
+        assertTrue(server.handle(a.connection)!!.isConnected)
+        assertTrue(server.handle(c.connection)!!.isConnected)
+    }
+
+    @Test
+    fun `turning Reach off ends a relayed connection that never asked anything`() {
+        start()
+        val engine = java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(PairingEngine::class.java)) { _, _, _ ->
+            error("nothing is asked of the pairing library")
+        } as PairingEngine
+        val remembered = object : RememberedSenders {
+            override fun secret(senderId: String): ByteArray? = null
+            override fun remember(senderId: String, secret: ByteArray) = Unit
+        }
+        val gate = Gate(GateConfig("Phone"), engine, remembered, identity.fingerprint, server.transport)
+        ReceiverSession(server, events, gate).start().use { session ->
+            session.setReach(true)
+            val (_, stream) = fedClient()
+            assertEquals(0, stream.aborts.get())
+            session.setReach(false)
+            awaitAbort(stream)
+        }
+    }
+
+    private fun awaitAbort(stream: Pair) {
+        val by = System.nanoTime() + 8_000_000_000
+        while (stream.aborts.get() == 0 && System.nanoTime() < by) Thread.sleep(20)
+        assertTrue(stream.aborts.get() > 0, "the stream was not aborted")
+    }
+
+    @Test
     fun `the relayed address block is 100 colon colon slash 64 and nothing else`() {
         assertEquals(InetAddress.getByName("100::7"), fedAddress(7))
         assertEquals(InetAddress.getByName("100::1:0:0:0"), fedAddress(1L shl 48))
