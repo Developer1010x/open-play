@@ -178,6 +178,15 @@ that macOS ships (CUPS):
 
 That is a test with CUPS on the same computer. It says nothing about an iPhone.
 
+After a security audit on 30 December 2026 (nothing could be saved without
+`accept`; the findings were ways to flood a person with questions or to keep
+the one place taken), the probe's limits and its stop on Ctrl-C and `kill`
+were tried with `--loopback` only. That the goodbye reaches other computers
+when the probe is stopped has **not** been tried on a real network with
+`_ipp._tcp`; two tests with a browser in the same process show it for the
+advertiser, under a service type that is not a printer
+(`cargo test -p openplay-ipp --lib advertise -- --ignored`).
+
 The probe was tested that way, not `PrintInbox`: the server with the question
 has only run against the client in `tests/loopback.rs`, in one process. Built
 and tested on macOS only; not built on Linux or Windows.
