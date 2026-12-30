@@ -26,6 +26,7 @@ use openplay_abilities::input::{encode_heartbeat, INPUT_CHANNEL_LABEL};
 use openplay_abilities::notice_sync::{encode_post, sanitize, RawNotice, NOTICES_CHANNEL_LABEL};
 use openplay_abilities::platform::fake::{FakeInputInjector, FakeUrlOpener};
 use openplay_abilities::platform::{open_link_with, InputEvent};
+use openplay_abilities::quick_send::{Flush, Outbox};
 use openplay_abilities::{validate_link, Ability, LINK_CHANNEL_LABEL};
 use openplay_pipeline::{
     create_data_channel, DataChannel, DataChannelEvent, DataChannelEvents, SoundSenderPipeline,
@@ -832,6 +833,21 @@ async fn the_end_of_the_session_ends_a_grant_with_no_channel_open() {
     }
 }
 
+/// Sends one link message. A channel that is still busy with the message
+/// before is tried again, as `Outbox` does in the app.
+async fn say(channel: &DataChannel, message: &[u8]) {
+    let mut outbox = Outbox::new();
+    outbox.queue([message.to_vec()]);
+    let sent = async {
+        while !outbox.is_empty() {
+            assert_ne!(outbox.flush(channel), Flush::Closed);
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    };
+    let sent = tokio::time::timeout(DEADLINE, sent).await;
+    sent.expect("the message leaves");
+}
+
 impl Phone {
     /// Pick Up asked for, allowed, and its channel open.
     async fn pick_up(&mut self) -> (DataChannel, DataChannelEvents) {
@@ -861,7 +877,7 @@ async fn a_link_crosses_the_link_channel_both_ways_and_opens_only_after_open() {
     let (channel, mut events) = phone.pick_up().await;
 
     // 1. From the device: shown with its host, and nothing opened.
-    channel.send(b"https://example.org/a?b=1").unwrap();
+    say(&channel, b"https://example.org/a?b=1").await;
     let shown = phone.shown_link().await;
     assert_eq!(shown.sender_name, "Guest");
     assert_eq!(shown.offer.host, "example.org");
@@ -869,7 +885,7 @@ async fn a_link_crosses_the_link_channel_both_ways_and_opens_only_after_open() {
     assert!(!format!("{:?}", phone.session.phone.view_now()).contains("example"));
 
     // 2. A second one while it waits is dropped; the first stays.
-    channel.send(b"https://two.example/").unwrap();
+    say(&channel, b"https://two.example/").await;
     phone.noted("one is waiting already").await;
     assert_eq!(phone.shown_link().await, shown);
     assert!(phone.opener.opened().is_empty(), "opened without Open");
@@ -889,7 +905,7 @@ async fn a_link_crosses_the_link_channel_both_ways_and_opens_only_after_open() {
     assert!(phone.session.phone.view_now().link.is_none());
 
     // 4. Dismiss opens nothing.
-    channel.send(b"https://three.example/").unwrap();
+    say(&channel, b"https://three.example/").await;
     let id = phone.shown_link().await.offer.id;
     phone.session.phone.link.answer(me(), id, false);
     assert!(phone.session.phone.view_now().link.is_none());
@@ -907,7 +923,7 @@ async fn a_link_crosses_the_link_channel_both_ways_and_opens_only_after_open() {
 
     // 6. Stop here takes a waiting link down with it, tells the device,
     //    closes the channel, and stands for the rest of the cast.
-    channel.send(b"https://four.example/").unwrap();
+    say(&channel, b"https://four.example/").await;
     let id = phone.shown_link().await.offer.id;
     phone.session.stop_phone_ability(me(), Ability::Link);
     let view = phone.session.phone.view_now();
@@ -957,7 +973,9 @@ async fn a_link_channel_without_allow_is_closed_and_a_deny_stands() {
         phone.send(ability_message(LINK_CHANNEL_LABEL, AbilityAction::Request));
         assert!(phone.session.phone.view_now().ask.is_none());
     }
-    assert!(phone.open(LINK_CHANNEL_LABEL).await.is_none());
+    // The accept rule itself, not a second channel: `webrtcbin` may never
+    // report one that reuses a refused channel's stream (`data_channel.rs`).
+    assert!(!phone.session.phone_flags(me()).allows(LINK_CHANNEL_LABEL));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -970,7 +988,7 @@ async fn hostile_links_raise_no_prompt_and_close_the_link_channel() {
         "https://good.com@evil.com/",
         "https://example.org/\u{202E}gpj",
     ] {
-        channel.send(bad.as_bytes()).unwrap();
+        say(&channel, bad.as_bytes()).await;
     }
     phone
         .pump(|p| {
@@ -995,7 +1013,7 @@ async fn hostile_links_raise_no_prompt_and_close_the_link_channel() {
 async fn the_end_of_the_session_withdraws_a_waiting_link() {
     let mut phone = cast().await;
     let (channel, _events) = phone.pick_up().await;
-    channel.send(b"https://example.org/").unwrap();
+    say(&channel, b"https://example.org/").await;
     let id = phone.shown_link().await.offer.id;
     phone.session.tear_down(me(), SessionEndReason::UserStopped);
     let view = phone.session.phone.view_now();
