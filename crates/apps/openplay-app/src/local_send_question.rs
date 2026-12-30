@@ -139,6 +139,13 @@ impl QuestionWindow {
                     }
                 });
             });
+        let font = egui::TextStyle::Monospace.resolve(ui.style());
+        if !ui.fonts(|f| question.files.iter().all(|i| f.has_glyphs(&font, &i.name))) {
+            ui.label(
+                RichText::new("Boxes in a name are characters that cannot be shown here.")
+                    .color(theme::WARNING),
+            );
+        }
         ui.label(
             RichText::new(
                 "The program chose the files and their names. The receiver asks its own user \
@@ -443,6 +450,25 @@ pub(crate) mod tests {
             for key in [Key::Enter, Key::Space] {
                 assert_ne!(screen.press(&q, key), Some(true));
             }
+        }
+    }
+
+    #[test]
+    fn a_name_the_font_cannot_draw_gets_a_warning() {
+        const WARNING: &str = "Boxes in a name are characters that cannot be shown here.";
+        for (name, expected) in [("caf\u{e9}.txt", false), ("\u{6587}.txt", true)] {
+            let mut screen = Screen::new();
+            let mut q = question(1, 1);
+            q.files = vec![FileItem {
+                name: name.into(),
+                size: 10,
+            }]
+            .into();
+            for _ in 0..3 {
+                screen.frame(&q, vec![]);
+            }
+            let shown = screen.texts.iter().any(|(t, _)| t == WARNING);
+            assert_eq!(shown, expected, "{name}");
         }
     }
 

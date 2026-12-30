@@ -160,7 +160,8 @@ What it cannot do:
 - A program with the token learns the names of the receivers near you, for as
   long as it asks.
 - The names in the question are chosen by the program. OpenPlay does not look
-  at what is in a file.
+  at what is in a file. Characters of a name that the font cannot draw are shown
+  as boxes, with a line that says so.
 
 The code: `crates/net/openplay-local-send` (endpoint and client),
 `crates/apps/openplay-app/src/local_send.rs` and `local_send_question.rs`.
