@@ -394,6 +394,7 @@ fn main() -> anyhow::Result<()> {
         Box::new(|cc| {
             let sender = SenderApp::new(cc, config.clone());
             theme::apply_touch_sizes(&cc.egui_ctx);
+            theme::use_system_clipboard(&cc.egui_ctx);
             let shell = theme::Shell::new(&cc.egui_ctx, theme::Host::App, &config, config_path);
             #[cfg(target_os = "linux")]
             let tray = Some(tray::start(&cc.egui_ctx));
