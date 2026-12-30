@@ -602,13 +602,10 @@ async fn receive<S: AsyncRead + AsyncWrite + Unpin>(
     body: &mut Body,
 ) -> u16 {
     let spooling = spool_document(shared, id, declared, first, conn, body);
-    let spooled = match tokio::time::timeout(DOCUMENT_TIMEOUT, spooling).await {
-        Ok(spooled) => spooled,
-        Err(_) => {
-            shared.spool.remove(&shared.spool.path(id.0));
-            Err(status::BAD_REQUEST)
-        }
-    };
+    // Out of time, the unfinished file goes with the dropped future.
+    let spooled = tokio::time::timeout(DOCUMENT_TIMEOUT, spooling)
+        .await
+        .unwrap_or(Err(status::BAD_REQUEST));
     let (path, format, size) = match spooled {
         Ok(spooled) => spooled,
         Err(code) => {
@@ -677,30 +674,43 @@ async fn spool_document<S: AsyncRead + AsyncWrite + Unpin>(
         .spool
         .create(id.0)
         .map_err(|_| status::INTERNAL_ERROR)?;
+    // Before the file, so that the file is closed first when both go.
+    let mut unfinished = Unfinished {
+        spool: &shared.spool,
+        path: Some(path),
+    };
     let mut file = tokio::fs::File::from_std(file);
     let mut size = 0u64;
-    let written: Result<(), u16> = async {
-        let mut chunk = start.as_slice();
-        loop {
-            file.write_all(chunk)
-                .await
-                .map_err(|_| status::INTERNAL_ERROR)?;
-            size += chunk.len() as u64;
-            match conn.read_body(body, &mut step).await {
-                Ok(0) => break,
-                Ok(n) => chunk = &step[..n],
-                Err(_) => return Err(status::BAD_REQUEST),
-            }
+    let mut chunk = start.as_slice();
+    loop {
+        file.write_all(chunk)
+            .await
+            .map_err(|_| status::INTERNAL_ERROR)?;
+        size += chunk.len() as u64;
+        match conn.read_body(body, &mut step).await {
+            Ok(0) => break,
+            Ok(n) => chunk = &step[..n],
+            Err(_) => return Err(status::BAD_REQUEST),
         }
-        file.flush().await.map_err(|_| status::INTERNAL_ERROR)
     }
-    .await;
-    drop(file);
-    match written {
-        Ok(()) => Ok((path, format, size)),
-        Err(code) => {
-            shared.spool.remove(&path);
-            Err(code)
+    file.flush().await.map_err(|_| status::INTERNAL_ERROR)?;
+    let path = unfinished.path.take().ok_or(status::INTERNAL_ERROR)?;
+    Ok((path, format, size))
+}
+
+/// A spool file that is being written. Unless the document arrived in full
+/// (`path` taken out), the file is deleted when this goes: on an error, when
+/// the document runs out of time, and when the Print Inbox is dropped while
+/// the document is on its way.
+struct Unfinished<'a> {
+    spool: &'a Spool,
+    path: Option<PathBuf>,
+}
+
+impl Drop for Unfinished<'_> {
+    fn drop(&mut self) {
+        if let Some(path) = &self.path {
+            self.spool.remove(path);
         }
     }
 }
@@ -807,5 +817,34 @@ mod tests {
         assert_eq!(shared.gate().questions(), 0);
         assert_eq!(spooled(dirs.path()), 0);
         assert!(shared.gate().in_cooldown(sender(), Instant::now()));
+    }
+
+    #[tokio::test]
+    async fn a_document_on_its_way_is_deleted_when_the_inbox_stops() {
+        let dirs = tempfile::tempdir().unwrap();
+        let (shared, _state) = shared(dirs.path());
+        let (mut client, serving) = connect(&shared);
+        let attributes = Message::new([2, 0], op::PRINT_JOB, 1).encode();
+        client
+            .write_all(&head(attributes.len() + 1_000_000))
+            .await
+            .unwrap();
+        client.write_all(&attributes).await.unwrap();
+        client
+            .write_all(b"%PDF-1.7\nthe start of it")
+            .await
+            .unwrap();
+        for _ in 0..500 {
+            if spooled(dirs.path()) == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(spooled(dirs.path()), 1);
+
+        // What dropping a PrintInbox does to every connection.
+        serving.abort();
+        assert!(serving.await.unwrap_err().is_cancelled());
+        assert_eq!(spooled(dirs.path()), 0);
     }
 }
