@@ -215,6 +215,9 @@ anyhow = "1"
 # Misc
 uuid = { version = "1", features = ["v4"] }
 url = "2"
+# Quick Send compression (openplay-abilities only). A git revision until
+# openpresser is on crates.io; then a version. `deny.toml` allows the source.
+openpresser = { git = "https://github.com/Developer1010x/open-presser", rev = "c2d6327a947b8b407cc7618300bb6b00fcdc9413", default-features = false }
 bytes = "1"
 base64 = "0.22"
 tempfile = "3"

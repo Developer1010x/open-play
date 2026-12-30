@@ -14,6 +14,8 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 sha2 = { workspace = true }
 url = { workspace = true }
+# Compressed blocks of Quick Send (quick_send/block.rs).
+openpresser = { workspace = true }
 # `PairedStore`: an "always" grant needs a remembered device.
 openplay-crypto = { workspace = true }
 # `check_name`: the one rule for a name shown on a prompt.
