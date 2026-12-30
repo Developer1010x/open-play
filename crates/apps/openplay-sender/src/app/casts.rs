@@ -210,7 +210,9 @@ impl SenderApp {
             framerate: fps,
             force_sw_encode: force_sw,
             display_name: self.config.display_name.clone(),
-            share_audio: self.share_audio,
+            // A shortcut can switch it on where the box is not shown. A cast with it
+            // would only fail there.
+            share_audio: self.share_audio && openplay_pipeline::system_audio_supported(),
             crop: self.crop,
             max_height: self.quality.max_height(),
             second_screen: self.second_screen,

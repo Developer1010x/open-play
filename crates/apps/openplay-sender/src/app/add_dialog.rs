@@ -34,6 +34,8 @@ pub(super) fn field(ui: &mut egui::Ui, name: &str, text: &mut String, hint: &str
     let label = ui.label(name);
     let edit = egui::TextEdit::singleline(text)
         .hint_text(hint)
+        .margin(egui::Margin::symmetric(8.0, 4.0))
+        .vertical_align(egui::Align::Center)
         .desired_width(f32::INFINITY)
         .min_size(theme::touch_size(ui, Vec2::ZERO));
     let response = ui.add(edit).labelled_by(label.id);

@@ -152,7 +152,7 @@ impl SenderApp {
             let since = *self.empty_since.get_or_insert_with(Instant::now);
             theme::card(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.spinner();
+                    ui.add(egui::Spinner::new().size(20.0));
                     ui.label("Looking for screens...");
                 });
                 if since.elapsed() >= HINT_AFTER {
@@ -256,9 +256,13 @@ fn receiver_row(
                     ui.label(RichText::new(label_text).size(18.0).strong());
                     ui.label(RichText::new(&about).color(theme::MUTED));
                 });
-                if selected {
-                    theme::show_mark(ui, theme::Mark::Check, TICK, theme::TEXT);
-                }
+                // Drawn in no colour on the others, so that all rows are as high.
+                let tick = if selected {
+                    theme::TEXT
+                } else {
+                    egui::Color32::TRANSPARENT
+                };
+                theme::show_mark(ui, theme::Mark::Check, TICK, tick);
             });
         });
 

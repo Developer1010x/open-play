@@ -66,7 +66,12 @@ impl SenderApp {
             .casts
             .iter()
             .any(|cast| cast.control.clipboard_read_since().is_some());
+        // Said already by its box for the code, with Cancel in the bar below.
+        let asking = self.casts.iter().position(|c| c.control.wants_code());
         for (index, cast) in self.casts.iter().enumerate() {
+            if Some(index) == asking {
+                continue;
+            }
             theme::card(ui, |ui| {
                 let (heading, state) = errors::live(&cast.control, cast.files_only, &cast.status);
                 let heading = format!("{heading} {}", cast.name);
