@@ -1,7 +1,7 @@
 //! The files of one send: opened for reading when NekoDrop names them, and
 //! handed to OpenPlay piece by piece once its user pressed Send.
 
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::{self, Read};
 use std::path::Path;
 #[cfg(any(windows, test))]
@@ -64,8 +64,10 @@ fn may_be_opened(path: &Path, name: &str) -> bool {
     }
 }
 
-/// Opens `path` for reading, if it is a plain file. A link is refused, not
-/// followed.
+/// Opens `path` for reading, if it is a plain file. A link at the last name
+/// is not followed: the link itself is opened, or the system refuses, and
+/// what was opened is then checked. A link in a folder name above it is
+/// followed, as for any program.
 pub fn open(path: &Path) -> Result<(FileItem, Outgoing), Refused> {
     let name = path
         .file_name()
@@ -81,12 +83,30 @@ pub fn open(path: &Path) -> Result<(FileItem, Outgoing), Refused> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Err(Refused::NotAFile),
         Err(_) => Err(Refused::Unreadable),
     };
-    is_file(std::fs::symlink_metadata(path))?;
-    let file = File::open(path).map_err(|e| match e.kind() {
-        io::ErrorKind::NotFound => Refused::NotAFile,
-        _ => Refused::Unreadable,
-    })?;
-    // Asked again of the open file: the name may point elsewhere by now.
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Not through a link, and never waiting for the other end of a FIFO.
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_OPEN_REPARSE_POINT: open a link itself, never its target.
+        options.custom_flags(0x0020_0000);
+    }
+    let file = match options.open(path) {
+        Ok(file) => file,
+        // Which of the two it is, the name tells: nothing is opened by it.
+        Err(_) => {
+            return Err(is_file(std::fs::symlink_metadata(path))
+                .map_or_else(|e| e, |_| Refused::Unreadable))
+        }
+    };
+    // Asked of what was opened, not of the name, which may be another file
+    // by now.
     let size = is_file(file.metadata())?.len();
     let item = FileItem {
         name: name.to_string(),

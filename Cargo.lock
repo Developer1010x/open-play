@@ -3558,6 +3558,7 @@ dependencies = [
 name = "openplay-nekodrop-plugin"
 version = "0.3.0-beta"
 dependencies = [
+ "libc",
  "openplay-abilities",
  "openplay-local-send",
  "serde",
