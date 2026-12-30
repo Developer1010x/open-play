@@ -94,7 +94,8 @@ impl QuestionSlot {
         self.shown.map(|(q, _)| q)
     }
 
-    /// Whether the shown question has been up long enough to be answered.
+    /// Whether the shown question has been up long enough to be answered. Time
+    /// while the PC app shows another page counts too.
     pub(super) fn armed(&self, now: Instant) -> bool {
         self.shown
             .is_some_and(|(_, since)| now.duration_since(since) >= ARM_AFTER)
