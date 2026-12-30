@@ -868,6 +868,7 @@ fn files_frame_fixtures() {
         (
             "offer_part",
             Control::OfferPart {
+                z: Vec::new(),
                 v: FRAME_VERSION,
                 seq: 0,
                 files: vec![
@@ -879,6 +880,7 @@ fn files_frame_fixtures() {
         (
             "offer_part_empty",
             Control::OfferPart {
+                z: Vec::new(),
                 v: FRAME_VERSION,
                 seq: 7,
                 files: vec![],
@@ -887,6 +889,7 @@ fn files_frame_fixtures() {
         (
             "offer_part_escapes",
             Control::OfferPart {
+                z: Vec::new(),
                 v: FRAME_VERSION,
                 seq: u32::MAX,
                 files: vec![entry(
@@ -904,7 +907,7 @@ fn files_frame_fixtures() {
                 total: u64::MAX,
             },
         ),
-        ("accept", Control::Accept),
+        ("accept", Control::Accept { z: None }),
         ("decline", Control::Decline),
         ("file_begin", Control::FileBegin { index: 3 }),
         ("file_end", Control::FileEnd { index: 0 }),
@@ -1282,6 +1285,7 @@ fn files_frame_fixtures() {
 
     // Writing: what cannot be written.
     let many = Control::OfferPart {
+        z: Vec::new(),
         v: FRAME_VERSION,
         seq: 0,
         files: (0..400)
@@ -1808,6 +1812,7 @@ fn sha(bytes: &[u8]) -> [u8; 32] {
 fn one_file_offer(path: &[&str], content: &[u8]) -> Vec<Step> {
     vec![
         Step::Frame(control(Control::OfferPart {
+            z: Vec::new(),
             v: FRAME_VERSION,
             seq: 0,
             files: vec![FileEntry {
@@ -2024,6 +2029,7 @@ fn files_transfer_fixtures() {
         receiver_script(
             "empty_path",
             vec![Step::Frame(control(Control::OfferPart {
+                z: Vec::new(),
                 v: FRAME_VERSION,
                 seq: 0,
                 files: vec![FileEntry {
@@ -2037,6 +2043,7 @@ fn files_transfer_fixtures() {
             "count_mismatch",
             vec![
                 Step::Frame(control(Control::OfferPart {
+                    z: Vec::new(),
                     v: FRAME_VERSION,
                     seq: 0,
                     files: vec![entry_for("a", 5)],
@@ -2048,6 +2055,7 @@ fn files_transfer_fixtures() {
             "total_mismatch",
             vec![
                 Step::Frame(control(Control::OfferPart {
+                    z: Vec::new(),
                     v: FRAME_VERSION,
                     seq: 0,
                     files: vec![entry_for("a", 5)],
@@ -2059,6 +2067,7 @@ fn files_transfer_fixtures() {
             "total_overflow",
             vec![
                 Step::Frame(control(Control::OfferPart {
+                    z: Vec::new(),
                     v: FRAME_VERSION,
                     seq: 0,
                     files: vec![entry_for("a", u64::MAX), entry_for("b", 1)],
@@ -2076,6 +2085,7 @@ fn files_transfer_fixtures() {
         receiver_script(
             "seq_skipped",
             vec![Step::Frame(control(Control::OfferPart {
+                z: Vec::new(),
                 v: FRAME_VERSION,
                 seq: 1,
                 files: vec![entry_for("a", 5)],
@@ -2086,6 +2096,7 @@ fn files_transfer_fixtures() {
             with(
                 one_file_offer(&["a.txt"], content),
                 vec![Step::Frame(control(Control::OfferPart {
+                    z: Vec::new(),
                     v: FRAME_VERSION,
                     seq: 1,
                     files: vec![],
@@ -2094,7 +2105,7 @@ fn files_transfer_fixtures() {
         ),
         receiver_script(
             "sender_sends_accept",
-            vec![Step::Frame(control(Control::Accept))],
+            vec![Step::Frame(control(Control::Accept { z: None }))],
         ),
         receiver_script(
             "sender_sends_fail",

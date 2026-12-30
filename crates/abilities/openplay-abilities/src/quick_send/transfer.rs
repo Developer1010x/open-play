@@ -425,6 +425,13 @@ impl QuickSend {
         Ok(())
     }
 
+    /// How many bytes the file in progress still lacks. `None` if no file of
+    /// transfer `id` is in progress.
+    pub fn bytes_owed_for_current_file(&self, id: TransferId) -> Option<u64> {
+        let a = self.active.as_ref().filter(|a| a.id == id)?;
+        (a.state == TransferState::Receiving).then(|| a.files[a.next].size - a.received)
+    }
+
     /// The sender says the current file is complete. Size and SHA-256 are
     /// checked here; only on success does the caller rename the temp file.
     pub fn end_file(&mut self, id: TransferId) -> Result<VerifiedFile, ReceiveError> {

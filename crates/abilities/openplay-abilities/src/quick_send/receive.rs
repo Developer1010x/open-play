@@ -19,6 +19,9 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use openpresser::{BlockKind, Decoder};
+
+use super::block::{Assembly, BLOCK_FRAME_TYPE, COMPRESSION_NAME};
 use super::dest::{create_folder_root, create_temp, ensure_subdir, install};
 use super::frame::{Control, FailCode, FileEntry, Frame};
 use super::transfer::{
@@ -78,6 +81,15 @@ struct OpenFile {
     folder: PathBuf,
     temp: PathBuf,
     file: File,
+    /// The compressed block being put together, freed with the file.
+    block: Assembly,
+}
+
+/// What restoring compressed blocks takes, kept from one block to the next.
+#[derive(Default)]
+struct Unpacker {
+    decoder: Decoder,
+    plain: Vec<u8>,
 }
 
 /// One incoming transfer on one `files` channel.
@@ -93,6 +105,10 @@ pub struct Receiver {
     acked: u64,
     saved: usize,
     outbox: Vec<Vec<u8>>,
+    /// The sender offered a compressed format this build reads.
+    offered_compression: bool,
+    /// Set once that was accepted; only then is `0x03` read.
+    unpacker: Option<Box<Unpacker>>,
 }
 
 // By hand: the fields hold paths and names chosen by the sender.
@@ -122,6 +138,8 @@ impl Receiver {
             acked: 0,
             saved: 0,
             outbox: Vec::new(),
+            offered_compression: false,
+            unpacker: None,
         }
     }
 
@@ -148,12 +166,18 @@ impl Receiver {
         message: &[u8],
         now: Millis,
     ) -> ReceiverEvent {
+        if message.first() == Some(&BLOCK_FRAME_TYPE) {
+            return self.on_block(rules, message, now);
+        }
         let Ok(frame) = Frame::decode(message) else {
             return self.close(rules);
         };
         match frame {
             Frame::Data(bytes) => self.on_data(rules, bytes, now),
-            Frame::Control(Control::OfferPart { seq, files, .. }) => {
+            Frame::Control(Control::OfferPart { seq, files, z, .. }) => {
+                if seq == 0 && matches!(self.stage, Stage::Collecting { .. }) {
+                    self.offered_compression = z.iter().any(|name| name == COMPRESSION_NAME);
+                }
                 self.on_offer_part(rules, seq, files, message.len())
             }
             Frame::Control(Control::OfferEnd { count, total }) => {
@@ -170,7 +194,7 @@ impl Receiver {
             }
             // Only a receiver sends these. From a sender they are not protocol.
             Frame::Control(
-                Control::Accept
+                Control::Accept { .. }
                 | Control::Decline
                 | Control::Ack { .. }
                 | Control::FileOk { .. }
@@ -194,7 +218,11 @@ impl Receiver {
         match rules.decide(abilities, id, allow, now) {
             Decision::Accepted => {
                 self.stage = Stage::Receiving(id);
-                self.send(Control::Accept);
+                let z = self.offered_compression.then(|| {
+                    self.unpacker = Some(Box::default());
+                    COMPRESSION_NAME.to_string()
+                });
+                self.send(Control::Accept { z });
                 ReceiverEvent::Nothing
             }
             Decision::Declined | Decision::Stale => {
@@ -327,6 +355,7 @@ impl Receiver {
                     folder,
                     temp,
                     file,
+                    block: Assembly::default(),
                 });
                 ReceiverEvent::Nothing
             }
@@ -338,9 +367,61 @@ impl Receiver {
         let Stage::Receiving(id) = self.stage else {
             return self.close(rules);
         };
-        if self.open.is_none() {
+        let Some(open) = &self.open else {
             return self.fail(rules, FailCode::Protocol);
+        };
+        // Plain bytes in the middle of a block would be out of order.
+        if open.block.is_pending() {
+            return self.close(rules);
         }
+        self.take_bytes(rules, id, bytes, now)
+    }
+
+    /// A `0x03` frame. Only the whole block counts as progress: its bytes go
+    /// to the rules once it is restored.
+    fn on_block(&mut self, rules: &mut QuickSend, message: &[u8], now: Millis) -> ReceiverEvent {
+        let (Stage::Receiving(id), Some(_)) = (&self.stage, &self.unpacker) else {
+            return self.close(rules);
+        };
+        let id = *id;
+        let owed = rules.bytes_owed_for_current_file(id);
+        let (Some(open), Some(owed)) = (self.open.as_mut(), owed) else {
+            return self.fail(rules, FailCode::Protocol);
+        };
+        // Taken out so that the plain bytes can be handed on; `abandon` then
+        // has nothing left of it to free.
+        let Some(mut unpacker) = self.unpacker.take() else {
+            return self.close(rules);
+        };
+        let restored = match open.block.push(message, owed) {
+            Err(_) => return self.close(rules),
+            Ok(None) => {
+                self.unpacker = Some(unpacker);
+                return ReceiverEvent::Nothing;
+            }
+            Ok(Some((plain_len, packed))) => {
+                let Unpacker { decoder, plain } = &mut *unpacker;
+                decoder.decompress_block(BlockKind::Packed, packed, plain_len, plain)
+            }
+        };
+        if restored.is_err() {
+            return self.fail(rules, FailCode::BadCompressedBlock);
+        }
+        let event = self.take_bytes(rules, id, &unpacker.plain, now);
+        if !self.is_over() {
+            self.unpacker = Some(unpacker);
+        }
+        event
+    }
+
+    /// Checks, writes and counts plain bytes of the file in progress.
+    fn take_bytes(
+        &mut self,
+        rules: &mut QuickSend,
+        id: TransferId,
+        bytes: &[u8],
+        now: Millis,
+    ) -> ReceiverEvent {
         // The rules first: a byte over the announced size is never written.
         if let Err(e) = rules.chunk(id, bytes, now) {
             return self.receive_error(rules, e);
@@ -363,6 +444,13 @@ impl Receiver {
         let Stage::Receiving(id) = self.stage else {
             return self.close(rules);
         };
+        if self
+            .open
+            .as_ref()
+            .is_some_and(|open| open.block.is_pending())
+        {
+            return self.close(rules);
+        }
         let Some(open) = self.open.take() else {
             return self.fail(rules, FailCode::Protocol);
         };
@@ -454,6 +542,7 @@ impl Receiver {
             rules.cancel(id);
         }
         self.stage = Stage::Over;
+        self.unpacker = None;
         if let Some(open) = self.open.take() {
             drop(open.file);
             let _ = fs::remove_file(&open.temp);

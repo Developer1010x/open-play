@@ -24,7 +24,7 @@ use openplay_abilities::clipboard::CLIPBOARD_CHANNEL_LABEL;
 use openplay_abilities::input::Millis;
 use openplay_abilities::quick_send::{
     remove_stale_temps, Channel, FailCode, Flush, IncomingOffer, Limits, Outbox, QuickSend,
-    Receiver, ReceiverEvent, FILES_CHANNEL_LABEL, STALE_TEMP_AGE,
+    Receiver, ReceiverEvent, BLOCK_FRAME_TYPE, FILES_CHANNEL_LABEL, STALE_TEMP_AGE,
 };
 use openplay_abilities::{Abilities, Ability, Outcome, PromptId, RequestError, Scope};
 use openplay_pipeline::{DataChannelEvent, DataChannelEvents, OpenedChannel};
@@ -643,7 +643,10 @@ impl Transfer {
                             // The grants are read when a control frame comes
                             // (an offer is checked against them). File bytes
                             // never need them.
-                            if frame.first() != Some(&DATA_FRAME) {
+                            if !matches!(
+                                frame.first(),
+                                Some(&DATA_FRAME | &BLOCK_FRAME_TYPE)
+                            ) {
                                 self.refresh(&mut grants);
                             }
                             self.with_transfers(|transfers| {
@@ -803,6 +806,9 @@ fn failure_text(code: FailCode) -> &'static str {
         FailCode::Busy => "Another transfer is running. Try again when it is over.",
         FailCode::Overrun | FailCode::Short | FailCode::BadChecksum => {
             "A file did not arrive as announced, so it was not kept."
+        }
+        FailCode::BadCompressedBlock => {
+            "A compressed file could not be unpacked, so it was not kept."
         }
         FailCode::Stalled => "The sender went quiet, so the transfer was stopped.",
         FailCode::Disk => {

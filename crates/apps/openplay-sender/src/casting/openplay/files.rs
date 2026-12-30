@@ -18,12 +18,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use openplay_abilities::quick_send::{
-    FailCode, Flush, Limits, Outbox, PlanError, SendPlan, Sender, SenderEvent, FILES_CHANNEL_LABEL,
+    FailCode, Flush, Limits, Outbox, PackedBlock, PlanError, SendPlan, Sender, SenderEvent,
+    FILES_CHANNEL_LABEL,
 };
 use openplay_pipeline::{DataChannel, DataChannelEvent, DataChannelEvents};
 use openplay_protocol::{AbilityAction, AbilityDenyReason, AbilityMessage, SignalingMessage};
 use tokio::sync::mpsc;
-use tokio::task::JoinHandle;
+use tokio::task::{JoinError, JoinHandle};
 use tracing::{info, warn};
 
 use crate::control::{CastControl, FileSend};
@@ -73,6 +74,9 @@ enum Stage {
         events: DataChannelEvents,
         files: usize,
         busy: bool,
+        /// The block being compressed, one at a time. Dropped with the
+        /// stage, so a result never reaches another transfer.
+        job: Option<JoinHandle<PackedBlock>>,
     },
     /// The receiver stopped files and is closing the channel. Only one end
     /// may start a close: two closes that cross can leave the channel half
@@ -100,6 +104,17 @@ impl Drop for StopOnDrop {
 pub(super) enum FileEvent {
     Planned(Result<SendPlan, PlanError>),
     Channel(Option<DataChannelEvent>),
+    Compressed(Result<PackedBlock, JoinError>),
+}
+
+/// Waits for the compression job, if there is one.
+async fn compressed(job: &mut Option<JoinHandle<PackedBlock>>) -> Result<PackedBlock, JoinError> {
+    let Some(task) = job else {
+        return std::future::pending().await;
+    };
+    let done = task.await;
+    *job = None;
+    done
 }
 
 /// The sending side of Quick Send for one session.
@@ -140,9 +155,13 @@ impl FileSender {
                 let planned = task.await.unwrap_or(Err(PlanError::Empty));
                 FileEvent::Planned(planned)
             }
-            Stage::Opening { events, .. }
-            | Stage::Running { events, .. }
-            | Stage::Ending { events, .. } => FileEvent::Channel(events.recv().await),
+            Stage::Running { events, job, .. } => tokio::select! {
+                event = events.recv() => FileEvent::Channel(event),
+                done = compressed(job) => FileEvent::Compressed(done),
+            },
+            Stage::Opening { events, .. } | Stage::Ending { events, .. } => {
+                FileEvent::Channel(events.recv().await)
+            }
             Stage::Idle | Stage::AwaitingGrant(_) => std::future::pending().await,
         }
     }
@@ -207,6 +226,18 @@ impl FileSender {
         webrtcbin: &gstreamer::Element,
     ) {
         match event {
+            FileEvent::Compressed(Ok(block)) => {
+                if let Stage::Running { sender, .. } = &mut self.stage {
+                    sender.block_ready(block);
+                    self.pump(control);
+                }
+            }
+            FileEvent::Compressed(Err(_)) => {
+                self.finish(
+                    control,
+                    "Compressing the files failed. Nothing more was sent.",
+                );
+            }
             FileEvent::Planned(Ok(plan)) => {
                 if self.granted {
                     self.stage = Stage::AwaitingGrant(plan);
@@ -378,13 +409,19 @@ impl FileSender {
                 self.label_wait = None;
                 info!(files, "The files channel is open; offering the files");
                 control.set_file_send(FileSend::WaitingForAccept);
+                let sender = if control.compresses_files() {
+                    Sender::compressing(plan)
+                } else {
+                    Sender::new(plan)
+                };
                 self.stage = Stage::Running {
-                    sender: Sender::new(plan),
+                    sender,
                     outbox: Outbox::new(),
                     channel,
                     events,
                     files,
                     busy: false,
+                    job: None,
                 };
                 self.pump(control);
             }
@@ -429,12 +466,19 @@ impl FileSender {
             outbox,
             channel,
             busy,
+            job,
             ..
         } = &mut self.stage
         else {
             return;
         };
         let flushed = outbox.pump_sender(sender, channel);
+        // Compression is CPU work: never on the task that pumps the channel.
+        if job.is_none() {
+            *job = sender
+                .take_block()
+                .map(|block| tokio::task::spawn_blocking(move || block.compress()));
+        }
         *busy = matches!(flushed, Ok(Flush::Busy));
         let (sent, total) = sender.progress();
         match flushed {
@@ -595,6 +639,7 @@ fn failure_text(code: FailCode) -> &'static str {
         }
         FailCode::Stalled => "The receiver stopped waiting for the files.",
         FailCode::Disk => "The receiver could not save a file. Its disk may be full.",
+        FailCode::BadCompressedBlock => "The receiver could not unpack a file.",
         FailCode::Protocol | FailCode::Other => {
             "The receiver stopped the transfer because of an error."
         }

@@ -13,6 +13,9 @@
 //!   frames. They have no channel of their own; the caller carries the
 //!   frames, so both ends run against each other in the tests with no
 //!   network. No app calls them yet.
+//! - Compression ([`BlockJob`]): when both ends agree, file bytes can go as
+//!   packed blocks. The sender offers it only when made with
+//!   [`Sender::compressing`].
 //! - [`QuickSend`]: the one incoming transfer, `Offered -> (Accepted |
 //!   Declined) -> Receiving -> Verified | Failed`. Each transfer needs its own
 //!   Allow from a person, even under an "always" [`Ability::Files`] grant.
@@ -25,6 +28,7 @@
 //!
 //! [`Ability::Files`]: crate::Ability::Files
 
+mod block;
 mod channel;
 mod dest;
 mod frame;
@@ -33,6 +37,7 @@ mod receive;
 mod send;
 mod transfer;
 
+pub use block::{BlockJob, PackedBlock, BLOCK_BYTES, BLOCK_FRAME_TYPE, COMPRESSION_NAME};
 pub use channel::{Channel, ChannelError, Flush, Outbox, FILES_CHANNEL_LABEL};
 pub use dest::{
     choose_destination, create_folder_root, create_temp, ensure_subdir, install,
