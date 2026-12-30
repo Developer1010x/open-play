@@ -131,7 +131,17 @@ The value of `URF` there is from memory too.
 The probe is not the Print Inbox. While it runs, it saves every job that any
 device on the network sends it, without asking, and it answers requests the
 Print Inbox refuses (it prints `strict rules: the Print Inbox would refuse
-this` for those). Run it for the test only.
+this` for those). It says so in a box of `#` when it starts. Run it for the
+test only. It serves 8 connections at once and saves 20 documents, then turns
+every further one away (`--max-jobs N` for another number, 1000 at most).
+
+To try the probe against a client on the same computer, with nothing
+announced and nothing reachable from the network, add `--loopback`:
+
+```sh
+cargo run -p openplay-ipp --example ipp_probe -- 8631 ~/ipp-probe --loopback
+ipptool -t -f some.pdf ipp://127.0.0.1:8631/ipp/print print-job.test
+```
 
 ## What was run
 

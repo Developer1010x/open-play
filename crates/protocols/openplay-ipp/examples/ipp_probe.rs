@@ -9,10 +9,12 @@
 //! whether the Print Inbox's strict rules would have let the request in. It
 //! is a measuring tool, not the Print Inbox: it asks nobody, it saves every
 //! job anyone on the network sends while it runs, and it goes on where the
-//! Print Inbox would refuse. Run it for the test and stop it with Ctrl-C.
+//! Print Inbox would refuse. It prints that warning when it starts, serves
+//! 8 connections at once and saves 20 documents unless told another number.
+//! Run it for the test and stop it with Ctrl-C.
 
 use std::io::Write;
-use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -23,14 +25,34 @@ use openplay_ipp::attr::{op, status, tag, Attr, Message};
 use openplay_ipp::http::{Body, Conn, HttpError, RawHead};
 use openplay_ipp::printer::{requested, Printer, JPEG, PATH, PDF};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Semaphore;
 
 const USAGE: &str =
     "usage: ipp_probe <port> <folder> [--name NAME] [--format MIME]... [--txt KEY=VALUE]...
+                 [--max-jobs N] [--loopback]
   <port>     the TCP port to listen on (try 8631; 631 needs root)
   <folder>   an existing folder; each job is saved in it as a new file
   --name     the printer name the device lists (default: OpenPlay probe)
   --format   a MIME type to offer; repeat it. Default: application/pdf and image/jpeg
-  --txt      a further mDNS TXT pair, for example --txt URF=none";
+  --txt      a further mDNS TXT pair, for example --txt URF=none
+  --max-jobs how many documents are saved before every further one is turned
+             away (default: 20, at most 1000)
+  --loopback listen on 127.0.0.1 only and announce nothing: for a test with a
+             client on this computer";
+
+/// Most connections served at once; a further one is closed at once.
+const MAX_CONNECTIONS: usize = 8;
+const DEFAULT_MAX_JOBS: u32 = 20;
+const MOST_MAX_JOBS: u32 = 1000;
+
+const WARNING: &str = "
+  ########################################################################
+  #  WARNING: this probe is not the Print Inbox. It asks nobody.         #
+  #  While it runs, ANY device on this network can print to it, and      #
+  #  every document is SAVED to the folder below without a question.     #
+  #  Run it for the test only, and stop it with Ctrl-C when done.        #
+  ########################################################################
+";
 
 struct Args {
     port: u16,
@@ -38,6 +60,8 @@ struct Args {
     name: String,
     formats: Vec<String>,
     txt: Vec<(String, String)>,
+    max_jobs: u32,
+    loopback: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -57,12 +81,25 @@ fn parse_args() -> Result<Args, String> {
         name: "OpenPlay probe".into(),
         formats: Vec::new(),
         txt: Vec::new(),
+        max_jobs: DEFAULT_MAX_JOBS,
+        loopback: false,
     };
     while let Some(flag) = args.next() {
+        if flag == "--loopback" {
+            parsed.loopback = true;
+            continue;
+        }
         let value = args.next().ok_or(format!("{flag} needs a value"))?;
         match flag.as_str() {
             "--name" => parsed.name = value,
             "--format" => parsed.formats.push(value),
+            "--max-jobs" => {
+                parsed.max_jobs = value
+                    .parse()
+                    .ok()
+                    .filter(|n| (1..=MOST_MAX_JOBS).contains(n))
+                    .ok_or(format!("--max-jobs must be 1 to {MOST_MAX_JOBS}"))?;
+            }
             "--txt" => {
                 let (key, value) = value.split_once('=').ok_or("--txt needs KEY=VALUE")?;
                 parsed.txt.push((key.to_string(), value.to_string()));
@@ -93,47 +130,69 @@ async fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    // Both address families where the system allows it, else IPv4 only.
-    let listener = match TcpListener::bind((IpAddr::V6(Ipv6Addr::UNSPECIFIED), args.port)).await {
-        Ok(listener) => listener,
-        Err(_) => match TcpListener::bind(("0.0.0.0", args.port)).await {
-            Ok(listener) => listener,
-            Err(why) => {
-                eprintln!("cannot listen on port {}: {why}", args.port);
-                return ExitCode::FAILURE;
-            }
-        },
+    let listener = if args.loopback {
+        TcpListener::bind((Ipv4Addr::LOCALHOST, args.port)).await
+    } else {
+        // Both address families where the system allows it, else IPv4 only.
+        match TcpListener::bind((IpAddr::V6(Ipv6Addr::UNSPECIFIED), args.port)).await {
+            Ok(listener) => Ok(listener),
+            Err(_) => TcpListener::bind((Ipv4Addr::UNSPECIFIED, args.port)).await,
+        }
     };
-    let _advertiser = match Advertiser::start(&printer, &args.txt) {
-        Ok(advertiser) => advertiser,
+    let listener = match listener {
+        Ok(listener) => listener,
         Err(why) => {
-            eprintln!("cannot announce the printer: {why}");
+            eprintln!("cannot listen on port {}: {why}", args.port);
             return ExitCode::FAILURE;
         }
     };
-    println!(
-        "printer \"{}\" announced as _ipp._tcp with subtype _universal",
-        printer.name()
-    );
+    let _advertiser = if args.loopback {
+        println!("--loopback: only this computer can connect, and nothing is announced");
+        None
+    } else {
+        println!("{WARNING}");
+        match Advertiser::start(&printer, &args.txt) {
+            Ok(advertiser) => Some(advertiser),
+            Err(why) => {
+                eprintln!("cannot announce the printer: {why}");
+                return ExitCode::FAILURE;
+            }
+        }
+    };
+    if !args.loopback {
+        println!(
+            "printer \"{}\" announced as _ipp._tcp with subtype _universal",
+            printer.name()
+        );
+        for (key, value) in printer
+            .txt()
+            .iter()
+            .map(|(k, v)| (*k, v))
+            .chain(args.txt.iter().map(|(k, v)| (k.as_str(), v)))
+        {
+            println!("  TXT {key}={value}");
+        }
+    }
     println!(
         "host {} port {} path {PATH}",
         printer.host(),
         printer.port()
     );
-    for (key, value) in printer
-        .txt()
-        .iter()
-        .map(|(k, v)| (*k, v))
-        .chain(args.txt.iter().map(|(k, v)| (k.as_str(), v)))
-    {
-        println!("  TXT {key}={value}");
-    }
     println!(
-        "jobs are saved in {}. Stop with Ctrl-C.",
+        "up to {} documents are saved in {}, then every further one is turned away. \
+         Stop with Ctrl-C.",
+        args.max_jobs,
         args.folder.display()
     );
 
-    let jobs = Arc::new(AtomicU32::new(0));
+    let probe = Arc::new(Probe {
+        printer,
+        folder: args.folder,
+        numbers: AtomicU32::new(0),
+        saved: AtomicU32::new(0),
+        max_jobs: args.max_jobs,
+    });
+    let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     loop {
         let (stream, peer) = match listener.accept().await {
             Ok(accepted) => accepted,
@@ -143,10 +202,15 @@ async fn main() -> ExitCode {
                 continue;
             }
         };
-        let (printer, folder, jobs) = (printer.clone(), args.folder.clone(), jobs.clone());
+        let Ok(place) = connections.clone().try_acquire_owned() else {
+            println!("\n[{peer}] closed at once: {MAX_CONNECTIONS} connections are open already");
+            continue;
+        };
+        let probe = probe.clone();
         tokio::spawn(async move {
+            let _place = place;
             println!("\n[{peer}] connected");
-            match serve(stream, peer, &printer, &folder, &jobs).await {
+            match serve(stream, peer, &probe).await {
                 Ok(()) | Err(HttpError::Closed) => println!("[{peer}] closed"),
                 Err(why) => println!("[{peer}] ended: {why}"),
             }
@@ -154,13 +218,19 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn serve(
-    stream: TcpStream,
-    peer: SocketAddr,
-    printer: &Printer,
-    folder: &Path,
-    jobs: &AtomicU32,
-) -> Result<(), HttpError> {
+/// What every connection shares.
+struct Probe {
+    printer: Arc<Printer>,
+    folder: PathBuf,
+    /// The last job number given out.
+    numbers: AtomicU32,
+    /// How many documents were saved.
+    saved: AtomicU32,
+    max_jobs: u32,
+}
+
+async fn serve(stream: TcpStream, peer: SocketAddr, probe: &Probe) -> Result<(), HttpError> {
+    let printer = &probe.printer;
     let mut conn = Conn::new(stream);
     loop {
         let head = conn.read_head().await?;
@@ -211,25 +281,40 @@ async fn serve(
                 );
             }
             op::PRINT_JOB | op::SEND_DOCUMENT => {
-                let n = jobs.fetch_add(1, Ordering::Relaxed) + 1;
-                match save(&mut conn, &mut body, first, folder, n).await? {
-                    Some((path, size, kind)) => {
-                        println!(
-                            "[{peer}]   document: {size} bytes, {kind}, saved as {}",
-                            path.display()
-                        );
+                let n = probe.numbers.fetch_add(1, Ordering::Relaxed) + 1;
+                // One more place among the saved documents, or none.
+                let place =
+                    probe
+                        .saved
+                        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |saved| {
+                            (saved < probe.max_jobs).then_some(saved + 1)
+                        });
+                if place.is_err() {
+                    println!(
+                        "[{peer}]   document NOT saved: {} were saved already (--max-jobs)",
+                        probe.max_jobs
+                    );
+                    response.code = status::NOT_ACCEPTING_JOBS;
+                } else {
+                    match save(&mut conn, &mut body, first, &probe.folder, n).await? {
+                        Some((path, size, kind)) => {
+                            println!(
+                                "[{peer}]   document: {size} bytes, {kind}, saved as {}",
+                                path.display()
+                            );
+                        }
+                        None => println!("[{peer}]   document: none"),
                     }
-                    None => println!("[{peer}]   document: none"),
+                    // 9: completed.
+                    let id = request.op_i32("job-id").unwrap_or(n as i32);
+                    response.group(
+                        tag::JOB,
+                        printer.job_attributes(id, 9, "job-completed-successfully"),
+                    );
                 }
-                // 9: completed.
-                let id = request.op_i32("job-id").unwrap_or(n as i32);
-                response.group(
-                    tag::JOB,
-                    printer.job_attributes(id, 9, "job-completed-successfully"),
-                );
             }
             op::CREATE_JOB => {
-                let n = jobs.fetch_add(1, Ordering::Relaxed) + 1;
+                let n = probe.numbers.fetch_add(1, Ordering::Relaxed) + 1;
                 // 3: pending, until the document comes.
                 response.group(
                     tag::JOB,
