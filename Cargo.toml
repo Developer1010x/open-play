@@ -10,6 +10,7 @@ members = [
     "crates/media/openplay-captions",
     "crates/net/openplay-signaling",
     "crates/net/openplay-reach",
+    "crates/net/openplay-local-send",
     "crates/protocols/openplay-airplay",
     "crates/protocols/openplay-airplay-rx",
     "crates/protocols/openplay-airplay-rx-jni",
@@ -49,6 +50,7 @@ openplay-capture = { path = "crates/media/openplay-capture" }
 openplay-pipeline = { path = "crates/media/openplay-pipeline" }
 openplay-signaling = { path = "crates/net/openplay-signaling" }
 openplay-reach = { path = "crates/net/openplay-reach" }
+openplay-local-send = { path = "crates/net/openplay-local-send" }
 openplay-relay = { path = "tools/openplay-relay" }
 openplay-airplay = { path = "crates/protocols/openplay-airplay" }
 openplay-airplay-rx = { path = "crates/protocols/openplay-airplay-rx" }

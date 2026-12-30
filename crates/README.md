@@ -6,7 +6,7 @@ the folder; the paths are set once in the root `Cargo.toml`.
 | Folder | What it holds |
 |---|---|
 | [`core/`](core/README.md) | Configuration and paths, the signaling wire format, and the certificate, TLS and approval-code code. |
-| [`net/`](net/README.md) | The signaling transport, mDNS discovery, and Reach through a relay. |
+| [`net/`](net/README.md) | The signaling transport, mDNS discovery, Reach through a relay, and Quick Send for helper programs on the same computer. |
 | [`media/`](media/README.md) | Screen capture, GStreamer pipelines and live captions. |
 | [`protocols/`](protocols/README.md) | The other protocols: AirPlay sending and receiving, Miracast, DLNA and VNC. |
 | [`abilities/`](abilities/README.md) | What a paired device may ask to do, the grants and the consent prompt. |

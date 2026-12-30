@@ -14,6 +14,9 @@
   works on which platform
 - **[configuration.md](configuration.md)** — every `config.toml` key, its valid
   range, CLI overrides, and logging
+- **[local-send.md](local-send.md)** — letting another program on the same
+  computer ask to Quick Send files: the switch, the question, the wire protocol
+  and what it cannot protect against
 - **[troubleshooting.md](troubleshooting.md)** — capture, encoder, discovery and
   per-protocol failures, starting with the symptoms that are unimplemented
   features rather than bugs
