@@ -3,6 +3,7 @@ package org.openplay.core.captions
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /** The switch: off for every new cast, the sound tapped only while on, everything let go when it goes off. */
@@ -136,6 +137,14 @@ class CastCaptionsTest {
         switch.follow(null)
         switch.follow(1)
         assertEquals(Phase.OFF, switch.view.phase)
+    }
+
+    @Test
+    fun `the header says who makes the captions and claims nothing about the network`() {
+        val header = CaptionsView.HEADER_ON
+        assertTrue("automatic captions" in header && "may be wrong" in header, header)
+        assertTrue("by this device's speech recognition" in header, header)
+        assertFalse("offline" in header.lowercase() || "on-device" in header.lowercase(), header)
     }
 
     @Test

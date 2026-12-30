@@ -24,7 +24,7 @@ data class CaptionsView(
 
     companion object {
         const val HEADER_STARTING = "● Captions starting: automatic captions, may be wrong"
-        const val HEADER_ON = "● Captions on: automatic captions, may be wrong"
+        const val HEADER_ON = "● Captions on: automatic captions by this device's speech recognition, may be wrong"
     }
 }
 

@@ -763,6 +763,22 @@ notice, lines)` to draw; `SpeechBackend.start/stop` for the adapter;
   phone sound", so captions are greyed out there until it is taken away.
 - No language is named in the request, so the recogniser uses its default.
 
+**Privacy, as built:**
+- The line over the words says they are made by this device's speech
+  recognition. It does not say "offline": what that service does with the sound
+  is not under OpenPlay's control.
+- Once captions were on, the recents screenshot of the app stays off for the life
+  of the activity.
+- The sender is neither told that its sound is captioned nor asked. **An owner
+  decision, not yet taken.**
+- An accessibility service or assistant that the person has enabled can read the
+  words on screen.
+- Captions turn off if the app is given the microphone while they are on (checked
+  once a second), and a recogniser that takes none of the sound for six sessions
+  in a row, or for 15 s within one, is given up with a notice. A session counts
+  as fed only above one and a half pipes (about 3 s of sound), so a run of very
+  short sessions from a working recogniser would be given up too.
+
 **Not known** (the installed SDK has stubs only, no documentation or
 implementation):
 - **Whether the recogniser service demands `RECORD_AUDIO` even when it is fed a

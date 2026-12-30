@@ -797,7 +797,8 @@ Issue #194; design in [`docs/live-captions-design.md`](../docs/live-captions-des
 
 - A "Turn captions on" button in the cast's top bar. Off at every start and for every
   new cast; nothing is remembered. While on, a band over the picture says
-  "Captions on: automatic captions, may be wrong" above at most two lines.
+  "Captions on: automatic captions by this device's speech recognition, may be
+  wrong" above at most two lines.
   While a question covers the picture they pause, and come back with it.
   Leaving the screen turns them off.
 - The sound is the cast's, tapped from libwebrtc's decoded track
@@ -819,7 +820,9 @@ Issue #194; design in [`docs/live-captions-design.md`](../docs/live-captions-des
   language it uses (the request names none), its delay, speed and battery use,
   and whether it takes audio focus or makes sounds.
 - Text and sound are not logged, stored, sent or put in saved state by OpenPlay,
-  and the recents picture of the app is turned off once captions were on.
+  and the recents picture of the app is turned off once captions were on. An
+  accessibility service or assistant the person has enabled can read the words
+  on screen.
   What the device's own recognition service does with them is not OpenPlay's to
   say.
 
