@@ -288,7 +288,8 @@ pipeline that links no picture or sound, answers every ability other than
 when it came through a relay or when the SCTP elements are missing. The
 session takes one of the receiver's `max_screens` places. The sender asks for
 its one offer by hand after the pipeline plays, never reconnects, and sends
-`SessionEnd` when the transfer is final. Tested in one process only.
+`SessionEnd` when the transfer is final. Tested in one process, and by hand
+between two machines (`docs/evidence/quick-send-files-only/`).
 
 Another program on the sender's computer can ask the PC app for such a session,
 over a protocol of its own on 127.0.0.1: [local-send.md](local-send.md). A
