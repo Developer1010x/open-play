@@ -33,6 +33,27 @@ class RecognizerRestartsTest {
     }
 
     @Test
+    fun `sessions that take none of the sound give up, however well they seem to go`() {
+        // Words and slow ends, over and over, from a recogniser listening to something else.
+        repeat(RecognizerRestarts.MAX_UNFED - 1) {
+            restarts.heard()
+            assertEquals(Next.Again(100), restarts.judge(restarts.results(), fed = false))
+        }
+        assertEquals(Next.GiveUp(Notice.NOT_LISTENING), restarts.judge(restarts.results(), fed = false))
+    }
+
+    @Test
+    fun `one fed session starts the count again, and another reason to give up is kept`() {
+        repeat(3) {
+            repeat(RecognizerRestarts.MAX_UNFED - 1) { restarts.judge(restarts.results(), fed = false) }
+            assertEquals(Next.Again(100), restarts.judge(restarts.results(), fed = true))
+        }
+        repeat(RecognizerRestarts.MAX_UNFED - 1) { restarts.judge(restarts.results(), fed = false) }
+        val refused = Next.GiveUp(Notice.NO_LANGUAGE)
+        assertEquals(refused, restarts.judge(refused, fed = false))
+    }
+
+    @Test
     fun `a quiet cast goes on, silence reported at once over and over does not`() {
         var now = 0L
         repeat(50) {

@@ -19,6 +19,7 @@ class RecognizerRestarts {
     private var startedAt = 0L
     private var faults = 0
     private var quick = 0
+    private var unfed = 0
 
     fun started(nowMs: Long) {
         startedAt = nowMs
@@ -34,6 +35,17 @@ class RecognizerRestarts {
     fun results(): Next {
         heard()
         return Next.Again(AFTER_RESULTS_MS)
+    }
+
+    /**
+     * What becomes of [next] once it is known whether the session just over was
+     * [fed] ([FedPipe.fed]). A recogniser that ignores the pipe can still return
+     * words and end slowly, so neither counts: a run of [MAX_UNFED] sessions that
+     * took none of the sound gives up.
+     */
+    fun judge(next: Next, fed: Boolean): Next {
+        unfed = if (fed) 0 else unfed + 1
+        return if (next is Next.Again && unfed >= MAX_UNFED) Next.GiveUp(Notice.NOT_LISTENING) else next
     }
 
     /** `onError`. */
@@ -70,5 +82,6 @@ class RecognizerRestarts {
         const val QUICK_MS = 1_000L
         const val MAX_QUICK = 5
         const val MAX_FAULTS = 3
+        const val MAX_UNFED = 6
     }
 }

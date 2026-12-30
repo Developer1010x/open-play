@@ -1,6 +1,7 @@
 package org.openplay.core.captions
 
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicLong
 
 /** The writing end of the pipe the recogniser reads its audio from. */
 interface PcmPipe {
@@ -18,6 +19,23 @@ interface PcmPipe {
     companion object {
         /** A pipe takes this much at once without blocking when it says it is writable (Linux `PIPE_BUF`). */
         const val CHUNK_BYTES = 4096
+    }
+}
+
+/**
+ * One listening session's pipe, counting what it took. A pipe nobody reads takes
+ * [capacity] bytes and then no more, so only clearly more than that shows that
+ * the recogniser read the sound.
+ */
+class FedPipe(private val pipe: PcmPipe, private val capacity: Int) : PcmPipe by pipe {
+    private val written = AtomicLong()
+
+    /** Whether it took more than one and a half times what it holds. Any thread. */
+    val fed: Boolean get() = written.get() > capacity + capacity / 2
+
+    override fun write(bytes: ByteArray) {
+        pipe.write(bytes)
+        written.addAndGet(bytes.size.toLong())
     }
 }
 

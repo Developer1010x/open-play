@@ -1,6 +1,7 @@
 package org.openplay.core.captions
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.IOException
@@ -57,6 +58,19 @@ class AudioPumpTest {
         assertEquals(PumpEnd.STALLED, pump(pipe) { false })
         assertTrue(pipe.written.isEmpty())
         assertTrue(pipe.closed)
+    }
+
+    @Test
+    fun `only clearly more than the pipe holds counts as fed`() {
+        val pipe = FedPipe(Pipe(), capacity = 8_192)
+        val chunk = ByteArray(PcmPipe.CHUNK_BYTES)
+        // Two chunks fill a pipe nobody reads, and a third is within the doubt.
+        repeat(3) {
+            pipe.write(chunk)
+            assertFalse(pipe.fed, "after ${it + 1}")
+        }
+        pipe.write(chunk)
+        assertTrue(pipe.fed)
     }
 
     @Test

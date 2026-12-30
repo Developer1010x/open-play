@@ -14,7 +14,10 @@ import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.system.Os
+import android.system.OsConstants
 import java.util.concurrent.atomic.AtomicBoolean
+import org.openplay.core.captions.FedPipe
 import org.openplay.core.captions.LiveCaptions
 import org.openplay.core.captions.Notice
 import org.openplay.core.captions.PumpEnd
@@ -31,7 +34,8 @@ import org.openplay.core.captions.pumpAudio
  * recogniser that ignores the pipe could then open the microphone.
  *
  * One listening session is one sentence or so; [RecognizerRestarts] decides
- * whether to start the next. Audio that arrives between two sessions waits in
+ * whether to start the next, and gives up on a recogniser that does not take the
+ * sound. Audio that arrives between two sessions waits in
  * the captions' queue. Everything but the pipe's writer runs on the main thread.
  *
  * What is said is handed to [LiveCaptions] and goes nowhere else: nothing here
@@ -39,7 +43,7 @@ import org.openplay.core.captions.pumpAudio
  */
 @TargetApi(33)
 class AndroidSpeechBackend(private val context: Context) : SpeechBackend {
-    private class Session(val read: ParcelFileDescriptor) {
+    private class Session(val read: ParcelFileDescriptor, val pipe: FedPipe) {
         val stopped = AtomicBoolean(false)
     }
 
@@ -80,9 +84,9 @@ class AndroidSpeechBackend(private val context: Context) : SpeechBackend {
         }
         try {
             val (read, write) = ParcelFileDescriptor.createPipe()
-            val mine = Session(read)
+            val mine = Session(read, FedPipe(FdPipe(write), pipeCapacity()))
             session = mine
-            pump(to, mine, write)
+            pump(to, mine)
             restarts.started(SystemClock.elapsedRealtime())
             r.startListening(request(read))
         } catch (_: Exception) {
@@ -99,10 +103,13 @@ class AndroidSpeechBackend(private val context: Context) : SpeechBackend {
         .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, RecognizerRequest.SAMPLE_RATE)
         .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, RecognizerRequest.CHANNELS)
 
-    /** The writer of one session's pipe. It owns [write] and closes it. */
-    private fun pump(to: LiveCaptions, mine: Session, write: ParcelFileDescriptor) {
+    /** What a Linux pipe holds unread by default: 16 pages. */
+    private fun pipeCapacity() = 16 * Os.sysconf(OsConstants._SC_PAGESIZE).toInt()
+
+    /** The writer of one session's pipe. It owns the writing end and closes it. */
+    private fun pump(to: LiveCaptions, mine: Session) {
         Thread({
-            val end = pumpAudio(to, FdPipe(write), mine.stopped::get)
+            val end = pumpAudio(to, mine.pipe, mine.stopped::get)
             if (end == PumpEnd.STALLED) main.post { if (session === mine) giveUp(Notice.RECOGNITION_PROBLEM) }
         }, "openplay-captions").apply { isDaemon = true }.start()
     }
@@ -125,9 +132,10 @@ class AndroidSpeechBackend(private val context: Context) : SpeechBackend {
         stop()
     }
 
-    private fun over(next: RecognizerRestarts.Next) {
+    private fun over(proposed: RecognizerRestarts.Next) {
+        val fed = session?.pipe?.fed == true
         closeSession()
-        when (next) {
+        when (val next = restarts.judge(proposed, fed)) {
             is RecognizerRestarts.Next.Again -> main.postDelayed(again, next.delayMs)
             is RecognizerRestarts.Next.GiveUp -> giveUp(next.why)
         }
