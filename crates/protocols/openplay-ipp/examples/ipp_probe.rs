@@ -321,14 +321,11 @@ async fn serve(stream: TcpStream, peer: SocketAddr, probe: &Probe) -> Result<(),
             }
             op::PRINT_JOB | op::SEND_DOCUMENT => {
                 let n = probe.numbers.fetch_add(1, Ordering::Relaxed) + 1;
-                // One more place among the saved documents, or none.
-                let place =
-                    probe
-                        .saved
-                        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |saved| {
-                            (saved < probe.max_jobs).then_some(saved + 1)
-                        });
-                if place.is_err() {
+                // One more place among the saved documents, or none (taken,
+                // then given back: nothing here needs an exact count).
+                let taken = probe.saved.fetch_add(1, Ordering::Relaxed);
+                if taken >= probe.max_jobs {
+                    probe.saved.fetch_sub(1, Ordering::Relaxed);
                     println!(
                         "[{peer}]   document NOT saved: {} were saved already (--max-jobs)",
                         probe.max_jobs
