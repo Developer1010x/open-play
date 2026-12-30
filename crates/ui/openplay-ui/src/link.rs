@@ -22,6 +22,8 @@ pub struct ShownLink<'a> {
     pub local: bool,
     /// The cast it came over goes through a relay.
     pub via_internet: bool,
+    /// The height that the whole question, with its buttons, must fit in.
+    pub height: f32,
 }
 
 /// Said on a question that comes over a relayed cast.
@@ -39,7 +41,7 @@ const AROUND_LINK: f32 = 280.0;
 /// below it.
 pub fn show_link(ui: &mut Ui, link: &ShownLink<'_>) {
     let warn = |ui: &mut Ui, text: &str| ui.label(RichText::new(text).color(super::WARNING));
-    let room = ui.ctx().screen_rect().height() - AROUND_LINK;
+    let room = link.height - AROUND_LINK;
     super::card(ui, |ui| {
         ui.vertical_centered(|ui| {
             // Its end says whose name it is, so a long host starts there: its

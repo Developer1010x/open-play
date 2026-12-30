@@ -55,6 +55,7 @@ impl ReceiverWindow {
                 look_alike: shown.offer.look_alike_warning,
                 local: shown.offer.local_network_warning,
                 via_internet: shown.via_internet,
+                height: ui.ctx().screen_rect().height(),
             },
         );
         ui.add_space(4.0);

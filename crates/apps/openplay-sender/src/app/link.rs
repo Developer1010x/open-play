@@ -14,7 +14,7 @@ use super::SenderApp;
 use crate::control::CastControl;
 use crate::pick_up::LinkShare;
 
-/// The link in view: which one, since when, and the pass it was last drawn in.
+/// The link in view: which one, since when, and the pass that was last seen in.
 #[derive(Default)]
 pub(super) struct LinkCard {
     shown: Option<(String, LinkPromptId, Instant)>,
@@ -22,18 +22,46 @@ pub(super) struct LinkCard {
 }
 
 impl LinkCard {
-    /// Says that `key`'s link `id` is drawn in `pass`, and whether it has been
-    /// in view long enough to be answered. A link that was out of view, on
-    /// another page, starts again.
-    fn armed(&mut self, key: &str, id: LinkPromptId, pass: u64, now: Instant) -> bool {
-        let kept = self.shown.take().filter(|(of, shown, _)| {
-            of.as_str() == key && *shown == id && pass <= self.pass.saturating_add(1)
-        });
-        let shown = kept.unwrap_or_else(|| (key.to_string(), id, now));
-        let armed = now.duration_since(shown.2) >= theme::ARM_AFTER;
-        self.shown = Some(shown);
+    /// Whether `key`'s link `id` has been in view long enough to be answered.
+    /// One that was out of view, scrolled away or on another page, starts
+    /// again.
+    fn armed(&self, key: &str, id: LinkPromptId, pass: u64, now: Instant) -> bool {
+        self.since(key, id, pass)
+            .is_some_and(|since| now.duration_since(since) >= theme::ARM_AFTER)
+    }
+
+    fn since(&self, key: &str, id: LinkPromptId, pass: u64) -> Option<Instant> {
+        let (of, shown, since) = self.shown.as_ref()?;
+        let same = of.as_str() == key && *shown == id && pass <= self.pass.saturating_add(1);
+        same.then_some(*since)
+    }
+
+    /// `key`'s link `id` was drawn in `pass`, `in_view` or not.
+    fn drawn(&mut self, key: &str, id: LinkPromptId, pass: u64, in_view: bool, now: Instant) {
+        let since = self.since(key, id, pass).unwrap_or(now);
+        self.shown = in_view.then(|| (key.to_string(), id, since));
         self.pass = pass;
-        armed
+    }
+
+    /// Draws the link that waits in `cast`, in a page that may be scrolled.
+    /// Gives the answer when a button is pressed.
+    fn draw(
+        &mut self,
+        ui: &mut egui::Ui,
+        key: &str,
+        receiver: &str,
+        offer: &LinkOffer,
+        via_internet: bool,
+    ) -> Option<bool> {
+        let (pass, now) = (ui.ctx().cumulative_pass_nr(), Instant::now());
+        let armed = self.armed(key, offer.id, pass, now);
+        if !armed {
+            ui.ctx().request_repaint_after(theme::ARM_AFTER);
+        }
+        let drawn = ui.scope(|ui| link_question(ui, receiver, offer, via_internet, armed));
+        let in_view = in_view(drawn.response.rect, ui.clip_rect());
+        self.drawn(key, offer.id, pass, in_view, now);
+        drawn.inner
     }
 
     /// Which of the waiting links to draw: the one in view for as long as it
@@ -70,16 +98,23 @@ impl SenderApp {
         let Some(cast) = self.casts.iter().find(|c| c.key == *key) else {
             return;
         };
-        let pass = ui.ctx().cumulative_pass_nr();
-        let armed = self.link_card.armed(key, offer.id, pass, Instant::now());
-        if !armed {
-            ui.ctx().request_repaint_after(theme::ARM_AFTER);
-        }
-        if let Some(open) = link_question(ui, &cast.name, offer, cast.control.via_internet(), armed)
-        {
+        let via_internet = cast.control.via_internet();
+        let answer = self
+            .link_card
+            .draw(ui, key, &cast.name, offer, via_internet);
+        if let Some(open) = answer {
             cast.control.pick_up().answer(offer.id, open);
         }
     }
+}
+
+/// Whether a person can see `card` in `clip`. One that is taller than the
+/// page can only be seen in parts: then its end, with the buttons, counts.
+fn in_view(card: egui::Rect, clip: egui::Rect) -> bool {
+    // A point of slack for rounding.
+    let clip = clip.expand(1.0);
+    let end = clip.y_range().contains(card.bottom());
+    end && (clip.y_range().contains(card.top()) || card.height() > clip.height())
 }
 
 /// Draws one waiting link. Gives the answer when a button is pressed.
@@ -91,6 +126,7 @@ fn link_question(
     armed: bool,
 ) -> Option<bool> {
     let mut answer = None;
+    let height = ui.clip_rect().height();
     theme::card(ui, |ui| {
         ui.push_id("pick-up-question", |ui| {
             ui.label(RichText::new("Open this link?").size(18.0).strong());
@@ -103,6 +139,8 @@ fn link_question(
                     look_alike: offer.look_alike_warning,
                     local: offer.local_network_warning,
                     via_internet,
+                    // What the page shows of itself without scrolling.
+                    height,
                 },
             );
             ui.horizontal(|ui| {
@@ -300,16 +338,48 @@ mod tests {
         let (one, two) = (offers[0].id, offers[1].id);
         let mut card = LinkCard::default();
         let start = Instant::now();
-        let at = |ms| start + Duration::from_millis(ms);
-        assert!(!card.armed("a", one, 1, at(0)));
-        assert!(!card.armed("a", one, 2, at(799)));
-        assert!(card.armed("a", one, 3, at(800)));
+        let mut armed = |key, id, pass, ms| {
+            let now = start + Duration::from_millis(ms);
+            let armed = card.armed(key, id, pass, now);
+            card.drawn(key, id, pass, true, now);
+            armed
+        };
+        assert!(!armed("a", one, 1, 0));
+        assert!(!armed("a", one, 2, 799));
+        assert!(armed("a", one, 3, 800));
         // Another page was open for some passes.
-        assert!(!card.armed("a", one, 9, at(5000)));
-        assert!(card.armed("a", one, 10, at(5800)));
+        assert!(!armed("a", one, 9, 5000));
+        assert!(armed("a", one, 10, 5800));
         // Another link, or another cast's link with the same id.
-        assert!(!card.armed("a", two, 11, at(5900)));
-        assert!(!card.armed("b", two, 12, at(6800)));
+        assert!(!armed("a", two, 11, 5900));
+        assert!(!armed("b", two, 12, 6800));
+    }
+
+    /// The card is the first thing of a page that a person scrolled down.
+    #[test]
+    fn a_link_scrolled_out_of_view_does_not_arm() {
+        let offer = &offers(&["https://one.example/"])[0];
+        let ctx = egui::Context::default();
+        let mut card = LinkCard::default();
+        let page = |card: &mut LinkCard, offset: f32| {
+            for _ in 0..3 {
+                frame(&ctx, vec![], |ui| {
+                    egui::ScrollArea::vertical()
+                        .vertical_scroll_offset(offset)
+                        .show(ui, |ui| {
+                            card.draw(ui, "a", "Board", offer, false);
+                            ui.add_space(3000.0);
+                        });
+                });
+            }
+        };
+        page(&mut card, 1500.0);
+        assert!(card.shown.is_none(), "it counts while nobody sees it");
+        page(&mut card, 0.0);
+        assert!(card.shown.is_some());
+        // Half of it, without the buttons or without the host, is not enough.
+        page(&mut card, 60.0);
+        assert!(card.shown.is_none());
     }
 
     #[test]
@@ -317,7 +387,7 @@ mod tests {
         let offers = offers(&["https://one.example/", "https://two.example/"]);
         let of = |key: &str, n: usize| (key.to_string(), offers[n].clone());
         let mut card = LinkCard::default();
-        card.armed("b", offers[1].id, 1, Instant::now());
+        card.drawn("b", offers[1].id, 1, true, Instant::now());
         let waiting = [of("a", 0), of("b", 1)];
         assert_eq!(card.choose(&waiting).unwrap().0, "b");
         assert_eq!(card.choose(&waiting[..1]).unwrap().0, "a");
