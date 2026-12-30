@@ -14,7 +14,9 @@ use thiserror::Error;
 
 /// Longest header plus attribute section accepted, in bytes.
 pub const MAX_SECTION: usize = 64 * 1024;
-/// Most values (first and additional ones together) accepted in one message.
+/// Most records accepted in one message: values (first and additional ones)
+/// and group tags together, so that a message of nothing but group tags
+/// cannot make 64 KiB of empty groups.
 pub const MAX_ATTRIBUTES: usize = 256;
 
 const HEADER: usize = 8;
@@ -97,7 +99,7 @@ pub mod status {
 pub enum AttrError {
     #[error("the attribute section is longer than {MAX_SECTION} bytes")]
     TooLong,
-    #[error("more than {MAX_ATTRIBUTES} attribute values")]
+    #[error("more than {MAX_ATTRIBUTES} attribute values and groups")]
     TooMany,
     #[error("the attribute section ends early")]
     Truncated,
@@ -352,6 +354,10 @@ impl Message {
                 None => return Err(AttrError::Truncated),
                 Some(Record::End) => return Ok(msg),
                 Some(Record::Group(tag)) => {
+                    count += 1;
+                    if count > MAX_ATTRIBUTES {
+                        return Err(AttrError::TooMany);
+                    }
                     msg.groups.push(Group {
                         tag,
                         attrs: Vec::new(),
@@ -477,7 +483,13 @@ impl Scanner {
             match record(bytes, self.pos)? {
                 None => return Ok(None),
                 Some(Record::End) => return Ok(Some(self.pos + 1)),
-                Some(Record::Group(_)) => self.pos += 1,
+                Some(Record::Group(_)) => {
+                    self.count += 1;
+                    if self.count > MAX_ATTRIBUTES {
+                        return Err(AttrError::TooMany);
+                    }
+                    self.pos += 1;
+                }
                 Some(Record::Value { next, .. }) => {
                     self.count += 1;
                     if self.count > MAX_ATTRIBUTES {
@@ -627,7 +639,23 @@ mod tests {
     #[test]
     fn groups_alone_cannot_pass_the_limit() {
         let bytes = with_records(&vec![tag::OPERATION; MAX_SECTION]);
-        assert_eq!(Scanner::new().advance(&bytes), Err(AttrError::TooLong));
+        assert_eq!(Scanner::new().advance(&bytes), Err(AttrError::TooMany));
+    }
+
+    #[test]
+    fn group_tags_count_towards_the_limit() {
+        let mut records = vec![tag::OPERATION; MAX_ATTRIBUTES + 1];
+        records.push(tag::END);
+        let (scan, decode) = both(&with_records(&records));
+        assert_eq!(scan, Err(AttrError::TooMany));
+        assert_eq!(decode, Err(AttrError::TooMany));
+        // Groups and values together.
+        let mut records = Vec::new();
+        for _ in 0..=MAX_ATTRIBUTES / 2 {
+            records.extend_from_slice(&[tag::OPERATION, tag::INTEGER, 0, 1, b'a', 0, 0]);
+        }
+        records.push(tag::END);
+        assert_eq!(both(&with_records(&records)).0, Err(AttrError::TooMany));
     }
 
     #[test]
