@@ -4,8 +4,10 @@ import android.test.InstrumentationTestCase
 import android.util.Log
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import org.openplay.core.protocol.SignalingMessage
+import org.webrtc.AudioTrackSink
 import org.webrtc.DataChannel
 import org.webrtc.IceCandidate
 import org.webrtc.JavaI420Buffer
@@ -104,6 +106,97 @@ class LoopbackTest : InstrumentationTestCase() {
         } finally {
             pusher.stop()
             receiver.close()
+            sender.dispose()
+            source.dispose()
+            engine.close()
+        }
+    }
+
+    /**
+     * The tap of the cast's decoded sound (live captions, #194): nothing until a
+     * sink is set, 16-bit PCM while it is, nothing after it is taken away. The
+     * sending side needs no microphone: what is decoded may well be silence.
+     */
+    fun testSoundSinkIsFedOnlyWhileSet() {
+        val engine = MediaEngine.create(instrumentation.targetContext)
+        val failure = AtomicReference<String?>(null)
+        val soundTrack = CountDownLatch(1)
+        lateinit var sender: PeerConnection
+        val receiver = ReceiverMedia(
+            engine,
+            signaling = { message ->
+                when (message) {
+                    is SignalingMessage.SdpAnswer ->
+                        sender.setRemoteDescription(Quiet("sender set answer", failure), SessionDescription(SessionDescription.Type.ANSWER, message.sdp))
+                    is SignalingMessage.IceCandidate ->
+                        sender.addIceCandidate(IceCandidate(message.sdpMid ?: "", message.sdpMlineIndex!!.toInt(), message.candidate))
+                    else -> {}
+                }
+            },
+            video = VideoSink { },
+            listener = object : ReceiverMedia.Listener {
+                override fun onSoundTrack() = soundTrack.countDown()
+
+                override fun onFailed(reason: String) { failure.set(reason) }
+            },
+            log = { Log.i(TAG, it) },
+        )
+        val config = PeerConnection.RTCConfiguration(emptyList()).apply {
+            sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+            bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
+        }
+        sender = engine.factory.createPeerConnection(config, object : NoOpObserver() {
+            override fun onIceCandidate(candidate: IceCandidate) =
+                receiver.onSessionMessage(SignalingMessage.IceCandidate(candidate.sdp, null, candidate.sdpMLineIndex.toUInt()))
+        })!!
+        val source = engine.factory.createAudioSource(MediaConstraints())
+        val track = engine.factory.createAudioTrack("a", source)
+        sender.addTransceiver(track, RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.SEND_ONLY))
+
+        val pieces = AtomicInteger()
+        val frames = AtomicInteger()
+        val bits = AtomicInteger()
+        val rate = AtomicInteger()
+        val sink = AudioTrackSink { _, bitsPerSample, sampleRate, _, count, _ ->
+            bits.set(bitsPerSample)
+            rate.set(sampleRate)
+            frames.addAndGet(count)
+            pieces.incrementAndGet()
+        }
+        try {
+            // Set before there is a track: it must be attached when the track comes.
+            receiver.setAudioSink(sink)
+            sender.createOffer(object : Quiet("sender create offer", failure) {
+                override fun onCreateSuccess(offer: SessionDescription) {
+                    sender.setLocalDescription(Quiet("sender set offer", failure), offer)
+                    receiver.onSessionMessage(SignalingMessage.SdpOffer(offer.description))
+                }
+            }, MediaConstraints())
+
+            assertTrue("no sound track within 20 s", soundTrack.await(20, TimeUnit.SECONDS))
+            assertTrue(receiver.hasSound)
+            val end = System.currentTimeMillis() + 20_000
+            while (pieces.get() < 100 && System.currentTimeMillis() < end) Thread.sleep(50)
+            assertNull(failure.get(), failure.get())
+            assertTrue("the sink was fed ${pieces.get()} pieces", pieces.get() >= 100)
+            assertEquals(16, bits.get())
+
+            receiver.setAudioSink(null)
+            Thread.sleep(500)
+            val after = pieces.get()
+            Thread.sleep(1_000)
+            assertEquals("fed after the sink was taken away", after, pieces.get())
+            Log.i(TAG, "sound sink pieces=$after frames=${frames.get()} rate=${rate.get()} bits=${bits.get()}")
+
+            receiver.setAudioSink(sink)
+            Thread.sleep(500)
+            assertTrue("not fed again", pieces.get() > after)
+        } finally {
+            // Closing with the sink still set must take it away.
+            receiver.close()
+            val closedAt = pieces.get()
+            Thread.sleep(300)
+            assertEquals(closedAt, pieces.get())
             sender.dispose()
             source.dispose()
             engine.close()
