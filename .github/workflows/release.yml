@@ -79,7 +79,7 @@ jobs:
   lint:
     name: Format, Clippy, dependency audit
     runs-on: ubuntu-24.04
-    # 45: the apt step's worst case is 39 minutes (see linux-deps/action.yml).
+    # 45: the apt calls alone can take 39 minutes (see linux-deps/action.yml).
     timeout-minutes: 45
     needs: verify
     steps:

@@ -67,7 +67,7 @@ jobs:
   check:
     name: Check & Lint
     runs-on: ubuntu-24.04
-    # 45, not 30: the apt step's own worst case is 39 minutes now that
+    # 45, not 30: the apt calls alone can take 39 minutes now that
     # libgstreamer-plugins-bad1.0-dev is back. See linux-deps/action.yml.
     timeout-minutes: 45
     steps:
