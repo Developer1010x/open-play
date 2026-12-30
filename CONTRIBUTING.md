@@ -45,7 +45,7 @@ The workflow rules (for people and AI tools) are in [AGENTS.md](AGENTS.md); it p
 
 Two documents will save you the most time:
 
-- **[docs/architecture.md](docs/architecture.md)** — how the twenty-four crates fit
+- **[docs/architecture.md](docs/architecture.md)** — how the twenty-six crates fit
   together, and the conventions that are easy to break by accident.
 - **[docs/contributing.md](docs/contributing.md)** — the full guide: CI job
   layout, platform gating, and how to test cryptography without fooling

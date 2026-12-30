@@ -60,8 +60,8 @@ Wi-Fi. This crate serves on whatever network interface its caller names:
 |---|---|---|
 | Send without consent | No byte of an upload is read without an accepted `/Ask` from the same address; a permission is used once | `gate.rs`, `server.rs` |
 | Send other files than shown | A file entry must be a file of the accepted offer, by exact name, once; a folder of the offer becomes a new folder | `upload.rs` |
-| Leave the folder | Absolute paths, `..`, `.`, empty names, backslashes and drive letters are refused; every name goes through Quick Send's `sanitize_file_name` |
-| Plant a hidden file | No name may start with a dot, in the offer or inside a folder (so a folder holding `.DS_Store` fails as a whole) | `message.rs`, `upload.rs` | `upload.rs`, `message.rs` |
+| Leave the folder | Absolute paths, `..`, `.`, empty names, backslashes and drive letters are refused; every name goes through Quick Send's `sanitize_file_name` | `upload.rs`, `message.rs` |
+| Plant a hidden file | No name may start with a dot, in the offer or inside a folder (so a folder holding `.DS_Store` fails as a whole) | `message.rs`, `upload.rs` |
 | Links and devices | Anything that is not a plain file or a folder ends the transfer | `upload.rs` |
 | Overwrite a file | Files are written to hidden `.part` names and moved with Quick Send's `install`, which never overwrites and never follows a link; a received folder is always a new folder | `upload.rs` |
 | Fill the disk or memory | 2 GiB in all (packed and unpacked), 100 files and 100 folders, 16 levels, 1024-byte paths, 200 unpacked bytes per packed byte after the first 1 MiB | `limits.rs`, `upload.rs` |
