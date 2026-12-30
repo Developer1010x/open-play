@@ -20,7 +20,12 @@ pub struct ShownLink<'a> {
     pub look_alike: bool,
     /// The host is this computer or on the local network.
     pub local: bool,
+    /// The cast it came over goes through a relay.
+    pub via_internet: bool,
 }
+
+/// Said on a question that comes over a relayed cast.
+pub const RELAYED_CAST: &str = "This cast comes over the internet, through a relay.";
 
 /// Two lines of the host at its size.
 const HOST_HEIGHT: f32 = 64.0;
@@ -55,6 +60,9 @@ pub fn show_link(ui: &mut Ui, link: &ShownLink<'_>) {
                 .id_salt("pick-up-link")
                 .max_height(room.clamp(48.0, 240.0))
                 .show(ui, |ui| {
+                    if link.via_internet {
+                        warn(ui, RELAYED_CAST);
+                    }
                     if link.look_alike {
                         warn(
                             ui,

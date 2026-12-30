@@ -121,6 +121,8 @@ pub struct LinkPeer {
 pub struct LinkShown {
     pub connection: ConnectionId,
     pub sender_name: String,
+    /// The cast came through a relay.
+    pub via_internet: bool,
     pub offer: openplay_abilities::LinkOffer,
 }
 
@@ -352,8 +354,8 @@ impl SessionLoop {
             .active
             .iter()
             .find(|a| a.connection == connection)
-            .map(|a| (a.display_name.clone(), a.reply.clone()));
-        let Some((name, reply)) = found else {
+            .map(|a| (a.display_name.clone(), a.reply.clone(), a.via_relay));
+        let Some((name, reply, via_internet)) = found else {
             if [
                 openplay_abilities::input::INPUT_CHANNEL_LABEL,
                 openplay_abilities::camera_link::CAMERA_CHANNEL_LABEL,
@@ -382,7 +384,7 @@ impl SessionLoop {
             LINK_CHANNEL_LABEL => {
                 self.phone
                     .link
-                    .on_channel(connection, &name, &reply, opened);
+                    .on_channel(connection, &name, &reply, via_internet, opened);
             }
             _ => return Err(opened),
         }

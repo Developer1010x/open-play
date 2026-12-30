@@ -54,6 +54,7 @@ impl ReceiverWindow {
                 url: &shown.offer.url,
                 look_alike: shown.offer.look_alike_warning,
                 local: shown.offer.local_network_warning,
+                via_internet: shown.via_internet,
             },
         );
         ui.add_space(4.0);
@@ -144,6 +145,7 @@ mod tests {
         LinkShown {
             connection: ConnectionId::for_test(1),
             sender_name: "Guest".into(),
+            via_internet: false,
             offer: LinkPrompt::new().offer(&grants, "1", "Guest", raw).unwrap(),
         }
     }
@@ -218,6 +220,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_link_over_a_relayed_cast_says_so() {
+        for via_internet in [false, true] {
+            let ctx = egui::Context::default();
+            let (net, _sent) = NetHandle::for_test(Default::default());
+            let mut w = ReceiverWindow::new(&ctx, AppConfig::default(), Some(net), false);
+            let link = LinkShown {
+                via_internet,
+                ..shown("https://example.org/")
+            };
+            let question = Question::LinkOpen(link.connection, link.offer.id);
+            let view = PhoneView {
+                link: Some(link),
+                ..Default::default()
+            };
+            let mut texts = Texts::new();
+            for _ in 0..3 {
+                texts = frame(&ctx, vec![], |ctx| {
+                    w.link_overlay(ctx, &view, Some(question))
+                });
+            }
+            let said = texts.iter().any(|(t, _)| t.contains("through a relay"));
+            assert_eq!(said, via_internet);
+        }
+    }
+
     /// The smallest window, the longest host and every warning: both buttons
     /// stay on screen, and so does the end of the host, which says whose
     /// name it is.
@@ -229,7 +257,10 @@ mod tests {
         let (net, _sent) = NetHandle::for_test(Default::default());
         let mut w = ReceiverWindow::new(&ctx, AppConfig::default(), Some(net), false);
         let host = format!("{}xn--pple-43d.local", "www.bank.example.".repeat(13));
-        let link = shown(&format!("https://{host}/{}", "a".repeat(1600)));
+        let link = LinkShown {
+            via_internet: true,
+            ..shown(&format!("https://{host}/{}", "a".repeat(1600)))
+        };
         assert!(link.offer.look_alike_warning && link.offer.local_network_warning);
         let question = Question::LinkOpen(link.connection, link.offer.id);
         let view = PhoneView {

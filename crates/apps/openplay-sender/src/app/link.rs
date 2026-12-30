@@ -75,7 +75,8 @@ impl SenderApp {
         if !armed {
             ui.ctx().request_repaint_after(theme::ARM_AFTER);
         }
-        if let Some(open) = link_question(ui, &cast.name, offer, armed) {
+        if let Some(open) = link_question(ui, &cast.name, offer, cast.control.via_internet(), armed)
+        {
             cast.control.pick_up().answer(offer.id, open);
         }
     }
@@ -86,6 +87,7 @@ fn link_question(
     ui: &mut egui::Ui,
     receiver: &str,
     offer: &LinkOffer,
+    via_internet: bool,
     armed: bool,
 ) -> Option<bool> {
     let mut answer = None;
@@ -100,6 +102,7 @@ fn link_question(
                     url: &offer.url,
                     look_alike: offer.look_alike_warning,
                     local: offer.local_network_warning,
+                    via_internet,
                 },
             );
             ui.horizontal(|ui| {
@@ -246,7 +249,7 @@ mod tests {
         let mut answer = None;
         let mut draw = |events| {
             frame(&ctx, events, |ui| {
-                answer = link_question(ui, "Board", offer, armed).or(answer)
+                answer = link_question(ui, "Board", offer, false, armed).or(answer)
             })
         };
         let texts = draw(vec![]);
@@ -272,11 +275,23 @@ mod tests {
         assert_eq!(click(offer, "Dismiss", true), Some(false));
 
         let texts = frame(&egui::Context::default(), vec![], |ui| {
-            link_question(ui, "Board", offer, false);
+            link_question(ui, "Board", offer, false, false);
         });
         let has = |words: &str| texts.iter().any(|(t, _)| t.contains(words));
         assert!(texts.iter().any(|(t, _)| t == "xn--pple-43d.com"));
         assert!(has("https://xn--pple-43d.com/login") && has("may imitate"));
+    }
+
+    #[test]
+    fn a_link_over_a_relayed_cast_says_so() {
+        let offer = &offers(&["https://example.org/"])[0];
+        for via_internet in [false, true] {
+            let texts = frame(&egui::Context::default(), vec![], |ui| {
+                link_question(ui, "Board", offer, via_internet, false);
+            });
+            let said = texts.iter().any(|(t, _)| t.contains("through a relay"));
+            assert_eq!(said, via_internet);
+        }
     }
 
     #[test]

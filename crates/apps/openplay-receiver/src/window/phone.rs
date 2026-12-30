@@ -149,7 +149,7 @@ impl ReceiverWindow {
                 }
                 if ask.via_internet {
                     ui.label(
-                        RichText::new("This cast comes over the internet, through a relay.")
+                        RichText::new(theme::RELAYED_CAST)
                             .small()
                             .color(theme::WARNING),
                     );

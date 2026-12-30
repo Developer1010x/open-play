@@ -220,6 +220,7 @@ impl LinkHub {
         connection: ConnectionId,
         name: &str,
         reply: &ConnectionHandle,
+        via_internet: bool,
         opened: OpenedChannel,
     ) {
         let (channel, events) = opened;
@@ -240,6 +241,7 @@ impl LinkHub {
         link.task = Some(to_send);
         let job = LinkTask {
             connection,
+            via_internet,
             sender_name: name.to_string(),
             rules: Arc::clone(&self.rules),
             view: Arc::clone(&self.view),
@@ -363,6 +365,7 @@ fn withdraw_link(waiting: &Mutex<LinkPrompt>, view: &SharedPhoneView, connection
 /// One `link` channel, from when it opens until it closes.
 struct LinkTask {
     connection: ConnectionId,
+    via_internet: bool,
     sender_name: String,
     rules: Arc<files::Rules>,
     view: SharedPhoneView,
@@ -419,6 +422,7 @@ impl LinkTask {
                 view.link = Some(LinkShown {
                     connection: self.connection,
                     sender_name: self.sender_name.clone(),
+                    via_internet: self.via_internet,
                     offer: offer.clone(),
                 });
             });

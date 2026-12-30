@@ -1012,9 +1012,13 @@ async fn hostile_links_raise_no_prompt_and_close_the_link_channel() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_end_of_the_session_withdraws_a_waiting_link() {
     let mut phone = cast().await;
+    // As if it came through a relay: the question on the link must know.
+    phone.session.active[0].via_relay = true;
     let (channel, _events) = phone.pick_up().await;
     say(&channel, b"https://example.org/").await;
-    let id = phone.shown_link().await.offer.id;
+    let shown = phone.shown_link().await;
+    assert!(shown.via_internet);
+    let id = shown.offer.id;
     phone.session.tear_down(me(), SessionEndReason::UserStopped);
     let view = phone.session.phone.view_now();
     assert!(view.link.is_none() && view.links.is_empty() && view.ask.is_none());
