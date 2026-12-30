@@ -17,7 +17,7 @@ use crate::net::Tile;
 pub(super) const CONTROLS_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The button that ends one sender's cast.
-const STOP: &str = "Stop";
+pub(super) const STOP: &str = "Stop";
 
 /// Live numbers of one incoming cast.
 #[derive(Default)]

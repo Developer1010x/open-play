@@ -133,7 +133,7 @@ fn card<R>(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
 fn off_note(relayed_cast: bool) -> &'static str {
     if relayed_cast {
         "Reach is off and its ID no longer works. The cast that came through the relay \
-         carries on till you disconnect it."
+         carries on till you press Stop."
     } else {
         "Reach is off and its ID no longer works."
     }
@@ -331,6 +331,9 @@ mod tests {
         let (texts, _) = draw(&mut panel, &ctx, &ReachView::Off, &config, vec![]);
         assert!(texts.iter().any(|(text, _)| text == off_note(false)));
         assert!(off_note(true).contains("carries on"));
+        // It names the button there is over the picture.
+        let button = format!("press {}.", super::super::video::STOP);
+        assert!(off_note(true).contains(&button), "{}", off_note(true));
     }
 
     /// The person at the screen must see that it is not someone in the building.
