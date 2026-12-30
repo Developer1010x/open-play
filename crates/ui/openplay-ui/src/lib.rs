@@ -97,6 +97,7 @@ pub fn apply_touch_sizes(ctx: &egui::Context) {
         style.spacing.button_padding = Vec2::new(18.0, 12.0);
         style.spacing.item_spacing = Vec2::new(12.0, 12.0);
         style.spacing.icon_width = 26.0;
+        style.spacing.icon_spacing = 10.0;
         style.spacing.icon_width_inner = 16.0;
         // A thin rail with a small knob cannot be caught with a fingertip.
         style.spacing.slider_rail_height = 16.0;
@@ -319,7 +320,8 @@ pub fn follow_focus(ui: &mut Ui) {
 
 /// A window in the middle, over the page: `contents` scroll if they have to, and the
 /// button named `main` stays in sight below them. `contents` say whether it can be
-/// pressed. Returns whether it was; `open` is cleared by the window's own cross.
+/// pressed. Returns whether it was; `open` is cleared by "Close" beside the title,
+/// which is not there if that is the main button anyway.
 pub fn dialog(
     ctx: &egui::Context,
     title: &str,
@@ -330,20 +332,27 @@ pub fn dialog(
     let screen = ctx.screen_rect().size();
     let width = (screen.x - 60.0).clamp(200.0, 460.0);
     let mut pressed = false;
-    let mut top = 0.0;
     egui::Window::new(title)
-        .collapsible(false)
+        // egui cuts the title off when the controls have the size for a finger.
+        .title_bar(false)
         .resizable(false)
         .default_height(screen.y)
         // A window remembers its size, also when all is drawn larger since.
         .max_size(Vec2::new(width, screen.y - 60.0))
         .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-        .open(open)
         .show(ctx, |ui| {
             ui.set_width(width);
-            top = ui.min_rect().top();
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(title).size(22.0).strong());
+                if main != "Close" {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        *open &= !ui.button("Close").clicked();
+                    });
+                }
+            });
+            ui.separator();
             let ready = egui::ScrollArea::vertical()
-                .max_height((screen.y - 120.0 - TOUCH_TARGET).max(120.0))
+                .max_height((screen.y - 100.0 - 2.0 * TOUCH_TARGET).max(120.0))
                 .show(ui, |ui| {
                     follow_focus(ui);
                     contents(ui)
@@ -353,14 +362,14 @@ pub fn dialog(
             let size = Vec2::new(ui.available_width(), TOUCH_TARGET);
             let button = primary_button(ui, main, ACCENT, size, ready);
             pressed = button.clicked();
-            keep_focus(ctx, button.layer_id, top, button.id);
+            keep_focus(ctx, button.layer_id, button.id);
         });
     pressed
 }
 
 /// Takes the keyboard back from the page under a [`dialog`], which Tab would go
 /// through unseen: to what comes first in the dialog, or `last` when going backwards.
-fn keep_focus(ctx: &egui::Context, layer: egui::LayerId, top: f32, last: egui::Id) {
+fn keep_focus(ctx: &egui::Context, layer: egui::LayerId, last: egui::Id) {
     let focused = ctx.memory(|m| m.focused());
     let Some(there) = focused.and_then(|id| ctx.read_response(id)) else {
         return;
@@ -372,7 +381,9 @@ fn keep_focus(ctx: &egui::Context, layer: egui::LayerId, top: f32, last: egui::I
     let first = ctx.viewport(|v| {
         let mut drawn = v.this_pass.widgets.get_layer(layer);
         drawn
-            .find(|w| w.enabled && w.sense.click && w.sense.focusable && w.rect.top() >= top)
+            .find(|w| {
+                w.enabled && w.sense.click && w.sense.focusable && w.id != layer.id.with("move")
+            })
             .map(|w| w.id)
     });
     let back = ctx.input(|i| i.modifiers.shift);
@@ -402,7 +413,8 @@ fn filled_button(
     let button = egui::Button::new(RichText::new(text).size(16.0).strong().color(if enabled {
         text_on(fill)
     } else {
-        MUTED
+        // egui draws it half as bright, and it must still be readable.
+        TEXT
     }))
     .fill(if enabled { fill } else { BORDER })
     // Not reached by Tab while greyed out, see `small_button`.

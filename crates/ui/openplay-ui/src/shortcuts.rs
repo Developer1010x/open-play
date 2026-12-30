@@ -70,8 +70,8 @@ impl Action {
             Action::Drawing => ("drawing", "Drawing on or off", "D"),
             Action::Undo => ("undo", "Undo the last line drawn", "Ctrl+Z"),
             Action::Clear => ("clear", "Clear the drawing", "Ctrl+Backspace"),
-            Action::NextSpotlight => ("next_spotlight", "Next sender large", "N"),
-            Action::PreviousSpotlight => ("previous_spotlight", "Previous sender large", "P"),
+            Action::NextSpotlight => ("next_spotlight", "Next screen large", "N"),
+            Action::PreviousSpotlight => ("previous_spotlight", "Previous screen large", "P"),
             Action::Settings => ("settings", "Open settings", "Ctrl+Comma"),
             Action::ShortcutList => ("shortcut_list", "Show the shortcuts", "F1"),
         }

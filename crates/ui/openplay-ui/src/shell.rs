@@ -512,10 +512,8 @@ impl Shell {
             });
         }
         ui.label(
-            RichText::new(
-                "They work while this window is in front. None of them can allow a cast.",
-            )
-            .color(MUTED),
+            RichText::new("They work while this window is in front. None of them can press Allow.")
+                .color(MUTED),
         );
         if keys_locked {
             by_admin(ui);
