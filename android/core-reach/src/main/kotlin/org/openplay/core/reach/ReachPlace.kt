@@ -143,15 +143,17 @@ class ReachPlace(
         val backoff = ReachBackoff()
         try {
             while (!stopped.get()) {
-                // An ID nobody can use would only cost its sender a try.
-                while (isFull()) {
-                    show(ReachView.Full)
-                    Thread.sleep(timing.pollMs)
-                }
-                show(ReachView.Connecting)
                 val started = now()
+                var taken: RelayPipe? = null
                 try {
+                    // An ID nobody can use would only cost its sender a try.
+                    while (isFull()) {
+                        show(ReachView.Full)
+                        Thread.sleep(timing.pollMs)
+                    }
+                    show(ReachView.Connecting)
                     val pipe = waitForSender()
+                    taken = pipe
                     if (stopped.get()) {
                         pipe.abort()
                         return
@@ -180,6 +182,15 @@ class ReachPlace(
                     }
                 } catch (e: IOException) {
                     if (stopped.get()) return
+                    log("Reach: ${e.javaClass.simpleName}")
+                    pause(ReachError.CLOSED.message(null), backoff.next(timing))
+                } catch (e: InterruptedException) {
+                    throw e
+                } catch (e: Exception) {
+                    // A fault of our own side. Waited out like the others, so that
+                    // neither the thread nor the switch is left dead.
+                    if (stopped.get()) return
+                    taken?.abort()
                     log("Reach: ${e.javaClass.simpleName}")
                     pause(ReachError.CLOSED.message(null), backoff.next(timing))
                 }

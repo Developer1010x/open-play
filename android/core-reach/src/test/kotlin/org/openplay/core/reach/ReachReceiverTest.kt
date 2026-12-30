@@ -69,6 +69,29 @@ class ReachReceiverTest {
     }
 
     @Test
+    fun `a fault of our own is waited out and the next ID asked for`() {
+        val twice: FakeRelay.Peer.() -> Unit = {
+            text("""{"parked":{"id":"01AB-01CD-01H","ttl_secs":900}}""")
+            text("""{"paired":true}""")
+        }
+        var fed = 0
+        FakeRelay(twice).use { relay ->
+            ReachReceiver(
+                { if (fed++ == 0) throw IllegalStateException("a bug") else false },
+                { gate += it },
+                { emptySet() },
+                { false },
+                { views += it },
+                ReachTiming(firstMs = 50, maxMs = 50),
+            ).use {
+                it.turnOn(ReachSettings.parse(relay.address.toText(), ""))
+                assertEquals(ReachError.CLOSED.message(null), next<ReachView.Pause>().why)
+                next<ReachView.Connecting>()
+            }
+        }
+    }
+
+    @Test
     fun `text from the relay never reaches the screen`() {
         FakeRelay { text("""{"parked":{"id":"<b>pwned</b>","ttl_secs":900}}""") }.use { relay ->
             receiver().use {
