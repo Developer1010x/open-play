@@ -340,7 +340,7 @@ impl FileSender {
                 self.label_wait = None;
                 self.finish(
                     control,
-                    "Could not open a connection for files. Stop the cast and start it again.",
+                    "Could not open a connection for files. Stop and start again.",
                 );
             }
         }
@@ -528,9 +528,34 @@ impl FileSender {
             // What happened to that transfer is on screen already.
             self.close();
         } else if !matches!(self.stage, Stage::Idle) || control.file_send().is_active() {
-            self.finish(control, "The cast ended before all files were sent.");
+            self.finish(control, "The connection ended before all files were sent.");
         }
         control.set_files_possible(false);
+    }
+}
+
+/// Whether the files queued for a files-only session can be sent at all, as
+/// far as their listing tells, or a sentence saying why not. Asked before the
+/// receiver is: nobody should press Allow for files that will not come.
+pub(super) async fn check_queued(control: &CastControl) -> Result<(), String> {
+    let Some(paths) = control.queued_files() else {
+        return Err(plan_error_text(&PlanError::Empty).to_string());
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    // A large folder on a slow disk can take a while; Stop ends the listing.
+    let listing = Arc::clone(&stop);
+    let _stop = StopOnDrop(stop);
+    let mut task =
+        tokio::task::spawn_blocking(move || SendPlan::check(&paths, &Limits::default(), &listing));
+    loop {
+        match tokio::time::timeout(IDLE_RETRY, &mut task).await {
+            Ok(Ok(checked)) => return checked.map_err(|e| plan_error_text(&e).to_string()),
+            Ok(Err(_)) => return Err("The files could not be read.".to_string()),
+            Err(_) if control.is_stopped() => {
+                return Err(plan_error_text(&PlanError::Cancelled).to_string())
+            }
+            Err(_) => {}
+        }
     }
 }
 

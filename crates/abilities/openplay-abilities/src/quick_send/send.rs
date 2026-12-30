@@ -162,20 +162,7 @@ impl SendPlan {
         limits: &Limits,
         stop: &AtomicBool,
     ) -> Result<Self, PlanError> {
-        let mut walk = Walk {
-            limits,
-            stop,
-            found: Vec::new(),
-            total: 0,
-            skipped: 0,
-        };
-        for path in paths {
-            let name = walk.name_of(path)?;
-            walk.add(path, vec![name])?;
-        }
-        if walk.found.is_empty() {
-            return Err(PlanError::Empty);
-        }
+        let walk = Walk::list(paths, limits, stop)?;
         let mut plan = SendPlan {
             files: Vec::with_capacity(walk.found.len()),
             total: 0,
@@ -194,6 +181,13 @@ impl SendPlan {
             });
         }
         Ok(plan)
+    }
+
+    /// Whether `paths` could be sent, from the listing alone: no file is read.
+    /// For asking nobody about files that will be refused here anyway. The
+    /// files are listed again by [`SendPlan::from_paths_with`].
+    pub fn check(paths: &[PathBuf], limits: &Limits, stop: &AtomicBool) -> Result<(), PlanError> {
+        Walk::list(paths, limits, stop).map(|_| ())
     }
 
     /// How many files will be sent.
@@ -222,7 +216,29 @@ struct Walk<'a> {
     skipped: usize,
 }
 
-impl Walk<'_> {
+impl<'a> Walk<'a> {
+    fn list(
+        paths: &[PathBuf],
+        limits: &'a Limits,
+        stop: &'a AtomicBool,
+    ) -> Result<Self, PlanError> {
+        let mut walk = Walk {
+            limits,
+            stop,
+            found: Vec::new(),
+            total: 0,
+            skipped: 0,
+        };
+        for path in paths {
+            let name = walk.name_of(path)?;
+            walk.add(path, vec![name])?;
+        }
+        if walk.found.is_empty() {
+            return Err(PlanError::Empty);
+        }
+        Ok(walk)
+    }
+
     fn add(&mut self, source: &Path, path: Vec<String>) -> Result<(), PlanError> {
         if self.stop.load(Ordering::Relaxed) {
             return Err(PlanError::Cancelled);

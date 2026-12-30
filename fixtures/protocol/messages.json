@@ -13,6 +13,11 @@
     },
     {
       "family": "session",
+      "name": "session_request_files_only",
+      "wire": "{\"type\":\"session_request\",\"sender_id\":\"openplay-0123456789abcdef0123456789abcdef\",\"display_name\":\"Alice's Laptop\",\"protocol_version\":3,\"capabilities\":{\"video_codecs\":[],\"audio_codecs\":[],\"max_resolution\":null,\"max_framerate\":null,\"supports_cursor\":false},\"paired\":false,\"files_only\":true}"
+    },
+    {
+      "family": "session",
       "name": "session_accept_with_sound_and_data_channels",
       "wire": "{\"type\":\"session_accept\",\"receiver_id\":\"Meeting Room\",\"negotiated\":{\"video_codec\":\"h264\",\"audio_codec\":\"opus\",\"max_bitrate_kbps\":8000,\"framerate\":30},\"data_channels\":true}"
     },

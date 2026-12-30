@@ -77,7 +77,7 @@ impl ReceiverWindow {
                 );
                 ui.label(
                     RichText::new(
-                        "For this cast only. You are asked again for each set of files, \
+                        "For this connection only. You are asked again for each set of files, \
                          and nothing is saved until you accept.",
                     )
                     .small()

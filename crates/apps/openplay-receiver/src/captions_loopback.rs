@@ -77,6 +77,7 @@ async fn run(tone_volume: f64) -> Outcome {
         counters: None,
         audio_only: true,
         audio: Some(control.clone()),
+        files_only: false,
     };
     let fed = Arc::new(Mutex::new(Vec::new()));
     let config = RunnerConfig {

@@ -137,6 +137,8 @@ impl ReceiverWindow {
                     }
                 }
             }
+            // Let in to send files only: no picture and no sound will come.
+            None if tile.files_only => self.files_card(ui, tile, rect),
             // A Sound Only sender has no picture to wait for.
             None if tile.audio_only => self.sound_card(ui, tile, rect),
             // Joined, but the first frame is still on the way.
@@ -191,7 +193,7 @@ impl ReceiverWindow {
         if self.board.drawing {
             return;
         }
-        if controls && !tile.audio_only {
+        if controls && !tile.audio_only && !tile.files_only {
             self.video_audio_controls(ui, tile, rect, many);
             #[cfg(feature = "captions")]
             if let Some((mute_at, _)) = layout::audio_controls(rect, many) {
@@ -290,6 +292,41 @@ impl ReceiverWindow {
         });
     }
 
+    /// The card of a sender let in to send files only ("Quick Send" without a
+    /// cast). It is there so that an open connection is never out of sight,
+    /// and so that it can be ended from here.
+    fn files_card(&mut self, ui: &mut egui::Ui, tile: &Tile, rect: egui::Rect) {
+        let card = egui::Rect::from_center_size(
+            rect.center(),
+            egui::vec2(rect.width().min(520.0), rect.height().min(200.0)),
+        );
+        let live = !self.board.drawing;
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(card), |ui| {
+            ui.set_clip_rect(card);
+            ui.vertical(|ui| {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(display_name_line(&tile.sender_name))
+                            .size(22.0)
+                            .strong(),
+                    )
+                    .truncate(),
+                );
+                let state = if tile.connected {
+                    "Connected to send files (Quick Send). No screen is shown."
+                } else {
+                    "Connecting to send files (Quick Send)"
+                };
+                ui.label(RichText::new(state).color(theme::MUTED));
+                ui.add_enabled_ui(live, |ui| {
+                    if ui.button("Disconnect").clicked() {
+                        self.disconnect(tile.id);
+                    }
+                });
+            });
+        });
+    }
+
     /// Mute and volume on a tile which has a picture. Acts only on `tile`'s
     /// own sound. Left out when they do not fit, like the other tile buttons.
     fn video_audio_controls(&self, ui: &mut egui::Ui, tile: &Tile, rect: egui::Rect, many: bool) {
@@ -342,7 +379,9 @@ impl ReceiverWindow {
                             self.focused = Some(id);
                         }
                     }
-                    if ui.selectable_label(self.board.drawing, "Draw").clicked() {
+                    // Nothing to draw on or to extend when only files are sent.
+                    let picture = tiles.iter().any(|tile| !tile.files_only);
+                    if picture && ui.selectable_label(self.board.drawing, "Draw").clicked() {
                         self.board.set_drawing(!self.board.drawing);
                     }
                     if self.board.drawing {
@@ -363,7 +402,9 @@ impl ReceiverWindow {
                         }
                     }
                     ui.separator();
-                    self.second_screen_button(ui, tiles);
+                    if picture {
+                        self.second_screen_button(ui, tiles);
+                    }
                     let fullscreen = theme::with_key(ui.ctx(), "Fullscreen", Action::Fullscreen);
                     if ui.button(fullscreen).clicked() {
                         toggle_fullscreen(ui.ctx());
@@ -657,6 +698,7 @@ mod tests {
             counters: None,
             audio_only: false,
             audio: None,
+            files_only: false,
         }
     }
 
@@ -898,6 +940,7 @@ mod tests {
         Tile {
             audio_only: true,
             audio: Some(audio.clone()),
+            files_only: false,
             ..tile(id)
         }
     }
@@ -1107,6 +1150,7 @@ mod tests {
     fn video_tile(id: u64, audio: &openplay_pipeline::AudioControl) -> Tile {
         Tile {
             audio: Some(audio.clone()),
+            files_only: false,
             ..tile(id)
         }
     }

@@ -32,6 +32,7 @@ fn request(display_name: &str) -> SignalingMessage {
         capabilities: Capabilities::default(),
         sender_id: "sender-1".to_string(),
         paired: false,
+        files_only: false,
     }
 }
 
@@ -75,6 +76,7 @@ fn a_second_sender_cannot_replace_the_prompt_on_screen() {
             sender_name: "Alice".to_string(),
             connection: first_id,
             via_relay: false,
+            files_only: false,
         },
         "the prompt must still name the sender the user is looking at"
     );
@@ -106,6 +108,7 @@ fn the_pending_sender_may_repeat_its_own_request() {
             sender_name: "Alice".to_string(),
             connection: id,
             via_relay: false,
+            files_only: false,
         }
     );
 }
@@ -136,6 +139,7 @@ fn a_dead_prompt_does_not_wedge_the_receiver() {
             sender_name: "Bob".to_string(),
             connection: second_id,
             via_relay: false,
+            files_only: false,
         }
     );
 }
@@ -411,6 +415,7 @@ fn one_sender_leaving_keeps_the_others_and_the_prompt() {
             sender_name: "Asking".to_string(),
             connection: id,
             via_relay: false,
+            files_only: false,
         }
     );
 }
@@ -742,6 +747,7 @@ fn mallory_request() -> SignalingMessage {
         capabilities: Capabilities::default(),
         sender_id: "sender-evil".to_string(),
         paired: true,
+        files_only: false,
     }
 }
 
@@ -2879,6 +2885,7 @@ impl GateScript {
                     capabilities: Capabilities::default(),
                     sender_id: step["sender_id"].as_str().unwrap().to_string(),
                     paired: step["paired"].as_bool().unwrap(),
+                    files_only: false,
                 };
                 self.send(number, message, peer, via_relay);
             }
@@ -2964,6 +2971,7 @@ impl GateScript {
                 sender_name,
                 connection,
                 via_relay,
+                files_only: _,
             } => serde_json::json!({
                 "kind": "pending_consent",
                 "sender": sender_name,
@@ -3198,3 +3206,292 @@ fn a_remembered_sender_waiting_for_its_proof_counts_as_pending() {
 }
 
 mod phone;
+
+// ── Files-only sessions ("Quick Send" without a cast) ──
+
+/// What a sender that wants to send files and show nothing asks with: the
+/// flag, and no codec at all.
+fn files_only_request(display_name: &str) -> SignalingMessage {
+    let mut message = request(display_name);
+    if let SignalingMessage::SessionRequest {
+        capabilities,
+        files_only,
+        ..
+    } = &mut message
+    {
+        capabilities.video_codecs.clear();
+        capabilities.audio_codecs.clear();
+        *files_only = true;
+    }
+    message
+}
+
+/// Lets a files-only sender in through both gates, on connection `number`.
+fn join_files_only(session: &mut SessionLoop, number: u64) -> mpsc::Receiver<SignalingMessage> {
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    let id = ConnectionId::for_test(number);
+    let (reply, mut rx) = ConnectionHandle::for_test(id, 8);
+    session.handle_message(
+        incoming(files_only_request("Guest"), &reply, id),
+        &webrtc_tx,
+    );
+    session.handle_decision(Decision {
+        connection: id,
+        accept: true,
+        remember: false,
+    });
+    let Ok(SignalingMessage::PairingChallenge { receiver_pub_ecdh }) = rx.try_recv() else {
+        panic!("expected a pairing challenge");
+    };
+    let (exchange, message) = CodeExchange::start(Side::Sender, &shown_code(session), FINGERPRINT);
+    let key = exchange.finish(&receiver_pub_ecdh).unwrap();
+    let answer = SignalingMessage::PairingResponse {
+        sender_pub_ecdh: message,
+        pin_proof: key.proof(Side::Sender),
+    };
+    session.handle_message(incoming(answer, &reply, id), &webrtc_tx);
+    std::mem::forget(reply);
+    rx
+}
+
+const DATA_ONLY_OFFER: &str = "v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n";
+
+#[test]
+fn a_files_only_request_raises_its_own_prompt_and_needs_no_codec() {
+    let mut session = loop_under_test();
+    let (_reply, mut rx) = request_from(&mut session, 1, files_only_request("Alice"));
+    if !openplay_pipeline::data_channels_available() {
+        // Files travel on data channels. Without them here, nobody is asked.
+        assert!(is_reject(&mut rx, RejectReason::NoCompatibleCodecs));
+        assert_eq!(status_of(&session), Status::Waiting);
+        return;
+    }
+    assert!(rx.try_recv().is_err(), "nothing is sent before Allow");
+    assert_eq!(
+        status_of(&session),
+        Status::PendingConsent {
+            sender_name: "Alice".to_string(),
+            connection: ConnectionId::for_test(1),
+            via_relay: false,
+            files_only: true,
+        }
+    );
+}
+
+/// The same request without the flag is what a receiver from before this
+/// field sees: no H.264, so it is refused and nobody is asked about a screen.
+#[test]
+fn the_same_request_without_the_flag_is_refused_without_a_prompt() {
+    let mut session = loop_under_test();
+    let mut message = files_only_request("Alice");
+    if let SignalingMessage::SessionRequest { files_only, .. } = &mut message {
+        *files_only = false;
+    }
+    let (_reply, mut rx) = request_from(&mut session, 1, message);
+    assert!(is_reject(&mut rx, RejectReason::NoCompatibleCodecs));
+    assert_eq!(status_of(&session), Status::Waiting);
+}
+
+#[test]
+fn a_files_only_prompt_is_as_exclusive_as_a_cast_prompt() {
+    if !openplay_pipeline::data_channels_available() {
+        return;
+    }
+    let mut session = loop_under_test();
+    let (_first, _first_rx) = request_from(&mut session, 1, files_only_request("Alice"));
+    let (_second, mut second_rx) = request_from(&mut session, 2, request("Mallory"));
+    assert!(is_reject(&mut second_rx, RejectReason::Busy));
+    let (_third, mut third_rx) = request_from(&mut session, 3, files_only_request("Mallory"));
+    assert!(is_reject(&mut third_rx, RejectReason::Busy));
+    assert!(matches!(
+        status_of(&session),
+        Status::PendingConsent { sender_name, files_only: true, .. } if sender_name == "Alice"
+    ));
+}
+
+#[test]
+fn a_files_only_sender_passes_allow_and_the_code_like_any_other() {
+    if !openplay_pipeline::data_channels_available() {
+        return;
+    }
+    let mut session = loop_under_test();
+    let (_reply, mut rx) = request_from(&mut session, CONNECTION, files_only_request("Alice"));
+    assert!(session.active.is_empty());
+
+    // Allow alone lets nobody in: the code is next.
+    allow(&mut session, false);
+    assert!(session.active.is_empty());
+    assert_eq!(shown_code(&session).len(), pairing::CODE_DIGITS);
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(SignalingMessage::PairingChallenge { .. })
+    ));
+
+    // A wrong code ends the request, as for a cast.
+    let (_exchange, message) = CodeExchange::start(Side::Sender, "000000", FINGERPRINT);
+    let answer = SignalingMessage::PairingResponse {
+        sender_pub_ecdh: message,
+        pin_proof: "wrong".to_string(),
+    };
+    send_from(&mut session, CONNECTION, answer);
+    assert!(session.active.is_empty());
+    assert!(session.pending.is_empty());
+}
+
+fn send_from(session: &mut SessionLoop, number: u64, message: SignalingMessage) {
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    let id = ConnectionId::for_test(number);
+    let (reply, _rx) = ConnectionHandle::for_test(id, 8);
+    session.handle_message(incoming(message, &reply, id), &webrtc_tx);
+}
+
+#[test]
+fn a_remembered_files_only_sender_still_waits_for_allow() {
+    if !openplay_pipeline::data_channels_available() {
+        return;
+    }
+    let mut session = loop_under_test();
+    session
+        .security
+        .paired
+        .remember("sender-1", "secret")
+        .unwrap();
+    let mut message = files_only_request("Alice");
+    if let SignalingMessage::SessionRequest { paired, .. } = &mut message {
+        *paired = true;
+    }
+    let (_reply, mut rx) = request_from(&mut session, CONNECTION, message);
+    assert!(rx.try_recv().is_err(), "nothing is sent before Allow");
+    assert!(session.active.is_empty());
+    assert!(matches!(
+        status_of(&session),
+        Status::PendingConsent {
+            files_only: true,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_files_only_session_is_shown_as_one_and_takes_a_place() {
+    if !openplay_pipeline::data_channels_available() {
+        return;
+    }
+    let mut session = loop_under_test();
+    session.config.max_screens = 1;
+    let _kept = join_files_only(&mut session, 1);
+    {
+        let tiles = session.tiles.lock().unwrap();
+        assert_eq!(tiles.len(), 1, "an open connection is never out of sight");
+        assert!(tiles[0].files_only);
+        assert!(!tiles[0].audio_only);
+        assert!(tiles[0].audio.is_none());
+    }
+    // It counts like any sender that was let in: the next one is refused.
+    let (_late, mut late_rx) = request_from(&mut session, 2, request("Late"));
+    assert!(is_reject(&mut late_rx, RejectReason::Busy));
+}
+
+/// The person was asked about files. A picture or sound on that session ends
+/// it: it cannot be turned into a cast without a new request and a new Allow.
+#[test]
+fn a_files_only_session_that_offers_a_picture_or_sound_is_ended() {
+    if !openplay_pipeline::data_channels_available() {
+        return;
+    }
+    for offer in [
+        "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n",
+        "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 97\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n",
+        // How bundling writes a live picture: port 0 is not "off".
+        "v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nm=video 0 UDP/TLS/RTP/SAVPF 96\r\na=bundle-only\r\n",
+        "v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nM=audio 0 UDP/TLS/RTP/SAVPF 97\r\na=bundle-only\r\n",
+        // Nothing to carry a file either.
+        "v=0\r\n",
+        "v=0\r\nm=application 0 UDP/DTLS/SCTP webrtc-datachannel\r\n",
+    ] {
+        let mut session = loop_under_test();
+        let _kept = join_files_only(&mut session, 1);
+        assert_eq!(session.active.len(), 1);
+        let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+        session.handle_offer(ConnectionId::for_test(1), offer, &webrtc_tx);
+        assert!(session.active.is_empty(), "not ended by: {offer:?}");
+        assert!(session.tiles.lock().unwrap().is_empty());
+        assert!(matches!(status_of(&session), Status::Failed { .. }));
+    }
+}
+
+#[test]
+fn only_data_sections_pass_for_a_files_only_session() {
+    use session::{offer_has_data, offer_has_other_than_data as other};
+    assert!(offer_has_data(DATA_ONLY_OFFER));
+    assert!(!other(DATA_ONLY_OFFER));
+    assert!(!other("v=0\r\n"));
+    assert!(other("m=video 9 UDP/TLS/RTP/SAVPF 96\r\n"));
+    assert!(other("  m=audio 9 UDP/TLS/RTP/SAVPF 97\r\n"));
+    // Port 0 is not "off": with bundling a live section is written so.
+    assert!(other(
+        "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nm=video 0 UDP/TLS/RTP/SAVPF 96\r\na=bundle-only\r\n"
+    ));
+    assert!(other("m=video 0 UDP/TLS/RTP/SAVPF 96\r\n"));
+    // Odd spelling does not get a section past the check.
+    assert!(other("M=video 9 UDP/TLS/RTP/SAVPF 96\r\n"));
+    assert!(other("m= video 9 UDP/TLS/RTP/SAVPF 96\r\n"));
+    assert!(other("m =audio 9 UDP/TLS/RTP/SAVPF 97\r\n"));
+    assert!(other("\tm=text 9 RTP/AVP 98\r\n"));
+    assert!(other("m=\r\n"));
+    assert!(other("m=applications 9 x\r\n"));
+    // Lines that only begin with the letter are not sections.
+    assert!(!other("a=mid:0\r\nmaxptime\r\n"));
+}
+
+/// The yes was for files. On it, the device gets no question about anything
+/// else: it is told the ability is not there.
+#[test]
+fn a_files_only_session_can_ask_for_files_and_nothing_else() {
+    if !openplay_pipeline::data_channels_available() {
+        return;
+    }
+    for kind in ["clipboard", "input", "camera", "notices"] {
+        let mut session = loop_under_test();
+        let _kept = join_files_only(&mut session, 1);
+        let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+        let id = ConnectionId::for_test(1);
+        let (reply, mut rx) = ConnectionHandle::for_test(id, 8);
+        session.handle_message(
+            incoming(ability(kind, AbilityAction::Request), &reply, id),
+            &webrtc_tx,
+        );
+        let Ok(SignalingMessage::Ability(answer)) = rx.try_recv() else {
+            panic!("`{kind}` got no answer");
+        };
+        assert_eq!(
+            answer.action,
+            AbilityAction::Deny {
+                reason: AbilityDenyReason::Unsupported
+            },
+            "{kind}"
+        );
+        assert_eq!(
+            status_of(&session),
+            Status::Waiting,
+            "{kind} raised a prompt"
+        );
+    }
+}
+
+/// A Reach ID is given out for a cast. A files-only request through the
+/// relay is refused, and nobody is asked.
+#[test]
+fn a_files_only_request_through_a_relay_is_refused_without_a_prompt() {
+    let mut session = loop_under_test();
+    session.reach.set_on(true, None);
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    let id = ConnectionId::for_test(1);
+    let (reply, mut rx) = ConnectionHandle::for_test(id, 8);
+    let mut message = incoming(files_only_request("Far"), &reply, id);
+    message.via_feed = true;
+    session.handle_message(message, &webrtc_tx);
+    assert!(is_reject(&mut rx, RejectReason::NoCompatibleCodecs));
+    assert!(session.pending.is_empty());
+    assert_eq!(status_of(&session), Status::Waiting);
+}

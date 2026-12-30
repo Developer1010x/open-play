@@ -1059,6 +1059,7 @@ mod tests {
             counters: None,
             audio_only: false,
             audio: sound.then(AudioControl::default),
+            files_only: false,
         }
     }
 

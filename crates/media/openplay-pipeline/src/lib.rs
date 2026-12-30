@@ -1,7 +1,8 @@
 //! Builds GStreamer pipelines and selects the encoder.
 //!
 //! Sending: [`SenderPipeline`] (WebRTC), [`SoundSenderPipeline`] (audio-only
-//! WebRTC), [`AirPlaySenderPipeline`], [`AirPlayAudioPipeline`] and
+//! WebRTC), [`DataOnlyPipeline`] (WebRTC with data channels and no media),
+//! [`AirPlaySenderPipeline`], [`AirPlayAudioPipeline`] and
 //! [`MiracastSenderPipeline`]. Receiving: [`ReceiverPipeline`] (WebRTC) and
 //! [`AirPlayReceiverPipeline`]. [`CameraLinkPipeline`] is for Camera Link.
 //! The three screen-capturing senders (`SenderPipeline`,
@@ -24,6 +25,7 @@ mod bitrate;
 mod camera_link_pipeline;
 mod capture_config;
 mod data_channel;
+mod data_only_pipeline;
 mod encoder;
 mod miracast_sender_pipeline;
 mod pace;
@@ -50,6 +52,7 @@ pub use data_channel::{
     DataChannelEvent, DataChannelEvents, OpenedChannel, BASE_CHANNEL_LABEL, LABEL_GRACE,
     MAX_BUFFERED_BYTES, MAX_DATA_MESSAGE_BYTES, MAX_LABEL_BYTES, MAX_QUEUED_BYTES,
 };
+pub use data_only_pipeline::DataOnlyPipeline;
 pub use encoder::{probe_best_encoder, set_encoder_bitrate, EncoderType};
 pub use miracast_sender_pipeline::MiracastSenderPipeline;
 pub use receiver_pipeline::{
