@@ -338,7 +338,11 @@ class LinksHubTest {
         pair.pump()
         val link = hub.current.link!!
         assertEquals("https://first.example/", link.url)
+        assertEquals("Another link from Alice laptop was not shown: one is waiting already.", hub.current.note)
         hub.decideLink(link.id, false)
+        assertNull(hub.current.link, "the second was dropped, not queued")
+        hub.tick()
+        assertNull(hub.current.link)
         assertTrue(opened.isEmpty())
     }
 
@@ -459,6 +463,80 @@ class LinksHubTest {
         assertTrue(link.shownUrl.contains("\u2026") && link.shownUrl.endsWith("?end=1"), "both ends are kept")
         hub.decideLink(link.id, true)
         assertEquals(listOf(long), opened)
+    }
+
+    @Test
+    fun `no link that arrives is in a log or the note`() {
+        val hub = hub()
+        allow(hub, 1, "link")
+        val pair = Wire("link")
+        hub.onChannel(1, pair.receiver)
+        for (raw in listOf("https://secret.example/path", "https://secret.example/second", "ftp://secret.example/")) {
+            pair.sender.send(raw.toByteArray())
+        }
+        pair.pump()
+        assertFalse(hub.current.note!!.contains("secret"))
+        hub.decideLink(hub.current.link!!.id, true)
+        assertTrue(logged.isNotEmpty())
+        assertFalse(logged.any { "secret" in it || "://" in it })
+        assertFalse(hub.current.toString().contains("secret"))
+    }
+
+    @Test
+    fun `the dismissals are still counted after the sender stops and asks again`() {
+        val hub = hub()
+        fun channel(): Wire {
+            allow(hub, 1, "link")
+            return Wire("link").also { hub.onChannel(1, it.receiver) }
+        }
+        fun dismiss(pair: Wire) {
+            now += 3_000
+            pair.sender.send("https://example.org/".toByteArray())
+            pair.pump()
+            hub.decideLink(hub.current.link!!.id, false)
+        }
+        val first = channel()
+        dismiss(first)
+        dismiss(first)
+        ask(hub, 1, "link", AbilityAction.Stop)
+        val second = channel()
+        replies.clear()
+        dismiss(second)
+        assertTrue(second.receiver.closed)
+        assertEquals(listOf(AbilityMessage("link", AbilityAction.Stop)), answers(1))
+    }
+
+    @Test
+    fun `one sender ending leaves another's waiting link`() {
+        val hub = hub()
+        allow(hub, 1, "link")
+        allow(hub, 2, "link")
+        val a = Wire("link")
+        val b = Wire("link")
+        hub.onChannel(1, a.receiver)
+        hub.onChannel(2, b.receiver)
+        b.sender.send("https://b.example/".toByteArray())
+        b.pump()
+        hub.endSession(1)
+        val link = hub.current.link!!
+        assertEquals(2L, link.connection)
+        hub.decideLink(link.id, true)
+        assertEquals(listOf("https://b.example/"), opened)
+    }
+
+    @Test
+    fun `a link from a sender that came through a relay says so`() {
+        val hub = hub()
+        hub.admittedChanged(listOf(alice, bob, Admitted(3, "Far laptop", 30u, false, true)))
+        for ((c, relayed) in listOf(1L to false, 3L to true)) {
+            allow(hub, c, "link")
+            val pair = Wire("link")
+            hub.onChannel(c, pair.receiver)
+            pair.sender.send("https://example.org/".toByteArray())
+            pair.pump()
+            assertEquals(relayed, hub.current.link!!.viaRelay)
+            hub.decideLink(hub.current.link!!.id, true)
+        }
     }
 
     private fun grantedTo(device: String, ability: Ability): LinkGrants {
