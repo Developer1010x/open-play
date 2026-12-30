@@ -31,6 +31,7 @@ openplay-sender --pick-screen        # forget the remembered screen (Linux)
 - "Send files..." and "Send a folder..." (Quick Send) on a live OpenPlay cast
 - "Reach ID..." (experimental): cast to a receiver on another network
 - "Stop after N min" (off by default, so casts have no time limit)
+- "Compress files while sending" (off by default, `compress_files`): Quick Send offers the receiver compressed files ([design](../../../docs/quick-send-compression.md)).
 - "Pause notifications while casting" (on by default, `do_not_disturb_while_casting`):
   KDE Plasma and GNOME only, restored when the last cast ends or the window
   closes. Not yet tried on a real desktop

@@ -50,6 +50,7 @@ Framing. Every message is one byte of type, then the body, within 16 KiB total:
 |---|---|---|
 | `0x01` | control | UTF-8 JSON object, `{"t":"offer_part",...}` etc. |
 | `0x02` | file data | raw bytes, at most 16383 |
+| `0x03` | compressed file data | only after both ends agreed: [quick-send-compression.md](quick-send-compression.md) |
 
 Control frames: sender to receiver `offer_part {v, seq, files:[{path:[components], size, sha256(hex)}]}`, `offer_end {count, total}`, `file_begin {index}`, `file_end {index}`, `cancel`; receiver to sender `accept`, `decline`, `ack {bytes}` (cumulative, this transfer), `file_ok {index}`, `done`, `cancel`, `fail {reason}` (a fixed enum, never text from the peer). An unknown type byte or control name closes the channel (fail closed). Ordering needs nothing more: the channel is ordered and reliable, one file at a time, so data frames carry no file index; `file_begin {index}` is checked equal to the index the core expects (`begin_file` mints it itself, `transfer.rs:344-355`), never trusted.
 
