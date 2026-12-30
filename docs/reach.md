@@ -64,8 +64,8 @@ computer only. No cast between two networks has been tried, and nothing on a pho
    relay. Then type the code from the receiver's screen on the sender. The code is
    needed every time.
 
-On Android the steps are the same: the receiver's button is on the app's waiting
-page, and the sender's "Reach ID..." is on "Share screen" (phone build). The STUN
+On Android the steps are the same: the receiver's button is on the phone app's
+waiting page (not on the board build), and the sender's "Reach ID..." is on "Share screen" (phone build). The STUN
 server is typed as `stun://host:port` there too.
 
 The relay does not carry video. If the two computers find no direct way to each

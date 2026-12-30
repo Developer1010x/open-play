@@ -520,16 +520,20 @@ computer only, never between two networks, never on a phone.**
 
 In the app:
 
-- **Receiving** (both builds): "Reach (EXPERIMENTAL): receive over the internet" on
+- **Receiving** (phone build only; the board has no button and no page for it, and
+  its build check refuses one): "Reach (EXPERIMENTAL): receive over the internet" on
   the waiting page opens `ReachActivity`: the notice, the relay, an optional STUN
   server and a switch that is off at every app start (nothing is saved). While on,
   the waiting page shows the one-shot ID and its countdown, and "Turn Reach off".
   The prompt says that the request came through a relay and has no "Remember this
-  device". Reach lives as long as receiving does, so it stays on while the app is
-  in the background and ends when receiving stops.
+  device". Reach is on only while the receiving page is shown: leaving it (another
+  app or page, the screen off; not a rotation) turns it off. A relayed cast already
+  on screen carries on. Questions for a relayed sender (files, clipboard, a link)
+  say that the cast comes over the internet.
 - **Turning it off** ends the parked place and withdraws a relayed prompt or code.
-  A relayed cast already let in carries on, as on the computer; with none, any
-  relay pipe still open is closed after 2 s. Losing the relay ends the ID.
+  A relayed cast already let in carries on, as on the computer; every other relayed
+  connection is closed, at once or after its refusal has gone out. Losing the relay
+  ends the ID.
 - **Sending** (phone build): "Reach ID..." on "Share screen" takes the ID, the
   relay and an optional STUN server, for one cast. No reconnect, the code is typed
   every time, and the ID is not put in an Intent.
