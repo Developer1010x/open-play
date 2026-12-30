@@ -26,7 +26,7 @@ OpenPlay casts a screen from a computer to a TV, a smart board or another comput
   </tr>
   <tr>
     <td align="center"><img src="docs/images/receive-page.png" alt="The Receive page of the PC app" width="320"><br><sub><b>Receive</b>: off until you press Start receiving</sub></td>
-    <td align="center"><img src="docs/images/receiver-waiting.png" alt="A receiver waiting for a cast" width="420"><br><sub><b>Receiver</b>: for a smart board or TV, with fullscreen and stats</sub></td>
+    <td align="center"><img src="docs/images/receiver-waiting.png" alt="A receiver waiting for a cast" width="420"><br><sub><b>Receiver</b>: for a smart board or TV, with its name and what to do in three steps</sub></td>
   </tr>
 </table>
 

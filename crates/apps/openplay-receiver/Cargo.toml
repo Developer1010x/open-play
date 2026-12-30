@@ -14,6 +14,11 @@ path = "src/lib.rs"
 name = "openplay-receiver"
 path = "src/main.rs"
 
+# Draws made-up pages, which only a build with the test hooks has.
+[[example]]
+name = "ui_shots"
+required-features = ["probe"]
+
 [features]
 # Live captions (#117 slice 3). Off by default and dormant even when on:
 # without `captions-whisper` the app has no speech engine to give it, so no
@@ -28,7 +33,8 @@ captions-download = ["captions", "openplay-captions/download"]
 # needs cmake and libclang (set LIBCLANG_PATH if it is not found). It adds the
 # model installer, so the window offers "Download model" when there is none.
 captions-whisper = ["captions-download", "openplay-captions/whisper"]
-# Test hooks for examples/receiver_probe only: the real receiver with fakes in
+# Test hooks for the examples only. For ui_shots: the window with made-up data.
+# For receiver_probe: the real receiver with fakes in
 # place of the input portal, v4l2loopback and desktop notifications, so the
 # Android phone's touch control, Camera Link and Notice Sync can be checked
 # against it. In no default build or release (CI compiles and lints it under

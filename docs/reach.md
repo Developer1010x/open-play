@@ -35,8 +35,8 @@ The steps for a run between two networks are in
 ## R1 — the receiver shows its VPN address
 
 So nobody has to run `ip addr`, the receiver's waiting page shows its VPN address
-when it has one: *"From another network: add 100.x.y.z, port 7290"*, below the
-ordinary LAN line.
+when it has one: *"From another network: add 100.x.y.z, port 7290"*, under **Not listed there?**,
+below the ordinary LAN line.
 
 It is detected in `crates/apps/openplay-receiver/src/window/netaddr.rs`:
 
@@ -64,7 +64,7 @@ computer only. No cast between two networks has been tried, and nothing on a pho
    `openplay-relay --listen 0.0.0.0:8443 --tls-cert cert.pem --tls-key key.pem`.
    See section 19 of [relay-design.md](relay-design.md) for the limits, and for what
    you must ensure behind a reverse proxy.
-2. On the receiver's waiting page press **Reach (EXPERIMENTAL): receive over the
+2. On the receiver's waiting page open **More** and press **Reach (EXPERIMENTAL): receive over the
    internet**. Read the notice, type the relay (`relay.example.org:8443`) and, for
    most home networks, a STUN server (`stun://host:port`). Press **Turn Reach on**.
 3. Tell the other person the ID on the screen, by phone for example. It works for one

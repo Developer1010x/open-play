@@ -10,6 +10,7 @@ use egui::{RichText, Vec2};
 use openplay_ui as theme;
 use openplay_ui::bytes_text;
 
+use super::page::{answer_size, answers, device_name, question_window, sized};
 use super::question::Question;
 use super::ReceiverWindow;
 use crate::net::{FilesAsk, FilesView, TransferStage, TransferView};
@@ -29,7 +30,8 @@ impl ReceiverWindow {
         question: Option<Question>,
     ) {
         if let (Some(Question::FilesAsk(..)), Some(ask)) = (question, &view.ask) {
-            question_window(ctx, "files-ask", |ui| self.files_ask(ui, ask));
+            let room = self.room.is_some();
+            question_window(ctx, "files-ask", room, |ui| self.files_ask(ui, ask));
         }
         let Some(transfer) = &view.transfer else {
             return;
@@ -42,7 +44,8 @@ impl ReceiverWindow {
                 total,
             } => {
                 if matches!(question, Some(Question::Offer(..))) {
-                    question_window(ctx, "files-offer", |ui| {
+                    let room = self.room.is_some();
+                    question_window(ctx, "files-offer", room, |ui| {
                         self.files_offer(ui, transfer, *offer, names, *count, *total);
                     });
                 }
@@ -65,17 +68,12 @@ impl ReceiverWindow {
     fn files_ask(&mut self, ui: &mut egui::Ui, ask: &FilesAsk) {
         ui.label(
             RichText::new("Allow this device to send you files?")
-                .size(22.0)
+                .size(sized(ui, 22.0))
                 .strong(),
         );
         theme::card(ui, |ui| {
             ui.vertical_centered(|ui| {
-                ui.label(
-                    RichText::new(&ask.sender_name)
-                        .size(24.0)
-                        .strong()
-                        .color(theme::ACCENT),
-                );
+                device_name(ui, &ask.sender_name, 24.0);
                 ui.label(
                     RichText::new(
                         "For this connection only. You are asked again for each set of files, \
@@ -86,8 +84,8 @@ impl ReceiverWindow {
                 );
             });
         });
-        ui.add_space(4.0);
-        let (allow, deny) = two_buttons(ui, "Allow", "Deny", self.questions.armed(Instant::now()));
+        let armed = self.questions.armed(Instant::now());
+        let (allow, deny) = answers(ui, |ui| two_buttons(ui, "Allow", "Deny", armed));
         if let Some(net) = &self.net {
             if allow {
                 net.decide_files(ask.connection, ask.prompt, true);
@@ -111,7 +109,11 @@ impl ReceiverWindow {
         } else {
             &format!("{count} files")
         };
-        ui.label(RichText::new(format!("Accept {what}?")).size(22.0).strong());
+        ui.label(
+            RichText::new(format!("Accept {what}?"))
+                .size(sized(ui, 22.0))
+                .strong(),
+        );
         ui.label(
             RichText::new(format!(
                 "From {}, {}",
@@ -120,26 +122,6 @@ impl ReceiverWindow {
             ))
             .color(theme::MUTED),
         );
-        theme::card(ui, |ui| {
-            for (name, size) in names {
-                ui.horizontal(|ui| {
-                    // The size is drawn first, on the right, so a very long
-                    // name is cut short instead of pushing the buttons away.
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new(bytes_text(*size)).color(theme::MUTED));
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.add(egui::Label::new(RichText::new(name).monospace()).truncate())
-                                .on_hover_text(name);
-                        });
-                    });
-                });
-            }
-            if count > names.len() {
-                ui.label(
-                    RichText::new(format!("and {} more", count - names.len())).color(theme::MUTED),
-                );
-            }
-        });
         ui.label(
             RichText::new(
                 "Saved in your Downloads folder. Nothing is opened, and no file you \
@@ -148,14 +130,34 @@ impl ReceiverWindow {
             .small()
             .color(theme::MUTED),
         );
-        ui.add_space(4.0);
         let armed = self.questions.armed(Instant::now());
-        let (accept, decline) = two_buttons(ui, "Accept", "Decline", armed);
-        let stop = ui
-            .add_enabled(armed, egui::Button::new("Stop files from this device"))
-            .on_hover_text("Declines these files and ends the permission. The cast carries on.");
-        theme::refusal(&stop);
-        let stop = stop.clicked();
+        // The files scroll by themselves when there is no room for all, and
+        // leave it for the buttons below them.
+        let buttons = answer_size(ui).y + ui.spacing().interact_size.y.max(36.0);
+        let left = ui.available_height()
+            - buttons
+            - 3.0 * ui.spacing().item_spacing.y
+            - 28.0
+            - sized(ui, 16.0);
+        theme::card(ui, |ui| {
+            let left = left.max(ui.spacing().interact_size.y);
+            egui::ScrollArea::vertical()
+                .id_salt(("offer", offer))
+                .auto_shrink([false, true])
+                .max_height(left)
+                .min_scrolled_height(left)
+                .show(ui, |ui| offered_files(ui, names, count));
+        });
+        let (accept, decline, stop) = answers(ui, |ui| {
+            let (accept, decline) = two_buttons(ui, "Accept", "Decline", armed);
+            let stop = ui
+                .add_enabled(armed, egui::Button::new("Stop files from this device"))
+                .on_hover_text(
+                    "Declines these files and ends the permission. The cast carries on.",
+                );
+            theme::refusal(&stop);
+            (accept, decline, stop.clicked())
+        });
         if let Some(net) = &self.net {
             if accept {
                 net.decide_transfer(transfer.connection, offer, true);
@@ -240,24 +242,31 @@ impl ReceiverWindow {
     }
 }
 
-/// A question in the middle of the screen, over whatever is shown.
-pub(super) fn question_window(ctx: &egui::Context, id: &str, contents: impl FnOnce(&mut egui::Ui)) {
-    egui::Window::new(id)
-        .title_bar(false)
-        .resizable(false)
-        .collapsible(false)
-        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-        .show(ctx, |ui| {
-            ui.set_width(460.0);
-            ui.vertical_centered(contents);
+/// The first names of an offer, with their sizes, and how many more there are.
+fn offered_files(ui: &mut egui::Ui, names: &[(String, u64)], count: usize) {
+    for (name, size) in names {
+        ui.horizontal(|ui| {
+            // The size is drawn first, on the right, so a very long
+            // name is cut short instead of pushing the buttons away.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(RichText::new(bytes_text(*size)).color(theme::MUTED));
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    // Cut short, it shows the whole name on hover.
+                    ui.add(egui::Label::new(RichText::new(name).monospace()).truncate());
+                });
+            });
         });
+    }
+    if count > names.len() {
+        ui.label(RichText::new(format!("and {} more", count - names.len())).color(theme::MUTED));
+    }
 }
 
 /// A green and a red button, centred. Returns which was clicked.
 pub(super) fn two_buttons(ui: &mut egui::Ui, yes: &str, no: &str, enabled: bool) -> (bool, bool) {
     let mut clicked = (false, false);
-    ui.horizontal(|ui| {
-        let button = Vec2::new(140.0, theme::TOUCH_TARGET);
+    ui.horizontal_top(|ui| {
+        let button = answer_size(ui);
         ui.add_space(((ui.available_width() - 2.0 * button.x - 16.0) / 2.0).max(0.0));
         clicked.0 =
             theme::marked_button(ui, theme::Mark::Check, yes, theme::SUCCESS, button, enabled)
