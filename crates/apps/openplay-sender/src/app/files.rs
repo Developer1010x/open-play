@@ -72,7 +72,12 @@ impl SenderApp {
     pub(super) fn poll_quick_send(&mut self) {
         while let Ok(chosen) = self.quick_send_rx.try_recv() {
             match chosen {
-                Chosen::Files(receiver, paths) => self.start_quick_send(*receiver, paths),
+                // The chooser was closed with nothing chosen.
+                Chosen::Files(_, paths) if paths.is_empty() => {}
+                Chosen::Files(receiver, paths) => {
+                    // A refusal is shown by the function itself.
+                    let _ = self.start_quick_send(*receiver, paths);
+                }
                 Chosen::NoChooser => {
                     self.status = "The file chooser could not be opened.".into();
                 }
