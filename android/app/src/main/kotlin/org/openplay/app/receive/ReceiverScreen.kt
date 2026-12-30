@@ -31,6 +31,9 @@ import org.openplay.core.abilities.Ability
 import org.openplay.R
 import org.openplay.core.net.QuestionSlot
 import org.openplay.core.protocol.GateStatus
+import org.openplay.core.protocol.ReachText
+import org.openplay.core.reach.ReachView
+import org.openplay.core.reach.ReachWording
 import org.webrtc.EglBase
 import org.webrtc.RendererCommon
 import org.webrtc.SurfaceViewRenderer
@@ -42,12 +45,17 @@ import java.net.Inet4Address
  * the cast itself. Like the desktop receiver (`window/prompt.rs`): the prompt says the
  * name is the sender's choice, "Remember this device" starts unticked for each
  * prompt, and Allow and Deny work only 800 ms after the prompt appears
- * ([QuestionSlot]). Nothing here answers for the person.
+ * ([QuestionSlot]). Nothing here answers for the person. A request that came
+ * through a relay says so, and has no "Remember this device".
+ *
+ * [openReach] opens the Reach page; null in a build that does not offer
+ * receiving through a relay (the board), whose waiting page then has no button.
  */
 class ReceiverScreen(
     private val activity: Activity,
     private val role: String,
     private val extras: List<Pair<Int, () -> Unit>> = emptyList(),
+    private val openReach: (() -> Unit)? = null,
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val slot = QuestionSlot()
@@ -236,6 +244,8 @@ class ReceiverScreen(
         }
         if (question != null && !slot.armed(question)) main.postDelayed(rearm, slot.msUntilArmed() + 20)
         if (linksKey != null && !linksArmed(linksKey)) main.postDelayed(rearm, linksMsUntilArmed() + 20)
+        // The countdown on the Reach card.
+        if (state.reach is ReachView.Ready || state.reach is ReachView.Pause) main.postDelayed(rearm, 1_000)
     }
 
     private fun now() = System.nanoTime() / 1_000_000
@@ -275,6 +285,7 @@ class ReceiverScreen(
                 Ability.LINK -> text("Each link is shown to you first and opens only if you press Open.")
                 else -> null
             },
+            overInternet(q.viaRelay, clipboard = q.ability == Ability.CLIPBOARD),
             yesNo("Allow", "Deny", armed) { decide(it) },
         )
     }
@@ -287,6 +298,7 @@ class ReceiverScreen(
         *o.names.map { (name, size) -> text("$name (${bytes(size)})") }.toTypedArray(),
         if (o.count > o.names.size) text("and ${o.count - o.names.size} more") else null,
         text("Total ${bytes(o.total)}. Files are saved, never opened."),
+        overInternet(t.viaRelay),
         yesNo("Accept", "Decline", linksArmed(o.offer)) { yes ->
             linksAnswer(o.offer) { ReceiverController.decideTransfer(t.connection, o.offer, yes) }
         },
@@ -300,8 +312,17 @@ class ReceiverScreen(
         if (l.lookAlike) Node.Text(TextStyle.WARNING, "Careful: this address may imitate another one.") else null,
         if (l.localNetwork) text("This address is on this device or your local network.") else null,
         text("Nothing opens unless you press Open."),
+        overInternet(l.viaRelay),
         yesNo("Open", "Dismiss", linksArmed(l.id)) { yes -> linksAnswer(l.id) { ReceiverController.decideLink(l.id, yes) } },
     )
+
+    /** The warning on a question from a sender that came through a relay. */
+    private fun overInternet(viaRelay: Boolean, clipboard: Boolean = false): Node? =
+        if (viaRelay) {
+            Node.Text(TextStyle.WARNING, if (clipboard) ReachWording.CLIPBOARD_VIA_INTERNET else ReachWording.VIA_INTERNET)
+        } else {
+            null
+        }
 
     /** Progress, results, Send clipboard and Stop, for the page or the bar over the video. */
     private fun linksControls(links: LinksView): List<Node> {
@@ -373,6 +394,12 @@ class ReceiverScreen(
                 // One button stands out: the first.
                 Node.Action(activity.getString(label), if (i == 0) ButtonStyle.PRIMARY else ButtonStyle.SECONDARY, onClick = onClick)
             } +
+                listOfNotNull(
+                    openReach?.takeIf { state.reach == ReachView.Off }?.let { open ->
+                        Node.Action(ReachWording.RECEIVER_SWITCH, onClick = open)
+                    },
+                    state.reachNote?.let { text(it) },
+                ) +
                 Node.Action("Forget remembered devices") {
                     ReceiverController.forgetRemembered { ok ->
                         note = if (ok) "Remembered devices forgotten: each one needs the code again." else "Could not forget remembered devices."
@@ -388,14 +415,30 @@ class ReceiverScreen(
             section("Fingerprint"),
             Node.Text(TextStyle.MONO, shortFingerprint(state.fingerprint)),
         )
+        val reach = reachCard(state)
         showPage(
-            "waiting" to kit.wide,
+            Triple("waiting", kit.wide, reach != null),
             if (kit.wide) {
-                listOf(Node.Group(Node.Kind.ROW, ready, Node.Group(Node.Kind.STACK, actions, details)))
+                listOf(Node.Group(Node.Kind.ROW, Node.Group(Node.Kind.STACK, listOfNotNull(ready, reach)), Node.Group(Node.Kind.STACK, actions, details)))
             } else {
-                listOf(ready, actions, details)
+                listOfNotNull(ready, reach, actions, details)
             },
             twoColumns = kit.wide,
+        )
+    }
+
+    /** While Reach is on: its ID to give away, or why there is none, and the way to turn it off. */
+    private fun reachCard(state: ReceiverController.State.Running): Node? {
+        val view = state.reach
+        if (view == ReachView.Off) return null
+        return Node.Group(
+            Node.Kind.CARD,
+            listOfNotNull(
+                (view as? ReachView.Ready)?.let { muted(ReachWording.ID_TITLE) },
+                (view as? ReachView.Ready)?.let { Node.Text(TextStyle.REACH_ID, it.id.toText()) },
+                text(ReachWording.status(view, System.nanoTime() / 1_000_000)),
+                Node.Action("Turn Reach off") { ReceiverController.reachOff() },
+            ),
         )
     }
 
@@ -405,7 +448,12 @@ class ReceiverScreen(
         // The gate has already refused any name with hidden or misleading characters (checkName).
         name(status.senderName),
         text("The name is chosen by the sender. Allow only a device you know."),
-        Node.Check("Remember this device (no code next time)", remember, question) { remember = it },
+        // Over a relay nothing is remembered, so there is nothing to tick.
+        if (status.viaRelay) {
+            Node.Text(TextStyle.WARNING, ReachText.PROMPT)
+        } else {
+            Node.Check("Remember this device (no code next time)", remember, question) { remember = it }
+        },
         yesNo("Allow", "Deny", slot.armed(question)) { answer(status.connection, status.prompt, question, it) },
     )
 
@@ -422,6 +470,7 @@ class ReceiverScreen(
             "code" to status.prompt,
             title("Type this code on ${status.senderName}"),
             Node.Text(TextStyle.CODE, "${code.substring(0, code.length / 2)} ${code.substring(code.length / 2)}"),
+            if (status.viaRelay) Node.Text(TextStyle.WARNING, ReachText.CODE) else null,
             // As the desktop's Cancel: saying no is never held back.
             Node.Action("Cancel") {
                 ReceiverController.decide(status.connection, status.prompt, accept = false, remember = false)
@@ -440,6 +489,8 @@ class ReceiverScreen(
             )
         }.toTypedArray(),
         *linksControls(state.links).toTypedArray(),
+        reachCard(state),
+        state.reachNote?.let { text(it) },
     )
 
     private fun showCast(cast: CastSessions.Cast, egl: EglBase) {

@@ -45,7 +45,9 @@ import org.webrtc.VideoTrack
  * never sent, and the media fails instead.
  *
  * No STUN or TURN server: host candidates only, as on the computer (LAN casts
- * must not tell a third party a cast is happening).
+ * must not tell a third party a cast is happening). The one exception is a sender
+ * that came through a Reach relay, with a STUN server the user typed
+ * ([iceServers], from `ReachReceiver.iceServers`).
  *
  * Data channels (#195-#197): the sender's base channel (`openplay`) is kept and
  * carries nothing; any other channel is kept only if [acceptChannel] says yes
@@ -72,6 +74,8 @@ class ReceiverMedia(
     private val acceptChannel: (String) -> Boolean = { false },
     /** Where a kept channel's messages and close are delivered: the thread that owns its driver. */
     private val channelThread: Executor? = null,
+    /** STUN servers as libwebrtc takes them. Empty for every cast on this network. */
+    private val iceServers: List<String> = emptyList(),
 ) : Closeable {
     /** What the screen may want to know. Called on the media thread. */
     interface Listener {
@@ -207,7 +211,8 @@ class ReceiverMedia(
         }
         offerAt.set(SystemClock.elapsedRealtime())
         log("offer received, ${sdp.length} bytes")
-        val config = PeerConnection.RTCConfiguration(emptyList()).apply {
+        val servers = iceServers.map { PeerConnection.IceServer.builder(it).createIceServer() }
+        val config = PeerConnection.RTCConfiguration(servers).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
             rtcpMuxPolicy = PeerConnection.RtcpMuxPolicy.REQUIRE

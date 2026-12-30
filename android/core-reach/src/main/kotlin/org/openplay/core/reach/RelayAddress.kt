@@ -21,15 +21,18 @@ class RelayAddress private constructor(
     /** `host` as it goes into a URL or a `Host` header. */
     val hostForUrl: String get() = if (ipv6) "[$host]" else host
 
-    override fun toString(): String {
+    /** `wss://name[:port]`, to show or compare. [toString] hides it, so that it cannot get into a log. */
+    fun toText(): String {
         val scheme = if (secure) "wss" else "ws"
         val default = if (secure) 443 else 80
         return if (port == default) "$scheme://$hostForUrl" else "$scheme://$hostForUrl:$port"
     }
 
-    override fun equals(other: Any?): Boolean = other is RelayAddress && toString() == other.toString()
+    override fun equals(other: Any?): Boolean = other is RelayAddress && toText() == other.toText()
 
-    override fun hashCode(): Int = toString().hashCode()
+    override fun hashCode(): Int = toText().hashCode()
+
+    override fun toString(): String = "RelayAddress(<hidden>)"
 
     companion object {
         const val CANNOT_BE_READ = "it cannot be read"
