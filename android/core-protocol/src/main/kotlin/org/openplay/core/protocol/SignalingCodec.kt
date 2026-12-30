@@ -23,7 +23,8 @@ class ParseException(message: String) : Exception(message)
  * - writes fields in Rust's declaration order with `type` first, so the text is
  *   byte for byte what Rust sends (`fixtures/protocol/messages.json`);
  * - reads `type` wherever it is in the object and ignores unknown fields;
- * - a missing `Option` is null, a missing `paired` or `data_channels` is false;
+ * - a missing `Option` is null, a missing `paired`, `files_only` or `data_channels` is false
+ *   (`files_only` is also left out when false, as serde skips it);
  * - numbers must be plain non-negative integers within the Rust type's range;
  * - enum values are a closed, case-sensitive set, except an ability `action`
  *   (unknown reads as [AbilityAction.Unknown]) and deny `reason` (unknown or
@@ -72,6 +73,7 @@ object SignalingCodec {
                     )
                 },
                 paired = o.boolOrFalse("paired"),
+                filesOnly = o.boolOrFalse("files_only"),
             )
             "session_accept" -> SignalingMessage.SessionAccept(
                 receiverId = o.str("receiver_id"),
@@ -137,6 +139,7 @@ object SignalingCodec {
                     put("supports_cursor", c.supportsCursor)
                 }
                 put("paired", message.paired)
+                if (message.filesOnly) put("files_only", true)
             }
             is SignalingMessage.SessionAccept -> {
                 put("type", "session_accept")

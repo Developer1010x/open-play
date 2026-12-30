@@ -25,6 +25,12 @@ sealed interface SignalingMessage {
         val capabilities: Capabilities,
         /** The sender already has a saved secret for this receiver. Missing reads as false. */
         val paired: Boolean = false,
+        /**
+         * The sender asks for a session with data channels only ("Quick Send" without a
+         * cast). Missing reads as false, and false is not written. This receiver does not
+         * serve such a session: [Gate] refuses it before any prompt.
+         */
+        val filesOnly: Boolean = false,
     ) : SignalingMessage
 
     /** The receiver lets the sender in, with the agreed parameters. */
