@@ -10,5 +10,6 @@ Tests of the caption rules and the controller.
 - `HygieneTest.kt`: Checks that nothing said can reach a log, a file, the clipboard or the network from this module.
 - `LiveCaptionsTest.kt`: The controller: turning on and off, what reaches the recogniser, what is shown and what is forgotten.
 - `RecognizerRestartsTest.kt`: Starting again after a sentence or a fault, and giving up.
+- `SecondTickTest.kt`: The timer comes round once a second however often the screen is redrawn.
 
 For status and usage see [android/core-captions/README.md](../../../../../../../README.md), and for the whole app [android/README.md](../../../../../../../../README.md).

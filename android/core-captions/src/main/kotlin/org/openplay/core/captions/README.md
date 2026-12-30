@@ -12,5 +12,6 @@ The caption rules and the controller for live captions of one received cast.
 - `LiveCaptions.kt`: The controller for one cast (`LiveCaptions`), with the `CaptionsDisplay` and `SpeechBackend` interfaces the app implements.
 - `Notice.kt`: The fixed texts for why captions are not on (`Notice`), and `Phase`: off, starting or on.
 - `RecognizerRestarts.kt`: When the recogniser is started again after a sentence or a fault, and when captions give up.
+- `SecondTick.kt`: The captions' once-a-second timer, which redraws of the screen cannot put off.
 
 For status and usage see [android/core-captions/README.md](../../../../../../../README.md), and for the whole app [android/README.md](../../../../../../../../README.md).

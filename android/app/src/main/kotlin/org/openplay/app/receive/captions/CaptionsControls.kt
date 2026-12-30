@@ -19,6 +19,7 @@ import org.openplay.core.captions.CastCaptions
 import org.openplay.core.captions.LiveCaptions
 import org.openplay.core.captions.Notice
 import org.openplay.core.captions.Phase
+import org.openplay.core.captions.SecondTick
 import org.openplay.core.captions.SpeechBackend
 import org.openplay.core.captions.captionsUnavailable
 import org.webrtc.AudioTrackSink
@@ -75,12 +76,11 @@ class CaptionsControls(private val activity: Activity, kit: Kit, private val onN
     private var cast: Long? = null
     private var noticed: Notice? = null
     private var hasSound = false
-    private val tick = object : Runnable {
-        override fun run() {
-            switch.tick(microphoneAllowed())
-            if (switch.view.phase != Phase.OFF) main.postDelayed(this, 1_000)
-        }
-    }
+    private val tick = SecondTick(
+        post = { r, delay -> main.postDelayed(r, delay) },
+        cancel = main::removeCallbacks,
+        action = { switch.tick(microphoneAllowed()) },
+    )
 
     private val switch: CastCaptions = CastCaptions(
         audio = { connection, to -> ReceiverController.setAudioSink(connection, to?.let(::sink)) },
@@ -156,8 +156,7 @@ class CaptionsControls(private val activity: Activity, kit: Kit, private val onN
         header.text = view.header ?: ""
         words.text = view.lines.joinToString("\n")
         words.visibility = if (view.lines.isEmpty()) View.GONE else View.VISIBLE
-        main.removeCallbacks(tick)
-        if (on) main.postDelayed(tick, 1_000)
+        tick.keep(on)
         if (appeared) onNotice()
     }
 
