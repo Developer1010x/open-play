@@ -36,6 +36,12 @@ class ReachClientTest {
     }
 
     @Test
+    fun `a relay message never prints its ID`() {
+        val printed = RelayMessage.Parked("01AB-01CD-01H", 900u).toString()
+        assertEquals("Parked(id=<hidden>, ttlSecs=900)", printed)
+    }
+
+    @Test
     fun `parking gives the ID, and the pipe carries bytes both ways after pings`() {
         val done = CountDownLatch(1)
         FakeRelay {
