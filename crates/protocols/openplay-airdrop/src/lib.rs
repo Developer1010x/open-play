@@ -34,4 +34,4 @@ pub use message::{MessageError, OfferedFile};
 pub use server::{
     Channels, Config, Event, Receiver, Request, RequestNote, StartError, DEFAULT_PORT,
 };
-pub use upload::{gzip, unpack, SavedFile, UploadError};
+pub use upload::{gzip, remove_stale_parts, unpack, SavedFile, UploadError, STALE_MARGIN};

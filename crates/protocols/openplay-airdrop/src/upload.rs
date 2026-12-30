@@ -14,6 +14,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use flate2::read::GzDecoder;
 use openplay_abilities::quick_send::{create_folder_root, ensure_subdir, install, DestError};
@@ -159,15 +160,30 @@ impl Drop for Staging {
     }
 }
 
-/// A half file in `parent`: hidden, ending in `.part`, never over anything
-/// (`create_new` does not follow a link), owner-only on Unix. The name has
-/// the shape of Quick Send's own half files, so `sanitize_file_name` refuses
-/// it to a sender and `remove_stale_temps` clears what a killed run left.
-fn create_temp(parent: &Path, transfer: u64, index: usize) -> Result<(PathBuf, File), UploadError> {
+/// A value chosen once per run of the program, so that a half file a
+/// killed run left behind is never taken for one of this run's.
+fn run_mark() -> u32 {
     static MARK: OnceLock<u32> = OnceLock::new();
-    let mark = MARK.get_or_init(rand::random);
+    *MARK.get_or_init(rand::random)
+}
+
+/// Every half file of this crate starts with this. Quick Send's own start
+/// with `.openplay-` and have exactly three parts between that and `.part`
+/// (`<mark>-<id>-<index>`); ours have four, the first being this word, which
+/// is not 8 hexadecimal digits. So Quick Send's sweep never matches one of
+/// ours, and ours (which demands the word) never matches one of Quick
+/// Send's: tests on both sides hold that. `sanitize_file_name` refuses any
+/// name that starts with `.openplay-`, so a sender cannot use either.
+const PART_PREFIX: &str = ".openplay-airdrop-";
+
+/// A half file in `parent`: hidden, ending in `.part`, never over anything
+/// (`create_new` does not follow a link), owner-only on Unix.
+fn create_temp(parent: &Path, transfer: u64, index: usize) -> Result<(PathBuf, File), UploadError> {
     let parent = parent.canonicalize().map_err(disk)?;
-    let path = parent.join(format!(".openplay-{mark:08x}-{transfer}-{index}.part"));
+    let path = parent.join(format!(
+        "{PART_PREFIX}{:08x}-{transfer}-{index}.part",
+        run_mark()
+    ));
     let mut opts = OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
@@ -177,6 +193,97 @@ fn create_temp(parent: &Path, transfer: u64, index: usize) -> Result<(PathBuf, F
     }
     let file = opts.open(&path).map_err(disk)?;
     Ok((path, file))
+}
+
+/// Most folder entries [`remove_stale_parts`] looks at.
+const MAX_SWEEP_ENTRIES: usize = 20_000;
+
+/// How much older than the longest upload a half file must be before
+/// [`remove_stale_parts`] may remove it.
+pub const STALE_MARGIN: Duration = Duration::from_secs(10 * 60);
+
+/// Removes the half files that earlier runs, killed in the middle of an
+/// upload, left in `dest` and the folders below it; returns how many went.
+///
+/// Only a file this crate made goes: a plain file (never a link or a
+/// folder), named exactly as `create_temp` names one, with the mark of
+/// another run, owner-only on Unix, and untouched for `older_than`. Give it
+/// more than the longest an upload may take ([`Limits::upload_time`] plus
+/// [`STALE_MARGIN`]): the first file of an upload waits, untouched, until
+/// the last one has arrived, and another program on this computer may be
+/// receiving into the same folder. Links are never followed, the walk goes
+/// `max_depth` folders down and no further, and it stops after a bounded
+/// number of entries. An error leaves a file where it is.
+pub fn remove_stale_parts(dest: &Path, older_than: Duration, max_depth: usize) -> usize {
+    fn is_stale_name(name: &std::ffi::OsStr) -> bool {
+        let Some(rest) = name
+            .to_str()
+            .and_then(|n| n.strip_prefix(PART_PREFIX))
+            .and_then(|n| n.strip_suffix(".part"))
+        else {
+            return false;
+        };
+        let mut parts = rest.split('-');
+        let (Some(mark), Some(transfer), Some(index), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            return false;
+        };
+        let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        mark.len() == 8
+            && mark.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            && digits(transfer)
+            && digits(index)
+            && mark != format!("{:08x}", run_mark())
+    }
+    fn owner_only(meta: &fs::Metadata) -> bool {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            meta.permissions().mode() & 0o777 == 0o600
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = meta;
+            true
+        }
+    }
+    fn sweep(dir: &Path, older_than: Duration, depth: usize, seen: &mut usize) -> usize {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return 0;
+        };
+        let mut removed = 0;
+        for entry in entries.flatten() {
+            *seen += 1;
+            if *seen > MAX_SWEEP_ENTRIES {
+                break;
+            }
+            let path = entry.path();
+            // The entry itself, never what a link points to.
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.is_dir() {
+                if depth > 0 {
+                    removed += sweep(&path, older_than, depth - 1, seen);
+                }
+            } else if meta.is_file()
+                && is_stale_name(&entry.file_name())
+                && owner_only(&meta)
+                && meta
+                    .modified()
+                    .ok()
+                    .and_then(|at| at.elapsed().ok())
+                    .is_some_and(|age| age >= older_than)
+                && fs::remove_file(&path).is_ok()
+            {
+                removed += 1;
+            }
+        }
+        removed
+    }
+    let mut seen = 0;
+    sweep(dest, older_than, max_depth, &mut seen)
 }
 
 /// The names of an archive path, each one checked, or `None` for the
@@ -605,6 +712,115 @@ mod tests {
             assert!(tree(dir.path()).is_empty(), "{path:?} left something");
         }
         assert!(fs::read_dir(outside.path()).unwrap().next().is_none());
+    }
+
+    /// Quick Send clears half files that its own earlier runs left, by name.
+    /// It must not take one of ours for one of its own: ours may sit
+    /// untouched for as long as the rest of an upload takes.
+    #[test]
+    fn quick_sends_sweep_leaves_our_half_files_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let (temp, _file) = create_temp(dir.path(), 1, 0).unwrap();
+        let removed =
+            openplay_abilities::quick_send::remove_stale_temps(dir.path(), Duration::ZERO);
+        assert_eq!(removed, 0);
+        assert!(temp.exists(), "Quick Send's sweep removed our half file");
+    }
+
+    /// A file as `create_temp` makes it: owner-only on Unix.
+    fn make(path: &Path) {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        opts.open(path).unwrap();
+    }
+
+    #[test]
+    fn our_sweep_removes_only_our_own_old_half_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        // A mark from another run of the program.
+        let other = if run_mark() == 0x0bad_f00d {
+            "0badf00e"
+        } else {
+            "0badf00d"
+        };
+        let old = base.join(format!(".openplay-airdrop-{other}-1-0.part"));
+        make(&old);
+        fs::create_dir_all(base.join("Trip").join("day 2")).unwrap();
+        let nested = base
+            .join("Trip")
+            .join("day 2")
+            .join(format!(".openplay-airdrop-{other}-3-2.part"));
+        make(&nested);
+
+        // Kept: this run's own, Quick Send's, and every name we never made.
+        let (mine, _file) = create_temp(base, 7, 0).unwrap();
+        let mut kept = vec![mine];
+        for name in [
+            format!(".openplay-{other}-1-0.part"),
+            format!(".openplay-airdrop-{other}-1-0.part.txt"),
+            // (Its own number: some file systems ignore case.)
+            format!(".openplay-airdrop-{}-6-0.part", other.to_uppercase()),
+            format!(".openplay-airdrop-{other}-x-0.part"),
+            format!(".openplay-airdrop-{other}-1.part"),
+            format!(".openplay-airdrop-{other}-1-0-0.part"),
+            format!("openplay-airdrop-{other}-1-0.part"),
+            "notes.part".to_string(),
+        ] {
+            let path = base.join(name);
+            make(&path);
+            kept.push(path);
+        }
+        let folder = base.join(format!(".openplay-airdrop-{other}-5-0.part"));
+        fs::create_dir(&folder).unwrap();
+        kept.push(folder);
+        #[cfg(unix)]
+        let outside = tempfile::tempdir().unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let open = base.join(format!(".openplay-airdrop-{other}-2-0.part"));
+            make(&open);
+            fs::set_permissions(&open, fs::Permissions::from_mode(0o644)).unwrap();
+            kept.push(open);
+            let target = outside.path().join("keep.txt");
+            make(&target);
+            let link = base.join(format!(".openplay-airdrop-{other}-4-0.part"));
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            kept.push(link);
+            kept.push(target);
+        }
+
+        // A recent one may belong to an upload that is still running.
+        assert_eq!(remove_stale_parts(base, Duration::from_secs(3600), 16), 0);
+        assert!(old.exists() && nested.exists());
+
+        // Not deeper than asked.
+        assert_eq!(remove_stale_parts(base, Duration::ZERO, 1), 1);
+        assert!(!old.exists() && nested.exists());
+        assert_eq!(remove_stale_parts(base, Duration::ZERO, 16), 1);
+        assert!(!nested.exists());
+        for path in &kept {
+            assert!(fs::symlink_metadata(path).is_ok(), "{path:?} was removed");
+        }
+        // Quick Send's own sweep takes its file and none of ours.
+        make(&old);
+        assert_eq!(
+            openplay_abilities::quick_send::remove_stale_temps(base, Duration::ZERO),
+            1
+        );
+        assert!(old.exists());
+        assert!(!base.join(format!(".openplay-{other}-1-0.part")).exists());
+        // A folder that is not there is no error.
+        assert_eq!(
+            remove_stale_parts(&base.join("missing"), Duration::ZERO, 16),
+            0
+        );
     }
 
     /// When moving the files into place fails partway, the ones already

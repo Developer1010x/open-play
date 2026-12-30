@@ -25,7 +25,9 @@ use crate::gate::{question, Gate, Outcome, Question, Turned};
 use crate::http::{Body, Conn, HttpError};
 use crate::limits::Limits;
 use crate::message::{ask_answer, discover_answer, parse_ask};
-use crate::upload::{unpack, ChannelReader, SavedFile, UploadError};
+use crate::upload::{
+    remove_stale_parts, unpack, ChannelReader, SavedFile, UploadError, STALE_MARGIN,
+};
 
 /// The port Apple's own receivers use. Any port works: it is in the mDNS
 /// record.
@@ -258,6 +260,16 @@ impl Receiver {
         } else {
             None
         };
+
+        // Half files that a killed run left behind, old enough that no
+        // upload still running anywhere can own them. Off the async threads,
+        // and not waited for: it only tidies.
+        {
+            let (dest, limits) = (config.dest.clone(), config.limits.clone());
+            tokio::task::spawn_blocking(move || {
+                remove_stale_parts(&dest, limits.upload_time + STALE_MARGIN, limits.max_depth)
+            });
+        }
 
         let (events, events_rx) = mpsc::channel(32);
         let (requests, requests_rx) = mpsc::channel(64);

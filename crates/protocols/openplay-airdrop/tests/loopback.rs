@@ -733,6 +733,67 @@ async fn an_upload_that_takes_too_long_in_all_is_cut_off() {
     assert!(rig.saved().is_empty());
 }
 
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn starting_clears_old_half_files_of_earlier_runs() {
+    use std::os::unix::fs::OpenOptionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let make = |name: &str| {
+        let path = dir.path().join(name);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+            .unwrap();
+        path
+    };
+    let stale = make(".openplay-airdrop-0badf00d-1-0.part");
+    let quick_sends = make(".openplay-0badf00d-1-0.part");
+    let users = make("notes.txt");
+
+    let loopback = if_addrs::get_if_addrs()
+        .unwrap()
+        .into_iter()
+        .find(|i| i.is_loopback() && i.ip().is_ipv4())
+        .unwrap()
+        .name;
+    let mut config = Config::new(loopback, dir.path());
+    config.port = 0;
+    config.advertise = false;
+    let tls = || {
+        CertificateManager::generate()
+            .unwrap()
+            .server_config()
+            .unwrap()
+    };
+    // With the shipped limits a file made a moment ago is far too young.
+    let started = Receiver::start(config.clone(), tls()).await.unwrap();
+    sleep(Duration::from_millis(300)).await;
+    assert!(stale.exists());
+    drop(started);
+    // The age is the longest upload plus a margin; a test cannot wait that
+    // long, so the files are made old instead.
+    let old = std::time::SystemTime::now() - Duration::from_secs(3 * 60 * 60);
+    for path in [&stale, &quick_sends, &users] {
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    }
+    let _started = Receiver::start(config, tls()).await.unwrap();
+    for _ in 0..50 {
+        if !stale.exists() {
+            break;
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!stale.exists(), "the old half file is still there");
+    assert!(quick_sends.exists() && users.exists());
+}
+
 // ── Malformed requests ──
 
 #[tokio::test(flavor = "multi_thread")]
