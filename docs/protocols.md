@@ -452,7 +452,9 @@ shown, refused, dropped or opened. The end that gets a link checks it again and
 shows it with its host; it opens only when a person there presses Open. One link
 waits at a time and another is dropped. Each direction is limited to 5 links in
 10 seconds. Three refused links in a row, or 20 over the limit, close the
-channel, with a `stop` on signaling. A receiver in room mode answers
+channel, with a `stop` on signaling. So do three links in a row that the person
+dismissed; the receiver then answers `denied` for the rest of the cast. A host
+name over 253 characters is refused. A receiver in room mode answers
 `unsupported`, since a browser would be a way out of the locked window. It has
 run only in tests, in one process. The Android app reads the same channel, with
 a stricter check: it refuses `xn--` hosts, for example.
