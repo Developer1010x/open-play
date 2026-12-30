@@ -152,9 +152,9 @@ What it cannot do:
   for you. The token keeps out programs in a sandbox, programs of other users,
   and web pages.
 - The connection is not encrypted after the handshake. Reading it takes the
-  rights above. On Windows, a program of the same user may also be able to open
-  the same port beside OpenPlay's (`SO_REUSEADDR`) and stand between the two;
-  this was not tried.
+  rights above. On Windows OpenPlay asks for the port for itself alone
+  (`SO_EXCLUSIVEADDRUSE`), so that no other program can open it too and stand
+  between the two. That part was never run on Windows.
 - A program with the token learns the names of the receivers near you, for as
   long as it asks.
 - The names in the question are chosen by the program. OpenPlay does not look

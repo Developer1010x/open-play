@@ -476,6 +476,20 @@ fn it_listens_on_127_0_0_1_only_and_never_on_another_port() {
     rig.connect();
 }
 
+/// Another program that asks to share the port must not get it. Only Windows
+/// lets a program ask, so only there does this test anything.
+#[cfg(target_os = "windows")]
+#[test]
+fn no_other_program_can_share_the_port() {
+    let rig = rig();
+    let _inside = rig.runtime.enter();
+    let other = tokio::net::TcpSocket::new_v4().unwrap();
+    other.set_reuseaddr(true).unwrap();
+    let address = (Ipv4Addr::LOCALHOST, rig.port).into();
+    assert!(other.bind(address).is_err(), "two programs on one port");
+    rig.connect();
+}
+
 #[test]
 fn off_is_off_and_on_again_gets_the_same_port() {
     let mut rig = rig();

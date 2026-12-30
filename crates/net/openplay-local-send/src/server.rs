@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use openplay_abilities::quick_send::Limits;
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpSocket};
 use tokio::runtime::Handle;
 use tokio::sync::Semaphore;
 use tokio::task::{JoinHandle, JoinSet};
@@ -23,6 +23,9 @@ pub(crate) const MAX_UNPROVEN: usize = 4;
 
 /// How long a handshake may take from the first moment to the last.
 const HANDSHAKE_LIMIT: Duration = Duration::from_secs(5);
+
+/// Callers the system may hold until they are taken in.
+const BACKLOG: u32 = 128;
 
 /// How long to wait after the system refused to hand over a connection.
 const ACCEPT_RETRY: Duration = Duration::from_millis(200);
@@ -108,13 +111,11 @@ impl<P: Clone + Send + 'static> Endpoint<P> {
         wake: impl Fn() + Send + Sync + 'static,
         timing: Timing,
     ) -> io::Result<Self> {
-        let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
-        listener.set_nonblocking(true)?;
-        let port = listener.local_addr()?.port();
         let listener = {
             let _inside = runtime.enter();
-            TcpListener::from_std(listener)?
+            listen(port)?
         };
+        let port = listener.local_addr()?.port();
         // With the port ours, no other endpoint is using these folders.
         sweep(&root, Duration::ZERO);
         let shared = Arc::new(Shared {
@@ -195,6 +196,39 @@ impl<P: Clone + Send + 'static> Drop for Endpoint<P> {
         self.task.abort();
         self.shared.change(|state, _| state.drop_everyone());
         info!("Quick Send from other programs on this computer is off");
+    }
+}
+
+/// The listener on 127.0.0.1 and `port`, which no other program can share.
+/// Called inside the runtime.
+fn listen(port: u16) -> io::Result<TcpListener> {
+    let socket = TcpSocket::new_v4()?;
+    // Here this only lets a port be used again at once after it was closed.
+    #[cfg(unix)]
+    socket.set_reuseaddr(true)?;
+    #[cfg(target_os = "windows")]
+    own_the_port(&socket)?;
+    socket.bind((Ipv4Addr::LOCALHOST, port).into())?;
+    socket.listen(BACKLOG)
+}
+
+/// On Windows another program of the same user could otherwise open the same
+/// port with `SO_REUSEADDR`, get the callers, and pass the handshake on.
+#[cfg(target_os = "windows")]
+fn own_the_port(socket: &TcpSocket) -> io::Result<()> {
+    use std::os::windows::io::AsRawSocket;
+    use windows::Win32::Networking::WinSock::{
+        setsockopt, SOCKET, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
+    };
+    let raw = SOCKET(socket.as_raw_socket() as usize);
+    let on = 1i32.to_ne_bytes();
+    // SAFETY: `socket` is open for the whole call, and `on` is the four bytes
+    // of the BOOL this option takes.
+    let result = unsafe { setsockopt(raw, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, Some(&on)) };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
     }
 }
 
