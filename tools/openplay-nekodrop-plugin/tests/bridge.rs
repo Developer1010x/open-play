@@ -719,3 +719,45 @@ fn one_send_at_a_time_and_one_cancel_for_each() {
     assert!(openplay.endpoint().question().is_none());
     plugin.end();
 }
+
+#[test]
+fn receivers_are_few_and_their_names_short_and_plain() {
+    let openplay = openplay();
+    let mut many: Vec<Peer<()>> = (0..100)
+        .map(|n| Peer {
+            key: format!("k{n}"),
+            name: format!("Board {n}"),
+            target: (),
+        })
+        .collect();
+    many[0].name = format!("Bo\u{7}ard\r\n\u{1b}[31m{}", "é".repeat(300));
+    openplay.endpoint().set_peers(many);
+    let mut plugin = openplay.plugin();
+    plugin.say(&json!({"do": "look", "on": true}));
+
+    let first = plugin.next();
+    let name = first["name"].as_str().unwrap();
+    assert!(name.starts_with("Board[31mééé"), "{name}");
+    assert_eq!(name.chars().count(), 64);
+    let mut shown = vec![first["id"].as_str().unwrap().to_string()];
+    for _ in 1..64 {
+        let peer = plugin.next();
+        assert_eq!(peer["event"], "peer");
+        shown.push(peer["id"].as_str().unwrap().to_string());
+    }
+
+    // The 36 others were not shown, and nothing is said when they go.
+    openplay.endpoint().set_peers(Vec::new());
+    let mut gone: Vec<String> = (0..64)
+        .map(|_| {
+            let event = plugin.next();
+            assert_eq!(event["event"], "peer_gone");
+            event["id"].as_str().unwrap().to_string()
+        })
+        .collect();
+    shown.sort();
+    gone.sort();
+    assert_eq!(shown, gone);
+    plugin.say(&json!({"do": "quit"}));
+    plugin.is_over();
+}

@@ -41,6 +41,26 @@ const BAD_NAME: &str = "OpenPlay does not take a file with such a name";
 const TOO_MANY: &str = "Too many files for one send (100 at most)";
 const TOO_BIG: &str = "The files are too big for one send (2 GB at most together)";
 
+/// Most receivers shown in NekoDrop at a time. Further ones are left out
+/// until one of those goes.
+const MAX_PEERS: usize = 64;
+
+/// The longest id of a receiver that is passed on, in bytes. OpenPlay's are
+/// shorter.
+const MAX_PEER_ID: usize = 128;
+
+/// Most characters of a receiver's name that NekoDrop is given.
+const MAX_NAME_CHARS: usize = 64;
+
+/// A receiver's name as NekoDrop gets it: no control character, and not long.
+/// OpenPlay cleans names too; this does not rely on it.
+fn shown_name(name: &str) -> String {
+    name.chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_NAME_CHARS)
+        .collect()
+}
+
 /// The lowest port taken from the settings, as in `plugin.json`.
 const LOWEST_PORT: u16 = 1024;
 
@@ -369,14 +389,21 @@ impl<W: Write> Bridge<W> {
     fn server(&mut self, message: ServerMessage) {
         match message {
             ServerMessage::Peer { id, name } => {
-                self.events.peer(&id, &name);
-                if !self.peers.contains(&id) {
+                let known = self.peers.contains(&id);
+                if !known && (self.peers.len() >= MAX_PEERS || id.len() > MAX_PEER_ID) {
+                    return;
+                }
+                self.events.peer(&id, &shown_name(&name));
+                if !known {
                     self.peers.push(id);
                 }
             }
             ServerMessage::PeerGone { id } => {
-                self.peers.retain(|peer| *peer != id);
-                self.events.peer_gone(&id);
+                // Only of a receiver NekoDrop was told about.
+                if let Some(place) = self.peers.iter().position(|peer| *peer == id) {
+                    self.peers.swap_remove(place);
+                    self.events.peer_gone(&id);
+                }
             }
             ServerMessage::Ready { id } => self.hand_over(id),
             ServerMessage::Send {
@@ -488,6 +515,18 @@ fn port_in(values: &Map<String, Value>) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shown_name_has_no_control_character_and_is_cut_between_characters() {
+        assert_eq!(shown_name("Board"), "Board");
+        assert_eq!(
+            shown_name("a\u{0}b\tc\r\nd\u{7f}e\u{85}f\u{1b}[0m"),
+            "abcdef[0m"
+        );
+        let long = shown_name(&"é".repeat(1000));
+        assert_eq!(long, "é".repeat(MAX_NAME_CHARS));
+        assert_eq!(shown_name("\n"), "");
+    }
 
     #[test]
     fn only_a_port_a_program_of_the_user_can_have_is_taken_from_the_settings() {
