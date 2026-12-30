@@ -104,7 +104,7 @@ impl ksni::Tray for OpenPlayTray {
     }
 
     fn status(&self) -> ksni::Status {
-        if self.state.cast_request {
+        if self.state.cast_request || self.state.send_request {
             ksni::Status::NeedsAttention
         } else {
             ksni::Status::Active

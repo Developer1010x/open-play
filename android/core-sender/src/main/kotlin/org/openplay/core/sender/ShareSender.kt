@@ -43,6 +43,8 @@ class ShareSender(
     private val installId: String,
     private val remembered: RememberedReceivers? = null,
     private val log: (String) -> Unit = {},
+    /** [SignalingConnection.connect]; tests put in one that needs no relay. */
+    private val connect: (ReceiverTarget, (String) -> Unit) -> SignalingConnection = SignalingConnection::connect,
 ) {
     /**
      * @return the open share, or [OpenResult.NotNow].
@@ -51,11 +53,13 @@ class ShareSender(
      */
     fun open(target: ReceiverTarget, offer: ShareOffer, control: ShareControl): OpenResult {
         control.status(SenderHandshake.STATUS_CONNECTING)
-        val connection = SignalingConnection.connect(target, log)
+        val connection = connect(target, log)
+        // Through a relay nothing remembered is used and nothing is remembered.
+        val store = remembered.takeUnless { target is ReceiverTarget.Reach }
         var handedOver = false
         try {
             val fingerprint = connection.fingerprint
-            val secret = remembered?.secret(fingerprint)
+            val secret = store?.secret(fingerprint)
             val request = SignalingMessage.SessionRequest(
                 senderId = pairing.senderIdFor(installId, fingerprint),
                 displayName = SenderName.sanitise(offer.displayName),
@@ -65,7 +69,7 @@ class ShareSender(
             )
             if (!connection.send(request)) return OpenResult.NotNow("Receiver closed the connection")
             control.status(SenderHandshake.STATUS_AWAITING_CONSENT)
-            val admission = SenderHandshake(pairing, fingerprint, secret, remembered, control, log).waitForAccept(connection)
+            val admission = SenderHandshake(pairing, fingerprint, secret, store, control, log).waitForAccept(connection)
             secret?.fill(0)
             return when (admission) {
                 is Admission.NotNow -> OpenResult.NotNow(admission.reason)

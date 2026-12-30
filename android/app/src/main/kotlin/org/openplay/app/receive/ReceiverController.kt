@@ -39,6 +39,10 @@ import org.openplay.core.net.ReceiverSession
 import org.openplay.core.net.ReceiverTxt
 import org.openplay.core.net.ServerEvent
 import org.openplay.core.net.SignalingServer
+import org.openplay.core.reach.ReachReceiver
+import org.openplay.core.reach.ReachSettings
+import org.openplay.core.reach.ReachView
+import org.openplay.core.reach.ReachWording
 import org.openplay.core.protocol.Admitted
 import org.openplay.core.protocol.BitrateController
 import org.openplay.core.protocol.BitrateHintReason
@@ -70,6 +74,10 @@ import org.webrtc.VideoSink
  * It runs while the activity lives, in the app's process, with no foreground
  * service: the board build may not have one (verifyBoard*NoCapture), and
  * receiving needs none while the screen is on.
+ *
+ * Reach (#200, EXPERIMENTAL): [reachOn] parks at a relay the person typed, for
+ * senders from other networks, who meet the same gate. Off at every start and
+ * with [stop]; nothing about it is written to disk or logged.
  *
  * Media (#188): a sender let in gets a `ReceiverMedia` ([CastSessions] decides
  * when it is made and freed); its SDP and ICE go there, the answer and the
@@ -105,6 +113,10 @@ object ReceiverController {
             val egl: EglBase? = null,
             /** Quick Send, Shared Clipboard and Pick Up. */
             val links: LinksView = LinksView(),
+            /** Reach: off, or its one-shot ID, or why there is none now. */
+            val reach: ReachView = ReachView.Off,
+            /** What Reach last has to say: that it is off, or that a cast found no direct way. */
+            val reachNote: String? = null,
         ) : State
     }
 
@@ -135,6 +147,20 @@ object ReceiverController {
     @Volatile
     private var linksView = LinksView()
     private var refresh: () -> Unit = {}
+
+    /** Reach's switch, and the thread its network calls run on (never the main thread). */
+    @Volatile
+    private var reach: ReachReceiver? = null
+
+    @Volatile
+    private var reachThread: ExecutorService? = null
+
+    @Volatile
+    private var reachNote: String? = null
+
+    /** What was typed for Reach, kept in memory while the app runs and never saved. */
+    var reachRelayTyped = ""
+    var reachStunTyped = ""
 
     /**
      * Where decoded frames go: the screen sets [target] to its video view while
@@ -195,8 +221,9 @@ object ReceiverController {
             }
             val store = PairedSendersFile(dir.resolve(PairedSendersFile.FILE_NAME))
             val hub = startLinks(context, server)
+            val gateConfig = GateConfig(receiverName = name, dataChannels = true)
             val gate = Gate(
-                config = GateConfig(receiverName = name, dataChannels = true),
+                config = gateConfig,
                 engine = JniPairingEngine(),
                 remembered = store,
                 fingerprint = identity.fingerprint,
@@ -208,9 +235,15 @@ object ReceiverController {
             transport = server.transport
             val port = server.port
             lateinit var cs: CastSessions<MediaEngine>
+            var reachSwitch: ReachReceiver? = null
             fun running(status: GateStatus, admitted: List<Admitted>) {
                 val engine = cs.currentEngine
-                publish(State.Running(name, port, identity.fingerprint, status, admitted, cs.casts, engine?.eglBase, linksView))
+                publish(
+                    State.Running(
+                        name, port, identity.fingerprint, status, admitted, cs.casts, engine?.eglBase, linksView,
+                        reachSwitch?.view ?: ReachView.Off, reachNote,
+                    ),
+                )
             }
             cs = CastSessions(
                 openEngine = {
@@ -224,7 +257,14 @@ object ReceiverController {
                         log("cast engine closed")
                     }
                 },
-                openMedia = { engine, connection, events -> openMedia(engine, connection, events, server, hub) },
+                openMedia = { engine, sender, events ->
+                    val ice = reachSwitch?.iceServers(sender.viaRelay).orEmpty()
+                    openMedia(engine, sender.connection, ice, events, server, hub)
+                },
+                onNoDirect = {
+                    reachNote = ReachWording.RECEIVER_NO_DIRECT
+                    refresh()
+                },
                 endSession = { connection -> session?.endSession(connection) },
                 schedule = { ms, action ->
                     val r = Runnable(action)
@@ -258,6 +298,16 @@ object ReceiverController {
                 log = ::log,
             ).start()
             session = s
+            reachSwitch = ReachReceiver(
+                feed = server::feed,
+                gateReach = s::setReach,
+                casts = { s.admitted.filter { it.viaRelay }.map { it.connection }.toSet() },
+                isFull = { s.admitted.size >= gateConfig.maxScreens },
+                onView = { refresh() },
+                log = ::log,
+            )
+            reach = reachSwitch
+            reachThread = Executors.newSingleThreadExecutor { r -> Thread(r, "openplay-reach").apply { isDaemon = true } }
             refresh = { session?.let { running(it.status, it.admitted) } }
             server.start()
             paired = store
@@ -333,6 +383,7 @@ object ReceiverController {
     private fun openMedia(
         engine: MediaEngine,
         connection: ConnectionId,
+        iceServers: List<String>,
         events: CastSessions.MediaEvents,
         server: SignalingServer,
         hub: LinksHub,
@@ -356,7 +407,7 @@ object ReceiverController {
                     events.onFirstFrame()
                 }
 
-                override fun onFailed(reason: String) = events.onFailed()
+                override fun onFailed(reason: String) = events.onFailed(reason)
 
                 override fun onDisconnected() = events.onDisconnected()
 
@@ -368,6 +419,7 @@ object ReceiverController {
             log = ::log,
             acceptChannel = { label -> hub.accepts(connection, label) },
             channelThread = { r -> onLinks { r.run() } },
+            iceServers = iceServers,
         )
         return object : CastSessions.CastMedia {
             override fun onMessage(message: SignalingMessage) = media.onSessionMessage(message)
@@ -477,6 +529,31 @@ object ReceiverController {
         }
     }
 
+    /** Turns Reach on with what the person typed and agreed to. */
+    fun reachOn(settings: ReachSettings) {
+        reachNote = null
+        onReach { it.turnOn(settings) }
+    }
+
+    /** Turns Reach off: its ID stops working and a relayed request on screen is refused. */
+    fun reachOff() = onReach {
+        // Also called each time the receiving page goes away: say nothing if it was not on.
+        if (!it.isOn) return@onReach
+        val casting = session?.admitted?.any { sender -> sender.viaRelay } == true
+        reachNote = if (casting) ReachWording.OFF_NOTE_CASTING else ReachWording.OFF_NOTE
+        it.turnOff()
+        refresh()
+    }
+
+    private fun onReach(action: (ReachReceiver) -> Unit) {
+        val r = reach ?: return
+        try {
+            reachThread?.execute { step { action(r) } }
+        } catch (_: RejectedExecutionException) {
+            // Stopped.
+        }
+    }
+
     /** The person's answer to the prompt or code on screen. */
     fun decide(connection: ConnectionId, prompt: PromptId, accept: Boolean, remember: Boolean) {
         session?.decide(connection, prompt, accept, remember)
@@ -533,6 +610,14 @@ object ReceiverController {
     fun stop() {
         advertiser?.unregister()
         advertiser = null
+        // Leaving the receiver turns Reach off: queued on its own thread, as it uses the network.
+        val r = reach
+        val rt = reachThread
+        reach = null
+        reachThread = null
+        reachNote = null
+        r?.let { rt?.execute { step { it.close() } } }
+        rt?.shutdown()
         val s = session
         session = null
         paired = null

@@ -71,6 +71,7 @@ fn main() -> anyhow::Result<()> {
         native_options,
         Box::new(|cc| {
             let host = openplay_ui::Host::Sender;
+            openplay_ui::use_system_clipboard(&cc.egui_ctx);
             let shell = openplay_ui::Shell::new(&cc.egui_ctx, host, &config, config_path);
             let app = openplay_sender::SenderApp::new(cc, config).with_shell(shell);
             Ok(Box::new(app))

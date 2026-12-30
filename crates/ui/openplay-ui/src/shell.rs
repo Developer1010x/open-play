@@ -230,6 +230,7 @@ impl Shell {
             reduce_motion: self.changed_motion.then_some(self.reduce_motion),
             icon_colour: self.changed_icon.then_some(self.icon.id()),
             shortcuts: self.shortcuts.to_config(self.changed.iter().copied()),
+            ..Default::default()
         };
         match save_ui_settings(&self.config_path, &settings) {
             Ok(()) => self.note(done, false),
@@ -281,13 +282,26 @@ impl Shell {
     /// whether somebody waits for an answer in this window: then neither is
     /// drawn, so that nothing lies over the question.
     pub fn show(&mut self, ctx: &egui::Context, waiting: bool) {
+        self.show_with(ctx, waiting, |_| {});
+    }
+
+    /// [`Shell::show`], with settings of the window's own drawn by `more` on
+    /// the settings page.
+    pub fn show_with(
+        &mut self,
+        ctx: &egui::Context,
+        waiting: bool,
+        more: impl FnOnce(&mut egui::Ui),
+    ) {
         if waiting {
             self.recording = None;
             self.confirm_reset = false;
         } else {
             match self.panel {
                 Panel::Closed => {}
-                Panel::Settings => self.page(ctx, "Settings", Self::settings),
+                Panel::Settings => {
+                    self.page(ctx, "Settings", |shell, ui| shell.settings(ui, more));
+                }
                 Panel::Shortcuts => self.page(ctx, "Keyboard shortcuts", Self::shortcut_list),
             }
         }
@@ -324,7 +338,7 @@ impl Shell {
         }
     }
 
-    fn settings(&mut self, ui: &mut egui::Ui) {
+    fn settings(&mut self, ui: &mut egui::Ui, more: impl FnOnce(&mut egui::Ui)) {
         for problem in &self.problems {
             ui.label(
                 RichText::new(format!(
@@ -371,6 +385,7 @@ impl Shell {
             self.save("Saved".to_string());
         }
         ui.separator();
+        more(ui);
 
         let keys_locked = self.is_locked(SHORTCUTS_KEY);
         ui.horizontal(|ui| {
@@ -825,6 +840,26 @@ mod tests {
             Recorded::Keys(chord) => chord,
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn a_windows_own_settings_are_on_the_page_and_step_aside_too() {
+        let mut w = Window::new(Host::App);
+        let mut drawn = |open: bool, waiting: bool| {
+            if open {
+                w.shell.open_settings();
+            } else {
+                w.shell.close();
+            }
+            let mut drawn = false;
+            let shell = &mut w.shell;
+            let _ = w.ctx.run(egui::RawInput::default(), |ctx| {
+                shell.show_with(ctx, waiting, |_| drawn = true);
+            });
+            drawn
+        };
+        assert!(drawn(true, false));
+        assert!(!drawn(true, true) && !drawn(false, false));
     }
 
     #[test]

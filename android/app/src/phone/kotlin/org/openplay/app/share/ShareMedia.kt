@@ -116,7 +116,8 @@ class ShareMedia(
         listener: SenderPeer.Listener,
         maxBitrateKbps: UInt,
         dataChannels: Boolean,
-    ): SenderPeer = SenderPeer(factory, videoTrack, audioTrack, signaling, listener, maxBitrateKbps, dataChannels, log)
+        iceServers: List<String>,
+    ): SenderPeer = SenderPeer(factory, videoTrack, audioTrack, signaling, listener, maxBitrateKbps, dataChannels, log, iceServers)
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
@@ -184,6 +185,8 @@ class SenderPeer internal constructor(
     maxBitrateKbps: UInt,
     private val dataChannels: Boolean,
     private val log: (String) -> Unit,
+    /** STUN servers; empty for every share on this network (`ReceiverTarget.iceServers`). */
+    iceServers: List<String>,
 ) : Closeable {
     /** Told when the peer connection is up, and when the media cannot go on. */
     interface Listener {
@@ -204,7 +207,8 @@ class SenderPeer internal constructor(
 
     init {
         post {
-            val config = PeerConnection.RTCConfiguration(emptyList()).apply {
+            val servers = iceServers.map { PeerConnection.IceServer.builder(it).createIceServer() }
+            val config = PeerConnection.RTCConfiguration(servers).apply {
                 sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
                 bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
                 rtcpMuxPolicy = PeerConnection.RtcpMuxPolicy.REQUIRE
