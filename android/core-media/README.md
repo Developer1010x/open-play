@@ -1,6 +1,6 @@
 # android/core-media
 
-Receiving a cast's media on Android: a WebRTC answerer over libwebrtc, held to H.264 and Opus, with trickle ICE both ways, a video sink, statistics, and the sender's data channels as `core-links`' `DataChannel`.
+Receiving a cast's media on Android: a WebRTC answerer over libwebrtc, held to H.264 and Opus, with trickle ICE both ways, a video sink, an optional tap of the decoded sound (live captions), statistics, and the sender's data channels as `core-links`' `DataChannel`.
 
 - Kind: Android library (the `android.library` Gradle plugin; needs the Android SDK). It is the one module with the WebRTC dependency.
 - Depends on: `core-protocol`, `core-links` and the `webrtc-android` library.
