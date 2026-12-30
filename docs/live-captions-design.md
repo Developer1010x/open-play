@@ -1,6 +1,6 @@
 # Live captions: design note
 
-Status (23 December 2026): **not in any release build yet, see "Release decision" under section 12; the band now clears after 8 s without new words; the Android core is in `android/core-captions`, see "Android (#194)".** Earlier status: **the provider (see "The provider as built" below, 17 December 2026) is built behind the receiver and app feature `captions-whisper`, off by default; the rest of this paragraph describes slices 0 to 4 and still holds, except that with that feature the app now gives the window a real engine provider.** Slice 1 (engine trait, fake, model check, text core), slice 2 (the audio tap in `openplay-pipeline`), slice 3 (receiver wiring and overlay) and slice 4 (the "Download model" step, see "Slice 4 as built" in section 5) are built. Nothing else is.** Slice 3 is behind the receiver's `captions` Cargo feature, off by default, and **dormant even with it on: the app has no engine provider, so no Captions button or band is ever shown.** It is a runner thread per active stream (bounded drop-oldest queue, energy gate, watchdog, sanitised text, panic caught), a hub that keeps one active stream keyed by tile and clears it with the tile, and a toggle and band in the window (not offered in room mode, which is an open owner decision). Verified only with `FakeEngine`: unit tests, window tests that draw a frame, and an in-process GStreamer loopback through the real tap. Not verified: any real engine or model, any cast with captions between two machines, how the band and buttons look on a real screen or touch board, the untuned window, queue, gate and watchdog numbers. Slice 2 is tested only in-process (loopback on one machine): the callback gets about the expected 16 kHz mono samples, the valve is closed with no tap, and playback goes on with a slow tap. It is not wired to the receiver, has no UI, no engine behind it, and has not been tried between two machines or with real speech. Written 15 December 2026, for
+Status (23 December 2026): **not in any release build yet, see "Release decision" under section 12; the band now clears after 8 s without new words; the Android side is built (`android/core-captions` and the app's adapter and switch) and has never run with a speech recogniser, see "Android (#194)".** Earlier status: **the provider (see "The provider as built" below, 17 December 2026) is built behind the receiver and app feature `captions-whisper`, off by default; the rest of this paragraph describes slices 0 to 4 and still holds, except that with that feature the app now gives the window a real engine provider.** Slice 1 (engine trait, fake, model check, text core), slice 2 (the audio tap in `openplay-pipeline`), slice 3 (receiver wiring and overlay) and slice 4 (the "Download model" step, see "Slice 4 as built" in section 5) are built. Nothing else is.** Slice 3 is behind the receiver's `captions` Cargo feature, off by default, and **dormant even with it on: the app has no engine provider, so no Captions button or band is ever shown.** It is a runner thread per active stream (bounded drop-oldest queue, energy gate, watchdog, sanitised text, panic caught), a hub that keeps one active stream keyed by tile and clears it with the tile, and a toggle and band in the window (not offered in room mode, which is an open owner decision). Verified only with `FakeEngine`: unit tests, window tests that draw a frame, and an in-process GStreamer loopback through the real tap. Not verified: any real engine or model, any cast with captions between two machines, how the band and buttons look on a real screen or touch board, the untuned window, queue, gate and watchdog numbers. Slice 2 is tested only in-process (loopback on one machine): the callback gets about the expected 16 kHz mono samples, the valve is closed with no tap, and playback goes on with a slow tap. It is not wired to the receiver, has no UI, no engine behind it, and has not been tried between two machines or with real speech. Written 15 December 2026, for
 issue #117 ("Live captions for the cast's sound (on-device). Whisper (tiny/base)
 via whisper.cpp, on the device only, opt-in, model downloaded by the user.
 Track A packages the model download. Backlog, not in the 14-27 Dec sprint.").
@@ -679,10 +679,11 @@ it in its own workflow.
 
 ### Android (#194): `android/core-captions` (23 December 2026)
 
-Status: **the pure-Kotlin core is built and unit-tested on the JVM; nothing on a
-phone.** The `SpeechRecognizer` adapter and the wiring into the video screen are
-not built (the screen is another job); this module exposes the interface they
-plug into. Never run on an emulator or a device.
+Status (31 December 2026): **built, never run with a speech recogniser.** The
+core is unit-tested on the JVM; the adapter (`android/app/.../receive/captions`),
+the switch and the band are in both flavours; the sound tap ran on an API 27
+emulator. No device with Android 13 or newer was available, so no recogniser,
+no real speech, no phone, no speed or battery numbers.
 
 **Engine.** Android's own recogniser, the on-device one only. (OpenPlay sends
 nothing; whether the phone maker's recognition service makes network calls of
@@ -736,22 +737,39 @@ input.
 printing, files, sockets, the clipboard and `SharedPreferences`. The module has
 no Android classes and no dependency beyond `core-protocol`.
 
-**The interface for the video screen** (`LiveCaptions.kt`): `CaptionsDisplay.show(phase,
+**The interface inside the module** (`LiveCaptions.kt`): `CaptionsDisplay.show(phase,
 notice, lines)` to draw; `SpeechBackend.start/stop` for the adapter;
 `LiveCaptions.turnOn(captionsUnavailable(...))`, `turnOff()`, `onAudio(...)`,
 `nextPcm(...)`, `onText(text, final)`, `onRecognizerReady()`,
 `onRecognizerGone(problem)`, `tick()`.
 
-**Not built, not known:**
-- The adapter (`createOnDeviceSpeechRecognizer`, the `ParcelFileDescriptor` pipe,
-  restart after each sentence) and the toggle and band on the video screen.
+**As built in the app, and where it differs from the text above:**
+- The switch is for the one cast on screen, in its top bar (`CastCaptions`), off
+  for every new cast. A question for another sender covers the picture and the
+  band; captions stay on behind it. Leaving the screen turns them off.
+- The tap is `ReceiverMedia.setAudioSink` (`AudioTrack.addSink`). Unlike the
+  desktop's, it is after libwebrtc's jitter buffer and has no valve: without a
+  sink nothing is called.
+- No segmented session: one session per sentence, each with a new pipe,
+  restarted by `RecognizerRestarts`. Audio between two sessions waits in the
+  queue; what was in the old pipe and not yet read is lost.
+- The writer `poll`s before each write of at most 4096 bytes, and captions turn
+  off if the recogniser takes nothing for 15 s.
+- **Captions never ask for `RECORD_AUDIO`, and are refused while the app holds
+  it.** A recogniser that ignores `EXTRA_AUDIO_SOURCE` may open the microphone;
+  the missing permission is the guard. The phone build holds it after "Share
+  phone sound", so captions are greyed out there until it is taken away.
+- No language is named in the request, so the recogniser uses its default.
+
+**Not known** (the installed SDK has stubs only, no documentation or
+implementation):
 - **Whether the recogniser service demands `RECORD_AUDIO` even when it is fed a
-  pipe.** UNKNOWN; if it does, the app would have to ask for the microphone
-  permission without using the microphone, which needs an owner decision and
-  honest wording.
-- Whether a given phone's on-device recogniser accepts `EXTRA_AUDIO_SOURCE` at
-  all, which languages it has, and its speed and battery cost (issue #194's
-  "done when").
+  pipe.** If it does, captions turn off and say so. Asking for the permission
+  would remove the guard above: an owner decision.
+- Whether a given device's on-device recogniser accepts `EXTRA_AUDIO_SOURCE`,
+  whether the app must name the recognition service in `<queries>`, which
+  languages it has, its delay, speed and battery cost, and whether it takes
+  audio focus or makes sounds (issue #194's "done when").
 
 ## 13. Sprint swap-out wording (for the plan change log)
 
