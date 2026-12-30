@@ -387,8 +387,8 @@ impl LinkSharer {
     }
 
     /// The session is over. The channel is not closed here: the pipeline stops
-    /// next and takes it along, and traffic at that moment (a close is some)
-    /// can keep GStreamer's `dtlsenc` from ever stopping.
+    /// next and takes it along, and a close that runs while the connection is
+    /// taken apart can crash GStreamer (`usrsctp`) or keep it from stopping.
     pub(super) fn session_ended(&mut self, control: &CastControl) {
         self.forget();
         self.stage = Stage::Off;

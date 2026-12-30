@@ -47,8 +47,11 @@ struct Link {
     prompt: Option<PromptId>,
     /// Questions the device took back before a person answered.
     withdrawn: u32,
-    /// Links to send. Dropping it ends the channel's task.
+    /// Links to send. Dropping it ends the channel's task, which closes the
+    /// channel.
     task: Option<mpsc::UnboundedSender<PickUpLink>>,
+    /// Ends that task without a close.
+    abort: Option<tokio::task::AbortHandle>,
 }
 
 /// Everything the session loop holds for Pick Up.
@@ -252,7 +255,8 @@ impl LinkHub {
             }
         });
         let closer = channel.clone();
-        tokio::spawn(job.run(channel, events, links, move || closer.close()));
+        let task = tokio::spawn(job.run(channel, events, links, move || closer.close()));
+        link.abort = Some(task.abort_handle());
     }
 
     /// "Send link" was pressed here.
@@ -331,8 +335,13 @@ impl LinkHub {
         }
     }
 
-    /// The session of `connection` is over.
+    /// The session of `connection` is over. The channel is not closed here:
+    /// the pipeline goes next and takes it along, and a close that runs while
+    /// the connection is taken apart can crash GStreamer (`usrsctp`).
     pub(super) fn end(&mut self, connection: ConnectionId) {
+        if let Some(task) = self.links.get(&connection).and_then(|l| l.abort.as_ref()) {
+            task.abort();
+        }
         self.stop(connection);
         self.links.remove(&connection);
     }
