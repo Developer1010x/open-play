@@ -494,6 +494,8 @@ impl RemoteView {
         ui.add(
             egui::TextEdit::singleline(&mut self.address)
                 .desired_width(f32::INFINITY)
+                .margin(egui::Margin::symmetric(8.0, 4.0))
+                .vertical_align(egui::Align::Center)
                 .min_size(egui::vec2(0.0, theme::TOUCH_TARGET)),
         );
         ui.checkbox(
@@ -507,6 +509,8 @@ impl RemoteView {
                     .password(true)
                     .hint_text("VNC password")
                     .desired_width(f32::INFINITY)
+                    .margin(egui::Margin::symmetric(8.0, 4.0))
+                    .vertical_align(egui::Align::Center)
                     .min_size(egui::vec2(0.0, theme::TOUCH_TARGET)),
             );
         }

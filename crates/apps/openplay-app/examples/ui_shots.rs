@@ -1,4 +1,4 @@
-//! Pictures of every page, with made-up data: `ui_shots 480x760 <folder> [touch]`.
+//! Pictures of every page, with made-up data: `ui_shots 480x760 <folder> [compact]`.
 //! The window closes by itself when the last picture is saved.
 
 use std::io::{BufWriter, Write};
@@ -34,7 +34,11 @@ impl Shots {
         match Scene::ALL.get(self.nth) {
             Some(scene) => {
                 // Nothing of the page before stays open or focused.
-                ctx.memory_mut(|m| *m = egui::Memory::default());
+                ctx.memory_mut(|m| {
+                    let options = std::mem::take(&mut m.options);
+                    *m = egui::Memory::default();
+                    m.options = options;
+                });
                 self.app = window(ctx, *scene, &self.settings);
             }
             None => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
@@ -70,7 +74,7 @@ impl eframe::App for Shots {
 }
 
 fn main() -> anyhow::Result<()> {
-    let usage = "usage: ui_shots WIDTHxHEIGHT FOLDER [touch]";
+    let usage = "usage: ui_shots WIDTHxHEIGHT FOLDER [compact]";
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [size, folder, rest @ ..] = args.as_slice() else {
         anyhow::bail!(usage);
@@ -79,7 +83,7 @@ fn main() -> anyhow::Result<()> {
         .split_once('x')
         .and_then(|(w, h)| Some([w.parse::<f32>().ok()?, h.parse::<f32>().ok()?]))
         .ok_or_else(|| anyhow::anyhow!(usage))?;
-    let touch = rest.first().is_some_and(|word| word == "touch");
+    let compact = rest.first().is_some_and(|word| word == "compact");
     let folder = PathBuf::from(folder);
     std::fs::create_dir_all(&folder)?;
     let settings = std::env::temp_dir().join(format!("openplay-shots-{}", std::process::id()));
@@ -97,7 +101,8 @@ fn main() -> anyhow::Result<()> {
         options,
         Box::new(move |cc| {
             theme::apply_theme(&cc.egui_ctx);
-            if touch {
+            // As the PC app does it.
+            if !compact {
                 theme::apply_touch_sizes(&cc.egui_ctx);
             }
             let app = window(&cc.egui_ctx, Scene::ALL[0], &own);

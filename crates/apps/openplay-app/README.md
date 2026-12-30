@@ -1,10 +1,12 @@
 # openplay-app
 
-The PC app, binary `openplay`. It has three pages in one window:
+The PC app, binary `openplay`. The first start asks what you
+want to do (share this screen, or show another one here); after that it opens on the
+page used last. The window has:
 
 - **Share** — the sender (`openplay-sender` library): cast to up to 5 receivers.
 - **Receive** — the receiver (`openplay-receiver` library): show up to 5 senders.
-- **Remote view** — view-only VNC (`openplay-vnc`), never tried against a real
+- **More** — Remote view, Settings, Keyboard shortcuts and Help. Remote view is view-only VNC (`openplay-vnc`), never tried against a real
   server ([design note](../../../docs/vnc-design.md)).
 
 Receiving is off till you press **Start receiving**, so a computer is not visible
@@ -15,6 +17,13 @@ Smart boards and TVs use the `openplay-receiver` binary, which only receives.
 ```bash
 cargo run -p openplay-app
 ```
+
+## Pictures and layout tests
+
+`src/layout_tests.rs` draws every page with made-up data at six window sizes, three
+scales, both control sizes and two text sizes, and fails if something is cut off, two
+controls overlap, the main button is out of sight, a first page has a technical word or
+Tab misses a control. `examples/ui_shots.rs` saves pictures of the same pages.
 
 ## Command line
 
@@ -40,7 +49,7 @@ openplay cast --to 192.168.1.30 --protocol airplay --minutes 30
 - Ctrl-C stops the cast cleanly. A second Ctrl-C quits at once.
 - A receiver found on the network is pinned to the certificate fingerprint it
   publishes, and refused if it publishes none. One given by address is not
-  pinned: the code proves who answered, the same as **Add receiver** in the
+  pinned: the code proves who answered, the same as **Not listed?** in the
   window.
 - Logs go to stderr at warning level (`RUST_LOG` changes it); stdout has only
   the list or the cast's status lines. The exit code is 0 when the cast ended

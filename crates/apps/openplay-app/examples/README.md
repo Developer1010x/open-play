@@ -9,4 +9,5 @@ cargo run -p openplay-app --example ui_shots -- 480x760 /tmp/shots
 ```
 
 The first argument is the size of the window in points, the second the folder for the
-pictures. A third, `touch`, shows the sizes for a finger.
+pictures. A third, `compact`, shows the small controls of the sharing-only program
+before its first touch.

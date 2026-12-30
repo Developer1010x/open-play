@@ -151,15 +151,10 @@ impl Drawn {
                 if over.is_some_and(|(over, _)| over != *layer) {
                     continue;
                 }
-                // egui's own title bar, which is also drawn with no height for a
-                // finger, and the handle for moving the window. Every one of these
-                // windows has a button to press as well.
-                let title = over.map_or(f32::NEG_INFINITY, |(_, rect)| rect.top() + 66.0);
                 for w in widgets.iter().filter(|w| {
                     w.sense.click
                         && w.sense.focusable
                         && w.id != layer.id.with("move")
-                        && w.rect.bottom() > title
                         // A scroll bar.
                         && w.rect.width() > 3.0
                 }) {
