@@ -299,6 +299,8 @@ sealed class Node {
         val enabled: Boolean = true,
         val key: Any? = null,
         val viewId: Int = View.NO_ID,
+        /** It grants or sends something: taps through another app's window over it are dropped. */
+        val guarded: Boolean = false,
         val onClick: () -> Unit,
     ) : Node() {
         override val shape get() = listOf(label, style, key)
@@ -369,6 +371,7 @@ private fun Kit.update(v: View, node: Node) {
         is Node.Action -> {
             v.id = node.viewId
             v.isEnabled = node.enabled
+            v.filterTouchesWhenObscured = node.guarded
             v.setOnClickListener { node.onClick() }
         }
         is Node.Check -> (v as CheckBox).let {

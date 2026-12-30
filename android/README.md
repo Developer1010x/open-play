@@ -853,6 +853,10 @@ board is the receiver of a computer's cast; the Rust originals are the receiver'
   normalised form), and goes only on the press. The app never reads the clipboard
   for it, and the phone is never told whether the link was opened. **The board
   build receives links and has no Send box.**
+- The buttons that grant or send (Allow on every question, the AirPlay page's
+  included, Accept, Open, "Send link", "Send clipboard") drop a tap that comes
+  through another app's window drawn over them (`filterTouchesWhenObscured`; a
+  window over another part of the screen is not noticed).
 - Logs carry counts, steps and exception classes only: never clipboard text, a
   file name, a link, or a message's content.
 - Android keeps a picture of an app for the recents list. On Android 13 and

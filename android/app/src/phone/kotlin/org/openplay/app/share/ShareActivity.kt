@@ -257,7 +257,7 @@ class ShareActivity : Activity() {
         kit.put(question, kit.label(TextStyle.HOST_AT_ANSWER, offer.host), 8)
         val row = kit.row()
         val dismiss = kit.button("Dismiss") { answer(false) }
-        val open = kit.button("Open", ButtonStyle.PRIMARY) { answer(true) }
+        val open = kit.button("Open", ButtonStyle.PRIMARY) { answer(true) }.apply { filterTouchesWhenObscured = true }
         kit.share(row, dismiss)
         kit.share(row, open)
         kit.put(question, row)

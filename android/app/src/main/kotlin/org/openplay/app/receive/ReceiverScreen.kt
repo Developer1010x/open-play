@@ -392,7 +392,7 @@ class ReceiverScreen(
             when (g.ability) {
                 Ability.CLIPBOARD -> {
                     out += text(if (g.connected) "Clipboard shared with ${g.sender}" else "Clipboard sharing with ${g.sender} is starting…")
-                    val send = Node.Action("Send clipboard", key = g.connection, viewId = SEND_CLIPBOARD_VIEW_ID) {
+                    val send = Node.Action("Send clipboard", key = g.connection, viewId = SEND_CLIPBOARD_VIEW_ID, guarded = true) {
                         // Read on the press: Android allows it only while this app is on screen.
                         ReceiverController.sendClipboard(g.connection, AndroidLinks.readClipboard(activity))
                     }
@@ -635,7 +635,7 @@ class ReceiverScreen(
 
     private fun yesNo(yes: String, no: String, armed: Boolean, answer: (Boolean) -> Unit) = Node.Group(
         Node.Kind.ROW,
-        Node.Action(yes, ButtonStyle.PRIMARY, armed) { answer(true) },
+        Node.Action(yes, ButtonStyle.PRIMARY, armed, guarded = true) { answer(true) },
         Node.Action(no, enabled = armed) { answer(false) },
     )
 

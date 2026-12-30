@@ -36,7 +36,10 @@ class LinkEntry(
         filters = arrayOf(InputFilter.LengthFilter(MAX_LINK_CHARS + 1))
     }
     private val refusal = kit.label(TextStyle.WARNING).apply { visibility = View.GONE }
-    private val send = kit.button("Send link", ButtonStyle.PRIMARY) { press() }.apply { isEnabled = false }
+    private val send = kit.button("Send link", ButtonStyle.PRIMARY) { press() }.apply {
+        isEnabled = false
+        filterTouchesWhenObscured = true
+    }
 
     /** The box, the reason a link cannot be sent, and the button. */
     val view: LinearLayout = kit.stack().also {
