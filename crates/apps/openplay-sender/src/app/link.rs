@@ -102,11 +102,6 @@ fn link_question(
                     local: offer.local_network_warning,
                 },
             );
-            ui.label(
-                RichText::new("Open hands it to this computer's browser. Nothing was loaded yet.")
-                    .small()
-                    .color(theme::MUTED),
-            );
             ui.horizontal(|ui| {
                 let size = theme::touch_size(ui, Vec2::new(140.0, 36.0));
                 for (mark, text, fill, open) in [

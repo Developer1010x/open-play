@@ -330,6 +330,26 @@ fn a_link_that_grows_when_normalised_is_refused_before_the_prompt() {
     assert_eq!(validate_link(&raw).unwrap_err(), LinkError::TooLong);
 }
 
+/// A host no name server could answer for is only there to fill the screen.
+#[test]
+fn a_host_longer_than_a_domain_name_can_be_is_refused() {
+    let longest = format!("{}org", "a.".repeat(125));
+    let over = format!("{longest}o");
+    assert_eq!((longest.len(), over.len()), (253, 254));
+    for ok in [
+        format!("https://{longest}/"),
+        format!("https://{longest}.:8080/"),
+    ] {
+        assert!(validate_link(&ok).is_ok(), "{ok}");
+    }
+    for bad in [
+        format!("https://{over}/"),
+        format!("https://{}org/", "a.".repeat(950)),
+    ] {
+        assert_eq!(validate_link(&bad).unwrap_err(), LinkError::TooLong);
+    }
+}
+
 /// Other ways to write an address of this computer or its network.
 #[test]
 fn the_prompt_warns_for_mapped_shared_and_one_word_addresses_too() {

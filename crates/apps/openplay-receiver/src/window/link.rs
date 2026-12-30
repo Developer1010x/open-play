@@ -56,11 +56,6 @@ impl ReceiverWindow {
                 local: shown.offer.local_network_warning,
             },
         );
-        ui.label(
-            RichText::new("Open hands it to this computer's browser. Nothing was loaded yet.")
-                .small()
-                .color(theme::MUTED),
-        );
         ui.add_space(4.0);
         let armed = self.questions.armed(Instant::now());
         let (open, dismiss) = two_buttons(ui, "Open", "Dismiss", armed);
@@ -221,6 +216,59 @@ mod tests {
             let answer = std::iter::from_fn(&mut sent).map(|(_, a)| a).next();
             assert_eq!(answer.as_deref(), expected, "{text} after {up_for:?}");
         }
+    }
+
+    /// The smallest window, the longest host and every warning: both buttons
+    /// stay on screen, and so does the end of the host, which says whose
+    /// name it is.
+    #[test]
+    fn the_buttons_stay_on_screen_whatever_the_link_is() {
+        let ctx = egui::Context::default();
+        theme::apply_theme(&ctx);
+        theme::apply_touch_sizes(&ctx);
+        let (net, _sent) = NetHandle::for_test(Default::default());
+        let mut w = ReceiverWindow::new(&ctx, AppConfig::default(), Some(net), false);
+        let host = format!("{}xn--pple-43d.local", "www.bank.example.".repeat(13));
+        let link = shown(&format!("https://{host}/{}", "a".repeat(1600)));
+        assert!(link.offer.look_alike_warning && link.offer.local_network_warning);
+        let question = Question::LinkOpen(link.connection, link.offer.id);
+        let view = PhoneView {
+            link: Some(link),
+            ..Default::default()
+        };
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(480.0, 360.0));
+        let mut shapes = Vec::new();
+        for _ in 0..4 {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            let draw = |ctx: &egui::Context| w.link_overlay(ctx, &view, Some(question));
+            shapes = ctx.run(input, draw).shapes;
+        }
+        let seen = |text: &str| {
+            shapes.iter().any(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == text => {
+                    let size = t.galley.size();
+                    screen
+                        .intersect(c.clip_rect)
+                        .contains_rect(egui::Rect::from_min_size(t.pos, size))
+                }
+                _ => false,
+            })
+        };
+        assert!(
+            seen("Open") && seen("Dismiss"),
+            "a button is off the screen"
+        );
+        let end_of_host = shapes.iter().any(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == host => {
+                let end = t.pos.y + t.galley.size().y;
+                screen.y_range().contains(end) && c.clip_rect.y_range().contains(end - 1.0)
+            }
+            _ => false,
+        });
+        assert!(end_of_host, "the end of the host is out of view");
     }
 
     #[test]

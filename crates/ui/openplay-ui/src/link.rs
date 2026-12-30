@@ -22,39 +22,62 @@ pub struct ShownLink<'a> {
     pub local: bool,
 }
 
-/// The host, the whole link and the warnings. No button.
+/// Two lines of the host at its size.
+const HOST_HEIGHT: f32 = 64.0;
+
+/// What the question, its buttons and the host need of the window's height.
+const AROUND_LINK: f32 = 280.0;
+
+/// The host, the warnings and the whole link. No button.
+///
+/// However long the link is, this leaves room in the window for the buttons
+/// below it.
 pub fn show_link(ui: &mut Ui, link: &ShownLink<'_>) {
+    let warn = |ui: &mut Ui, text: &str| ui.label(RichText::new(text).color(super::WARNING));
+    let room = ui.ctx().screen_rect().height() - AROUND_LINK;
     super::card(ui, |ui| {
         ui.vertical_centered(|ui| {
-            ui.label(
-                RichText::new(link.host)
-                    .size(24.0)
-                    .strong()
-                    .color(super::ACCENT),
-            );
-            // A long link scrolls here; it never pushes the buttons away.
+            // Its end says whose name it is, so a long host starts there: its
+            // beginning may be made to look like another site.
+            egui::ScrollArea::vertical()
+                .id_salt("pick-up-host")
+                .max_height(HOST_HEIGHT)
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new(link.host)
+                            .size(24.0)
+                            .strong()
+                            .color(super::ACCENT),
+                    )
+                });
             egui::ScrollArea::vertical()
                 .id_salt("pick-up-link")
-                .max_height(110.0)
-                .show(ui, |ui| ui.label(RichText::new(link.url).monospace()));
-            if link.look_alike {
-                ui.label(
-                    RichText::new(
-                        "This name has letters of other alphabets and may imitate \
-                         another site. It is shown in its xn-- form.",
-                    )
-                    .color(super::WARNING),
-                );
-            }
-            if link.local {
-                ui.label(
-                    RichText::new(
-                        "This address is on this computer or its own network, not on \
-                         the internet.",
-                    )
-                    .color(super::WARNING),
-                );
-            }
+                .max_height(room.clamp(48.0, 240.0))
+                .show(ui, |ui| {
+                    if link.look_alike {
+                        warn(
+                            ui,
+                            "This name has letters of other alphabets and may imitate \
+                             another site. It is shown in its xn-- form.",
+                        );
+                    }
+                    if link.local {
+                        warn(
+                            ui,
+                            "This address is on this computer or its own network, not on \
+                             the internet.",
+                        );
+                    }
+                    ui.label(RichText::new(link.url).monospace());
+                    ui.label(
+                        RichText::new(
+                            "Open hands it to this computer's browser. Nothing was loaded yet.",
+                        )
+                        .small()
+                        .color(super::MUTED),
+                    );
+                });
         });
     });
 }

@@ -44,6 +44,9 @@ pub const MAX_LINK_CHARS: usize = 2048;
 /// characters are never more than this in UTF-8. A longer one is not read.
 pub const MAX_LINK_BYTES: usize = MAX_LINK_CHARS * 4;
 
+/// Longest host name, without a final dot: the limit of DNS.
+const MAX_HOST_CHARS: usize = 253;
+
 /// Refused links in a row before the channel is closed for good: a device
 /// that checks its links before sending, as OpenPlay's do, sends none.
 pub const MAX_BAD_LINKS_IN_A_ROW: u32 = 3;
@@ -173,6 +176,9 @@ pub fn validate_link(raw: &str) -> Result<PickUpLink, LinkError> {
     let (mut host, local) = match url.host() {
         None => return Err(LinkError::NoHost),
         Some(Host::Domain("")) => return Err(LinkError::NoHost),
+        Some(Host::Domain(d)) if d.trim_end_matches('.').len() > MAX_HOST_CHARS => {
+            return Err(LinkError::TooLong)
+        }
         Some(Host::Domain(d)) => (d.to_string(), is_local_name(d)),
         Some(Host::Ipv4(ip)) => (ip.to_string(), is_local_ipv4(ip)),
         Some(Host::Ipv6(ip)) => (
