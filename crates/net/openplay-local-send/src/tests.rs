@@ -872,7 +872,7 @@ fn two_clients_share_one_allowance_of_messages() {
         for raw in &mut two {
             raw.say(burst.as_bytes());
         }
-        two.iter_mut().map(closed).any(|c| c).then_some(())
+        two.iter_mut().any(closed).then_some(())
     });
 }
 
