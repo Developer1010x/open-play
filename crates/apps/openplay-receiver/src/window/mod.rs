@@ -365,6 +365,8 @@ impl ReceiverWindow {
     /// for an iPhone or Mac on screen counts as activity: it is never dimmed.
     fn room_frame(&mut self, ctx: &egui::Context, status: &Status, streaming: bool) -> bool {
         let showing_code = self.showing_apple_code();
+        // The note about another version must be readable: no dim layer on it.
+        let version_note = self.refused_other_version();
         let Some(room) = &mut self.room else {
             return false;
         };
@@ -384,10 +386,14 @@ impl ReceiverWindow {
         let now = Instant::now();
         // Decided before waking, so the touch that wakes the screen lands on
         // the dim layer and not on a button under it.
-        let dimmed =
-            room.is_dimmed(now) && !streaming && !showing_code && matches!(status, Status::Waiting);
+        let dimmed = room.is_dimmed(now)
+            && !streaming
+            && !showing_code
+            && !version_note
+            && matches!(status, Status::Waiting);
         let active = streaming
             || showing_code
+            || version_note
             || !matches!(status, Status::Waiting)
             || ctx.input(|i| {
                 !i.events.is_empty() || i.pointer.any_down() || i.pointer.delta() != Vec2::ZERO

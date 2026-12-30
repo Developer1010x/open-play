@@ -9,6 +9,10 @@ use super::{
     centred_column, centred_column_width, is_fullscreen, toggle_fullscreen, ReceiverWindow,
 };
 
+/// Shown for a minute after a sender with another version was refused.
+const VERSION_NOTE_TEXT: &str = "A device with a different OpenPlay version tried to connect. \
+     Update OpenPlay on both devices.";
+
 impl ReceiverWindow {
     /// Page shown when no sender is connected. In room mode everything is
     /// large enough to read from the back of a meeting room.
@@ -70,6 +74,7 @@ impl ReceiverWindow {
                             }
                         });
                     });
+                    self.version_note(ui, room);
                     if let Some(why) = self.room_refused {
                         ui.label(RichText::new(why).color(theme::WARNING));
                     }
@@ -95,6 +100,23 @@ impl ReceiverWindow {
                     self.apple_rx.ui(ui, &self.config.display_name, uxplay_on);
                 });
             });
+    }
+
+    /// #229: the sender's window says why it was refused, but the person at
+    /// this one sees nothing. Fixed text, nothing from the sender.
+    fn version_note(&self, ui: &mut egui::Ui, room: bool) {
+        if !self.refused_other_version() {
+            return;
+        }
+        let note = RichText::new(VERSION_NOTE_TEXT).color(theme::WARNING);
+        ui.label(if room { note.size(24.0) } else { note });
+    }
+
+    /// A sender with another version was refused in the last minute.
+    pub(super) fn refused_other_version(&self) -> bool {
+        self.net
+            .as_ref()
+            .is_some_and(|net| net.refused_other_version())
     }
 
     pub(super) fn view_buttons(&mut self, ui: &mut egui::Ui) {
@@ -140,6 +162,8 @@ impl ReceiverWindow {
         centred_column(ui, |ui| {
             ui.label(RichText::new(&self.config.display_name).size(28.0).strong());
             ui.label(RichText::new(reason).color(theme::WARNING));
+            // Not found by name, but a sender can still come by address.
+            self.version_note(ui, self.room.is_some());
             if self.room.is_some() {
                 self.room_buttons(ui);
             } else {

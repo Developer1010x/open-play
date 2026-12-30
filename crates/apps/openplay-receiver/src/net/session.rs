@@ -41,6 +41,7 @@ impl SessionLoop {
             channels_rx: Some(channels_rx),
             apple: Default::default(),
             has_pending: Default::default(),
+            version_refused: Default::default(),
         }
     }
 
