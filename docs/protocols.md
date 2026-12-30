@@ -288,7 +288,8 @@ pipeline that links no picture or sound, answers every ability other than
 when it came through a relay or when the SCTP elements are missing. The
 session takes one of the receiver's `max_screens` places. The sender asks for
 its one offer by hand after the pipeline plays, never reconnects, and sends
-`SessionEnd` when the transfer is final. Tested in one process only.
+`SessionEnd` when the transfer is final. Tested in one process, and by hand
+between two machines (`docs/evidence/quick-send-files-only/`).
 
 Rejections: `VersionMismatch`, `NoCompatibleCodecs` (no H.264; also the answer
 to a files-only request that cannot be served), `Busy`,
