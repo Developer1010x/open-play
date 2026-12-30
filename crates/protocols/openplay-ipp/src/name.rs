@@ -1,5 +1,6 @@
 //! The file name a job is saved under: the sender's job name if Quick Send's
-//! rule for a name from the network takes it, else "Printed <date>".
+//! rule for a name from the network takes it and it does not start with a
+//! dot, else "Printed <date>".
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -20,6 +21,9 @@ pub fn file_name(job_name: Option<&str>, format: Format, now: SystemTime) -> Str
     };
     job_name
         .and_then(|raw| sanitize_file_name(raw).ok())
+        // A name that starts with a dot is a hidden file on Linux and macOS,
+        // and some such names are read by programs.
+        .filter(|name| !name.starts_with('.'))
         .map(|name| {
             if fits(&name) {
                 name
@@ -140,6 +144,11 @@ mod tests {
             Some("CON"),
             Some("nul.pdf"),
             Some(".openplay-print-00000000-1.part"),
+            // Hidden on Linux and macOS, and some names there are read by
+            // programs: no name that starts with a dot is taken.
+            Some(".bashrc"),
+            Some(".profile.pdf"),
+            Some("  .hidden"),
             Some(long.as_str()),
             // Fits alone, not with ".pdf" added.
             Some(just_too_long.as_str()),
