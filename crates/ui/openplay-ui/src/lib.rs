@@ -265,7 +265,8 @@ pub fn marked_button(
 }
 
 /// `before` and `name` as one text for a [`marked_button`] of this width. A name
-/// that does not fit is cut, since it may come from another device and be long.
+/// that does not fit is cut, since it may come from another device and be long. A
+/// number such as " (2)" at its end stays: it tells two of one name apart.
 pub fn button_text(ui: &Ui, before: &str, name: &str, width: f32) -> String {
     let room = width - 2.0 * (MARK_GAP + MARK_SIZE + 4.0) - 2.0 * ui.spacing().button_padding.x;
     let fits = |text: &str| {
@@ -277,9 +278,12 @@ pub fn button_text(ui: &Ui, before: &str, name: &str, width: f32) -> String {
     if fits(&whole) {
         return whole;
     }
+    let number = name.strip_suffix(')').and_then(|n| n.rsplit_once(" ("));
+    let number = number.filter(|(_, n)| (1..4).contains(&n.len()) && n.parse::<u16>().is_ok());
+    let (name, number) = number.map_or((name, ""), |(short, _)| (short, &name[short.len()..]));
     let mut short: Vec<char> = name.chars().collect();
     while short.pop().is_some() {
-        let text = format!("{before}{}…", String::from_iter(&short).trim_end());
+        let text = format!("{before}{}…{number}", String::from_iter(&short).trim_end());
         if fits(&text) {
             return text;
         }
@@ -1283,6 +1287,32 @@ mod tests {
         let _ = ctx.run(input, |ctx| free = Some(clipboard_free(ctx)));
         assert_eq!(free, Some(!CLIPBOARD_WRITE_NEEDS_FOCUS));
         assert_eq!(CLIPBOARD_WRITE_NEEDS_FOCUS, !cfg!(target_os = "macos"));
+    }
+
+    #[test]
+    fn a_long_name_is_cut_but_keeps_its_number() {
+        let ctx = egui::Context::default();
+        let mut texts = Vec::new();
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                texts = ["", " (2)", " (12)"]
+                    .map(|n| {
+                        button_text(
+                            ui,
+                            "Share to ",
+                            &format!("{}{n}", "wide ".repeat(30)),
+                            300.0,
+                        )
+                    })
+                    .to_vec();
+            });
+        });
+        assert!(texts[0].ends_with('…'), "{texts:?}");
+        assert!(
+            texts[1].ends_with("… (2)") && texts[2].ends_with("… (12)"),
+            "{texts:?}"
+        );
+        assert!(texts.iter().all(|t| t.chars().count() < 60), "{texts:?}");
     }
 
     #[test]
