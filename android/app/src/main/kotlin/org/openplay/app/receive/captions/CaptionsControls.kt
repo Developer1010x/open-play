@@ -14,6 +14,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import org.openplay.app.receive.ReceiverController
 import org.openplay.app.ui.Kit
+import org.openplay.app.ui.RecentsPicture
 import org.openplay.core.captions.CaptionsView
 import org.openplay.core.captions.CastCaptions
 import org.openplay.core.captions.LiveCaptions
@@ -32,7 +33,12 @@ import org.webrtc.AudioTrackSink
  * The words are drawn as plain text in views that are never saved, offered to
  * content capture or given an id.
  */
-class CaptionsControls(private val activity: Activity, kit: Kit, private val onNotice: () -> Unit) {
+class CaptionsControls(
+    private val activity: Activity,
+    kit: Kit,
+    private val recents: RecentsPicture,
+    private val onNotice: () -> Unit,
+) {
     private val main = Handler(Looper.getMainLooper())
 
     /** The switch, for the cast's top bar. */
@@ -146,7 +152,7 @@ class CaptionsControls(private val activity: Activity, kit: Kit, private val onN
         // The system's picture of the app for the recents list is stored by it and
         // would hold the words. Left off for this activity once captions were on:
         // the picture is taken while leaving, about when they are turned off.
-        if (on && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) activity.setRecentsScreenshotEnabled(false)
+        if (on) recents.hold(RecentsPicture.Reason.CAPTIONS, true)
         val said = why ?: view.notice
         val appeared = view.notice != null && view.notice != noticed
         noticed = view.notice

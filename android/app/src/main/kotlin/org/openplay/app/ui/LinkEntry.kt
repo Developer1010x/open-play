@@ -19,7 +19,13 @@ import org.openplay.core.links.pickup.validateLink
  * keyboard is asked not to learn it. The button works only for a link the check
  * accepts; a press hands the text to [onSend] and empties the box.
  */
-class LinkEntry(context: Context, kit: Kit, private val onSend: (String) -> Unit) {
+class LinkEntry(
+    context: Context,
+    kit: Kit,
+    /** Told whether the box holds text, each time it changes. */
+    private val onHolds: (Boolean) -> Unit,
+    private val onSend: (String) -> Unit,
+) {
     private val field = kit.field("https://").apply {
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
@@ -45,7 +51,10 @@ class LinkEntry(context: Context, kit: Kit, private val onSend: (String) -> Unit
 
             override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) = Unit
 
-            override fun afterTextChanged(s: Editable) = check(s.toString().trim())
+            override fun afterTextChanged(s: Editable) {
+                onHolds(s.isNotEmpty())
+                check(s.toString().trim())
+            }
         })
     }
 
@@ -63,6 +72,9 @@ class LinkEntry(context: Context, kit: Kit, private val onSend: (String) -> Unit
         forget()
         onSend(typed)
     }
+
+    /** Something is typed or pasted and not sent. */
+    fun holdsText(): Boolean = field.text.isNotEmpty()
 
     /** Empties the box. */
     fun forget() = field.text.clear()

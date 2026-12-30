@@ -23,6 +23,7 @@ import org.openplay.app.receive.ReceiverController
 import org.openplay.app.ui.ButtonStyle
 import org.openplay.app.ui.Kit
 import org.openplay.app.ui.LinkEntry
+import org.openplay.app.ui.RecentsPicture
 import org.openplay.app.ui.TextStyle
 import org.openplay.core.links.pickup.LinkOffer
 import org.openplay.core.links.pickup.LinkPromptId
@@ -64,6 +65,9 @@ class ShareActivity : Activity() {
     private lateinit var question: LinearLayout
     private var asked: LinkPromptId? = null
     private val arming = ArmedKey()
+
+    /** The recents picture is stored by Android: off while a link is on this page or in the box. */
+    private lateinit var recents: RecentsPicture
     private var answers: List<Button> = emptyList()
     private lateinit var links: LinearLayout
     private lateinit var linksStatus: TextView
@@ -81,6 +85,7 @@ class ShareActivity : Activity() {
         super.onCreate(savedInstanceState)
         setTitle("Share screen")
         kit = Kit(this)
+        recents = RecentsPicture.of(this)
         val column = kit.column()
         column.addView(kit.header(this, "Share screen"))
         question = kit.card().apply { visibility = View.GONE }
@@ -195,7 +200,9 @@ class ShareActivity : Activity() {
         kit.put(links, linksStatus, 4)
         linksStart = kit.button("Pick Up") { ShareAbilities.current?.askLinks() }
         kit.put(links, linksStart, 8)
-        linkEntry = LinkEntry(this, kit) { typed -> ShareAbilities.current?.sendLink(typed) }
+        linkEntry = LinkEntry(this, kit, { recents.hold(RecentsPicture.Reason.LINK_BOX, it) }) { typed ->
+            ShareAbilities.current?.sendLink(typed)
+        }
         kit.put(links, linkEntry.view, 8)
         linksRelayed = kit.label(TextStyle.WARNING, "${ReachWording.VIA_INTERNET} Links cross the internet.")
         kit.put(links, linksRelayed, 4)
@@ -221,6 +228,7 @@ class ShareActivity : Activity() {
         linksRelayed.visibility = if (v.viaRelay && phase == PickUpShare.Phase.ON) View.VISIBLE else View.GONE
         linksStop.visibility = if (phase == PickUpShare.Phase.OFF) View.GONE else View.VISIBLE
         linksStop.text = if (phase == PickUpShare.Phase.ASKING) "Cancel" else "Stop links"
+        recents.hold(RecentsPicture.Reason.LINK_QUESTION, v.links.offer != null)
         ask(v.links.offer, v.viaRelay)
     }
 

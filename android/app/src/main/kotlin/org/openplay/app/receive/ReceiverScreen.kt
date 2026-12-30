@@ -20,6 +20,7 @@ import org.openplay.app.receive.links.AbilityQuestion
 import org.openplay.app.receive.links.AndroidLinks
 import org.openplay.app.receive.links.GrantView
 import org.openplay.app.ui.LinkEntry
+import org.openplay.app.ui.RecentsPicture
 import org.openplay.app.receive.links.LinkView
 import org.openplay.app.receive.links.LinksView
 import org.openplay.app.receive.links.TransferStage
@@ -63,6 +64,8 @@ class ReceiverScreen(
     private val main = Handler(Looper.getMainLooper())
     private val slot = QuestionSlot()
     private val kit = Kit(activity)
+    /** The recents picture is stored by Android: off while a link is on this page or in a box. */
+    private val recents = RecentsPicture.of(activity)
     private val content = kit.column().apply { gravity = Gravity.CENTER_VERTICAL }
     private val pages: View = kit.page(content)
 
@@ -82,7 +85,7 @@ class ReceiverScreen(
     }
     private var castEnd: () -> Unit = {}
     /** Live captions of the cast on screen (#194). A notice brings the bars up. */
-    private val captions: CaptionsControls = CaptionsControls(activity, kit) { showBars(true) }
+    private val captions: CaptionsControls = CaptionsControls(activity, kit, recents) { showBars(true) }
     private val castBar = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
         setBackgroundColor(Color.argb(0x99, 0, 0, 0))
@@ -191,6 +194,7 @@ class ReceiverScreen(
         main.removeCallbacks(rearm)
         val running = state as? ReceiverController.State.Running
         forgetLinks(running?.links?.grants.orEmpty())
+        recents.hold(RecentsPicture.Reason.LINK_QUESTION, running?.links?.link != null)
         val cast = running?.casts?.firstOrNull()
         // A prompt or code for another sender, or a links question, always comes first: it needs the person.
         val shown = cast != null && running.egl != null && running.status == GateStatus.Waiting && !running.links.asks
@@ -230,7 +234,10 @@ class ReceiverScreen(
     private fun forgetLinks(grants: List<GrantView>) {
         val on = grants.filter { it.ability == Ability.LINK && it.connected }.map { it.connection }.toSet()
         linkEntries.keys.filter { it !in on }.forEach { linkEntries.remove(it)?.forget() }
+        holdForBoxes()
     }
+
+    private fun holdForBoxes() = recents.hold(RecentsPicture.Reason.LINK_BOX, linkEntries.values.any { it.holdsText() })
 
     private fun running(state: ReceiverController.State.Running) {
         val question = slot.show(state.status)
@@ -354,7 +361,7 @@ class ReceiverScreen(
                 }
                 out += text("Send a link to ${g.sender}")
                 val entry = linkEntries.getOrPut(g.connection) {
-                    LinkEntry(activity, kit) { typed -> ReceiverController.sendLink(g.connection, typed) }
+                    LinkEntry(activity, kit, { holdForBoxes() }) { typed -> ReceiverController.sendLink(g.connection, typed) }
                 }
                 // Keyed by the box itself: a new grant's box never leaves the old one in its place.
                 out += Node.Custom(entry) { entry.view }

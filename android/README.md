@@ -855,6 +855,10 @@ board is the receiver of a computer's cast; the Rust originals are the receiver'
   build receives links and has no Send box.**
 - Logs carry counts, steps and exception classes only: never clipboard text, a
   file name, a link, or a message's content.
+- Android keeps a picture of an app for the recents list. On Android 13 and
+  newer it is turned off while a link question is up or a "Send link" box holds
+  text, and stays off once captions were on. **Below Android 13 an app cannot
+  turn it off, so that stored picture can hold the link.**
 
 Tested: `LinksHubTest`, `ReceivedFilesTest`, `StagingSinkTest` (JVM), and on the
 emulator with the real Rust sender (`docs/evidence/android-links/`).
