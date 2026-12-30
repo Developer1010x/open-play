@@ -199,6 +199,11 @@ static TABLE: &[Row] = &[
         "That is not a port.",
         "Type a number from 1 to 65535, or the one the other screen shows.",
     ),
+    row(
+        "The list is full",
+        "The list of screens is full, so this one was not added.",
+        "Remove one you added by hand, or close OpenPlay and open it again. Then add this one.",
+    ),
     // This computer's screen and sound.
     row(
         "User cancelled the screen selection",

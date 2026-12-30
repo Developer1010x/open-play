@@ -138,7 +138,10 @@ impl SenderApp {
 
         info!(key = %receiver.key(), "Added a receiver by hand");
         let key = receiver.key();
-        self.add_receiver(receiver);
+        if !self.add_receiver(receiver) {
+            self.add_error = Some("The list is full");
+            return;
+        }
         self.save_remembered();
         // It was typed to be shared to, so it is the one chosen.
         self.select_receiver(&key);
@@ -178,6 +181,23 @@ fn parse_port(raw: &str) -> Option<u16> {
 mod tests {
     use super::*;
     use crate::receiver_list::{MiracastMode, MiracastReceiver};
+
+    #[test]
+    fn a_full_list_is_said_and_what_was_typed_stays() {
+        let made_up = crate::app::MadeUp {
+            screens: 64,
+            not_listed: true,
+            ..Default::default()
+        };
+        let mut app = SenderApp::made_up(openplay_common::AppConfig::default(), &made_up);
+        app.add_address = "192.0.2.77".into();
+        app.add_manual();
+        assert!(app.show_add, "it closed as if the screen was added");
+        assert!(app
+            .add_error
+            .is_some_and(|e| errors::line(e).contains("full")));
+        assert_eq!(app.add_address, "192.0.2.77");
+    }
 
     #[test]
     fn parses_ordinary_ports() {

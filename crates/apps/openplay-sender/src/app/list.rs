@@ -86,15 +86,18 @@ impl SenderApp {
     ///
     /// The list is capped. Anybody on the network can announce receivers, and each
     /// one becomes a row. A key already in the list still updates.
-    pub(super) fn add_receiver(&mut self, r: DiscoveredReceiver) {
+    ///
+    /// Returns whether it is in the list now.
+    pub(super) fn add_receiver(&mut self, r: DiscoveredReceiver) -> bool {
         let key = r.key();
         if !self.receivers.contains_key(&key) {
             if self.receivers.len() >= MAX_RECEIVERS {
-                return;
+                return false;
             }
             self.receiver_keys.push(key.clone());
         }
         self.receivers.insert(key, r);
+        true
     }
 
     /// Writes the receivers added by address, so they survive a restart.
