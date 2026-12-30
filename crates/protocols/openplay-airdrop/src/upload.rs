@@ -232,8 +232,7 @@ pub fn unpack<R: Read>(
     // The new folder made for each announced folder, once it is needed.
     let mut roots: Vec<Option<PathBuf>> = vec![None; announced.len()];
     let mut arrived = vec![false; announced.len()];
-    // Half file, the folder it goes in, its name there, its size.
-    let mut pending: Vec<(PathBuf, PathBuf, String, u64)> = Vec::new();
+    let mut pending: Vec<Pending> = Vec::new();
     let mut folders = 0usize;
     let mut buf = vec![0u8; 64 * 1024];
 
@@ -318,13 +317,47 @@ pub fn unpack<R: Read>(
     if pending.is_empty() {
         return Err(UploadError::Empty);
     }
-    let mut saved = Vec::with_capacity(pending.len());
-    for (temp, parent, name, bytes) in pending {
-        let path = install(&temp, &parent, &name)?;
-        saved.push(SavedFile { path, bytes });
-    }
+    let saved = install_all(pending, install)?;
     staging.keep = true;
     Ok(saved)
+}
+
+/// A half file, the folder it goes in, its name there, its size.
+type Pending = (PathBuf, PathBuf, String, u64);
+
+/// Moves every half file to its final name with `put` (Quick Send's
+/// `install`; a test passes one that fails). All of them or none: if one
+/// cannot be moved, the files already in place are removed again (each is a
+/// name `install` made a moment ago, under which nothing existed before),
+/// and so are the half files still waiting.
+fn install_all(
+    pending: Vec<Pending>,
+    put: impl Fn(&Path, &Path, &str) -> Result<PathBuf, DestError>,
+) -> Result<Vec<SavedFile>, UploadError> {
+    let mut saved: Vec<SavedFile> = Vec::with_capacity(pending.len());
+    let mut failed = None;
+    for (temp, parent, name, bytes) in pending {
+        if failed.is_some() {
+            let _ = fs::remove_file(&temp);
+            continue;
+        }
+        match put(&temp, &parent, &name) {
+            Ok(path) => saved.push(SavedFile { path, bytes }),
+            Err(e) => {
+                let _ = fs::remove_file(&temp);
+                failed = Some(e);
+            }
+        }
+    }
+    match failed {
+        None => Ok(saved),
+        Some(e) => {
+            for file in &saved {
+                let _ = fs::remove_file(&file.path);
+            }
+            Err(e.into())
+        }
+    }
 }
 
 /// The blocking end of the upload: reads the pieces the connection task
@@ -572,6 +605,33 @@ mod tests {
             assert!(tree(dir.path()).is_empty(), "{path:?} left something");
         }
         assert!(fs::read_dir(outside.path()).unwrap().next().is_none());
+    }
+
+    /// When moving the files into place fails partway, the ones already
+    /// moved are taken away again: "failed" means nothing was kept.
+    #[test]
+    fn a_failure_while_installing_keeps_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("mine.txt"), b"mine").unwrap();
+        let mut pending = Vec::new();
+        for (i, name) in ["a.txt", "b.txt", "c.txt"].iter().enumerate() {
+            let (temp, mut file) = create_temp(dir.path(), 9_999, i).unwrap();
+            file.write_all(b"data").unwrap();
+            pending.push((temp, dir.path().to_path_buf(), name.to_string(), 4));
+        }
+        let calls = std::cell::Cell::new(0);
+        let result = install_all(pending, |temp, parent, name| {
+            calls.set(calls.get() + 1);
+            if calls.get() == 3 {
+                return Err(DestError::NoFreeName);
+            }
+            install(temp, parent, name)
+        });
+        assert!(matches!(result, Err(UploadError::Disk(_))));
+        // Neither the two that were in place nor any half file is left; what
+        // was there before is untouched.
+        assert_eq!(tree(dir.path()), ["mine.txt"]);
+        assert_eq!(fs::read(dir.path().join("mine.txt")).unwrap(), b"mine");
     }
 
     #[test]
