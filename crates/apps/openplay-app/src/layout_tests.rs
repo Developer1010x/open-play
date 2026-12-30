@@ -116,7 +116,10 @@ impl Drawn {
         let question = &mut self.question;
         let now = self.start + Duration::from_secs_f64(self.time);
         let full = self.ctx.run(input, |ctx| {
-            app.show(ctx, &mut |_, _| unreachable!("nothing is received here"));
+            // The receiver's own page is not drawn here, but a stand-in for its prompt.
+            app.show(ctx, &mut |_, ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| ui.button("Allow"));
+            });
             if let Some((window, files)) = question {
                 window.show(
                     ctx,
@@ -505,6 +508,40 @@ fn the_first_pages_have_no_technical_word() {
                 );
             }
         }
+    }
+}
+
+/// The window on the Receive page with receiving on, and a device that asks or not.
+fn receiving(scene: Scene, asks: bool) -> Drawn {
+    let mut drawn = Drawn::new(scene, SIZES[1], 1.0, true, TextSize::Normal);
+    let config = drawn.app.config.clone();
+    let receiver = openplay_receiver::ReceiverWindow::new(&drawn.ctx, config, None, false);
+    drawn.app.receiver = Some(receiver);
+    drawn.app.page = Page::Receive;
+    drawn.app.device_asks = asks;
+    for _ in 0..3 {
+        drawn.frame(Vec::new());
+    }
+    drawn
+}
+
+fn place(drawn: &Drawn, text: &str) -> Option<Rect> {
+    let found = drawn.texts.iter().find(|t| t.string.starts_with(text));
+    found.map(|t| t.rect)
+}
+
+/// A line that comes or goes above the prompt would put Allow under a finger.
+#[test]
+fn allow_stays_where_it_is_whatever_else_happens() {
+    let still = receiving(Scene::Chosen, true);
+    let allow = place(&still, "Allow").expect("the prompt is drawn");
+    // Sharing, a link that waits, and a code to type.
+    for scene in [Scene::TwoCasts, Scene::LinkWaits, Scene::Code] {
+        let drawn = receiving(scene, true);
+        assert_eq!(place(&drawn, "Allow"), Some(allow), "{scene:?}");
+        // With no prompt there it is said.
+        let drawn = receiving(scene, false);
+        assert!(place(&drawn, "You are sharing your screen now").is_some());
     }
 }
 

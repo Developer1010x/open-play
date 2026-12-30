@@ -88,6 +88,8 @@ pub(crate) struct App {
     pub(crate) sender: SenderApp,
     /// `None` till the user starts receiving.
     pub(crate) receiver: Option<ReceiverWindow>,
+    /// Whether a device waits for an answer on the Receive page, in this frame.
+    pub(crate) device_asks: bool,
     /// Why receiving could not be started.
     pub(crate) receive_error: Option<theme::Problem>,
     pub(crate) remote: remote_view::RemoteView,
@@ -119,6 +121,7 @@ impl App {
             shell,
             sender,
             receiver: None,
+            device_asks: false,
             receive_error: None,
             local_send,
             remote: remote_view::RemoteView::new(None, false),
@@ -243,10 +246,7 @@ impl App {
         let state = TrayState {
             casts: self.sender.running_casts(),
             receiving: self.receiver.is_some(),
-            cast_request: self
-                .receiver
-                .as_ref()
-                .is_some_and(ReceiverWindow::wants_attention),
+            cast_request: self.receiver_asks(),
             send_request: self.local_send.has_question(),
             screens: self.sender.receiver_choices(),
             senders: self
@@ -293,6 +293,10 @@ impl App {
                 self.receiver = None;
             }
         });
+        // Nothing comes or goes above an open prompt: its buttons must not move.
+        if self.prompt_is_shown() {
+            return;
+        }
         self.waiting_device(ui);
         self.local_send.incoming_row(ui);
         if self.page != Page::Receive && self.receiver.is_some() {
@@ -303,15 +307,17 @@ impl App {
         }
     }
 
+    /// Whether the receiver's prompt is on screen now.
+    fn prompt_is_shown(&self) -> bool {
+        self.page == Page::Receive && self.device_asks
+    }
+
     /// The button that leads to an open question, on every page but the one it is
     /// on.
     fn waiting_device(&mut self, ui: &mut egui::Ui) {
         // The page is never changed for the user. A prompt which appears under a
         // finger could be approved by mistake.
-        let asking = self
-            .receiver
-            .as_ref()
-            .is_some_and(ReceiverWindow::wants_attention);
+        let asking = self.device_asks;
         if asking
             && self.page != Page::Receive
             && ui
@@ -383,14 +389,18 @@ impl App {
         });
     }
 
+    fn receiver_asks(&self) -> bool {
+        let receiver = self.receiver.as_ref();
+        receiver.is_some_and(ReceiverWindow::wants_attention)
+    }
+
     /// Whether another question is open. A program's question waits for it:
     /// two at once would have their buttons in the same place.
     fn asks_something_else(&self) -> bool {
-        let receiver = self.receiver.as_ref();
         another_question(
             self.sender.wants_code(),
             self.sender.link_waits(),
-            receiver.is_some_and(ReceiverWindow::wants_attention),
+            self.receiver_asks(),
         )
     }
 
@@ -464,7 +474,9 @@ impl App {
                     ui.add_space(6.0);
                 });
             }
-            self.remote.banner(ctx);
+            if !self.prompt_is_shown() {
+                self.remote.banner(ctx);
+            }
         }
 
         match self.page {
@@ -522,6 +534,7 @@ impl eframe::App for App {
         }
         self.sender.set_controlled(self.is_controlled());
         self.handle_shortcuts(ctx);
+        self.device_asks = self.receiver_asks();
         self.show(ctx, &mut |receiver, ctx| receiver.update(ctx, frame));
         self.publish_tray_state(ctx);
     }
