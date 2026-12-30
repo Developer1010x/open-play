@@ -97,11 +97,21 @@ pub enum Request {
 
 /// A request that was answered, and the HTTP status it got. For a log or a
 /// probe; nothing depends on it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct RequestNote {
     pub address: IpAddr,
     pub request: Request,
     pub status: u16,
+}
+
+/// Without the address: `{:?}` is what ends up in a log.
+impl std::fmt::Debug for RequestNote {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RequestNote")
+            .field("request", &self.request)
+            .field("status", &self.status)
+            .finish()
+    }
 }
 
 /// The two channels of a running receiver.
@@ -117,7 +127,6 @@ pub struct Channels {
 }
 
 /// What the receiver tells its caller. No event holds file bytes.
-#[derive(Debug)]
 pub enum Event {
     /// A sender offers files. Answer with [`Question::accept`] or
     /// [`Question::refuse`]; until then nothing is received.
@@ -133,6 +142,19 @@ pub enum Event {
     },
     /// An accepted transfer failed; nothing of it was kept.
     Failed { address: IpAddr, error: UploadError },
+}
+
+/// Without addresses, names and paths: `{:?}` is what ends up in a log.
+/// Read the fields to show them to the person at this computer.
+impl std::fmt::Debug for Event {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Event::Question(q) => q.fmt(f),
+            Event::Withdrawn { id } => write!(f, "Withdrawn {{ id: {id} }}"),
+            Event::Saved { files, .. } => write!(f, "Saved {{ files: {} }}", files.len()),
+            Event::Failed { error, .. } => write!(f, "Failed {{ error: {error:?} }}"),
+        }
+    }
 }
 
 struct Shared {
@@ -752,6 +774,47 @@ async fn receive<S: AsyncRead + AsyncWrite + Unpin>(
         (Ok(saved), _) => Ok(saved),
         (Err(_), Err(e)) => Err(e),
         (Err(e), Ok(())) => Err(e),
+    }
+}
+
+#[cfg(test)]
+mod debug_tests {
+    use super::*;
+
+    /// A log line made with `{:?}` holds no address and no path.
+    #[test]
+    fn debug_output_holds_no_address_and_no_path() {
+        let address: IpAddr = "fe80::1234:5678".parse().unwrap();
+        let saved = Event::Saved {
+            address,
+            files: vec![SavedFile {
+                path: PathBuf::from("/Users/ann/Downloads/secret-plan.pdf"),
+                bytes: 5,
+            }],
+        };
+        let failed = Event::Failed {
+            address,
+            error: UploadError::Bomb,
+        };
+        let note = RequestNote {
+            address,
+            request: Request::Ask,
+            status: 200,
+        };
+        for text in [
+            format!("{saved:?}"),
+            format!("{failed:?}"),
+            format!("{note:?}"),
+        ] {
+            assert!(!text.contains("fe80") && !text.contains("5678"), "{text}");
+            assert!(!text.contains("secret") && !text.contains("ann"), "{text}");
+        }
+        assert_eq!(format!("{saved:?}"), "Saved { files: 1 }");
+        assert_eq!(format!("{failed:?}"), "Failed { error: Bomb }");
+        assert_eq!(
+            format!("{note:?}"),
+            "RequestNote { request: Ask, status: 200 }"
+        );
     }
 }
 

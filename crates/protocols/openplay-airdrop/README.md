@@ -24,6 +24,9 @@ Wi-Fi. This crate serves on whatever network interface its caller names:
   (`src/advertise.rs`). Off macOS it is `mdns-sd` limited to the named interface. On
   macOS our own sockets cannot publish over AWDL, so `/usr/bin/dns-sd -includeAWDL -R`
   runs while the receiver lives; calling the system's DNS-SD API directly is a follow-up.
+  A small `/bin/sh` between the two ends `dns-sd` when the receiver's process is gone,
+  also after a kill that runs no destructor. If that shell itself is killed, `dns-sd`
+  stays until someone ends it (`pkill -f 'dns-sd -includeAWDL -R'`).
 - **HTTPS** (rustls, a self-signed certificate the caller passes in;
   `CertificateManager::server_config` of `openplay-crypto` fits) on every address of the
   named interface and on no other: `POST /Discover`, `/Ask`, `/Upload`, several on one
@@ -69,7 +72,8 @@ Wi-Fi. This crate serves on whatever network interface its caller names:
 | Fake a name | The sender's name passes `check_name` (no line break, hidden or direction-changing character, 64 characters); its own `"` and `\` are escaped; the label cannot be left out by a caller | `message.rs`, `gate.rs` |
 
 Nothing received is opened, run or previewed, and a saved file is owner-only and not
-executable on Unix. No event or log line holds file bytes.
+executable on Unix. No event holds file bytes, the crate writes no log, and the `{:?}`
+form of an event or a request note holds no address, name or path.
 
 One weakness to know: the protocol has no token that ties an upload to its offer, so
 the tie is the sender's address. Another device that takes over that address within

@@ -4,8 +4,9 @@
 //! Off macOS it is `mdns-sd` with its own sockets, limited to that
 //! interface. On macOS our own sockets cannot publish over AWDL, so the
 //! system's DNS-SD does it: `/usr/bin/dns-sd -includeAWDL -R ...` runs for
-//! as long as the advertiser lives. That registers on the Mac's other
-//! interfaces too; the server still listens on the named one only.
+//! as long as the advertiser lives, and is ended when this program goes,
+//! killed or not (see `Advertiser::start`). That registers on the Mac's
+//! other interfaces too; the server still listens on the named one only.
 //! Never tried with an Apple device.
 
 #[cfg(not(target_os = "macos"))]
@@ -87,13 +88,23 @@ impl Advertiser {
 impl Advertiser {
     /// Registers the service for `id` on `port` through the system's DNS-SD,
     /// with the flag that includes AWDL.
+    ///
+    /// `dns-sd` keeps the registration for as long as it runs, so it must
+    /// not outlive this program, also when this program is killed and no
+    /// destructor runs. macOS has no way to ask the kernel to end a child
+    /// with its parent, so a small shell stands between: it starts `dns-sd`
+    /// and then reads from a pipe whose only writing end this program holds.
+    /// When this program ends, however it ends, the kernel closes that end,
+    /// the read returns, and the shell ends `dns-sd`. The arguments are
+    /// passed as arguments, never pasted into the script.
     pub fn start(id: &str, port: u16, flags: u32) -> Result<Self, AdvertiseError> {
         use std::process::{Command, Stdio};
-        let child = Command::new("/usr/bin/dns-sd")
+        let child = Command::new("/bin/sh")
+            .args(["-c", r#"/usr/bin/dns-sd "$@" & read -r _; kill $!"#, "sh"])
             .args(["-includeAWDL", "-R", id, SERVICE_TYPE, "local"])
             .arg(port.to_string())
             .arg(format!("flags={flags}"))
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -111,7 +122,15 @@ impl Drop for Advertiser {
         }
         #[cfg(target_os = "macos")]
         {
-            // The registration lasts as long as that program runs.
+            // Closing the pipe tells the shell to end `dns-sd` and leave.
+            drop(self.child.stdin.take());
+            for _ in 0..100 {
+                if matches!(self.child.try_wait(), Ok(Some(_)) | Err(_)) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            // It did not leave in 2 s: end the shell itself.
             let _ = self.child.kill();
             let _ = self.child.wait();
         }
@@ -130,6 +149,43 @@ mod tests {
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
         assert!((0..8).any(|_| random_service_id() != a));
+    }
+
+    /// The registration must not outlive this program, also when it is
+    /// killed and no destructor runs. What a kill leaves behind is a closed
+    /// pipe, so closing the pipe by hand must be enough to end `dns-sd`.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_registration_ends_when_its_owner_is_gone_without_a_goodbye() {
+        let running = |id: &str| {
+            std::process::Command::new("/usr/bin/pgrep")
+                .args(["-f", &format!("/usr/bin/dns-sd -includeAWDL -R {id}")])
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false)
+        };
+        let id = random_service_id();
+        let mut adv = Advertiser::start(&id, 9, DEFAULT_FLAGS).unwrap();
+        let mut up = false;
+        for _ in 0..100 {
+            up = running(&id);
+            if up {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(up, "dns-sd did not start");
+        // As the kernel does for a killed process: its end of the pipe closes.
+        drop(adv.child.stdin.take());
+        let mut gone = false;
+        for _ in 0..100 {
+            gone = !running(&id);
+            if gone {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(gone, "dns-sd is still registered after its owner went");
     }
 
     #[test]
