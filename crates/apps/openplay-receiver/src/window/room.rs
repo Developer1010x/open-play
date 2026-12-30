@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use egui::{Color32, RichText, Vec2};
 use openplay_ui as theme;
 
+use super::page::below_the_bar;
 use super::ReceiverWindow;
 
 /// Idle time after which the waiting page dims.
@@ -195,15 +196,19 @@ impl ReceiverWindow {
         let mut close = cancel;
         let mut back = back;
 
+        // Over a question, which comes to the top on every frame: the admin may
+        // have nothing but a finger.
+        let top = below_the_bar(ctx);
         egui::Window::new("Admin PIN")
+            .order(egui::Order::Foreground)
             .collapsible(false)
             .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, top / 2.0])
             .show(ctx, |ui| {
                 // Scrolls in a window too low for it, so that OK and Cancel
                 // can always be reached.
                 ui.spacing_mut().scroll = egui::style::ScrollStyle::thin();
-                let most = (ui.ctx().screen_rect().height() - 72.0).max(120.0);
+                let most = (ui.ctx().screen_rect().height() - top - 72.0).max(120.0);
                 let area = egui::ScrollArea::vertical().max_height(most);
                 area.min_scrolled_height(most).show(ui, |ui| {
                     ui.set_width(308.0);

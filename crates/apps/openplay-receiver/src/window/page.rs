@@ -168,6 +168,17 @@ fn column(ui: &mut Ui, id: Id, room: bool, contents: impl FnOnce(&mut Ui)) {
         });
 }
 
+/// How much of the window's top the bar with "Stop control" takes. It stays
+/// in sight, so questions and the PIN pad start below it.
+pub(super) fn below_the_bar(ctx: &egui::Context) -> f32 {
+    let bar = egui::LayerId::new(egui::Order::Foreground, super::phone::indicators_id());
+    let shown = ctx.memory(|m| {
+        let shown = m.areas().visible_last_frame(&bar);
+        shown.then(|| m.area_rect(bar.id)).flatten()
+    });
+    shown.map_or(0.0, |r| r.bottom() - ctx.screen_rect().top())
+}
+
 /// A question in the middle of the screen, over whatever is shown. It scrolls
 /// when the window is too low for it.
 pub(super) fn question_window(
@@ -177,14 +188,7 @@ pub(super) fn question_window(
     contents: impl FnOnce(&mut Ui),
 ) {
     let screen = ctx.screen_rect();
-    // The bar with "Stop control" stays above everything, so a question starts
-    // below it.
-    let bar = egui::LayerId::new(egui::Order::Foreground, super::phone::indicators_id());
-    let top = ctx.memory(|m| {
-        let shown = m.areas().visible_last_frame(&bar);
-        shown.then(|| m.area_rect(bar.id)).flatten()
-    });
-    let top = top.map_or(0.0, |r| r.bottom() - screen.top());
+    let top = below_the_bar(ctx);
     let scale = scale(screen.size(), room);
     let width = (QUESTION * scale).min(screen.width() - 2.5 * EDGE);
     let height = (screen.height() - top - 2.5 * EDGE).max(120.0);

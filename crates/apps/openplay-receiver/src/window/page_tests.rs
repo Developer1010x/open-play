@@ -201,11 +201,15 @@ impl Screen {
     }
 
     fn scroll_at(&mut self, at: egui::Pos2) -> Page {
+        self.wheel(at, -4000.0)
+    }
+
+    fn wheel(&mut self, at: egui::Pos2, by: f32) -> Page {
         self.frame(vec![
             Event::PointerMoved(at),
             Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point,
-                delta: vec2(0.0, -4000.0),
+                delta: vec2(0.0, by),
                 modifiers: Default::default(),
             },
         ]);
@@ -730,6 +734,45 @@ fn the_pin_pad_can_be_reached_to_its_end() {
         }
         vec![format!("{}: OK or Cancel is not in sight", screen.what)]
     });
+}
+
+/// An admin with a finger only can type the PIN while a question is on screen
+/// and while a device controls this computer: the pad lies over the question,
+/// and below the bar with "Stop control", which stays in sight.
+#[test]
+fn the_pin_pad_is_over_a_question_and_takes_a_finger() {
+    for name in ["consent-over-video-room", "files-ask-controlled-room"] {
+        for size in SIZES {
+            let mut screen = Screen::new(name, size, 1.0, true);
+            screen.scene.window().room.as_mut().unwrap().open_pad();
+            for _ in 0..4 {
+                screen.frame(vec![]);
+            }
+            for key in ["2", "4", "6", "8", "OK"] {
+                let mut page = screen.frame(vec![]);
+                let c = page.control(key);
+                if !c.shown.expand(1.0).contains_rect(c.rect) {
+                    // Turn the wheel over a key in sight until this one is.
+                    let layer = c.layer;
+                    let seen = |c: &&Control| c.layer == layer && c.shown.area() > 400.0;
+                    let on = page.controls.iter().find(seen).expect("a key in sight");
+                    let (at, to) = (on.shown.center(), c.rect.center());
+                    page = screen.wheel(at, at.y - to.y);
+                }
+                if page.names().contains(&"Stop control") {
+                    let bar = page.control("Stop control").rect;
+                    assert!(!bar.intersects(page.control(key).shown), "{name} {size:?}");
+                }
+                screen.click(page.control(key).shown.center());
+            }
+            let w = screen.scene.window();
+            let locked = w.room.as_ref().unwrap().is_locked();
+            assert!(!locked, "{name} at {size:?}: the PIN did not arrive");
+            // Nothing fell through to the question.
+            assert_eq!(w.decisions, [], "{name} at {size:?}");
+            assert!((screen.scene.sent)().is_none(), "{name} at {size:?}");
+        }
+    }
 }
 
 /// The bar over the picture: the few things a person needs, the rest a press
