@@ -202,6 +202,9 @@ because it exercises the whole Foundation.
   `casting/openplay/link.rs`). `SystemUrlOpener` hands the link to the OpenURI
   portal, `/usr/bin/open` or `ShellExecuteExW`. No opener has been tried on a
   real desktop, and nothing has run between two devices.
+  The Android app has the same check, prompt and channel in Kotlin: it gets
+  links while receiving a cast, and the phone build sends them, also while it
+  shares its screen. Sending has run in unit tests only.
 - **Touches today:** `crates/media/openplay-pipeline/src/webrtc.rs` (data
   channel); `crates/core/openplay-protocol`; a prompt in each app crate.
 - **Will live in:** a link module in `openplay-abilities`; `UrlOpener`

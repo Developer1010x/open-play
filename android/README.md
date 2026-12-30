@@ -29,7 +29,7 @@ issues #184 A1, #185 A2, #186 A3, #187 A4).
 | `core-crypto` | Pure Kotlin/JVM. `Pairing`: the native methods of `crates/core/openplay-crypto-jni`, loaded only by `Pairing.load(<absolute path>)`. `JniPairingEngine`: the gate's `PairingEngine` over them, one call per method, so the real `pairing.rs` keeps every handle rule. `PairedSendersFile`: the remembered senders in Rust's `PairedStore` format (`paired-senders.json`, keys without colons in lower case, sorted; file 0600, directory 0700; a damaged file is moved aside and is an error, never read as empty). |
 | `core-net` | Pure Kotlin/JVM, no library beyond the JDK. `ReceiverIdentity`: a self-signed ECDSA P-256 certificate and key, saved as `openplay.crt.pem` / `openplay.key.pem` (key 0600, directory 0700) and loaded again; `Fingerprint.of` in the exact Rust format. `SignalingServer`: the TLS WebSocket server with the limits of `server.rs` (table below), handing each validated message to the thread that runs the `Gate` and offering a `GateTransport` for its replies. `ReceiverAdvertiser`: an interface only (see "What is missing"). `ReceiverSession`: the session loop joining the server's events to the `Gate` on one thread, with the person's taps (`decide`, `endSession`) posted to the same thread; messages other than the gate's go to the media layer only for a sender let in. It never logs a status or a message. |
 | `core-abilities` | Pure Kotlin/JVM, depends on `core-protocol` only. The ability rules of `crates/abilities/openplay-abilities` (`ability.rs`, `grants.rs`, the traits of `platform/mod.rs`), shared by Quick Send, Shared Clipboard, Pick Up, Notice Sync and touch control (#195-#199): `Ability` and its wire names, per-device grants (session by default, "always" only for `LINK` and `FILES` and only for a remembered device), and the one ability consent prompt (see "Ability rules" below). |
-| `core-links` | Pure Kotlin/JVM, no library beyond the JDK (and `core-protocol` for `checkName`). Shared Clipboard and Quick Send on their data channels: every frame of the `clipboard` and `files` channels, both ends of each, the same limits, refusals and timeouts as Rust, file name sanitising, and `DirectorySink` (a folder that is never overwritten or left). Also Pick Up's link check and pending-link prompt (`pickup/`, see "Pick Up (core-links)" below). Driven through `DataChannel`, which the app implements over its WebRTC library; WebRTC itself is not here. See "Shared Clipboard and Quick Send (core-links)" below. |
+| `core-links` | Pure Kotlin/JVM, no library beyond the JDK (and `core-protocol` for `checkName`). Shared Clipboard and Quick Send on their data channels: every frame of the `clipboard` and `files` channels, both ends of each, the same limits, refusals and timeouts as Rust, file name sanitising, and `DirectorySink` (a folder that is never overwritten or left). Also Pick Up's link check, pending-link prompt and `link` channel (`pickup/`, see "Pick Up (core-links)" below). Driven through `DataChannel`, which the app implements over its WebRTC library; WebRTC itself is not here. See "Shared Clipboard and Quick Send (core-links)" below. |
 | `core-notices` | Pure Kotlin/JVM, no Android classes (issue #198). The phone side of Notice Sync, ported from `crates/abilities/openplay-abilities/src/notice_sync`: `sanitize` with the same cleaning and limits, `AppAllowList` (empty by default), and `NoticeSource`, which applies the computer's checks in its order (grant, shape, allow list, per-app and global rate limits on an injected clock) so that nothing is sent for an app the person did not allow. Section "Notice Sync (core-notices)" below. |
 | `core-input` | Pure Kotlin/JVM, no Android classes (issue #199), depends on `core-abilities` and `core-links`. The phone's half of touch control: `SenderInput` ported from `input/sender.rs`, the host's limits (`InputLimits`, `checkButton`), `TouchTrackpad` (touches to relative motion, left click, long-press drag and two-finger scroll), and `TouchControl`, which releases everything on Stop, on revoke and when the link drops. Section "Touch control (core-input)" below. |
 | `core-camera` | Pure Kotlin/JVM, no Android classes (issue #191). Camera Link, the phone as the computer's webcam, ported from `crates/abilities/openplay-abilities/src/camera_link`: `StreamParams` with the same limits, `FrameQueue` and `Watchdog`, the computer's `CameraLink` session, and `CameraShare`, the phone's end, which opens the camera only after the computer's Allow and never sends a frame the computer would refuse. The camera is the `CameraCapture` interface. Section "Camera Link (core-camera)" below. |
@@ -250,8 +250,8 @@ window, and anything on a device.
 
 ## Pick Up (core-links)
 
-Issue #197. `org.openplay.core.links.pickup` ports `validate_link` and
-`LinkPrompt` from `crates/abilities/openplay-abilities/src/link.rs`; a hostile
+Issue #197. `org.openplay.core.links.pickup` ports `validate_link`, `LinkPrompt`
+and `LinkPipe` from `crates/abilities/openplay-abilities/src/link.rs`; a hostile
 link is refused in `LinkPrompt.offer`, before any prompt. Rust parses with the
 `url` crate (WHATWG and UTS 46); the JDK has neither, and this port does not
 re-implement them. It accepts only a strict ASCII subset whose normalised form
@@ -271,9 +271,15 @@ it can compute exactly, and refuses the rest with `LinkError.UNSUPPORTED`
 - The prompt state machine is replayed from the same file (grant, stop,
   offer, decide, cancel, end_session). `LinkAbility.LINK` is the grant;
   `LinkOpener` is where the app's Intent goes.
+- A host name over 253 characters is refused, as in Rust. The prompt's local
+  network warning is Rust's `may_reach_local_network()` (also IPv4-mapped IPv6,
+  100.64.0.0/10 and a one-word name); `isLocalAddress`, which the shared vectors
+  pin, is unchanged.
+- `LinkPipe`: one message is one link as UTF-8 text, no reply; 5 links in
+  10 seconds each way; 3 refused in a row, or 20 over the limit, close the
+  channel. 3 dismissed in a row stop Pick Up (the callers count).
 
-Not here: the prompt screen, the Intent that opens the link, the transport
-that carries a link from the other device, and anything on a device.
+The screens and the channel are in the app (below).
 
 ## Signaling server limits (core-net)
 
@@ -728,16 +734,16 @@ remembered. The emulator cast is in `docs/evidence/android-share/`.
 `openplay_receiver::start` with no window, pressing Allow and handing the code
 to the test through a 0600 file; it logs decoded frames and can save one.
 
-## Touch control, Camera Link and Notice Sync from the phone
+## Touch control, Camera Link, Notice Sync and Pick Up from the phone
 
-During a share, the phone can ask the computer for three abilities (#199,
-#191, #198). Phone build only; all three ride on the share's own session and
+During a share, the phone can ask the computer for four abilities (#199,
+#191, #198, #197). Phone build only; all ride on the share's own session and
 peer connection, and nothing happens without a share.
 
 - **Asking.** `core-sender`'s `AbilityClient`: after `SessionAccept` the phone
   sends the v3 `ability` request only when the person chooses it, and opens
-  that ability's data channel (`input`, `camera`, `notices`) only after the
-  computer's `grant`. A grant that was not asked for opens nothing; a deny, the
+  that ability's data channel (`input`, `camera`, `notices`, `link`) only after
+  the computer's `grant`. A grant that was not asked for opens nothing; a deny, the
   computer's stop, the phone's stop, the channel closing and the share ending
   each close it; there is no timeout that turns waiting into a yes. A request
   from the computer is answered `unsupported`. The offer carries the base
@@ -768,6 +774,18 @@ peer connection, and nothing happens without a share.
   `Notification.publicVersion`, a secret one never; the person's lock-screen
   setting for the channel can only make that stricter. Removed notifications
   are withdrawn.
+- **Pick Up.** A "Pick Up" button on the share page; pressing it is this
+  phone's yes, and the computer asks "Send web links to and from this device?".
+  `core-sender`'s `PickUpShare` is the port of the desktop sender's
+  `casting/openplay/link.rs`: "Send link" for a typed or pasted link, and a link
+  from the computer waits, above everything else on the page, for Open or
+  Dismiss (buttons off for 800 ms; on a relayed share it says that the cast
+  comes over the internet). Three dismissed in a row end it; asking again takes
+  a new press and a new Allow on the computer. A link waits until the share page
+  is looked at: there is no notification, and the other share pages do not show
+  it. It is held in memory only. Tested against a scripted computer in one JVM
+  (`PickUpShareTest`); never run on an emulator or a device, and never with the
+  desktop receiver.
 
 Proof on the emulator against the real Rust receiver:
 `docs/evidence/android-phone-abilities/` (`receiver_probe` built with
@@ -817,13 +835,19 @@ board is the receiver of a computer's cast; the Rust originals are the receiver'
   marked sensitive is refused (`SourceHints.concealed`), as is anything over
   64 KiB, not plain text, or with control characters; 5 items per 10 s.
   Rust's 60 s "waited too long" rule is not needed: text is written as it comes.
-- **Pick Up**: this app reads a `link` channel (the ability's name, as protocol 3
-  says), one link per message as UTF-8 text. The desktop apps use the same
-  channel (`docs/protocols.md`), never tried with this app. Each link goes through
-  core-links' `LinkPrompt` (a hostile one is refused before any prompt; three
-  refused in a row close the channel and stop the grant) and is shown with the
-  host and the full link, Open and Dismiss. Open starts an `ACTION_VIEW` Intent;
-  nothing opens by itself. Sending a link from the phone is not built.
+- **Pick Up**: links cross a `link` channel that the computer opens after the
+  phone's Allow, one link per message as UTF-8 text, both ways, as between the
+  desktop apps (`docs/protocols.md`), with which this app has never been tried.
+  Each link that arrives goes through core-links' `LinkPipe` and `LinkPrompt` (a
+  hostile one is refused before any prompt) and is shown with the host and the
+  full link, Open and Dismiss; three dismissed in a row stop Pick Up for the
+  cast, and an Open starts the count again. Open starts an `ACTION_VIEW` Intent;
+  nothing opens by itself. The phone build also has a "Send link" box for each
+  computer Pick Up is on with: a link is typed or pasted by the person, checked
+  with the same `validateLink` (so it sends only what this port accepts, in its
+  normalised form), and goes only on the press. The app never reads the clipboard
+  for it, and the phone is never told whether the link was opened. **The board
+  build receives links and has no Send box.**
 - Logs carry counts, steps and exception classes only: never clipboard text, a
   file name, a link, or a message's content.
 
@@ -897,8 +921,10 @@ screen, real speech, a real phone.
   and remembered receivers (every share asks for the code).
 - **Quick Send, Shared Clipboard and Pick Up on a phone (#195-#197).** Run on the
   emulator only, from a Rust sender on the same laptop. Not done: a 1 GB folder
-  both ways, the phone as the sender of files, clipboard text or links, a
-  password manager's copy on a real phone, and Pick Up from the desktop apps.
+  both ways, the phone as the sender of files or clipboard text, a password
+  manager's copy on a real phone, and Pick Up with the desktop apps. **Sending a
+  link from the phone has run only in unit tests**: not on an emulator, not on a
+  device, not against the Rust apps (the interop scripts have no data channels).
 - **mDNS seen from a computer.** `NsdReceiverAdvertiser` registers (the log says
   so on the emulator), but a Linux `openplay list` finding a phone needs a real
   phone on the same Wi-Fi: issue #186's "done when" is **not** met yet.
