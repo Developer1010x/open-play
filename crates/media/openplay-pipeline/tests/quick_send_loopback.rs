@@ -23,7 +23,7 @@ use gstreamer::prelude::*;
 use openplay_abilities::input::Millis;
 use openplay_abilities::quick_send::{
     Channel, ChannelError, Flush, Limits, Outbox, QuickSend, Receiver, ReceiverEvent, SendPlan,
-    Sender, SenderEvent, FILES_CHANNEL_LABEL,
+    Sender, SenderEvent, BLOCK_FRAME_TYPE, FILES_CHANNEL_LABEL,
 };
 use openplay_abilities::{Abilities, Ability, Scope};
 use openplay_crypto::pairing::PairedStore;
@@ -32,6 +32,7 @@ use openplay_pipeline::{
     OpenedChannel, ReceiverPipeline, Role, SdpKind, SoundSenderPipeline, WebRtcEvent, WebRtcPeer,
     BASE_CHANNEL_LABEL,
 };
+use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 
@@ -324,6 +325,148 @@ async fn a_folder_crosses_a_real_data_channel_intact() {
     assert!(at("Photos/big.bin") == big, "the large file differs");
     assert_eq!(at("Photos/2026/small.bin"), pattern(20_000, 3));
 
+    cast.sender.stop().ok();
+    cast.receiver.stop().ok();
+}
+
+/// What one compressing transfer put on the channel.
+struct Used {
+    block_frames: usize,
+    wire_bytes: usize,
+}
+
+/// Sends a folder of `files` over `cast` with a sender that offers
+/// compression, compressing off this task as the app does, and checks the
+/// SHA-256 of every file that arrives.
+async fn send_compressing(cast: &mut Cast, files: &[(&str, Vec<u8>)]) -> Used {
+    let source = tempfile::tempdir().unwrap();
+    let folder = source.path().join("Folder");
+    fs::create_dir(&folder).unwrap();
+    for (name, data) in files {
+        fs::write(folder.join(name), data).unwrap();
+    }
+    let plan = SendPlan::from_paths(&[folder]).unwrap();
+
+    let downloads = tempfile::tempdir().unwrap();
+    let abilities = granted();
+    let mut rules = QuickSend::new(Limits::default());
+    let mut sender = Sender::compressing(plan);
+    let mut receiver = Receiver::new(downloads.path(), DEVICE, "Laptop");
+    let (mut sender_box, mut receiver_box) = (Outbox::new(), Outbox::new());
+    let started = Instant::now();
+    let now = || Millis(started.elapsed().as_millis() as u64);
+    let mut ticker = tokio::time::interval(Duration::from_millis(5));
+    let mut used = Used {
+        block_frames: 0,
+        wire_bytes: 0,
+    };
+
+    let transfer = async {
+        loop {
+            let flush = sender_box
+                .pump_sender(&mut sender, &cast.sender_files)
+                .expect("the source files are unchanged");
+            assert_ne!(flush, Flush::Closed);
+            if let Some(job) = sender.take_block() {
+                let block = tokio::task::spawn_blocking(move || job.compress())
+                    .await
+                    .expect("compressing");
+                sender.block_ready(block);
+                continue;
+            }
+            let flush = receiver_box.flush_receiver(&mut receiver, &cast.receiver_files);
+            assert_ne!(flush, Flush::Closed);
+            if sender.is_over() && receiver.is_over() && receiver_box.is_empty() {
+                break;
+            }
+            tokio::select! {
+                Some(event) = cast.sender_events.recv() => match event {
+                    DataChannelEvent::Message(frame) => {
+                        let event = sender.on_frame(&frame);
+                        assert!(
+                            matches!(
+                                event,
+                                SenderEvent::Nothing | SenderEvent::Accepted | SenderEvent::Done
+                            ),
+                            "{event:?}"
+                        );
+                    }
+                    other => panic!("at the sender: {other:?}"),
+                },
+                Some(event) = cast.receiver_events.recv() => match event {
+                    DataChannelEvent::Message(frame) => {
+                        used.block_frames += usize::from(frame[0] == BLOCK_FRAME_TYPE);
+                        used.wire_bytes += frame.len();
+                        match receiver.on_frame(&mut rules, &abilities, &frame, now()) {
+                            ReceiverEvent::Offer(_) => {
+                                receiver.decide(&mut rules, &abilities, true, now());
+                            }
+                            event @ (ReceiverEvent::Failed(_) | ReceiverEvent::CloseChannel) => {
+                                panic!("{event:?}");
+                            }
+                            _ => {}
+                        }
+                    }
+                    other => panic!("at the receiver: {other:?}"),
+                },
+                _ = ticker.tick() => {}
+            }
+        }
+    };
+    timeout(DEADLINE, transfer)
+        .await
+        .expect("the transfer did not finish in time");
+
+    for (name, data) in files {
+        let saved = fs::read(downloads.path().join("Folder").join(name)).unwrap();
+        assert_eq!(
+            Sha256::digest(saved),
+            Sha256::digest(data),
+            "a file differs"
+        );
+    }
+    used
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_folder_that_compresses_crosses_as_blocks() {
+    let mut cast = connect().await;
+    let text: Vec<u8> = (0..)
+        .flat_map(|i: u32| format!("line {i}: the quick brown fox\n").into_bytes())
+        .take(3 * 1024 * 1024 + 123)
+        .collect();
+    let total = text.len() + 5;
+    let used = send_compressing(
+        &mut cast,
+        &[("big.txt", text), ("small.txt", b"hello".to_vec())],
+    )
+    .await;
+    assert!(used.block_frames > 0, "no 0x03 frame was used");
+    assert!(used.wire_bytes < total / 2, "{} bytes", used.wire_bytes);
+    cast.sender.stop().ok();
+    cast.receiver.stop().ok();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_folder_of_random_bytes_crosses_plain() {
+    let mut cast = connect().await;
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut random = |len: usize| -> Vec<u8> {
+        (0..len)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state >> 32) as u8
+            })
+            .collect()
+    };
+    let files = [
+        ("a.bin", random(2 * 1024 * 1024)),
+        ("b.bin", random(70_000)),
+    ];
+    let used = send_compressing(&mut cast, &files).await;
+    assert_eq!(used.block_frames, 0, "random bytes must go as 0x02");
     cast.sender.stop().ok();
     cast.receiver.stop().ok();
 }

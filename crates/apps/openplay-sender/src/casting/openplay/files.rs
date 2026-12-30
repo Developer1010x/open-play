@@ -829,6 +829,105 @@ mod tests {
             .expect("the receiver's end of `files` never closed");
     }
 
+    /// The same road with "Compress files while sending" on. With
+    /// `cancel_mid_block`, Cancel is pressed while a block is being
+    /// compressed. Returns how many `0x03` frames reached the receiver.
+    async fn send_compressed(cancel_mid_block: bool) -> usize {
+        let mut cast = connect().await;
+        let control = CastControl::new(None);
+        control.set_compress_files(true);
+        let (outgoing, _signaling) = mpsc::channel::<SignalingMessage>(8);
+        let mut files = FileSender::new(true, &control);
+        let (_source, paths, big) = files_to_send();
+        control.send_files(paths);
+        drive(
+            &mut files,
+            &control,
+            &outgoing,
+            cast.sender.webrtcbin(),
+            |_| control.file_send() == FileSend::AskingReceiver,
+        )
+        .await;
+        cast.files_allowed.store(true, Ordering::SeqCst);
+        files.on_ability(&AbilityAction::Grant, &control);
+
+        let downloads = tempfile::tempdir().unwrap();
+        let mut abilities =
+            Abilities::new(PairedStore::new(PathBuf::from("/nonexistent/paired.json")));
+        let prompt = abilities
+            .request("dev", "Laptop", Ability::Files, Scope::Session)
+            .unwrap()
+            .id();
+        abilities.decide(prompt, true);
+        let mut rules = QuickSend::new(Limits::default());
+        let mut receiver = Receiver::new(downloads.path(), "dev", "Laptop");
+        let mut reply_box = Outbox::new();
+        let mut channel: Option<OpenedChannel> = None;
+        let mut blocks = 0;
+        let mut cancelled = false;
+
+        drive(
+            &mut files,
+            &control,
+            &outgoing,
+            cast.sender.webrtcbin(),
+            |files| {
+                let compressing = matches!(files.stage, Stage::Running { job: Some(_), .. });
+                if cancel_mid_block && compressing && !cancelled {
+                    control.cancel_files();
+                    cancelled = true;
+                }
+                if channel.is_none() {
+                    channel = cast.incoming.try_recv().ok();
+                }
+                if let Some((data, events)) = &mut channel {
+                    while let Some(event) = events.try_recv() {
+                        let DataChannelEvent::Message(frame) = event else {
+                            continue;
+                        };
+                        blocks += usize::from(frame[0] == 0x03);
+                        match receiver.on_frame(&mut rules, &abilities, &frame, Millis(0)) {
+                            ReceiverEvent::Offer(_) => {
+                                receiver.decide(&mut rules, &abilities, true, Millis(0));
+                            }
+                            ReceiverEvent::Failed(code) => panic!("receiver: {code:?}"),
+                            _ => {}
+                        }
+                    }
+                    reply_box.flush_receiver(&mut receiver, data);
+                }
+                matches!(
+                    control.file_send(),
+                    FileSend::Sent { .. } | FileSend::NotSent(_)
+                )
+            },
+        )
+        .await;
+
+        if cancel_mid_block {
+            assert!(cancelled, "no block was ever being compressed");
+            assert!(matches!(control.file_send(), FileSend::NotSent(_)));
+            assert!(matches!(files.stage, Stage::Idle));
+        } else {
+            assert_eq!(control.file_send(), FileSend::Sent { files: 2 });
+            let saved = std::fs::read(downloads.path().join("Trip/big.bin")).unwrap();
+            assert!(saved == big, "the large file differs");
+        }
+        cast.sender.stop().ok();
+        cast.receiver.stop().ok();
+        blocks
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn with_the_setting_on_files_go_compressed() {
+        assert!(send_compressed(false).await > 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn cancel_while_a_block_is_compressed_ends_at_once_and_sends_no_block() {
+        assert_eq!(send_compressed(true).await, 0);
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn chosen_files_are_asked_for_offered_and_sent_over_a_real_channel() {
         let mut cast = connect().await;
