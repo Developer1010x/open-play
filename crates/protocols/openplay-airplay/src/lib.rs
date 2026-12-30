@@ -29,6 +29,7 @@ pub mod http_session;
 pub mod mirror_header;
 pub mod mirror_stream;
 pub mod ntp;
+mod plist_guard;
 pub mod raop;
 pub mod session;
 pub mod srp;

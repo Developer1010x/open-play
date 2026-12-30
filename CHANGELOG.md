@@ -67,6 +67,8 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 
 ### Fixed
 
+- **Security: a device that says it is an AirPlay screen could use up the computer's memory when you chose it.** The first thing the sender asks such a device for is a description of itself, before any pairing. A description of a few hundred bytes could be written so that reading it built gigabytes of data (the same small part named again and again, some levels deep). The sender now checks the description before reading it: at most 64 KiB, no part used twice, at most 8 levels and 4096 parts; one in the text (XML) format may hold at most 256 lists. A description that fails the check is treated like an empty one, as an unreadable one already was. Unit tested with such a description; not tried against a real AirPlay device, whose own description is far below these limits (the one on record was 1157 bytes).
+
 - **Ending a cast could crash or hang OpenPlay while an ability was in use** (#228; found and tested in one process on one Mac and one Linux laptop, not yet run on Windows, where the crash was first seen). Three faults in GStreamer 1.28 are avoided: a rare crash when a cast with open channels (Quick Send, Shared Clipboard, touch control) ends; a rarer one when one cast ends as another starts; and, seen only on the Mac, a stop in the middle of a file that never finished and filled the memory.
 - **"Send clipboard" pressed while the window is hidden (macOS)** (#240): the
   text was asked for in a way that needs two more drawn frames, and macOS draws
