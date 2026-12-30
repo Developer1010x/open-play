@@ -2,10 +2,12 @@
 //! pages: shortcuts, settings, the opening animation ([`Shell`]) and the icon.
 
 pub mod icon;
+mod link;
 mod shell;
 mod shortcuts;
 mod splash;
 
+pub use link::{link_entry, show_link, ShownLink, ARM_AFTER};
 pub use shell::{window_icon, Shell};
 pub use shortcuts::{block_button_keys, refusal, with_key, Action, Host};
 
