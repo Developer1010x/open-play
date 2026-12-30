@@ -1,5 +1,5 @@
 //! What every OpenPlay window has around its own pages: the shortcuts, the
-//! settings page and the opening animation.
+//! settings and help pages, the text size and the opening animation.
 //!
 //! A window calls [`Shell::actions`] at the start of a frame and [`Shell::show`]
 //! at its end.
@@ -12,15 +12,18 @@ use openplay_common::{save_ui_settings, AppConfig, UiSettings};
 use tracing::{info, warn};
 
 use crate::icon::{self, IconColour, LauncherIcon};
+use crate::remembered::Remembered;
 use crate::shortcuts::{record, set_current, Action, Host, Recorded, Shortcuts};
+use crate::size::{zoom_for, TextSize};
 use crate::splash::Splash;
-use crate::{Mark, ACCENT, DANGER, MUTED, OUTLINE, SURFACE, TEXT, TOUCH_TARGET, WARNING};
+use crate::{help, Mark, ACCENT, DANGER, MUTED, OUTLINE, SURFACE, TEXT, WARNING};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Panel {
     Closed,
     Settings,
     Shortcuts,
+    Help,
 }
 
 /// Told to the user on the settings page after a change.
@@ -33,6 +36,8 @@ struct Note {
 const MOTION_KEY: &str = "reduce_motion";
 const ICON_KEY: &str = "icon_colour";
 const SHORTCUTS_KEY: &str = "shortcuts";
+/// The text size among what the window remembers by itself.
+const TEXT_SIZE: &str = "text_size";
 
 /// The shortcuts, the settings page and the opening animation of one window.
 pub struct Shell {
@@ -52,7 +57,12 @@ pub struct Shell {
     /// Config keys set by the administrator's file, which the user cannot change.
     locked: Vec<String>,
     splash: Splash,
+    /// The page last open and the text size, kept beside the config file.
+    remembered: Remembered,
+    text_size: TextSize,
     panel: Panel,
+    /// The open page has been drawn at least once.
+    drawn: bool,
     /// The action that gets the next keys pressed.
     recording: Option<Action>,
     /// "Reset all" was pressed and waits for a yes.
@@ -87,6 +97,13 @@ impl Shell {
         icon::set_current(ctx, icon);
         set_current(ctx, &shortcuts);
         set_motion(ctx, config.reduce_motion);
+        // Its keys change the text size here, see `Self::size_keys`.
+        ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        let remembered = Remembered::beside(&config_path);
+        let text_size = remembered
+            .get(TEXT_SIZE)
+            .and_then(TextSize::from_id)
+            .unwrap_or_default();
         Self {
             host,
             config_path,
@@ -99,7 +116,10 @@ impl Shell {
             changed_icon: false,
             locked: Vec::new(),
             splash: Splash::new(!config.reduce_motion),
+            remembered,
+            text_size,
             panel: Panel::Closed,
+            drawn: false,
             recording: None,
             confirm_reset: false,
             notes: Vec::new(),
@@ -124,12 +144,84 @@ impl Shell {
 
     pub fn open_settings(&mut self) {
         self.panel = Panel::Settings;
+        self.drawn = false;
         self.notes.clear();
     }
 
     pub fn open_shortcuts(&mut self) {
         self.panel = Panel::Shortcuts;
+        self.drawn = false;
         self.recording = None;
+    }
+
+    pub fn open_help(&mut self) {
+        self.panel = Panel::Help;
+        self.drawn = false;
+        self.recording = None;
+    }
+
+    /// The lines a window's "More" menu has for the pages of the shell.
+    pub fn menu_items(&mut self, ui: &mut egui::Ui) {
+        for (label, open) in [
+            ("Settings", Self::open_settings as fn(&mut Self)),
+            ("Keyboard shortcuts", Self::open_shortcuts),
+            ("Help", Self::open_help),
+        ] {
+            if ui.button(label).clicked() {
+                open(self);
+                ui.close_menu();
+            }
+        }
+    }
+
+    /// The word remembered for `key` in an earlier run or in this one. It may be
+    /// anything: the file is on the person's disk.
+    pub fn remembered(&self, key: &str) -> Option<&str> {
+        self.remembered.get(key)
+    }
+
+    /// Remembers a word for the next start. Losing it is no reason to disturb
+    /// anybody, so a failure is only logged.
+    pub fn remember(&mut self, key: &'static str, word: &'static str) {
+        if self.remembered(key) == Some(word) {
+            return;
+        }
+        if let Err(e) = self.remembered.set(key, word) {
+            warn!("Could not remember {key}: {e}");
+        }
+    }
+
+    pub fn text_size(&self) -> TextSize {
+        self.text_size
+    }
+
+    /// Changes the text size, now and for the next start.
+    pub fn set_text_size(&mut self, size: TextSize) {
+        self.text_size = size;
+        self.remember(TEXT_SIZE, size.id());
+    }
+
+    /// Ctrl and plus, minus or 0, as in a browser.
+    fn size_keys(&mut self, ctx: &egui::Context) {
+        use egui::gui_zoom::kb_shortcuts::{ZOOM_IN, ZOOM_IN_SECONDARY, ZOOM_OUT, ZOOM_RESET};
+        let pressed = |keys: &[egui::KeyboardShortcut]| {
+            ctx.input_mut(|i| keys.iter().any(|k| i.consume_shortcut(k)))
+        };
+        if pressed(&[ZOOM_RESET]) {
+            self.set_text_size(TextSize::Normal);
+        } else if pressed(&[ZOOM_IN, ZOOM_IN_SECONDARY]) {
+            self.set_text_size(self.text_size.step(true));
+        } else if pressed(&[ZOOM_OUT]) {
+            self.set_text_size(self.text_size.step(false));
+        }
+    }
+
+    /// Draws everything as large as the text size asks for and the window allows.
+    fn apply_size(&self, ctx: &egui::Context) {
+        let window = ctx.screen_rect().size() * ctx.zoom_factor();
+        // The receiving program sizes its own pages for a far away reader.
+        let grow = self.host != Host::Receiver;
+        ctx.set_zoom_factor(zoom_for(window, self.text_size, grow));
     }
 
     fn close(&mut self) {
@@ -154,6 +246,9 @@ impl Shell {
             self.record(ctx, action);
             return Vec::new();
         }
+        if !locked {
+            self.size_keys(ctx);
+        }
         let mut actions = self.shortcuts.pressed(ctx);
         actions.retain(|a| a.works_in(self.host) && (!locked || a.allowed_when_locked()));
         actions.retain(|a| {
@@ -167,6 +262,7 @@ impl Shell {
             if !open {
                 self.notes.clear();
                 self.panel = panel;
+                self.drawn = false;
             }
             false
         });
@@ -236,7 +332,9 @@ impl Shell {
             Err(e) => {
                 warn!("Could not save the settings: {e}");
                 self.note(
-                    format!("Changed until OpenPlay is closed, but not saved: {e}"),
+                    "Changed until OpenPlay is closed, but not saved. Check that the settings \
+                     file is not read only, then change it again."
+                        .to_string(),
                     true,
                 );
             }
@@ -271,7 +369,8 @@ impl Shell {
             }
             Err(e) => {
                 warn!(path = %path.display(), "Could not change the launcher icon: {e}");
-                format!("The launcher keeps its old icon: {e}")
+                "The launcher keeps its old icon. Choose the colour again to try once more."
+                    .to_string()
             }
         };
         self.note(why, true);
@@ -281,6 +380,7 @@ impl Shell {
     /// whether somebody waits for an answer in this window: then neither is
     /// drawn, so that nothing lies over the question.
     pub fn show(&mut self, ctx: &egui::Context, waiting: bool) {
+        self.apply_size(ctx);
         if waiting {
             self.recording = None;
             self.confirm_reset = false;
@@ -289,6 +389,7 @@ impl Shell {
                 Panel::Closed => {}
                 Panel::Settings => self.page(ctx, "Settings", Self::settings),
                 Panel::Shortcuts => self.page(ctx, "Keyboard shortcuts", Self::shortcut_list),
+                Panel::Help => self.page(ctx, "Help", |_, ui| help_page(ui)),
             }
         }
         self.splash.show(ctx, self.icon, waiting);
@@ -300,26 +401,21 @@ impl Shell {
         title: &str,
         contents: impl FnOnce(&mut Self, &mut egui::Ui),
     ) {
-        let mut open = true;
-        let screen = ctx.screen_rect().size();
-        egui::Window::new(title)
-            .collapsible(false)
-            .resizable(false)
-            .default_height(screen.y)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .open(&mut open)
-            .show(ctx, |ui| {
-                ui.set_width((screen.x - 60.0).clamp(200.0, 460.0));
-                egui::ScrollArea::vertical()
-                    .max_height((screen.y - 120.0 - TOUCH_TARGET).max(120.0))
-                    .show(ui, |ui| contents(self, ui));
-                ui.separator();
-                let size = Vec2::new(ui.available_width(), TOUCH_TARGET);
-                if crate::primary_button(ui, "Close", ACCENT, size, true).clicked() {
-                    self.close();
+        if !self.drawn {
+            self.drawn = true;
+            // Enter must not press a button that now lies under this page.
+            ctx.memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
                 }
             });
-        if !open {
+        }
+        let mut open = true;
+        let closed = crate::dialog(ctx, title, &mut open, "Close", |ui| {
+            contents(self, ui);
+            true
+        });
+        if closed || !open {
             self.close();
         }
     }
@@ -340,6 +436,23 @@ impl Shell {
             );
         };
 
+        ui.label(RichText::new("Text size").strong());
+        ui.horizontal_wrapped(|ui| {
+            for size in TextSize::ALL {
+                if ui
+                    .selectable_label(self.text_size == size, size.label())
+                    .clicked()
+                {
+                    self.set_text_size(size);
+                }
+            }
+        });
+        ui.label(
+            RichText::new("Text and buttons grow as far as the window has room for them.")
+                .color(MUTED),
+        );
+        ui.separator();
+
         ui.label(RichText::new("App icon").strong());
         let icon_locked = self.is_locked(ICON_KEY);
         if icon_locked {
@@ -354,12 +467,13 @@ impl Shell {
         ui.separator();
 
         let motion_locked = self.is_locked(MOTION_KEY);
-        let toggled = ui
-            .add_enabled(
-                !motion_locked,
-                egui::Checkbox::new(&mut self.reduce_motion, "Less motion"),
-            )
-            .changed();
+        let toggled = if motion_locked {
+            ui.label("Less motion");
+            false
+        } else {
+            ui.checkbox(&mut self.reduce_motion, "Less motion")
+                .changed()
+        };
         ui.label(RichText::new("No opening animation, and buttons change at once.").color(MUTED));
         if motion_locked {
             by_admin(ui);
@@ -436,10 +550,7 @@ impl Shell {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let changed = self.shortcuts.is_changed(action);
-                if ui
-                    .add_enabled(changed, egui::Button::new("Reset"))
-                    .clicked()
-                {
+                if crate::small_button(ui, "Reset", changed).clicked() {
                     self.recording = None;
                     let result = self.shortcuts.reset(action, self.host);
                     self.changed_shortcut(ui.ctx(), action, result);
@@ -465,6 +576,27 @@ impl Shell {
         if ui.button("Change them").clicked() {
             self.open_settings();
         }
+    }
+}
+
+fn help_page(ui: &mut egui::Ui) {
+    let heading = |ui: &mut egui::Ui, text: &str| {
+        ui.label(RichText::new(text).size(18.0).strong());
+    };
+    for (title, steps) in [
+        ("Share this screen", help::SHARE),
+        ("Show another screen here", help::RECEIVE),
+    ] {
+        heading(ui, title);
+        for (n, step) in steps.iter().enumerate() {
+            ui.label(format!("{}. {step}", n + 1));
+        }
+        ui.separator();
+    }
+    heading(ui, "If something goes wrong");
+    for (problem, fix) in help::PROBLEMS {
+        ui.label(RichText::new(problem).strong());
+        ui.label(RichText::new(fix).color(MUTED));
     }
 }
 
@@ -843,8 +975,8 @@ mod tests {
     fn each_window_lists_its_own_actions_with_their_keys() {
         for (host, has, has_not) in [
             (Host::App, "Go to the next page", "-"),
-            (Host::Sender, "Stop all casts", "Fullscreen"),
-            (Host::Receiver, "Fullscreen", "Stop all casts"),
+            (Host::Sender, "Stop all sharing", "Fullscreen"),
+            (Host::Receiver, "Fullscreen", "Stop all sharing"),
         ] {
             for page in [Panel::Settings, Panel::Shortcuts] {
                 let mut w = Window::new(host);
@@ -1091,8 +1223,78 @@ mod tests {
     }
 
     #[test]
+    fn the_text_size_is_chosen_applied_and_there_after_a_restart() {
+        let mut w = Window::new(Host::App);
+        assert_eq!(w.shell.text_size(), TextSize::Normal);
+        w.shell.open_settings();
+        let at = |w: &mut Window, label: &str| {
+            let texts = w.texts();
+            texts.iter().find(|(t, _)| t == label).unwrap().1.center()
+        };
+        let extra = at(&mut w, "Extra large");
+        w.click(extra);
+        assert_eq!(w.shell.text_size(), TextSize::ExtraLarge);
+        w.texts();
+        assert_eq!(w.ctx.zoom_factor(), 1.5);
+        let config = AppConfig::default();
+        let path = w.shell.config_path.clone();
+        assert!(!path.exists(), "the person's own file is not touched");
+        let ctx = egui::Context::default();
+        let again = Shell::new(&ctx, Host::Receiver, &config, path.clone());
+        assert_eq!(again.text_size(), TextSize::ExtraLarge);
+
+        // The keys of a browser do the same.
+        w.shell.close();
+        w.press(Key::Num0, CTRL);
+        assert_eq!(w.shell.text_size(), TextSize::Normal);
+        w.press(Key::Plus, CTRL);
+        assert_eq!(w.shell.text_size(), TextSize::Large);
+        w.press(Key::Minus, CTRL);
+        assert_eq!(w.shell.text_size(), TextSize::Normal);
+
+        std::fs::write(path.with_extension("window.toml"), "text_size = \"huge\"").unwrap();
+        let odd = Shell::new(&ctx, Host::App, &config, path);
+        assert_eq!(odd.text_size(), TextSize::Normal);
+    }
+
+    /// A page over the window must not leave the keyboard on what is under it.
+    #[test]
+    fn opening_a_page_takes_the_keyboard_away_from_what_is_under_it() {
+        for open in [
+            Shell::open_settings,
+            Shell::open_shortcuts,
+            Shell::open_help,
+        ] {
+            let mut w = Window::new(Host::App);
+            let under = egui::Id::new("under");
+            w.ctx.memory_mut(|m| m.request_focus(under));
+            open(&mut w.shell);
+            w.texts();
+            assert_eq!(w.ctx.memory(|m| m.focused()), None);
+        }
+    }
+
+    #[test]
+    fn help_has_steps_for_both_sides_and_four_problems() {
+        let mut w = Window::new(Host::App);
+        w.shell.open_help();
+        let texts: Vec<String> = w.texts().into_iter().map(|(t, _)| t).collect();
+        for wanted in ["Share this screen", "Show another screen here"] {
+            assert!(texts.iter().any(|t| t == wanted), "{texts:?}");
+        }
+        for (problem, fix) in help::PROBLEMS {
+            assert!(texts.iter().any(|t| t == problem));
+            assert!(texts.iter().any(|t| t == fix));
+        }
+    }
+
+    #[test]
     fn the_close_button_closes_each_page() {
-        for open in [Shell::open_settings, Shell::open_shortcuts] {
+        for open in [
+            Shell::open_settings,
+            Shell::open_shortcuts,
+            Shell::open_help,
+        ] {
             let mut w = Window::new(Host::App);
             open(&mut w.shell);
             let texts = w.texts();

@@ -1,13 +1,19 @@
 //! Common look for both OpenPlay windows, and what they all have around their
-//! pages: shortcuts, settings, the opening animation ([`Shell`]) and the icon.
+//! pages: shortcuts, settings, help, the opening animation ([`Shell`]) and the icon.
 
+mod help;
 pub mod icon;
+mod problem;
+mod remembered;
 mod shell;
 mod shortcuts;
+mod size;
 mod splash;
 
+pub use problem::Problem;
 pub use shell::{window_icon, Shell};
 pub use shortcuts::{block_button_keys, refusal, with_key, Action, Host};
+pub use size::{column, zoom_for, TextSize, COLUMN_WIDTH, LEAST_PAGE};
 
 use std::time::{Duration, Instant};
 
@@ -30,6 +36,10 @@ pub const DANGER: Color32 = Color32::from_rgb(255, 79, 26);
 /// The edge of a checkbox or button, clear enough to see where it is.
 pub const OUTLINE: Color32 = Color32::from_rgb(112, 120, 142);
 
+/// The least size of text in points: for reading, and for a short remark.
+pub const BODY_TEXT: f32 = 14.0;
+pub const SMALL_TEXT: f32 = 12.0;
+
 /// Applies the dark theme. Both apps are always dark as video looks best that way.
 pub fn apply_theme(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Dark);
@@ -37,9 +47,18 @@ pub fn apply_theme(ctx: &egui::Context) {
         style.spacing.item_spacing = Vec2::new(8.0, 8.0);
         style.spacing.button_padding = Vec2::new(12.0, 6.0);
         style.spacing.interact_size.y = 28.0;
-        // egui's own small text is 9 points, too small for many people.
-        if let Some(small) = style.text_styles.get_mut(&egui::TextStyle::Small) {
-            small.size = 12.0;
+        // egui's own text is 12.5 points and its small text 9, too small for many
+        // people.
+        for (kind, least) in [
+            (egui::TextStyle::Small, SMALL_TEXT),
+            (egui::TextStyle::Body, BODY_TEXT),
+            (egui::TextStyle::Button, BODY_TEXT),
+            (egui::TextStyle::Monospace, BODY_TEXT),
+            (egui::TextStyle::Heading, 22.0),
+        ] {
+            if let Some(font) = style.text_styles.get_mut(&kind) {
+                font.size = least;
+            }
         }
 
         let visuals = &mut style.visuals;
@@ -191,6 +210,12 @@ fn paint_mark(painter: &egui::Painter, rect: egui::Rect, mark: Mark, colour: Col
     }
 }
 
+/// Draws `mark` alone, as a picture beside a text that says the same.
+pub fn show_mark(ui: &mut Ui, mark: Mark, side: f32, colour: Color32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), egui::Sense::hover());
+    paint_mark(ui.painter(), rect, mark, colour);
+}
+
 const MARK_SIZE: f32 = 14.0;
 const MARK_GAP: f32 = 8.0;
 
@@ -232,6 +257,129 @@ pub fn marked_button(
     response
 }
 
+/// `before` and `name` as one text for a [`marked_button`] of this width. A name
+/// that does not fit is cut, since it may come from another device and be long.
+pub fn button_text(ui: &Ui, before: &str, name: &str, width: f32) -> String {
+    let room = width - 2.0 * (MARK_GAP + MARK_SIZE + 4.0) - 2.0 * ui.spacing().button_padding.x;
+    let fits = |text: &str| {
+        let font = egui::FontId::proportional(16.0);
+        let galley = ui.painter().layout_no_wrap(text.to_owned(), font, TEXT);
+        galley.size().x <= room
+    };
+    let whole = format!("{before}{name}");
+    if fits(&whole) {
+        return whole;
+    }
+    let mut short: Vec<char> = name.chars().collect();
+    while short.pop().is_some() {
+        let text = format!("{before}{}…", String::from_iter(&short).trim_end());
+        if fits(&text) {
+            return text;
+        }
+    }
+    before.trim_end().to_string()
+}
+
+/// A plain button that may be greyed out. egui gives a greyed out one the keyboard
+/// focus and drops it at once, so Tab would start again from the top and never pass
+/// it; this one is left out by Tab.
+pub fn small_button(ui: &mut Ui, text: &str, enabled: bool) -> Response {
+    let button = egui::Button::new(text).sense(sense_if(enabled, egui::Sense::click()));
+    ui.add_enabled(enabled, button)
+}
+
+fn sense_if(enabled: bool, sense: egui::Sense) -> egui::Sense {
+    if enabled {
+        sense
+    } else {
+        egui::Sense::hover()
+    }
+}
+
+/// Call inside a scrolling page: when the keyboard moves on to something that is
+/// scrolled away, the page moves there too.
+pub fn follow_focus(ui: &mut Ui) {
+    let last = egui::Id::new(("openplay-ui-focus", ui.layer_id()));
+    let focused = ui.memory(|m| m.focused());
+    let before = ui.data(|d| d.get_temp::<Option<egui::Id>>(last)).flatten();
+    if focused == before {
+        return;
+    }
+    ui.data_mut(|d| d.insert_temp(last, focused));
+    let response = focused.and_then(|id| ui.ctx().read_response(id));
+    if let Some(response) = response.filter(|r| r.layer_id == ui.layer_id()) {
+        // Only what scrolls here: a button in a bar beside the page stays where
+        // it is, and is inside the window already.
+        let inside = ui.max_rect().x_range().contains(response.rect.center().x);
+        if inside && !ui.clip_rect().contains_rect(response.rect) {
+            ui.scroll_to_rect(response.rect, None);
+        }
+    }
+}
+
+/// A window in the middle, over the page: `contents` scroll if they have to, and the
+/// button named `main` stays in sight below them. `contents` say whether it can be
+/// pressed. Returns whether it was; `open` is cleared by the window's own cross.
+pub fn dialog(
+    ctx: &egui::Context,
+    title: &str,
+    open: &mut bool,
+    main: &str,
+    contents: impl FnOnce(&mut Ui) -> bool,
+) -> bool {
+    let screen = ctx.screen_rect().size();
+    let width = (screen.x - 60.0).clamp(200.0, 460.0);
+    let mut pressed = false;
+    let mut top = 0.0;
+    egui::Window::new(title)
+        .collapsible(false)
+        .resizable(false)
+        .default_height(screen.y)
+        // A window remembers its size, also when all is drawn larger since.
+        .max_size(Vec2::new(width, screen.y - 60.0))
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .open(open)
+        .show(ctx, |ui| {
+            ui.set_width(width);
+            top = ui.min_rect().top();
+            let ready = egui::ScrollArea::vertical()
+                .max_height((screen.y - 120.0 - TOUCH_TARGET).max(120.0))
+                .show(ui, |ui| {
+                    follow_focus(ui);
+                    contents(ui)
+                })
+                .inner;
+            ui.separator();
+            let size = Vec2::new(ui.available_width(), TOUCH_TARGET);
+            let button = primary_button(ui, main, ACCENT, size, ready);
+            pressed = button.clicked();
+            keep_focus(ctx, button.layer_id, top, button.id);
+        });
+    pressed
+}
+
+/// Takes the keyboard back from the page under a [`dialog`], which Tab would go
+/// through unseen: to what comes first in the dialog, or `last` when going backwards.
+fn keep_focus(ctx: &egui::Context, layer: egui::LayerId, top: f32, last: egui::Id) {
+    let focused = ctx.memory(|m| m.focused());
+    let Some(there) = focused.and_then(|id| ctx.read_response(id)) else {
+        return;
+    };
+    // Something above the dialog, such as a menu of its own, keeps it.
+    if there.layer_id == layer || there.layer_id.order > layer.order {
+        return;
+    }
+    let first = ctx.viewport(|v| {
+        let mut drawn = v.this_pass.widgets.get_layer(layer);
+        drawn
+            .find(|w| w.enabled && w.sense.click && w.sense.focusable && w.rect.top() >= top)
+            .map(|w| w.id)
+    });
+    let back = ctx.input(|i| i.modifiers.shift);
+    let next = if back { Some(last) } else { first };
+    ctx.memory_mut(|m| m.request_focus(next.unwrap_or(last)));
+}
+
 /// Big filled button for the main action.
 pub fn primary_button(
     ui: &mut Ui,
@@ -251,20 +399,47 @@ fn filled_button(
     enabled: bool,
     sense: egui::Sense,
 ) -> Response {
-    // egui gives a greyed out button the keyboard focus and drops it at once, so
-    // Tab would start again from the top and never pass the button.
-    let sense = if enabled { sense } else { egui::Sense::hover() };
     let button = egui::Button::new(RichText::new(text).size(16.0).strong().color(if enabled {
         text_on(fill)
     } else {
         MUTED
     }))
     .fill(if enabled { fill } else { BORDER })
-    .sense(sense)
+    // Not reached by Tab while greyed out, see `small_button`.
+    .sense(sense_if(enabled, sense))
     .rounding(10.0);
     // `add_sized` keeps the text centred, `min_size` does not.
     ui.add_enabled_ui(enabled, |ui| ui.add_sized(size, button))
         .inner
+}
+
+/// A large button with a title and a line under it, as wide as the page. For a
+/// choice between a few things of the same weight.
+pub fn choice_button(ui: &mut Ui, title: &str, about: &str) -> Response {
+    let frame = egui::Frame::none()
+        .fill(ACCENT.gamma_multiply(0.22))
+        .stroke(Stroke::new(2.0_f32, ACCENT))
+        .rounding(12.0)
+        .inner_margin(Margin::symmetric(18.0, 18.0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(title).size(20.0).strong());
+            ui.label(RichText::new(about).size(16.0));
+        });
+    // An id of its own: the frame, which cannot be clicked, gives up the keyboard
+    // focus of its id each time it is drawn.
+    let id = frame.response.id.with("choice");
+    let response = ui
+        .interact(frame.response.rect, id, egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{title}. {about}"))
+    });
+    if response.has_focus() || response.hovered() {
+        let stroke = Stroke::new(3.0_f32, TEXT);
+        ui.painter().rect_stroke(response.rect, 12.0, stroke);
+    }
+    response
 }
 
 /// What one key of a [`digit_pad`] does to `text`, which holds at most `max`
@@ -385,7 +560,7 @@ pub fn stat(ui: &mut Ui, value: &str, caption: &str) {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 1.0;
         ui.label(RichText::new(value).size(17.0).strong());
-        ui.label(RichText::new(caption).size(11.0).color(MUTED));
+        ui.label(RichText::new(caption).size(SMALL_TEXT).color(MUTED));
     });
 }
 
@@ -707,7 +882,10 @@ mod tests {
         }
         assert!(contrast(OUTLINE, SURFACE) >= 3.0);
         assert!(contrast(OUTLINE, BACKGROUND) >= 3.0);
-        assert!(themed().style().text_styles[&egui::TextStyle::Small].size >= 12.0);
+        let styles = themed().style().text_styles.clone();
+        assert!(styles[&egui::TextStyle::Small].size >= 12.0);
+        assert!(styles[&egui::TextStyle::Body].size >= 14.0);
+        assert!(styles[&egui::TextStyle::Button].size >= 14.0);
     }
 
     #[test]
@@ -950,6 +1128,21 @@ mod tests {
         });
         assert_eq!(big, Vec2::new(100.0, TOUCH_TARGET));
         assert_eq!(tall, Vec2::new(100.0, 80.0));
+    }
+
+    #[test]
+    fn a_long_name_is_cut_to_the_button_and_a_short_one_is_not() {
+        let ctx = themed();
+        let (mut short, mut long, mut none) = Default::default();
+        frame(&ctx, vec![], |ui| {
+            short = button_text(ui, "Share to ", "TV", 300.0);
+            long = button_text(ui, "Share to ", &"Wide Name ".repeat(9), 300.0);
+            none = button_text(ui, "Share to ", "TV", 60.0);
+        });
+        assert_eq!(short, "Share to TV");
+        assert!(long.starts_with("Share to Wide") && long.ends_with('…'));
+        assert!(long.chars().count() < 40, "{long}");
+        assert_eq!(none, "Share to");
     }
 
     #[test]

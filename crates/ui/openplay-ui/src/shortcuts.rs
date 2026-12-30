@@ -59,9 +59,9 @@ impl Action {
     /// The name in `config.toml`, the text people see, and the default keys.
     fn entry(self) -> (&'static str, &'static str, &'static str) {
         match self {
-            Action::StartStopCast => ("start_stop_cast", "Start or stop casting", "Ctrl+Shift+S"),
-            Action::StopAllCasts => ("stop_all_casts", "Stop all casts", "Ctrl+Shift+E"),
-            Action::ToggleSound => ("toggle_sound", "Share computer sound", "Ctrl+Shift+A"),
+            Action::StartStopCast => ("start_stop_cast", "Start or stop sharing", "Ctrl+Shift+S"),
+            Action::StopAllCasts => ("stop_all_casts", "Stop all sharing", "Ctrl+Shift+E"),
+            Action::ToggleSound => ("toggle_sound", "Share sound too", "Ctrl+Shift+A"),
             Action::SwitchPage => ("switch_page", "Go to the next page", "Ctrl+P"),
             Action::ToggleReceiving => ("toggle_receiving", "Receiving on or off", "Ctrl+Shift+R"),
             Action::Mute => ("mute", "Mute what is received", "M"),
