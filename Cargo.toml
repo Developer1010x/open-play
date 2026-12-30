@@ -137,6 +137,11 @@ gstreamer-pbutils = "0.23"
 egui = "0.29"
 eframe = { version = "0.29", default-features = true }
 
+# Clipboard text (macOS and Windows only, for "Send clipboard"). MIT OR
+# Apache-2.0; already in the tree through eframe. No default features: those are
+# for pictures.
+arboard = { version = "3", default-features = false }
+
 # Portal (Linux only — declared here so crates can reference it as workspace dep)
 ashpd = { version = "0.12", features = ["tokio"] }
 

@@ -58,7 +58,7 @@ label in the list. Unit tested; not seen with a real VPN receiver yet.
 A small server which you run yourself, `openplay-relay`, connects the two computers
 by a short Reach ID. It passes on bytes it cannot read: TLS, Allow and the code run
 inside, as on a LAN. There is no built-in relay. **Built and tested inside one
-computer only. No cast between two networks has been tried.**
+computer only. No cast between two networks has been tried, and nothing on a phone.**
 
 1. Run the relay on a server both sides can reach:
    `openplay-relay --listen 0.0.0.0:8443 --tls-cert cert.pem --tls-key key.pem`.
@@ -74,6 +74,10 @@ computer only. No cast between two networks has been tried.**
 5. On the receiver press **Allow**. The prompt says that the request came through a
    relay. Then type the code from the receiver's screen on the sender. The code is
    needed every time.
+
+On Android the steps are the same: the receiver's button is on the phone app's
+waiting page (not on the board build), and the sender's "Reach ID..." is on "Share screen" (phone build). The STUN
+server is typed as `stun://host:port` there too.
 
 The relay does not carry video. If the two computers find no direct way to each
 other, the cast ends and says so. Use a VPN then (R0). When the connection is lost,

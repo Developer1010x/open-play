@@ -16,6 +16,7 @@ media, so sender and receiver stay looking the same.
 | `stat` | A number with its caption |
 | `marked_button` | A button with a tick, cross, triangle or square; tick and cross ones cannot be pressed from the keyboard |
 | `link_entry`, `show_link` | Pick Up: the box for a link, and a received link with its host and warnings |
+| `request_copied_text` | The clipboard's text when "Send clipboard" is pressed: at once on macOS and Windows, by egui's paste on Linux |
 | `Shell` | Shortcuts, the Settings page and the opening animation around a window's pages |
 | `Action`, `Host` | The one table of shortcut actions, and which program has which |
 | `icon` | The app icon in seven colours: drawn with egui shapes, as pixels, and the launcher file |
