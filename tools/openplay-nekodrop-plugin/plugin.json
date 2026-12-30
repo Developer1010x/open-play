@@ -27,5 +27,6 @@
       "max": 65535
     }
   ],
-  "publisher": "OpenPlay"
+  "publisher": "OpenPlay",
+  "homepage": "https://github.com/Developer1010x/open-play"
 }

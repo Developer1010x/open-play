@@ -49,6 +49,9 @@ fn the_manifest_fits_the_schema_and_this_crate() {
         concat!(env!("CARGO_PKG_NAME"), ".exe")
     );
     assert_eq!(manifest["entry"]["args"], serde_json::json!([]));
+    // Where the source is: the package's notice gives the same address.
+    let homepage = manifest["homepage"].as_str().unwrap();
+    assert!(homepage.starts_with("https://github.com/"), "{homepage}");
 }
 
 #[test]
