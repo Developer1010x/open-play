@@ -12,12 +12,10 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.openplay.core.crypto.JniPairingEngine
 import org.openplay.core.crypto.Pairing
-import org.openplay.core.net.Fingerprint
 import org.openplay.core.net.ReceiverIdentity
 import org.openplay.core.net.ReceiverSession
 import org.openplay.core.net.ServerEvent
 import org.openplay.core.net.SignalingServer
-import org.openplay.core.protocol.Capabilities
 import org.openplay.core.protocol.Gate
 import org.openplay.core.protocol.GateConfig
 import org.openplay.core.protocol.GateStatus
@@ -25,21 +23,23 @@ import org.openplay.core.protocol.RejectReason
 import org.openplay.core.protocol.RememberedSenders
 import org.openplay.core.protocol.SignalingCodec
 import org.openplay.core.protocol.SignalingMessage
+import org.openplay.core.sender.JniSenderPairing
+import org.openplay.core.sender.OpenResult
+import org.openplay.core.sender.ReceiverTarget
+import org.openplay.core.sender.RememberedReceivers
+import org.openplay.core.sender.ShareControl
+import org.openplay.core.sender.ShareOffer
+import org.openplay.core.sender.ShareSender
+import org.openplay.core.sender.SignalingConnection
 import java.io.BufferedReader
 import java.io.File
-import java.io.InputStream
 import java.io.InputStreamReader
-import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
-import java.security.cert.X509Certificate
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import javax.net.ssl.SSLContext
-import javax.net.ssl.SSLSocket
-import javax.net.ssl.X509TrustManager
 import kotlin.concurrent.thread
 
 /**
@@ -54,16 +54,17 @@ import kotlin.concurrent.thread
  *   prompt says "relay", Allow with Remember ticked gives a code (and nothing is
  *   remembered), Deny refuses, each sender gets an address of its own, and
  *   after each refusal the next ID comes later;
- * - a Rust receiver parks (the real `SignalingServer`, fed the pipe); a Kotlin
- *   sender uses the ID, runs unpinned TLS and WebSocket through the pipe, and its
- *   `SessionRequest` reaches the Rust server, which answers.
+ * - a Rust receiver parks (the real `SignalingServer`, fed the pipe); the app's
+ *   sender (`core-sender`'s [ShareSender]) uses the ID, runs unpinned TLS and
+ *   signaling through the pipe, and its `SessionRequest` reaches the Rust server,
+ *   which answers; nothing remembered is looked up.
  *
  * Skipped unless `-Popenplay.rustRelay`, `-Popenplay.rustReachProbe` and
  * `-Popenplay.jniLib` name the built binaries; `scripts/android-reach-interop`
  * builds all three and runs this class.
  *
- * No byte bridge: the receiver's server is fed the pipe itself, and the Kotlin
- * sender runs TLS straight over its pipe ([PipeSocket]).
+ * No byte bridge: the receiver's server is fed the pipe itself, and the sender
+ * runs TLS straight over its pipe.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class RustRelayInteropTest {
@@ -81,24 +82,30 @@ class RustRelayInteropTest {
             "set -Popenplay.rustRelay, -Popenplay.rustReachProbe and -Popenplay.jniLib",
         )
         Pairing.load(File(jniLib).absoluteFile)
+        val (process, url) = launchRelay(relayLog)
+        relayProcess = process
+        relayUrl = url
+        println("relay ${File(relayBinary).name} on $relayUrl")
+    }
+
+    /** Starts one relay on a free loopback port and waits till it listens. */
+    private fun launchRelay(into: StringBuffer): kotlin.Pair<Process, String> {
         val port = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
-        relayUrl = "ws://127.0.0.1:$port"
-        relayProcess = ProcessBuilder(File(relayBinary).absolutePath, "--listen", "127.0.0.1:$port", "--refusal-delay-ms", "50")
+        val process = ProcessBuilder(File(relayBinary).absolutePath, "--listen", "127.0.0.1:$port", "--refusal-delay-ms", "50")
             .redirectErrorStream(true)
             .start()
-        thread(isDaemon = true) { relayProcess.inputStream.bufferedReader().forEachLine { relayLog.append(it).append('\n') } }
+        thread(isDaemon = true) { process.inputStream.bufferedReader().forEachLine { into.append(it).append('\n') } }
         val deadline = System.nanoTime() + 20_000_000_000
         while (true) {
             try {
                 Socket("127.0.0.1", port).close()
-                break
+                return process to "ws://127.0.0.1:$port"
             } catch (e: java.io.IOException) {
-                check(relayProcess.isAlive) { "the relay exited: $relayLog" }
-                check(System.nanoTime() < deadline) { "the relay did not listen: $relayLog" }
+                check(process.isAlive) { "the relay exited: $into" }
+                check(System.nanoTime() < deadline) { "the relay did not listen: $into" }
                 Thread.sleep(50)
             }
         }
-        println("relay ${File(relayBinary).name} on $relayUrl")
     }
 
     @AfterAll
@@ -165,15 +172,18 @@ class RustRelayInteropTest {
                 session.setReach(true)
                 val views = LinkedBlockingQueue<kotlin.Pair<Long, ReachView>>()
                 val timing = ReachTiming(afterCastMs = 50, firstMs = 300, maxMs = 2_000, settleMs = 20_000, pollMs = 20)
-                val place = ReachPlace(
-                    client(),
+                // The app's own controller: it turns the gate's Reach on and off and holds the place.
+                val reach = ReachReceiver(
                     server::feed,
+                    { session.setReach(it) },
                     { session.admitted.filter { it.viaRelay }.map { it.connection }.toSet() },
                     { false },
                     { views += System.nanoTime() / 1_000_000 to it },
                     timing,
-                ).start()
-                place.use {
+                    offGraceMs = 500,
+                )
+                reach.turnOn(ReachSettings.parse(relayUrl, ""))
+                reach.use {
                     fun nextId(): ReachId = generateSequence { views.poll(20, TimeUnit.SECONDS) ?: error("no ID") }
                         .map { it.second }.filterIsInstance<ReachView.Ready>().first().id
                     fun nextPause(): Long = generateSequence { views.poll(20, TimeUnit.SECONDS) ?: error("no pause") }
@@ -227,6 +237,36 @@ class RustRelayInteropTest {
 
                     val peers = generateSequence { requests.poll(1, TimeUnit.SECONDS) }.take(3).toList()
                     assertEquals(3, peers.size)
+                    nextPause()
+
+                    // 4. Reach turned off with the prompt up: the gate says no, the prompt goes,
+                    // and the ID is gone.
+                    val lines4 = runProbe("sender", relayUrl, nextId().toText())
+                    val seen4 = mutableListOf<String>()
+                    lines4.until("SENT ", seen4)
+                    prompt()
+                    screen.clear()
+                    reach.turnOff()
+                    assertEquals("""{"type":"session_reject","reason":"denied"}""", lines4.until("RECEIVED ", seen4))
+                    assertEquals("0", lines4.until("EXIT ", seen4))
+                    assertEquals(GateStatus.Waiting, screen.poll(10, TimeUnit.SECONDS))
+                    assertEquals(ReachView.Off, reach.view)
+
+                    // 5. A relay which dies with the prompt up takes the prompt with it.
+                    val (dying, dyingUrl) = launchRelay(StringBuffer())
+                    try {
+                        reach.turnOn(ReachSettings.parse(dyingUrl, ""))
+                        val lines5 = runProbe("sender", dyingUrl, nextId().toText())
+                        val seen5 = mutableListOf<String>()
+                        lines5.until("SENT ", seen5)
+                        prompt()
+                        screen.clear()
+                        dying.destroyForcibly()
+                        assertEquals(GateStatus.Waiting, screen.poll(20, TimeUnit.SECONDS))
+                        reach.turnOff()
+                    } finally {
+                        dying.destroyForcibly()
+                    }
                     assertTrue(peers.all { it.viaFeed }, "every relayed request is marked as fed")
                     assertEquals(3, peers.map { it.peer }.toSet().size, "two relayed senders shared an address: ${peers.map { it.peer }}")
                     assertEquals(0, remembered.get(), "a relayed sender was remembered")
@@ -245,33 +285,44 @@ class RustRelayInteropTest {
         val fingerprint = lines.until("FINGERPRINT ", seen)
         val target = ReachTarget.typed(relayUrl, lines.until("ID ", seen))
 
-        val pipe = target.connect(client())
-        val seenFingerprint = arrayOfNulls<String>(1)
-        val inner = tlsOverPipe(pipe, seenFingerprint)
-        val ws = ClientWebSocket.open(inner, inner.inputStream, inner.outputStream, "openplay.invalid", "/", 64 * 1024)
-        // Unpinned: the certificate seen through the relay is the Rust receiver's own.
-        assertEquals(fingerprint, seenFingerprint[0])
-
-        val request = SignalingMessage.SessionRequest(
-            senderId = "kotlin-reach",
-            displayName = "Kotlin over Reach",
-            protocolVersion = 3u,
-            capabilities = Capabilities(listOf("h264"), emptyList(), null, 30u, true),
-            paired = false,
-        )
-        ws.sendText(SignalingCodec.encode(request))
+        // The app's own sender: unpinned TLS and signaling through the pipe, and the handshake.
+        val control = object : ShareControl {
+            override fun isStopped() = false
+            override fun requestCode() = Unit
+            override fun takeCode(): String? = null
+        }
+        var seenFingerprint: String? = null
+        val opened = kotlin.concurrent.thread {
+            val receiver = ReceiverTarget.Reach(target)
+            val answer = ShareSender(JniSenderPairing(), "kotlin-reach", untouchable, connect = { t, log ->
+                SignalingConnection.connect(t, log).also { seenFingerprint = it.fingerprint }
+            }).open(receiver, ShareOffer("Kotlin over Reach"), control)
+            answered.put(answer)
+        }
         lines.until("CONNECTED", seen)
-        assertEquals(SignalingCodec.encode(request), lines.until("RECEIVED ", seen))
+        val request = SignalingCodec.read(lines.until("RECEIVED ", seen)) as SignalingMessage.SessionRequest
+        assertEquals("Kotlin over Reach", request.displayName)
+        assertFalse(request.paired, "nothing remembered is used through a relay")
         assertEquals("true", lines.until("VIA_FEED ", seen))
 
-        val reply = generateSequence { ws.next() }.first { it.opcode == ClientWebSocket.OP_TEXT }
-        assertEquals(SignalingMessage.SessionReject(RejectReason.BUSY), SignalingCodec.read(reply.text()))
+        val answer = answered.poll(30, TimeUnit.SECONDS)
+        assertEquals(OpenResult.NotNow::class.java, answer?.javaClass, "the probe answers busy: $answer")
+        // Unpinned: the certificate seen through the relay is the Rust receiver's own.
+        assertEquals(fingerprint, seenFingerprint)
         assertEquals("0", lines.until("EXIT ", seen))
-        ws.abort()
+        opened.join(5_000)
 
         // The typed ID works once, here and at the relay.
         val used = kotlin.runCatching { target.connect(client()) }.exceptionOrNull() as ReachException
         assertEquals(ReachError.USED, used.error)
+    }
+
+    private val answered = LinkedBlockingQueue<OpenResult>()
+
+    private val untouchable = object : RememberedReceivers {
+        override fun secret(fingerprint: String): ByteArray = error("a remembered secret was looked up over Reach")
+        override fun remember(fingerprint: String, secret: ByteArray) = error("remembered over Reach")
+        override fun forget(fingerprint: String) = error("forgotten over Reach")
     }
 
     @Test
@@ -305,42 +356,5 @@ class RustRelayInteropTest {
             assertArrayEquals(payload, pipe.inputStream.readNBytes(payload.size))
         }
         echoed.join(5_000)
-    }
-
-    /** TLS client, trusting any certificate and noting its fingerprint, straight over the pipe. */
-    private fun tlsOverPipe(pipe: RelayPipe, seen: Array<String?>): SSLSocket {
-        val trustAndNote = object : X509TrustManager {
-            override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) = throw UnsupportedOperationException()
-            override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
-                seen[0] = Fingerprint.of(chain[0].encoded)
-            }
-            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-        }
-        val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trustAndNote), null) }
-        return (context.socketFactory.createSocket(PipeSocket(pipe), "openplay.invalid", 0, true) as SSLSocket).apply {
-            startHandshake()
-        }
-    }
-
-    /** The pipe dressed as a connected socket, for the JDK's TLS (as core-net does for a fed stream). */
-    private class PipeSocket(private val pipe: RelayPipe) : Socket() {
-        @Volatile
-        private var closed = false
-
-        override fun getInputStream(): InputStream = pipe.inputStream
-        override fun getOutputStream(): OutputStream = pipe.outputStream
-        override fun isConnected() = true
-        override fun isClosed() = closed
-        override fun getInetAddress(): InetAddress = InetAddress.getLoopbackAddress()
-        override fun getPort() = 0
-        override fun setSoTimeout(timeout: Int) = Unit
-        override fun getSoTimeout() = 0
-        override fun setSoLinger(on: Boolean, linger: Int) = Unit
-        override fun shutdownInput() = Unit
-        override fun shutdownOutput() = Unit
-        override fun close() {
-            closed = true
-            pipe.abort()
-        }
     }
 }
