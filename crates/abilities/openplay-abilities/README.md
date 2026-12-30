@@ -6,8 +6,9 @@ book (issue #83).
 
 > **Status: built.** Both apps use Quick Send and Shared Clipboard. Both use
 > the Files grant and the `quick_send` module (`net/files.rs`,
-> `casting/openplay/files.rs`): no file has been sent between two running apps
-> or two machines. Both use the Clipboard grant and `clipboard`
+> `casting/openplay/files.rs`): files went between two machines by hand on 30
+> December 2026 with no cast running (`docs/evidence/quick-send-files-only/`),
+> never during a cast. Both use the Clipboard grant and `clipboard`
 > (`net/clipboard.rs`, `casting/openplay/clipboard.rs`), on demand only, run
 > only in tests. The rule that a copy marked secret by a password manager is
 > not sent is tested here, but the apps cannot see that mark yet
@@ -179,7 +180,8 @@ The receiver app calls it (`openplay-receiver/src/net/files.rs`): it asks
 "allow this device to send you files?", then "accept these files?", and saves
 into Downloads. The sender app calls it too
 (`openplay-sender/src/casting/openplay/files.rs`): "Send files" on a live
-OpenPlay cast. No file has moved between two running apps or two machines. Design and the remaining steps:
+OpenPlay cast. Tried between two machines only without a cast
+(`docs/evidence/quick-send-files-only/`). Design and the remaining steps:
 [`docs/quick-send-design.md`](../../../docs/quick-send-design.md).
 
 ## Not built

@@ -75,10 +75,12 @@ impl SenderApp {
         }
     }
 
-    /// The running casts as `(key, name)`, for the tray.
+    /// The running casts as `(key, name)`, for the tray. A session for
+    /// files only is not one: nothing of the screen is shared in it.
     pub fn running_casts(&self) -> Vec<(String, String)> {
         self.casts
             .iter()
+            .filter(|c| !c.files_only)
             .map(|c| (c.key.clone(), c.name.clone()))
             .collect()
     }

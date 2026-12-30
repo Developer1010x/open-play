@@ -101,6 +101,11 @@ pub struct SenderApp {
 
     // DLNA TVs ("Play a file")
     media: media::MediaState,
+
+    /// What the file chooser of "Quick Send" gives back, for a receiver with
+    /// no cast. The chooser runs on the runtime, the session starts here.
+    quick_send_tx: std_mpsc::Sender<files::Chosen>,
+    quick_send_rx: std_mpsc::Receiver<files::Chosen>,
 }
 
 /// One cast which is running or starting.
@@ -114,6 +119,8 @@ struct Cast {
     status_rx: std_mpsc::Receiver<String>,
     /// Text typed so far in the approval code box.
     code_input: String,
+    /// Quick Send without a cast: only files go, and nothing is shared.
+    files_only: bool,
 }
 
 impl SenderApp {
@@ -212,6 +219,7 @@ impl SenderApp {
         }
 
         let media = media::MediaState::start(&tokio_rt);
+        let (quick_send_tx, quick_send_rx) = std_mpsc::channel();
 
         let remembered_path = crate::remembered::default_path();
         let mut receivers = HashMap::new();
@@ -254,6 +262,8 @@ impl SenderApp {
             reach: Default::default(),
             remembered_path,
             media,
+            quick_send_tx,
+            quick_send_rx,
         }
     }
     /// Takes in what the discovery and cast threads have sent. The combined app
@@ -261,12 +271,14 @@ impl SenderApp {
     pub fn poll(&mut self) {
         self.poll_discovery();
         self.poll_status();
+        self.poll_quick_send();
         self.media.poll();
     }
 
-    /// Tells if anything is being shared now.
+    /// Tells if anything is being shared now. Sending files without a cast
+    /// shares nothing.
     pub fn is_casting(&self) -> bool {
-        !self.casts.is_empty()
+        self.casts.iter().any(|cast| !cast.files_only)
     }
 }
 
@@ -300,7 +312,7 @@ impl eframe::App for SenderApp {
         // Discovery and status come from other threads, so we check again after
         // some time. Redrawing all the time would use up CPU and GPU which the
         // encoder needs.
-        ctx.request_repaint_after(Duration::from_millis(if self.is_casting() {
+        ctx.request_repaint_after(Duration::from_millis(if !self.casts.is_empty() {
             200
         } else {
             500

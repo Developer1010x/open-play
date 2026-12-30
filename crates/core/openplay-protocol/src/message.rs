@@ -16,6 +16,14 @@ pub enum SignalingMessage {
         /// The sender already has a saved secret for this receiver.
         #[serde(default)]
         paired: bool,
+        /// The sender asks for a session with no picture and no sound, only
+        /// data channels ("Quick Send" without a cast). Left out when false,
+        /// so a cast request is the same bytes as before. A files-only
+        /// sender also sends an empty `video_codecs`: a receiver that does not
+        /// know this field then refuses with `NoCompatibleCodecs` before it
+        /// asks anyone, and never shows a prompt about a screen.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        files_only: bool,
     },
     SessionAccept {
         receiver_id: String,
@@ -540,6 +548,7 @@ mod tests {
             protocol_version: 1,
             capabilities: Capabilities::default(),
             paired: false,
+            files_only: false,
         };
         let json = serde_json::to_string(&msg).unwrap();
         assert!(json.contains("\"type\":\"session_request\""));

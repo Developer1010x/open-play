@@ -311,8 +311,9 @@ mod tests {
         for via_relay in [true, false] {
             window.remember = true; // must not carry over to a relayed sender
             let mut prompt = |ctx: &egui::Context| {
-                egui::CentralPanel::default()
-                    .show(ctx, |ui| window.consent(ui, "Someone", id, via_relay));
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    window.consent(ui, "Someone", id, via_relay, false)
+                });
             };
             let _ = ctx.run(Default::default(), &mut prompt);
             let output = ctx.run(Default::default(), &mut prompt);

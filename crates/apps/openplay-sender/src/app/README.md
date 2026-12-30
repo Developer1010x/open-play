@@ -12,7 +12,7 @@ The sender's egui window, `SenderApp`. Each part of the window has its own file.
 | `add_dialog.rs` | The "Add a receiver" dialog, for a receiver typed in by address and port. |
 | `reach_dialog.rs` | The "Reach ID" dialog: one cast to a receiver on another network. |
 | `actions.rs` | What shortcuts, and the PC app's tray, do on the sharing side. |
-| `files.rs` | Quick Send in the window: choosing files for the receiver of a live OpenPlay cast, and showing how the sending goes. |
+| `files.rs` | Quick Send in the window: choosing files for the receiver of a live OpenPlay cast, or for an OpenPlay receiver with no cast, and showing how the sending goes. |
 | `file_dialog.rs` | The Windows "choose files" window, for Quick Send. |
 | `file_dialog_macos.rs` | The macOS "choose files" window, for Quick Send: an `NSOpenPanel` shown by the app's own process, from the main thread. |
 | `clipboard.rs` | Shared Clipboard in the window: "Share clipboard", "Send clipboard", and putting the receiver's text on the clipboard. |

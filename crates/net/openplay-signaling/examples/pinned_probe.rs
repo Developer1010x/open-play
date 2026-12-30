@@ -60,6 +60,7 @@ async fn main() -> ExitCode {
         protocol_version: PROTOCOL_VERSION,
         capabilities: Capabilities::default(),
         paired: false,
+        files_only: false,
     };
     println!(
         "SENT {}",

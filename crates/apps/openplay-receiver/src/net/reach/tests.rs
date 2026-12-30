@@ -179,6 +179,7 @@ impl Sender {
             protocol_version: PROTOCOL_VERSION,
             capabilities: Capabilities::default(),
             paired: false,
+            files_only: false,
         };
         self.to.send(request).await.unwrap();
     }
@@ -447,6 +448,7 @@ async fn only_a_relayed_session_gets_the_stun_server() {
             Capabilities::default(),
             "sender".into(),
             false,
+            false,
         );
         let pending = session.pending.remove(&id).expect("a pending request");
         session.admit(id, pending);
@@ -505,6 +507,7 @@ fn with_cast(via_relay: bool) -> (SessionLoop, SharedStatus, mpsc::Receiver<Sign
         frame: SharedFrame::default(),
         connected: false,
         via_relay,
+        files_only: false,
         direct_by: via_relay.then(|| Instant::now() + STEP),
         disconnected_since: None,
     });
@@ -566,6 +569,7 @@ async fn a_hostile_name_through_the_relay_never_reaches_the_prompt() {
         protocol_version: PROTOCOL_VERSION,
         capabilities: Capabilities::default(),
         paired: false,
+        files_only: false,
     };
     to.send(request("Your\u{202E}IT desk")).await.unwrap();
     to.send(request("Plain")).await.unwrap();

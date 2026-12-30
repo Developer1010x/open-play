@@ -59,6 +59,8 @@ pub enum Status {
         connection: ConnectionId,
         /// It came over the internet through a relay, not from this network.
         via_relay: bool,
+        /// It asks to send files only: no picture and no sound will come.
+        files_only: bool,
     },
     /// Approved. Waiting for the code below to be typed at the sender.
     ShowingCode {
@@ -108,6 +110,9 @@ pub struct Tile {
     pub audio_only: bool,
     /// Volume and mute of this sender's sound. `None` until the pipeline exists.
     pub audio: Option<AudioControl>,
+    /// The sender was let in to send files only ("Quick Send" without a
+    /// cast): no picture and no sound will ever come on this session.
+    pub files_only: bool,
 }
 
 /// All the senders on screen now, in the order they joined.
@@ -669,6 +674,9 @@ struct Pending {
     sender_id: String,
     /// Sender says it has a remembered secret for us.
     paired: bool,
+    /// It asked for a session with data channels only. Shown on the prompt
+    /// and enforced on its offer.
+    files_only: bool,
     remember: bool,
     stage: Stage,
 }
@@ -701,6 +709,9 @@ struct Active {
     connected: bool,
     /// It came through a relay (Reach).
     via_relay: bool,
+    /// Let in to send files only. An offer with a picture or sound on this
+    /// session is refused: the person was asked about files, not a screen.
+    files_only: bool,
     /// Reach only: when to give up on reaching the sender directly. `None` once the
     /// media link was up.
     direct_by: Option<std::time::Instant>,

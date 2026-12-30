@@ -348,7 +348,9 @@ class Gate(
             deliver(connection, SignalingMessage.SessionReject(RejectReason.VERSION_MISMATCH))
             return
         }
-        if ("h264" !in r.capabilities.videoCodecs) {
+        // A files-only request is not served here: refused, whatever codecs it
+        // names, so nobody is asked about a cast for it.
+        if (r.filesOnly || "h264" !in r.capabilities.videoCodecs) {
             deliver(connection, SignalingMessage.SessionReject(RejectReason.NO_COMPATIBLE_CODECS))
             return
         }
