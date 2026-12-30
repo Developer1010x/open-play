@@ -1,0 +1,306 @@
+//! The property lists of `/Discover` and `/Ask`: what is read from a sender
+//! and what is answered. Every key name here is FROM MEMORY of the public
+//! descriptions of the protocol and unconfirmed against an Apple device
+//! (see the crate README).
+
+use std::io::Cursor;
+
+use openplay_abilities::quick_send::sanitize_file_name;
+use openplay_protocol::check_name;
+use plist::{Dictionary, Value};
+
+/// Why a body was refused. Never holds what the sender sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum MessageError {
+    #[error("the body is not a binary property list with a dictionary")]
+    NotAPlist,
+    #[error("the sender's name is not one that can be shown")]
+    BadSenderName,
+    #[error("the offer names no file")]
+    NoFiles,
+    #[error("the offer names too many files")]
+    TooManyFiles,
+    #[error("a file entry is not a dictionary with a name")]
+    BadFileEntry,
+    #[error("a file name is not a plain file name")]
+    BadFileName,
+    #[error("two files of the offer have the same name")]
+    DuplicateFileName,
+}
+
+/// One file or folder of an offer. The name went through Quick Send's
+/// `sanitize_file_name`, so it is one plain file name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfferedFile {
+    pub name: String,
+    pub is_folder: bool,
+}
+
+/// What `/Ask` announced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    /// The name the sender gave itself, checked with `check_name`. `None`
+    /// when it sent none. Nothing proves it: show it as the sender's claim.
+    pub sender_name: Option<String>,
+    pub files: Vec<OfferedFile>,
+}
+
+/// A body must be a binary property list whose top object is a dictionary.
+/// XML and other forms the `plist` crate would also read are refused: the
+/// protocol does not use them.
+fn dictionary(body: &[u8]) -> Result<Dictionary, MessageError> {
+    if !body.starts_with(b"bplist00") {
+        return Err(MessageError::NotAPlist);
+    }
+    Value::from_reader(Cursor::new(body))
+        .ok()
+        .and_then(Value::into_dictionary)
+        .ok_or(MessageError::NotAPlist)
+}
+
+/// Checks the body of `/Discover`. Nothing in it is used: in the open
+/// "Everyone" mode the receiver answers the same to everyone. A body with
+/// no bytes is allowed.
+pub fn parse_discover(body: &[u8]) -> Result<(), MessageError> {
+    if body.is_empty() {
+        return Ok(());
+    }
+    dictionary(body).map(|_| ())
+}
+
+/// Reads the body of `/Ask`. `max_files` bounds the list before any name is
+/// looked at.
+pub fn parse_ask(body: &[u8], max_files: usize) -> Result<Offer, MessageError> {
+    let dict = dictionary(body)?;
+    let sender_name = match dict.get("SenderComputerName") {
+        None => None,
+        Some(v) => {
+            let name = v.as_string().ok_or(MessageError::BadSenderName)?;
+            check_name("SenderComputerName", name).map_err(|_| MessageError::BadSenderName)?;
+            Some(name.to_string())
+        }
+    };
+    let list = match dict.get("Files") {
+        None => return Err(MessageError::NoFiles),
+        Some(v) => v.as_array().ok_or(MessageError::BadFileEntry)?,
+    };
+    if list.is_empty() {
+        return Err(MessageError::NoFiles);
+    }
+    if list.len() > max_files {
+        return Err(MessageError::TooManyFiles);
+    }
+    let mut files: Vec<OfferedFile> = Vec::with_capacity(list.len());
+    for entry in list {
+        let entry = entry.as_dictionary().ok_or(MessageError::BadFileEntry)?;
+        // The path in the archive when there is one, else the shown name.
+        let raw = match entry.get("FileBomPath").or_else(|| entry.get("FileName")) {
+            Some(v) => v.as_string().ok_or(MessageError::BadFileEntry)?,
+            None => return Err(MessageError::BadFileEntry),
+        };
+        let raw = raw.strip_prefix("./").unwrap_or(raw);
+        let name = sanitize_file_name(raw).map_err(|_| MessageError::BadFileName)?;
+        if files.iter().any(|f| f.name == name) {
+            return Err(MessageError::DuplicateFileName);
+        }
+        let is_folder = match entry.get("FileIsDirectory") {
+            None => false,
+            Some(v) => v.as_boolean().ok_or(MessageError::BadFileEntry)?,
+        };
+        files.push(OfferedFile { name, is_folder });
+    }
+    Ok(Offer { sender_name, files })
+}
+
+fn to_bytes(dict: Dictionary) -> Vec<u8> {
+    let mut out = Vec::new();
+    // Writing to a Vec cannot fail, and every value here is a string or data.
+    let _ = Value::Dictionary(dict).to_writer_binary(&mut out);
+    out
+}
+
+fn names(name: &str, model: &str) -> Dictionary {
+    let mut dict = Dictionary::new();
+    dict.insert("ReceiverComputerName".into(), Value::String(name.into()));
+    dict.insert("ReceiverModelName".into(), Value::String(model.into()));
+    dict
+}
+
+/// The answer to `/Discover`: our name and model, and no identity record
+/// (that is what "Everyone" mode means for a receiver).
+pub fn discover_answer(name: &str, model: &str) -> Vec<u8> {
+    let mut dict = names(name, model);
+    dict.insert(
+        "ReceiverMediaCapabilities".into(),
+        Value::Data(br#"{"Version":1}"#.to_vec()),
+    );
+    to_bytes(dict)
+}
+
+/// The answer to an accepted `/Ask`.
+pub fn ask_answer(name: &str, model: &str) -> Vec<u8> {
+    to_bytes(names(name, model))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ask(sender: Option<&str>, files: &[(&str, Option<&str>, bool)]) -> Vec<u8> {
+        let mut dict = Dictionary::new();
+        if let Some(s) = sender {
+            dict.insert("SenderComputerName".into(), Value::String(s.into()));
+        }
+        let list = files
+            .iter()
+            .map(|(name, bom, dir)| {
+                let mut f = Dictionary::new();
+                f.insert("FileName".into(), Value::String((*name).into()));
+                if let Some(b) = bom {
+                    f.insert("FileBomPath".into(), Value::String((*b).into()));
+                }
+                f.insert("FileIsDirectory".into(), Value::Boolean(*dir));
+                Value::Dictionary(f)
+            })
+            .collect();
+        dict.insert("Files".into(), Value::Array(list));
+        to_bytes(dict)
+    }
+
+    #[test]
+    fn a_plain_offer_is_read() {
+        let body = ask(
+            Some("Ann's phone"),
+            &[("a.jpg", Some("./a.jpg"), false), ("Trip", None, true)],
+        );
+        let offer = parse_ask(&body, 100).unwrap();
+        assert_eq!(offer.sender_name.as_deref(), Some("Ann's phone"));
+        assert_eq!(
+            offer.files,
+            [
+                OfferedFile {
+                    name: "a.jpg".into(),
+                    is_folder: false
+                },
+                OfferedFile {
+                    name: "Trip".into(),
+                    is_folder: true
+                },
+            ]
+        );
+        assert_eq!(
+            parse_ask(&ask(None, &[("a", None, false)]), 100)
+                .unwrap()
+                .sender_name,
+            None
+        );
+    }
+
+    #[test]
+    fn hostile_names_are_refused_not_repaired() {
+        for bad in [
+            "../a",
+            "/etc/passwd",
+            "a/b",
+            "..",
+            "C:\\x",
+            "a\u{202e}gpj.exe",
+        ] {
+            assert_eq!(
+                parse_ask(&ask(Some("x"), &[(bad, None, false)]), 100),
+                Err(MessageError::BadFileName),
+                "{bad:?}"
+            );
+            assert_eq!(
+                parse_ask(&ask(Some("x"), &[("ok", Some(bad), false)]), 100),
+                Err(MessageError::BadFileName),
+                "{bad:?}"
+            );
+        }
+        for bad in ["", "a\nb", "a\u{202e}b", &"n".repeat(65)] {
+            assert_eq!(
+                parse_ask(&ask(Some(bad), &[("a", None, false)]), 100),
+                Err(MessageError::BadSenderName),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn counts_and_duplicates_are_checked() {
+        assert_eq!(
+            parse_ask(&ask(Some("x"), &[]), 100),
+            Err(MessageError::NoFiles)
+        );
+        let many: Vec<String> = (0..4).map(|i| format!("f{i}")).collect();
+        let many: Vec<_> = many.iter().map(|n| (n.as_str(), None, false)).collect();
+        assert!(parse_ask(&ask(Some("x"), &many), 4).is_ok());
+        assert_eq!(
+            parse_ask(&ask(Some("x"), &many), 3),
+            Err(MessageError::TooManyFiles)
+        );
+        assert_eq!(
+            parse_ask(
+                &ask(Some("x"), &[("a", None, false), ("b", Some("./a"), false)]),
+                100
+            ),
+            Err(MessageError::DuplicateFileName)
+        );
+    }
+
+    #[test]
+    fn malformed_bodies_are_refused() {
+        let good = ask(Some("x"), &[("a", None, false)]);
+        // Every cut of a good body, and a body that is not a property list.
+        for cut in 0..good.len() {
+            assert!(parse_ask(&good[..cut], 100).is_err(), "cut at {cut}");
+        }
+        for bad in [
+            &b""[..],
+            b"bplist00",
+            b"<?xml version=\"1.0\"?><plist><dict/></plist>",
+            b"bplist00\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff",
+        ] {
+            assert_eq!(parse_ask(bad, 100), Err(MessageError::NotAPlist));
+        }
+        // A list, not a dictionary, at the top.
+        let mut list = Vec::new();
+        Value::Array(vec![Value::String("x".into())])
+            .to_writer_binary(&mut list)
+            .unwrap();
+        assert_eq!(parse_ask(&list, 100), Err(MessageError::NotAPlist));
+        assert_eq!(parse_discover(&list), Err(MessageError::NotAPlist));
+        assert_eq!(parse_discover(b""), Ok(()));
+        assert_eq!(parse_discover(&good), Ok(()));
+
+        // Wrong types where a string, a list or a flag is expected.
+        let mut dict = Dictionary::new();
+        dict.insert("SenderComputerName".into(), Value::Integer(7.into()));
+        assert_eq!(
+            parse_ask(&to_bytes(dict), 100),
+            Err(MessageError::BadSenderName)
+        );
+        let mut dict = Dictionary::new();
+        dict.insert("Files".into(), Value::String("a".into()));
+        assert_eq!(
+            parse_ask(&to_bytes(dict), 100),
+            Err(MessageError::BadFileEntry)
+        );
+        let mut dict = Dictionary::new();
+        dict.insert("Files".into(), Value::Array(vec![Value::Boolean(true)]));
+        assert_eq!(
+            parse_ask(&to_bytes(dict), 100),
+            Err(MessageError::BadFileEntry)
+        );
+    }
+
+    #[test]
+    fn answers_are_binary_property_lists_with_no_identity() {
+        let d = dictionary(&discover_answer("Den PC", "OpenPlay")).unwrap();
+        assert_eq!(d["ReceiverComputerName"].as_string(), Some("Den PC"));
+        assert_eq!(d["ReceiverModelName"].as_string(), Some("OpenPlay"));
+        assert!(!d.contains_key("ReceiverRecordData"));
+        let a = dictionary(&ask_answer("Den PC", "OpenPlay")).unwrap();
+        assert_eq!(a.len(), 2);
+    }
+}
