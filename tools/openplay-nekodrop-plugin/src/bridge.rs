@@ -34,6 +34,7 @@ const WRONG_TOKEN: &str = "The token in this plugin's settings is not the one Op
 const CLOSED: &str = "OpenPlay closed the connection";
 const BAD_REQUEST: &str = "The request for this send could not be read";
 const NOT_A_FILE: &str = "Only files can be sent, no folders and no links";
+const ELSEWHERE: &str = "Only a file on a drive of this PC can be sent";
 const UNREADABLE: &str = "A file could not be read";
 const BAD_NAME: &str = "OpenPlay does not take a file with such a name";
 const TOO_MANY: &str = "Too many files for one send (100 at most)";
@@ -306,6 +307,7 @@ impl<W: Write> Bridge<W> {
                 Err(Refused::NotAFile) => return self.fail(&host, NOT_A_FILE),
                 Err(Refused::Unreadable) => return self.fail(&host, UNREADABLE),
                 Err(Refused::Name) => return self.fail(&host, BAD_NAME),
+                Err(Refused::Elsewhere) => return self.fail(&host, ELSEWHERE),
             };
             total = total.saturating_add(item.size);
             if total > limits.max_total_bytes {

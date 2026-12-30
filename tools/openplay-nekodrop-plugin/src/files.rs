@@ -4,6 +4,8 @@
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
+#[cfg(any(windows, test))]
+use std::path::Prefix;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use openplay_local_send::client::ClientWriter;
@@ -25,6 +27,41 @@ pub enum Refused {
     Unreadable,
     /// Its name is not text.
     Name,
+    /// Not on a drive of this PC: another computer, a device, a pipe, or a
+    /// second stream of a file.
+    Elsewhere,
+}
+
+/// The rule for a path on Windows, where a path can also name another
+/// computer (`\\server\share`), a device or a pipe (`\\.\`), and a hidden
+/// second stream of a file (`name:stream`). Only a full path on a drive with
+/// a letter passes, `C:\...` or `\\?\C:\...`, with no colon in the file name.
+#[cfg(any(windows, test))]
+fn is_on_a_drive(prefix: Option<Prefix<'_>>, rooted: bool, name: &str) -> bool {
+    matches!(prefix, Some(Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+        && rooted
+        && !name.contains(':')
+}
+
+/// Whether `path` is in a place files are taken from: on Windows a drive of
+/// this PC, elsewhere anywhere.
+fn may_be_opened(path: &Path, name: &str) -> bool {
+    #[cfg(windows)]
+    {
+        use std::path::Component;
+        let mut parts = path.components();
+        let prefix = match parts.next() {
+            Some(Component::Prefix(prefix)) => Some(prefix.kind()),
+            _ => None,
+        };
+        let rooted = matches!(parts.next(), Some(Component::RootDir));
+        is_on_a_drive(prefix, rooted, name)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (path, name);
+        true
+    }
 }
 
 /// Opens `path` for reading, if it is a plain file. A link is refused, not
@@ -35,6 +72,9 @@ pub fn open(path: &Path) -> Result<(FileItem, Outgoing), Refused> {
         .ok_or(Refused::NotAFile)?
         .to_str()
         .ok_or(Refused::Name)?;
+    if !may_be_opened(path, name) {
+        return Err(Refused::Elsewhere);
+    }
     let is_file = |meta: io::Result<std::fs::Metadata>| match meta {
         Ok(meta) if meta.is_file() => Ok(meta),
         Ok(_) => Err(Refused::NotAFile),
@@ -95,6 +135,69 @@ pub fn pump(writer: &ClientWriter, id: u64, files: Vec<Outgoing>, stop: &AtomicB
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn on_windows_only_a_full_path_on_a_lettered_drive_passes() {
+        use std::ffi::OsStr;
+        let (server, share) = (OsStr::new("server"), OsStr::new("share"));
+        assert!(is_on_a_drive(Some(Prefix::Disk(b'C')), true, "a.txt"));
+        assert!(is_on_a_drive(
+            Some(Prefix::VerbatimDisk(b'D')),
+            true,
+            "a.txt"
+        ));
+        let elsewhere = [
+            // \\server\share\a.txt and \\?\UNC\server\share\a.txt
+            Some(Prefix::UNC(server, share)),
+            Some(Prefix::VerbatimUNC(server, share)),
+            // \\.\pipe\a.txt, \\.\NUL, \\?\GLOBALROOT\...
+            Some(Prefix::DeviceNS(OsStr::new("pipe"))),
+            Some(Prefix::Verbatim(OsStr::new("GLOBALROOT"))),
+            // \a.txt and a.txt
+            None,
+        ];
+        for prefix in elsewhere {
+            assert!(!is_on_a_drive(prefix, true, "a.txt"), "{prefix:?}");
+        }
+        // C:a.txt is wherever the program happens to stand on C.
+        assert!(!is_on_a_drive(Some(Prefix::Disk(b'C')), false, "a.txt"));
+        // A second stream of a file.
+        assert!(!is_on_a_drive(
+            Some(Prefix::Disk(b'C')),
+            true,
+            "a.txt:hidden"
+        ));
+        assert!(!is_on_a_drive(
+            Some(Prefix::Disk(b'C')),
+            true,
+            "a.txt::$DATA"
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_path_to_another_computer_a_device_or_a_stream_is_not_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.txt");
+        std::fs::write(&file, b"hello").unwrap();
+        assert!(open(&file).is_ok());
+        let stream = format!("{}:hidden", file.display());
+        // Not every file system has streams; the rule is about the name.
+        let _ = std::fs::write(&stream, b"x");
+        for path in [
+            stream.as_str(),
+            r"\\.\pipe\openplay-test",
+            r"\\.\NUL",
+            r"\\localhost\C$\Windows\win.ini",
+            r"\\?\UNC\localhost\C$\Windows\win.ini",
+            r"\Windows\win.ini",
+            r"C:win.ini",
+            "a.txt",
+        ] {
+            let refused = open(Path::new(path)).map(|_| ()).unwrap_err();
+            assert_eq!(refused, Refused::Elsewhere, "{path}");
+        }
+    }
 
     #[test]
     fn only_a_plain_file_is_opened() {
