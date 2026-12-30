@@ -32,6 +32,7 @@ const NOT_RUNNING: &str =
     "OpenPlay does not answer. Start OpenPlay on this PC and switch on \"Quick Send from other programs\" in its settings";
 const WRONG_TOKEN: &str = "The token in this plugin's settings is not the one OpenPlay shows now";
 const ONE_AT_A_TIME: &str = "One send at a time: wait until the one before is over";
+const SAME_ID: &str = "NekoDrop used twice the id of a send that was not over; it was stopped";
 const CLOSED: &str = "OpenPlay closed the connection";
 const BAD_REQUEST: &str = "The request for this send could not be read";
 const NOT_A_FILE: &str = "Only files can be sent, no folders and no links";
@@ -159,7 +160,9 @@ impl<W: Write> Bridge<W> {
                 Event::Host(line) => self.host(line),
                 Event::Server(number, message) if self.is_current(number) => self.server(message),
                 Event::Closed(number) if self.is_current(number) => self.lost(),
-                Event::FileFailed(number, id) if self.is_current(number) => self.file_failed(id),
+                Event::FileFailed(number, id) if self.is_current(number) => {
+                    self.stop(id, UNREADABLE)
+                }
                 // News of a connection that is over.
                 Event::Server(..) | Event::Closed(_) | Event::FileFailed(..) => {}
             }
@@ -305,9 +308,12 @@ impl<W: Write> Bridge<W> {
 
     /// NekoDrop asks to send the files at these paths to a receiver.
     fn send(&mut self, host: SendId, peer: &Value, paths: &Value) {
-        if self.sends.iter().any(|open| open.host == host) {
-            log("A send with an id that is in use was ignored");
-            return;
+        // One id cannot name two sends. Left unanswered, NekoDrop would wait
+        // for ever; answered for the new one only, it would take the open one
+        // for failed while it went on. So the open one ends, for both sides.
+        if let Some(open) = self.sends.iter().find(|open| open.host == host) {
+            log("An id of an open send came again; that send was stopped");
+            return self.stop(open.id, SAME_ID);
         }
         // OpenPlay has one send open at a time. Refused here, a further one
         // opens no file and costs OpenPlay nothing.
@@ -451,20 +457,23 @@ impl<W: Write> Bridge<W> {
             }
         });
         if started.is_err() {
-            self.file_failed(id);
+            self.stop(id, UNREADABLE);
         }
     }
 
-    /// The bytes of a send cannot be had: it is taken back from OpenPlay.
-    fn file_failed(&mut self, id: u64) {
+    /// Ends a send from this side: NekoDrop is told why, and OpenPlay that it
+    /// is taken back.
+    fn stop(&mut self, id: u64, reason: &str) {
         let Some(place) = self.sends.iter().position(|open| open.id == id) else {
             return;
         };
         let over = self.sends.swap_remove(place);
         over.stop.store(true, Ordering::Relaxed);
         self.events
-            .send(&over.host, SendState::Failed, 0, 0, UNREADABLE);
-        self.say(|writer| writer.cancel(id));
+            .send(&over.host, SendState::Failed, 0, 0, reason);
+        if !over.cancelled {
+            self.say(|writer| writer.cancel(id));
+        }
     }
 }
 

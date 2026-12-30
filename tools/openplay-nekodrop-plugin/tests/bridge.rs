@@ -227,6 +227,14 @@ impl Plugin {
         }
     }
 
+    /// The plugin stops without another line.
+    fn is_over_with_no_more_events(&self) {
+        match self.lines.recv_timeout(PATIENCE) {
+            Err(RecvTimeoutError::Disconnected) => {}
+            other => panic!("not the end: {other:?}"),
+        }
+    }
+
     /// Ends it as NekoDrop does when it goes away: stdin closes.
     fn end(mut self) {
         self.input = None;
@@ -576,8 +584,6 @@ fn hostile_lines_are_passed_over_and_a_send_with_an_id_is_always_answered() {
     assert!(openplay.endpoint().question().is_none());
     plugin.send(json!("good"), &board, &[&path]);
     let question = openplay.question();
-    // The same id again while it is open is not a second send.
-    plugin.send(json!("good"), &board, &[&path]);
     openplay.endpoint().answer(question.ticket, true);
     let arrived = until("the file", || openplay.endpoint().take_arrived());
     openplay.endpoint().report(arrived.ticket, Report::Sent);
@@ -760,4 +766,29 @@ fn receivers_are_few_and_their_names_short_and_plain() {
     assert_eq!(shown, gone);
     plugin.say(&json!({"do": "quit"}));
     plugin.is_over();
+}
+
+#[test]
+fn an_id_used_again_while_its_send_is_open_ends_that_send_with_an_answer() {
+    let openplay = openplay();
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(dir.path(), "a.txt", b"hello");
+    let mut plugin = openplay.plugin();
+    let board = plugin.board();
+    let id = json!("twice");
+    plugin.send(id.clone(), &board, &[&path]);
+    plugin.state(&id, "sending");
+    openplay.question();
+    plugin.send(id.clone(), &board, &[&path]);
+    // One id cannot be two sends: NekoDrop is told it failed, and OpenPlay
+    // that it is taken back, so that both know the same.
+    assert!(plugin.failed(&id).contains("used twice"));
+    until("the question to go", || {
+        openplay.endpoint().question().is_none().then_some(())
+    });
+    // Nothing more is said about it.
+    plugin.say(&json!({"do": "cancel", "id": "twice"}));
+    plugin.say(&json!({"do": "look", "on": false}));
+    plugin.say(&json!({"do": "quit"}));
+    plugin.is_over_with_no_more_events();
 }
