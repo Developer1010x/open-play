@@ -843,8 +843,8 @@ fn send_as_owner(session: &mut SessionLoop, message: SignalingMessage) {
     );
 }
 
-/// Quick Send, Shared Clipboard, touch control, Camera Link and Notice Sync
-/// are wired (the last three are refused as unsupported where the system has
+/// Quick Send, Shared Clipboard, Pick Up, touch control, Camera Link and Notice
+/// Sync are wired (the last three are refused as unsupported where the system has
 /// no backend). An approved sender asking for any other ability is told so at
 /// once. Without an answer it would wait for a prompt
 /// that never comes.
@@ -3451,7 +3451,7 @@ fn a_files_only_session_can_ask_for_files_and_nothing_else() {
     if !openplay_pipeline::data_channels_available() {
         return;
     }
-    for kind in ["clipboard", "input", "camera", "notices"] {
+    for kind in ["clipboard", "input", "camera", "notices", "link"] {
         let mut session = loop_under_test();
         let _kept = join_files_only(&mut session, 1);
         let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();

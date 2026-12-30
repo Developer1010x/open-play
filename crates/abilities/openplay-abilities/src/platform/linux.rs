@@ -47,7 +47,7 @@ fn portal_error(e: ashpd::Error) -> ServiceError {
         ashpd::Error::PortalNotFound(_) => {
             ServiceError::Failed("this desktop has no OpenURI portal".to_string())
         }
-        _ => ServiceError::Failed("the OpenURI portal failed".to_string()),
+        _ => ServiceError::Failed("the OpenURI portal did not open it".to_string()),
     }
 }
 

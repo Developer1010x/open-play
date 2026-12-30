@@ -339,14 +339,20 @@ impl LocalSend {
     }
 
     /// Draws the question, if there is one and nothing else asks. Returns
-    /// `true` when Send was clicked.
-    pub(crate) fn question(&mut self, ctx: &egui::Context, covered: bool) -> bool {
+    /// `true` when Send was clicked, which it cannot be while this computer is
+    /// `controlled` by another device.
+    pub(crate) fn question(
+        &mut self,
+        ctx: &egui::Context,
+        covered: bool,
+        controlled: bool,
+    ) -> bool {
         let question = self.endpoint.as_ref().and_then(Endpoint::question);
         let (Some(question), false) = (question, covered) else {
             self.window.hide();
             return false;
         };
-        let answer = self.window.show(ctx, &question, Instant::now());
+        let answer = self.window.show(ctx, &question, controlled, Instant::now());
         if let (Some(send), Some(endpoint)) = (answer, &self.endpoint) {
             endpoint.answer(question.ticket, send);
         }
@@ -595,7 +601,9 @@ mod tests {
             };
             let mut sent = false;
             let ctx = self.ctx.clone();
-            let output = ctx.run(input, |ctx| sent |= self.local.question(ctx, covered));
+            let output = ctx.run(input, |ctx| {
+                sent |= self.local.question(ctx, covered, false)
+            });
             let mut texts = Vec::new();
             for shape in &output.shapes {
                 crate::local_send_question::tests::collect(&shape.shape, &mut texts);
@@ -819,6 +827,22 @@ mod tests {
         assert!(rig.frame(vec![], false).1.iter().any(|(t, _)| t == "Send"));
         assert!(rig.frame(vec![], true).1.iter().all(|(t, _)| t != "Send"));
         assert!(rig.local.has_question(), "it waits");
+    }
+
+    #[test]
+    fn a_question_is_not_drawn_while_a_link_waits() {
+        let mut rig = rig();
+        rig.local.switch(true);
+        let _program = rig.program();
+        for (link_waits, drawn) in [(true, false), (false, true)] {
+            let covered = crate::another_question(false, link_waits, false);
+            let mut texts = Vec::new();
+            for _ in 0..3 {
+                texts = rig.frame(vec![], covered).1;
+            }
+            assert_eq!(texts.iter().any(|(t, _)| t == "Send"), drawn);
+            assert!(rig.local.has_question(), "it waits");
+        }
     }
 
     /// Runs a send up to its session. The answer goes straight to the endpoint.

@@ -16,6 +16,7 @@ The sender's egui window, `SenderApp`. Each part of the window has its own file.
 | `file_dialog.rs` | The Windows "choose files" window, for Quick Send. |
 | `file_dialog_macos.rs` | The macOS "choose files" window, for Quick Send: an `NSOpenPanel` shown by the app's own process, from the main thread. |
 | `clipboard.rs` | Shared Clipboard in the window: "Share clipboard", "Send clipboard", and putting the receiver's text on the clipboard. |
+| `link.rs` | Pick Up in the window: the box for a link on the cast card, and the receiver's link that waits for Open or Dismiss. |
 | `media.rs` | "Play a file on a TV": DLNA MediaRenderers shown under the receiver list, each with a path box and Play, Pause and Stop. |
 
 For status and usage see [the README of `src/`](../README.md).
