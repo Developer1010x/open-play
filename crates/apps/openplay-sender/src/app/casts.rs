@@ -95,7 +95,12 @@ fn poll_cast(cast: &mut Cast) -> bool {
             // returned early). Without this the card and the receiver's slot
             // would stay for ever.
             Err(std_mpsc::TryRecvError::Disconnected) => {
-                cast.status = "Casting ended unexpectedly".to_string();
+                cast.status = if cast.files_only {
+                    "Quick Send ended unexpectedly"
+                } else {
+                    "Casting ended unexpectedly"
+                }
+                .to_string();
                 return true;
             }
         }

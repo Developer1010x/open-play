@@ -234,7 +234,8 @@ fn describe_rejection(reason: &RejectReason, files_only: bool) -> String {
         // requests sees only that, and one without data channels answers the
         // same way: neither can take files on their own.
         RejectReason::NoCompatibleCodecs if files_only => {
-            "This receiver cannot take files without a cast. It needs a newer OpenPlay".to_string()
+            "This receiver cannot take files without a cast. It may need a newer OpenPlay"
+                .to_string()
         }
         RejectReason::Denied if files_only => {
             "The person at the receiver declined the files".to_string()

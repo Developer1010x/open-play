@@ -40,7 +40,7 @@ impl ReceiverWindow {
         // or sound (`handle_offer`).
         let (question, detail) = if files_only {
             (
-                "Allow this device to send you files?",
+                "Allow this device to connect to send files?",
                 Some("It will not show its screen. You are asked again before any file is saved."),
             )
         } else {

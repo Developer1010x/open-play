@@ -237,7 +237,7 @@ fn start_files_only(
         return Ok(None);
     }
     pipeline.start()?;
-    let peer = WebRtcPeer::new(pipeline.webrtcbin(), Role::Offerer, events);
+    let peer = WebRtcPeer::new_offering_by_hand(pipeline.webrtcbin(), events);
     peer.create_offer();
     Ok(Some(peer))
 }

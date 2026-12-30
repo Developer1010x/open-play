@@ -146,6 +146,7 @@ Slices 3 and 4 can run in parallel after 2 (disjoint crates). Slice 1 first: it 
 
 ## 9. Decisions for the owner
 
+- **D1 was decided on 30 December 2026: B is built as well as A.** `SessionRequest.files_only`, no `PROTOCOL_VERSION` change; the intent is shown on the Allow prompt and the receiver holds the session to data channels. What follows is the question as it was asked.
 - **D1. Standalone files-only session (option B) or only within a live cast (A)?** Recommend A for v1; B later, because it needs an intent signal on the Allow prompt (`gate.rs` / `window/prompt.rs`) and a no-video session that is untested.
 - **D2. One prompt or two?** Two (ability grant, then the transfer) needs no wire change. One would need a payload on `request` and a `PROTOCOL_VERSION` 4. Recommend two.
 - **D3. Max total size and file count.** Recommend 4 GiB and 1000 files (core defaults 2 GiB and 100 are tight for the issue's own goal). Lower is safer for disk; the free-space check is the real guard.

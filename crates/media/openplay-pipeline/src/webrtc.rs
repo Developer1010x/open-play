@@ -116,10 +116,32 @@ impl WebRtcPeer {
             role,
         };
 
+        peer.keep_events(events.clone());
         peer.connect_negotiation_needed(events.clone());
         peer.connect_ice_candidate(events.clone());
         peer.connect_state_notifications(events);
 
+        peer
+    }
+
+    /// Attaches as the offerer, but does not answer `on-negotiation-needed`:
+    /// the caller asks for the one offer itself, with [`Self::create_offer`].
+    ///
+    /// For a connection with no media (`DataOnlyPipeline`). There `webrtcbin`
+    /// asks for negotiation as soon as the first data channel exists, which
+    /// can be before or after this call. Answering it as well as asking by
+    /// hand could make two offers, and the receiver answers only the first.
+    pub fn new_offering_by_hand(
+        webrtcbin: &gst::Element,
+        events: mpsc::UnboundedSender<WebRtcEvent>,
+    ) -> Self {
+        let peer = Self {
+            webrtcbin: webrtcbin.clone(),
+            role: Role::Offerer,
+        };
+        peer.keep_events(events.clone());
+        peer.connect_ice_candidate(events.clone());
+        peer.connect_state_notifications(events);
         peer
     }
 
@@ -193,13 +215,15 @@ impl WebRtcPeer {
         }
     }
 
-    fn connect_negotiation_needed(&self, events: mpsc::UnboundedSender<WebRtcEvent>) {
-        // Keep the sender on the element, so create_offer/create_answer can get
-        // it later without passing it at every call site.
+    /// Keeps the sender on the element, so create_offer/create_answer can get
+    /// it later without passing it at every call site.
+    fn keep_events(&self, events: mpsc::UnboundedSender<WebRtcEvent>) {
         unsafe {
-            self.webrtcbin.set_data(EVENTS_KEY, events.clone());
+            self.webrtcbin.set_data(EVENTS_KEY, events);
         }
+    }
 
+    fn connect_negotiation_needed(&self, events: mpsc::UnboundedSender<WebRtcEvent>) {
         if self.role != Role::Offerer {
             debug!("Answerer: ignoring on-negotiation-needed");
             return;

@@ -3402,6 +3402,9 @@ fn a_files_only_session_that_offers_a_picture_or_sound_is_ended() {
     for offer in [
         "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n",
         "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 97\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n",
+        // How bundling writes a live picture: port 0 is not "off".
+        "v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nm=video 0 UDP/TLS/RTP/SAVPF 96\r\na=bundle-only\r\n",
+        "v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nM=audio 0 UDP/TLS/RTP/SAVPF 97\r\na=bundle-only\r\n",
         // Nothing to carry a file either.
         "v=0\r\n",
         "v=0\r\nm=application 0 UDP/DTLS/SCTP webrtc-datachannel\r\n",
@@ -3418,21 +3421,77 @@ fn a_files_only_session_that_offers_a_picture_or_sound_is_ended() {
 }
 
 #[test]
-fn media_sections_are_found_in_an_offer() {
-    assert!(!session::offer_has_media(DATA_ONLY_OFFER));
-    assert!(!session::offer_has_media("v=0\r\n"));
-    // Port 0 is a section the sender itself turned off.
-    assert!(!session::offer_has_media(
-        "m=video 0 UDP/TLS/RTP/SAVPF 96\r\n"
+fn only_data_sections_pass_for_a_files_only_session() {
+    use session::{offer_has_data, offer_has_other_than_data as other};
+    assert!(offer_has_data(DATA_ONLY_OFFER));
+    assert!(!other(DATA_ONLY_OFFER));
+    assert!(!other("v=0\r\n"));
+    assert!(other("m=video 9 UDP/TLS/RTP/SAVPF 96\r\n"));
+    assert!(other("  m=audio 9 UDP/TLS/RTP/SAVPF 97\r\n"));
+    // Port 0 is not "off": with bundling a live section is written so.
+    assert!(other(
+        "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nm=video 0 UDP/TLS/RTP/SAVPF 96\r\na=bundle-only\r\n"
     ));
-    assert!(session::offer_has_media(
-        "m=video 9 UDP/TLS/RTP/SAVPF 96\r\n"
-    ));
-    assert!(session::offer_has_media(
-        "  m=audio 9 UDP/TLS/RTP/SAVPF 97\r\n"
-    ));
-    assert!(session::offer_has_media(&format!(
-        "{DATA_ONLY_OFFER}m=audio 9 UDP/TLS/RTP/SAVPF 97\r\n"
-    )));
-    assert!(session::offer_has_data(DATA_ONLY_OFFER));
+    assert!(other("m=video 0 UDP/TLS/RTP/SAVPF 96\r\n"));
+    // Odd spelling does not get a section past the check.
+    assert!(other("M=video 9 UDP/TLS/RTP/SAVPF 96\r\n"));
+    assert!(other("m= video 9 UDP/TLS/RTP/SAVPF 96\r\n"));
+    assert!(other("m =audio 9 UDP/TLS/RTP/SAVPF 97\r\n"));
+    assert!(other("\tm=text 9 RTP/AVP 98\r\n"));
+    assert!(other("m=\r\n"));
+    assert!(other("m=applications 9 x\r\n"));
+    // Lines that only begin with the letter are not sections.
+    assert!(!other("a=mid:0\r\nmaxptime\r\n"));
+}
+
+/// The yes was for files. On it, the device gets no question about anything
+/// else: it is told the ability is not there.
+#[test]
+fn a_files_only_session_can_ask_for_files_and_nothing_else() {
+    if !openplay_pipeline::data_channels_available() {
+        return;
+    }
+    for kind in ["clipboard", "input", "camera", "notices"] {
+        let mut session = loop_under_test();
+        let _kept = join_files_only(&mut session, 1);
+        let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+        let id = ConnectionId::for_test(1);
+        let (reply, mut rx) = ConnectionHandle::for_test(id, 8);
+        session.handle_message(
+            incoming(ability(kind, AbilityAction::Request), &reply, id),
+            &webrtc_tx,
+        );
+        let Ok(SignalingMessage::Ability(answer)) = rx.try_recv() else {
+            panic!("`{kind}` got no answer");
+        };
+        assert_eq!(
+            answer.action,
+            AbilityAction::Deny {
+                reason: AbilityDenyReason::Unsupported
+            },
+            "{kind}"
+        );
+        assert_eq!(
+            status_of(&session),
+            Status::Waiting,
+            "{kind} raised a prompt"
+        );
+    }
+}
+
+/// A Reach ID is given out for a cast. A files-only request through the
+/// relay is refused, and nobody is asked.
+#[test]
+fn a_files_only_request_through_a_relay_is_refused_without_a_prompt() {
+    let mut session = loop_under_test();
+    session.reach.set_on(true, None);
+    let (webrtc_tx, _webrtc_rx) = mpsc::unbounded_channel();
+    let id = ConnectionId::for_test(1);
+    let (reply, mut rx) = ConnectionHandle::for_test(id, 8);
+    let mut message = incoming(files_only_request("Far"), &reply, id);
+    message.via_feed = true;
+    session.handle_message(message, &webrtc_tx);
+    assert!(is_reject(&mut rx, RejectReason::NoCompatibleCodecs));
+    assert!(session.pending.is_empty());
+    assert_eq!(status_of(&session), Status::Waiting);
 }

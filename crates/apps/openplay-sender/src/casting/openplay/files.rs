@@ -340,7 +340,7 @@ impl FileSender {
                 self.label_wait = None;
                 self.finish(
                     control,
-                    "Could not open a connection for files. Stop the cast and start it again.",
+                    "Could not open a connection for files. Stop and start again.",
                 );
             }
         }
@@ -528,7 +528,7 @@ impl FileSender {
             // What happened to that transfer is on screen already.
             self.close();
         } else if !matches!(self.stage, Stage::Idle) || control.file_send().is_active() {
-            self.finish(control, "The cast ended before all files were sent.");
+            self.finish(control, "The connection ended before all files were sent.");
         }
         control.set_files_possible(false);
     }

@@ -2,7 +2,8 @@
 //! channels, as "Quick Send" without a cast needs.
 //!
 //! Two `webrtcbin`s in one process, as in `data_channel_loopback.rs`: the
-//! `DataOnlyPipeline` sender and the real `ReceiverPipeline`. In-process queues
+//! `DataOnlyPipeline` sender and `ReceiverPipeline::data_only`, the receiver
+//! a files-only session gets. In-process queues
 //! stand in for signaling.
 //!
 //! What this shows:
@@ -73,7 +74,7 @@ async fn a_connection_with_no_media_carries_data_channels() {
     }
 
     // ── Receiver: answers. Allows the base channel, and `files` once granted.
-    let receiver = ReceiverPipeline::new().expect("build the receiver pipeline");
+    let receiver = ReceiverPipeline::data_only().expect("build the receiver pipeline");
     let receiver_allows: Arc<Mutex<HashSet<&'static str>>> =
         Arc::new(Mutex::new([BASE_CHANNEL_LABEL].into_iter().collect()));
     let (incoming_tx, mut receiver_incoming) = mpsc::unbounded_channel();
@@ -107,7 +108,7 @@ async fn a_connection_with_no_media_carries_data_channels() {
     receiver.start().expect("start the receiver pipeline");
     sender.start().expect("start the data-only sender");
     let (tx_events_tx, mut tx_events) = mpsc::unbounded_channel::<WebRtcEvent>();
-    let sender_peer = WebRtcPeer::new(sender.webrtcbin(), Role::Offerer, tx_events_tx);
+    let sender_peer = WebRtcPeer::new_offering_by_hand(sender.webrtcbin(), tx_events_tx);
     sender_peer.create_offer();
 
     // ── Offer, answer and ICE, until the base channel is open and both ends
@@ -209,4 +210,79 @@ async fn a_connection_with_no_media_carries_data_channels() {
 
     sender.stop().expect("stop the sender");
     receiver.stop().expect("stop the receiver");
+}
+
+/// Connects a sender that DOES send sound to `receiver`, lets it run for a
+/// moment, and says how many elements the receiver's pipeline then holds:
+/// one (`webrtcbin`) when nothing was built to play what came.
+async fn elements_after_sound_was_offered(receiver: &ReceiverPipeline) -> usize {
+    let (rx_events_tx, mut rx_events) = mpsc::unbounded_channel::<WebRtcEvent>();
+    let receiver_peer = WebRtcPeer::new(receiver.webrtcbin(), Role::Answerer, rx_events_tx);
+    let tone = gst::ElementFactory::make("audiotestsrc")
+        .property("is-live", true)
+        .build()
+        .expect("audiotestsrc");
+    let sender = openplay_pipeline::SoundSenderPipeline::new(tone).expect("build the sender");
+    let (tx_events_tx, mut tx_events) = mpsc::unbounded_channel::<WebRtcEvent>();
+    let sender_peer = WebRtcPeer::new(sender.webrtcbin(), Role::Offerer, tx_events_tx);
+    receiver.start().expect("start the receiver pipeline");
+    sender.start().expect("start the sender");
+
+    let connect = async {
+        loop {
+            tokio::select! {
+                Some(event) = tx_events.recv() => match event {
+                    WebRtcEvent::LocalDescription { sdp, .. } => {
+                        assert!(has_section(&sdp, "audio"), "the offer has no sound:\n{sdp}");
+                        receiver_peer
+                            .set_remote_description(SdpKind::Offer, &sdp)
+                            .expect("receiver takes the offer");
+                    }
+                    WebRtcEvent::IceCandidate { sdp_mline_index, candidate } => {
+                        receiver_peer.add_ice_candidate(sdp_mline_index, &candidate);
+                    }
+                    WebRtcEvent::Connected => break,
+                    _ => {}
+                },
+                Some(event) = rx_events.recv() => match event {
+                    WebRtcEvent::LocalDescription { sdp, .. } => {
+                        sender_peer
+                            .set_remote_description(SdpKind::Answer, &sdp)
+                            .expect("sender takes the answer");
+                    }
+                    WebRtcEvent::IceCandidate { sdp_mline_index, candidate } => {
+                        sender_peer.add_ice_candidate(sdp_mline_index, &candidate);
+                    }
+                    _ => {}
+                },
+            }
+        }
+    };
+    timeout(DEADLINE, connect).await.expect("no connection");
+    // Time for the sound to arrive and, where it is allowed, a decoder to be built.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let elements = receiver.pipeline().children().len();
+    let _ = sender.stop();
+    let _ = receiver.stop();
+    elements
+}
+
+/// The receiver of a files-only session must play nothing, even when the
+/// sender sends sound after all. The same sender against an ordinary receiver
+/// shows that the sound does arrive and that this test can tell.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_data_only_receiver_builds_nothing_to_play_what_it_is_sent() {
+    gst::init().expect("GStreamer init");
+    let ordinary = ReceiverPipeline::new().expect("build a receiver");
+    assert!(
+        elements_after_sound_was_offered(&ordinary).await > 1,
+        "an ordinary receiver builds a chain for the sound"
+    );
+    let data_only = ReceiverPipeline::data_only().expect("build a data-only receiver");
+    assert_eq!(
+        elements_after_sound_was_offered(&data_only).await,
+        1,
+        "only `webrtcbin`: nothing decodes or plays"
+    );
+    assert!(data_only.video_appsink().is_none());
 }

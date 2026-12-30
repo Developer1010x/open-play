@@ -42,7 +42,9 @@ impl SenderApp {
         let mut able = self
             .casts
             .iter()
-            .filter(|cast| cast.control.files_possible());
+            // Not a session for files only: it has its own files, chosen
+            // before it began.
+            .filter(|cast| !cast.files_only && cast.control.files_possible());
         match (able.next(), able.next()) {
             (Some(cast), None) => cast.control.send_files(dropped),
             (Some(_), Some(_)) => {

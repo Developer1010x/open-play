@@ -452,7 +452,9 @@ const RECEIVER_ABILITIES: [&str; 1] = ["files"];
 
 /// What the receiver answers to an input on its own, and when:
 /// - `before_allow`: the gate's checks on a session request, made before any
-///   prompt (`crates/apps/openplay-receiver/src/net/gate.rs:21-40`);
+///   prompt (`handle_session_request` in
+///   `crates/apps/openplay-receiver/src/net/gate.rs`). A files-only request
+///   needs no codec there and asks the user, so it has no fixed answer;
 /// - `after_admit`: an ability request for a kind the receiver lacks, answered
 ///   only on a connection whose session was admitted. With no admitted session
 ///   every ability message is ignored (`crates/apps/openplay-receiver/src/net/files.rs:210-220`).
@@ -463,10 +465,13 @@ fn receiver_reply(message: &SignalingMessage) -> Option<(&'static str, Signaling
         SignalingMessage::SessionRequest {
             protocol_version,
             capabilities,
+            files_only,
             ..
         } => {
             let reason = if *protocol_version != PROTOCOL_VERSION {
                 RejectReason::VersionMismatch
+            } else if *files_only {
+                return None;
             } else if !capabilities.video_codecs.iter().any(|c| c == "h264") {
                 RejectReason::NoCompatibleCodecs
             } else {
@@ -603,6 +608,8 @@ fn inputs() -> Vec<(&'static str, Expect, &'static str, String)> {
         ("older_protocol_version", Accepted, "receiver answers version_mismatch", with_field(&request("Alice"), "protocol_version", json!(PROTOCOL_VERSION - 1))),
         ("newer_protocol_version", Accepted, "receiver answers version_mismatch", with_field(&request("Alice"), "protocol_version", json!(PROTOCOL_VERSION + 1))),
         ("no_h264", Accepted, "receiver answers no_compatible_codecs", caps(json!(["vp8"]), json!([]))),
+        // A files-only request (`files_only`, Quick Send without a cast) names no codec. This is all of it that a receiver from before that field reads, and its answer is what keeps such a receiver from asking anyone about a screen.
+        ("no_codecs", Accepted, "receiver answers no_compatible_codecs and asks nobody; a files-only request relies on it", caps(json!([]), json!([]))),
     ]
 }
 

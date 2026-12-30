@@ -40,8 +40,9 @@ impl SessionLoop {
         if files_only {
             // No picture and no sound, so no codec is needed. The files go
             // over data channels, and those need the SCTP elements here.
-            if !openplay_pipeline::data_channels_available() {
-                warn!(sender = %display_name, "Rejecting a files-only session: no SCTP elements");
+            // Never through a relay: a Reach ID is given out for a cast.
+            if via_relay || !openplay_pipeline::data_channels_available() {
+                warn!(sender = %display_name, "Rejecting a files-only session: it came through a relay, or there are no SCTP elements");
                 reply.send(SignalingMessage::SessionReject {
                     reason: RejectReason::NoCompatibleCodecs,
                 });

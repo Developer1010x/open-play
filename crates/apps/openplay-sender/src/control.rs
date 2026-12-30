@@ -274,6 +274,11 @@ impl CastControl {
         }
     }
 
+    /// Files chosen before the session are still waiting for its link.
+    pub fn files_queued(&self) -> bool {
+        self.live().files.queued.is_some()
+    }
+
     /// Gives the chosen files to the cast, only once.
     pub fn take_file_request(&self) -> Option<Vec<PathBuf>> {
         self.live().files.request.take()

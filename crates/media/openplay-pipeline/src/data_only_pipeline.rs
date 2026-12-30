@@ -15,8 +15,9 @@ use crate::PipelineError;
 /// The order differs from a cast. With no media pad, `webrtcbin` asks for
 /// negotiation as soon as the base channel exists, and an offer made then
 /// often has no data section. So: make the base channel with the element in
-/// READY, [`start`](Self::start), and only then attach the
-/// [`WebRtcPeer`](crate::WebRtcPeer) and call its `create_offer`.
+/// READY, [`start`](Self::start), and only then attach the peer with
+/// [`WebRtcPeer::new_offering_by_hand`](crate::WebRtcPeer::new_offering_by_hand)
+/// and call its `create_offer`.
 pub struct DataOnlyPipeline {
     pipeline: gst::Pipeline,
     webrtcbin: gst::Element,

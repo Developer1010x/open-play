@@ -556,6 +556,15 @@
       "receiver_reply": "{\"type\":\"session_reject\",\"reason\":\"no_compatible_codecs\"}",
       "receiver_reply_when": "before_allow",
       "why": "receiver answers no_compatible_codecs"
+    },
+    {
+      "expect": "accepted",
+      "input": "{\"capabilities\":{\"audio_codecs\":[],\"supports_cursor\":true,\"video_codecs\":[]},\"display_name\":\"Alice\",\"paired\":false,\"protocol_version\":3,\"sender_id\":\"openplay-0123456789abcdef0123456789abcdef\",\"type\":\"session_request\"}",
+      "name": "no_codecs",
+      "read_as": "{\"type\":\"session_request\",\"sender_id\":\"openplay-0123456789abcdef0123456789abcdef\",\"display_name\":\"Alice\",\"protocol_version\":3,\"capabilities\":{\"video_codecs\":[],\"audio_codecs\":[],\"max_resolution\":null,\"max_framerate\":null,\"supports_cursor\":true},\"paired\":false}",
+      "receiver_reply": "{\"type\":\"session_reject\",\"reason\":\"no_compatible_codecs\"}",
+      "receiver_reply_when": "before_allow",
+      "why": "receiver answers no_compatible_codecs and asks nobody; a files-only request relies on it"
     }
   ],
   "protocol_version": 3

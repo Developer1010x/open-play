@@ -268,7 +268,7 @@ impl SessionLoop {
         // carry. A picture or sound in its offer ends it; it cannot become a
         // cast without a new request and a new Allow.
         let files_only = active.files_only;
-        if files_only && (offer_has_media(sdp) || !offer_has_data(sdp)) {
+        if files_only && (offer_has_other_than_data(sdp) || !offer_has_data(sdp)) {
             error!(%connection, "A files-only session offered something other than data channels");
             self.fail(
                 connection,
@@ -283,9 +283,17 @@ impl SessionLoop {
         };
 
         let frame_slot = Arc::clone(&active.frame);
-        let pipeline = match ReceiverPipeline::with_frame_handler(Arc::new(move |frame| {
-            store_frame(&frame_slot, frame);
-        })) {
+        // A files-only session gets a pipeline that plays and shows nothing,
+        // whatever its offer turns out to carry. The check above reads the
+        // offer as text; this does not depend on how it was read.
+        let built = if files_only {
+            ReceiverPipeline::data_only()
+        } else {
+            ReceiverPipeline::with_frame_handler(Arc::new(move |frame| {
+                store_frame(&frame_slot, frame);
+            }))
+        };
+        let pipeline = match built {
             Ok(p) => p,
             Err(e) => {
                 error!("Failed to build the receiver pipeline: {e:#}");
@@ -357,7 +365,10 @@ impl SessionLoop {
             error!("Failed to apply the sender's offer: {e:#}");
             self.fail(
                 connection,
-                &format!("Could not accept the video offer: {e}"),
+                &format!(
+                    "Could not accept the {} offer: {e}",
+                    if files_only { "connection" } else { "video" }
+                ),
             );
             return;
         }
@@ -660,13 +671,21 @@ pub(super) fn offer_has_data(sdp: &str) -> bool {
     false
 }
 
-/// The offer has a live audio or video section (`m=audio` or `m=video` with
-/// a port other than 0).
-pub(super) fn offer_has_media(sdp: &str) -> bool {
-    sdp.lines().map(str::trim).any(|line| {
-        let mut parts = line.split_whitespace();
-        matches!(parts.next(), Some("m=audio" | "m=video"))
-            && parts.next().is_some_and(|port| port != "0")
+/// The offer names a section that is not a data section.
+///
+/// This is an allow-list on purpose, and the port is not looked at: with
+/// bundling a live picture or sound section is written with port 0 and
+/// `a=bundle-only`, so "port 0" does not mean "off". Any `m` line that is
+/// not exactly an `application` one counts, whatever its case or spacing.
+pub(super) fn offer_has_other_than_data(sdp: &str) -> bool {
+    sdp.lines().map(str::trim_start).any(|line| {
+        let Some(rest) = line.strip_prefix(['m', 'M']) else {
+            return false;
+        };
+        let Some(section) = rest.trim_start().strip_prefix('=') else {
+            return false;
+        };
+        section.split_whitespace().next() != Some("application")
     })
 }
 
