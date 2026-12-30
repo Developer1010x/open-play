@@ -17,6 +17,56 @@ can see what is printed.
 | `Cargo.toml` | The manifest. No GStreamer; builds on Linux, macOS and Windows. |
 | `src/` | [The library](src/README.md). |
 | `examples/` | [The probe](examples/README.md) to run with a real device. |
+| `tests/` | [The loopback test](tests/README.md): the whole Print Inbox against a small client, in one process. |
+
+## What it does
+
+`PrintInbox::start` listens on a port, announces `_ipp._tcp` with the
+`_universal` subtype, and answers eight IPP operations: Print-Job,
+Validate-Job, Create-Job, Send-Document, Cancel-Job, Get-Job-Attributes,
+Get-Jobs and Get-Printer-Attributes. Anything else is
+`server-error-operation-not-supported`.
+
+A job is written to a private spool folder. Then the caller gets
+`Event::Question` with the sender's address, the kind (PDF or JPEG), the size
+and the file name, and nothing more happens until the caller answers with
+`accept` or `refuse` for that job. **Nothing in the crate accepts a job and no
+timer does**: a job nobody answers waits, and every other job is told
+`server-error-busy`. Only `accept` writes into the folder where files are
+saved, with Quick Send's rules: a sanitised name, a new file, never over
+another one (`Scan.pdf`, then `Scan (1).pdf`). A job name that is not a safe
+file name becomes `Printed 2026-12-30.pdf` (the date is UTC). `refuse` deletes
+the job and turns jobs from the same address away for 10 seconds, doubling to
+2 minutes when it happens again.
+
+Not wired into the receiver or the app yet: no OpenPlay program starts a
+`PrintInbox`. The caller has to keep it off until a person turns it on.
+
+## Limits
+
+- PDF and JPEG only, told from the first bytes; the document is never opened
+  or parsed. No Apple raster (`image/urf`), no PWG raster.
+- One job received or asked at a time. 16 connections, 4 from one address.
+- Request head 8 KiB, IPP attributes 64 KiB and 256 values, body 64 MiB,
+  10 s for a head, 30 s without a byte, 10 minutes for a whole document.
+- Refused before any IPP is read: every method but POST, every Content-Type
+  but `application/ipp`, a request with `Origin`, `Referer`, `Cookie` or a
+  `Sec-Fetch-*` header, a `Host` that is neither an IP address nor the
+  printer's own `.local` name, both Content-Length and Transfer-Encoding, a
+  second Content-Length, any transfer coding but `chunked`, folded headers,
+  a line end that is not CR LF.
+- Anyone on the local network can send a job, and the question shows only
+  what the sender says: an address and a name it chose.
+- The iPhone sends what it would print (a PDF or a picture of the pages), not
+  the original file.
+- The spool folder is owner-only on Linux and macOS. On Windows it has the
+  permissions of the place the caller chose for it.
+- A saved file is owner-only (0600) on Linux and macOS, like a Quick Send file.
+- Saving uses a hard link, as Quick Send does, so a Downloads folder on a disk
+  with no hard links (FAT, exFAT) cannot be saved to: `accept` fails and the
+  job is gone.
+- The IPP numbers (tags, operations, status codes) are from memory of RFC 8010
+  and RFC 8011.
 
 ## The probe: one run with an iPhone
 
@@ -75,3 +125,7 @@ that macOS ships (CUPS):
   Which device it was is unknown. It printed nothing.
 
 That is a test with CUPS on the same computer. It says nothing about an iPhone.
+
+The probe was tested that way, not `PrintInbox`: the server with the question
+has only run against the client in `tests/loopback.rs`, in one process. Built
+and tested on macOS only; not built on Linux or Windows.

@@ -570,6 +570,26 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
         out.extend_from_slice(body);
         self.write(&out).await
     }
+
+    /// Ends the connection without losing the last response: closes our
+    /// side, then reads and drops a little of what the client still sends.
+    /// A connection closed with unread bytes is reset, and a reset can
+    /// overtake the response on its way. Bounded: 256 KiB and one second.
+    pub async fn close(mut self) {
+        let _ = timeout(Duration::from_secs(1), async {
+            self.stream.shutdown().await?;
+            let mut step = [0u8; 4096];
+            let mut left = 256 * 1024;
+            loop {
+                let n = self.stream.read(&mut step).await?;
+                if n == 0 || n >= left {
+                    return Ok::<(), std::io::Error>(());
+                }
+                left -= n;
+            }
+        })
+        .await;
+    }
 }
 
 fn reason(status: u16) -> &'static str {

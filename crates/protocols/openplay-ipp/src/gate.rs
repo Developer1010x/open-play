@@ -1,0 +1,679 @@
+//! The question: one job at a time is received and then waits for a person's
+//! answer. Nothing here accepts a job: a job leaves the waiting state only
+//! through [`Gate::answer`] or when the device that sent it cancels it.
+//!
+//! No timer accepts, and no timer answers at all: a job nobody answers stays
+//! asked, and while it is, every other job is turned away as busy. A refusal
+//! starts a cooldown for the address it came from (the pattern of the
+//! receiver's `net/gate.rs`).
+
+use std::collections::{HashMap, VecDeque};
+use std::net::IpAddr;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+/// How long a job made with Create-Job may hold the one place without its
+/// document starting to arrive. After that the next job takes the place.
+pub const CREATE_WAIT: Duration = Duration::from_secs(30);
+
+/// How many finished jobs are remembered, to answer Get-Job-Attributes.
+const HISTORY: usize = 32;
+
+/// The number the printer gives a job. Counts from 1 in every run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct JobId(pub i32);
+
+/// A `document-format` that is not one of the kinds taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotTaken;
+
+/// The two kinds of document taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Pdf,
+    Jpeg,
+}
+
+impl Format {
+    /// The kind, from the first bytes of the document and nothing else.
+    pub fn from_magic(start: &[u8]) -> Option<Self> {
+        if start.starts_with(b"%PDF-") {
+            Some(Self::Pdf)
+        } else if start.starts_with(&[0xff, 0xd8, 0xff]) {
+            Some(Self::Jpeg)
+        } else {
+            None
+        }
+    }
+
+    /// The kind a request names with `document-format`. `Ok(None)`: it names
+    /// none, or says "look at the bytes". `Err`: a kind that is not taken.
+    pub fn from_declared(mime: Option<&str>) -> Result<Option<Self>, NotTaken> {
+        match mime.map(str::to_ascii_lowercase).as_deref() {
+            None | Some(crate::printer::ANY_FORMAT) => Ok(None),
+            Some(crate::printer::PDF) => Ok(Some(Self::Pdf)),
+            Some(crate::printer::JPEG) => Ok(Some(Self::Jpeg)),
+            Some(_) => Err(NotTaken),
+        }
+    }
+
+    pub fn mime(self) -> &'static str {
+        match self {
+            Self::Pdf => crate::printer::PDF,
+            Self::Jpeg => crate::printer::JPEG,
+        }
+    }
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Pdf => "pdf",
+            Self::Jpeg => "jpg",
+        }
+    }
+}
+
+/// What the caller shows a person. The job is saved only if the person
+/// accepts it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Question {
+    pub id: JobId,
+    /// Where the job came from. Any device on the network can print, and the
+    /// address is all that is known about it.
+    pub address: IpAddr,
+    pub format: Format,
+    /// The size of the document in bytes.
+    pub size: u64,
+    /// The file name it would be saved under (before " (1)" is added if that
+    /// name is taken): the sender's job name if it is a safe file name, else
+    /// "Printed <date>". Chosen by the sender, so it proves nothing.
+    pub name: String,
+}
+
+/// Where a job stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobState {
+    /// Made, its document not yet here in full.
+    Incoming,
+    /// Received and waiting for the answer.
+    Held,
+    Saved,
+    Refused,
+    /// Cancelled by the device that sent it.
+    Canceled,
+    /// Given up: a bad document, a lost connection, a save that failed.
+    Aborted,
+}
+
+impl JobState {
+    /// The IPP `job-state` number and `job-state-reasons` keyword.
+    pub fn ipp(self) -> (i32, &'static str) {
+        match self {
+            Self::Incoming => (3, "job-incoming"),
+            Self::Held => (4, "job-hold-until-specified"),
+            Self::Saved => (9, "job-completed-successfully"),
+            Self::Refused => (7, "job-canceled-at-device"),
+            Self::Canceled => (7, "job-canceled-by-user"),
+            Self::Aborted => (8, "aborted-by-system"),
+        }
+    }
+
+    fn is_over(self) -> bool {
+        !matches!(self, Self::Incoming | Self::Held)
+    }
+}
+
+/// A received document that waits for its answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Held {
+    /// The file in the spool folder.
+    pub path: PathBuf,
+    pub format: Format,
+    pub size: u64,
+    pub name: String,
+}
+
+/// Why a new job is turned away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refused {
+    /// Another job is being received or waits for its answer.
+    Busy,
+    /// A job from this address was refused a moment ago.
+    Cooldown,
+}
+
+/// Why a request about a job is turned away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobError {
+    /// No such job, or a job from another address.
+    NotFound,
+    /// The job is not in a state where this can be done.
+    NotPossible,
+}
+
+/// What Cancel-Job took away.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Canceled {
+    /// The spooled file to delete, if the job was already asked. A job still
+    /// arriving has its file deleted by the task that writes it.
+    pub held: Option<PathBuf>,
+}
+
+#[derive(Debug)]
+enum Phase {
+    Created { since: Instant },
+    Spooling,
+    Asked(Held),
+}
+
+#[derive(Debug)]
+struct Slot {
+    id: JobId,
+    address: IpAddr,
+    phase: Phase,
+}
+
+struct Cooldown {
+    until: Instant,
+    delay: Duration,
+    last: Instant,
+}
+
+/// The state of the one place and of the cooldowns.
+#[derive(Default)]
+pub struct Gate {
+    slot: Option<Slot>,
+    last_id: i32,
+    history: VecDeque<(JobId, IpAddr, JobState)>,
+    cooldowns: HashMap<IpAddr, Cooldown>,
+}
+
+impl Gate {
+    /// True while a job holds the place.
+    pub fn is_busy(&self) -> bool {
+        self.slot.is_some()
+    }
+
+    /// Whether a new job from `ip` would be taken now.
+    pub fn would_take(&self, ip: IpAddr, now: Instant) -> Result<(), Refused> {
+        if self.in_cooldown(ip, now) {
+            return Err(Refused::Cooldown);
+        }
+        match &self.slot {
+            Some(Slot {
+                phase: Phase::Created { since },
+                ..
+            }) if now.duration_since(*since) >= CREATE_WAIT => Ok(()),
+            Some(_) => Err(Refused::Busy),
+            None => Ok(()),
+        }
+    }
+
+    /// Takes the place for a new job from `ip`. `with_document`: its document
+    /// follows in the same request (Print-Job); otherwise it was only made
+    /// (Create-Job) and has [`CREATE_WAIT`] to start sending.
+    pub fn reserve(
+        &mut self,
+        ip: IpAddr,
+        now: Instant,
+        with_document: bool,
+    ) -> Result<JobId, Refused> {
+        self.would_take(ip, now)?;
+        // Only a job that was made and then left alone can still be here.
+        if let Some(stale) = self.slot.take() {
+            self.remember(stale.id, stale.address, JobState::Aborted);
+        }
+        self.last_id = if self.last_id == i32::MAX {
+            1
+        } else {
+            self.last_id + 1
+        };
+        let id = JobId(self.last_id);
+        let phase = if with_document {
+            Phase::Spooling
+        } else {
+            Phase::Created { since: now }
+        };
+        self.slot = Some(Slot {
+            id,
+            address: ip,
+            phase,
+        });
+        Ok(id)
+    }
+
+    /// The document of a job made with Create-Job starts to arrive.
+    pub fn start_document(&mut self, id: JobId, ip: IpAddr) -> Result<(), JobError> {
+        if let Some(slot) = self.slot.as_mut().filter(|s| s.id == id && s.address == ip) {
+            return match slot.phase {
+                Phase::Created { .. } => {
+                    slot.phase = Phase::Spooling;
+                    Ok(())
+                }
+                _ => Err(JobError::NotPossible),
+            };
+        }
+        match self.past(id, ip) {
+            Some(_) => Err(JobError::NotPossible),
+            None => Err(JobError::NotFound),
+        }
+    }
+
+    /// The document is in the spool: the job now waits for its answer.
+    /// `None`: the job was cancelled meanwhile, and the caller deletes the
+    /// file.
+    pub fn hold(&mut self, id: JobId, held: Held) -> Option<Question> {
+        let slot = self.slot.as_mut().filter(|s| s.id == id)?;
+        if !matches!(slot.phase, Phase::Spooling) {
+            return None;
+        }
+        let question = Question {
+            id,
+            address: slot.address,
+            format: held.format,
+            size: held.size,
+            name: held.name.clone(),
+        };
+        slot.phase = Phase::Asked(held);
+        Some(question)
+    }
+
+    /// Receiving the job failed. Does nothing to a job that is already asked.
+    pub fn abort(&mut self, id: JobId) {
+        if let Some(slot) = self
+            .slot
+            .take_if(|s| s.id == id && !matches!(s.phase, Phase::Asked(_)))
+        {
+            self.remember(slot.id, slot.address, JobState::Aborted);
+        }
+    }
+
+    /// Cancel-Job from `ip`. Only the address a job came from can cancel it.
+    pub fn cancel(&mut self, id: JobId, ip: IpAddr) -> Result<Canceled, JobError> {
+        match self.slot.take_if(|s| s.id == id && s.address == ip) {
+            Some(slot) => {
+                self.remember(slot.id, slot.address, JobState::Canceled);
+                Ok(Canceled {
+                    held: match slot.phase {
+                        Phase::Asked(held) => Some(held.path),
+                        _ => None,
+                    },
+                })
+            }
+            None if self.past(id, ip).is_some() => Err(JobError::NotPossible),
+            None => Err(JobError::NotFound),
+        }
+    }
+
+    /// The person's answer for job `id`. `None`: no such job waits for an
+    /// answer (never asked, answered already, or cancelled by its sender).
+    /// A refusal starts a cooldown for the sender's address. An accepted job
+    /// is remembered as saved; see [`Gate::save_failed`].
+    pub fn answer(&mut self, id: JobId, accept: bool, now: Instant) -> Option<Held> {
+        let slot = self
+            .slot
+            .take_if(|s| s.id == id && matches!(s.phase, Phase::Asked(_)))?;
+        let Phase::Asked(held) = slot.phase else {
+            return None;
+        };
+        if accept {
+            self.remember(id, slot.address, JobState::Saved);
+        } else {
+            self.remember(id, slot.address, JobState::Refused);
+            self.start_cooldown(slot.address, now);
+        }
+        Some(held)
+    }
+
+    /// An accepted job could not be saved.
+    pub fn save_failed(&mut self, id: JobId) {
+        if let Some(entry) = self.history.iter_mut().find(|(i, _, _)| *i == id) {
+            entry.2 = JobState::Aborted;
+        }
+    }
+
+    /// The state of job `id`, for the address it came from only.
+    pub fn state(&self, id: JobId, ip: IpAddr) -> Option<JobState> {
+        self.jobs(ip)
+            .into_iter()
+            .find(|(i, _)| *i == id)
+            .map(|(_, s)| s)
+    }
+
+    /// The jobs that came from `ip`, oldest first.
+    pub fn jobs(&self, ip: IpAddr) -> Vec<(JobId, JobState)> {
+        let mut jobs: Vec<_> = self
+            .history
+            .iter()
+            .filter(|(_, address, _)| *address == ip)
+            .map(|(id, _, state)| (*id, *state))
+            .collect();
+        if let Some(slot) = self.slot.as_ref().filter(|s| s.address == ip) {
+            let state = match slot.phase {
+                Phase::Asked(_) => JobState::Held,
+                _ => JobState::Incoming,
+            };
+            jobs.push((slot.id, state));
+        }
+        jobs
+    }
+
+    /// The spooled file of the job that waits for its answer, if any.
+    pub fn held_path(&self) -> Option<&PathBuf> {
+        match &self.slot.as_ref()?.phase {
+            Phase::Asked(held) => Some(&held.path),
+            _ => None,
+        }
+    }
+
+    fn past(&self, id: JobId, ip: IpAddr) -> Option<JobState> {
+        self.state(id, ip).filter(|s| s.is_over())
+    }
+
+    fn remember(&mut self, id: JobId, address: IpAddr, state: JobState) {
+        if self.history.len() >= HISTORY {
+            self.history.pop_front();
+        }
+        self.history.push_back((id, address, state));
+    }
+
+    pub fn in_cooldown(&self, ip: IpAddr, now: Instant) -> bool {
+        self.cooldowns.get(&ip).is_some_and(|c| now < c.until)
+    }
+
+    /// 10 s after a refusal, doubling on each repeat up to 2 minutes. An entry
+    /// is forgotten after 10 minutes without a refusal. The table is capped,
+    /// and a full table drops the entry which expires first (that only lifts
+    /// a refusal).
+    fn start_cooldown(&mut self, ip: IpAddr, now: Instant) {
+        const FIRST: Duration = Duration::from_secs(10);
+        const MAX: Duration = Duration::from_secs(120);
+        const FORGET_AFTER: Duration = Duration::from_secs(600);
+        const MAX_ENTRIES: usize = 64;
+
+        self.cooldowns
+            .retain(|_, c| now.duration_since(c.last) < FORGET_AFTER);
+        if self.cooldowns.len() >= MAX_ENTRIES && !self.cooldowns.contains_key(&ip) {
+            if let Some(oldest) = self
+                .cooldowns
+                .iter()
+                .min_by_key(|(_, c)| c.until)
+                .map(|(ip, _)| *ip)
+            {
+                self.cooldowns.remove(&oldest);
+            }
+        }
+        let delay = self
+            .cooldowns
+            .get(&ip)
+            .map_or(FIRST, |c| (c.delay * 2).min(MAX));
+        self.cooldowns.insert(
+            ip,
+            Cooldown {
+                until: now + delay,
+                delay,
+                last: now,
+            },
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ip(last: u8) -> IpAddr {
+        IpAddr::from([192, 168, 1, last])
+    }
+
+    fn held() -> Held {
+        Held {
+            path: PathBuf::from("spool/job-1.spool"),
+            format: Format::Pdf,
+            size: 9,
+            name: "a.pdf".into(),
+        }
+    }
+
+    const SECOND: Duration = Duration::from_secs(1);
+
+    #[test]
+    fn the_kind_comes_from_the_first_bytes() {
+        assert_eq!(Format::from_magic(b"%PDF-1.7\n"), Some(Format::Pdf));
+        assert_eq!(
+            Format::from_magic(&[0xff, 0xd8, 0xff, 0xe0]),
+            Some(Format::Jpeg)
+        );
+        for other in [
+            &b""[..],
+            b"%PDF",
+            b"%pdf-1.7",
+            b" %PDF-",
+            b"<html>",
+            b"PK\x03\x04",
+            b"MZ",
+            b"#!/bin/sh",
+            &[0xff, 0xd8],
+        ] {
+            assert_eq!(Format::from_magic(other), None, "{other:?}");
+        }
+    }
+
+    #[test]
+    fn only_three_declared_kinds_are_taken() {
+        assert_eq!(Format::from_declared(None), Ok(None));
+        assert_eq!(
+            Format::from_declared(Some("application/octet-stream")),
+            Ok(None)
+        );
+        assert_eq!(
+            Format::from_declared(Some("Application/PDF")),
+            Ok(Some(Format::Pdf))
+        );
+        assert_eq!(
+            Format::from_declared(Some("image/jpeg")),
+            Ok(Some(Format::Jpeg))
+        );
+        for other in [
+            "image/urf",
+            "image/pwg-raster",
+            "application/postscript",
+            "text/html",
+            "",
+        ] {
+            assert_eq!(Format::from_declared(Some(other)), Err(NotTaken), "{other}");
+        }
+    }
+
+    #[test]
+    fn one_job_at_a_time() {
+        let now = Instant::now();
+        let mut gate = Gate::default();
+        let first = gate.reserve(ip(1), now, true).unwrap();
+        assert_eq!(gate.reserve(ip(2), now, true), Err(Refused::Busy));
+        assert_eq!(gate.reserve(ip(1), now, false), Err(Refused::Busy));
+        assert!(gate.hold(first, held()).is_some());
+        assert_eq!(gate.reserve(ip(2), now, true), Err(Refused::Busy));
+        assert!(gate.answer(first, true, now).is_some());
+        let second = gate.reserve(ip(2), now, true).unwrap();
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn a_job_nobody_answers_stays_asked_however_long() {
+        let now = Instant::now();
+        let mut gate = Gate::default();
+        let id = gate.reserve(ip(1), now, true).unwrap();
+        gate.hold(id, held()).unwrap();
+        let much_later = now + Duration::from_secs(10 * 365 * 24 * 3600);
+        assert_eq!(gate.reserve(ip(2), much_later, true), Err(Refused::Busy));
+        assert_eq!(gate.reserve(ip(2), much_later, false), Err(Refused::Busy));
+        assert_eq!(gate.would_take(ip(1), much_later), Err(Refused::Busy));
+        assert_eq!(gate.state(id, ip(1)), Some(JobState::Held));
+        assert!(gate.held_path().is_some());
+    }
+
+    #[test]
+    fn only_an_asked_job_can_be_answered_and_only_once() {
+        let now = Instant::now();
+        let mut gate = Gate::default();
+        assert_eq!(gate.answer(JobId(1), true, now), None);
+        let id = gate.reserve(ip(1), now, true).unwrap();
+        // Still arriving: there is nothing to accept yet.
+        assert_eq!(gate.answer(id, true, now), None);
+        gate.hold(id, held()).unwrap();
+        assert_eq!(gate.answer(JobId(id.0 + 1), true, now), None);
+        assert_eq!(gate.answer(id, true, now), Some(held()));
+        assert_eq!(gate.answer(id, true, now), None);
+        assert_eq!(gate.answer(id, false, now), None);
+        assert_eq!(gate.state(id, ip(1)), Some(JobState::Saved));
+        gate.save_failed(id);
+        assert_eq!(gate.state(id, ip(1)), Some(JobState::Aborted));
+    }
+
+    #[test]
+    fn a_refusal_starts_a_cooldown_for_that_address_only() {
+        let now = Instant::now();
+        let mut gate = Gate::default();
+        let id = gate.reserve(ip(1), now, true).unwrap();
+        gate.hold(id, held()).unwrap();
+        assert!(gate.answer(id, false, now).is_some());
+        assert_eq!(gate.state(id, ip(1)), Some(JobState::Refused));
+        assert_eq!(
+            gate.reserve(ip(1), now + 9 * SECOND, true),
+            Err(Refused::Cooldown)
+        );
+        assert_eq!(
+            gate.reserve(ip(1), now + 9 * SECOND, false),
+            Err(Refused::Cooldown)
+        );
+        let other = gate.reserve(ip(2), now + 9 * SECOND, true).unwrap();
+        gate.abort(other);
+        assert!(gate.reserve(ip(1), now + 10 * SECOND, true).is_ok());
+    }
+
+    #[test]
+    fn the_cooldown_doubles_up_to_two_minutes() {
+        let mut now = Instant::now();
+        let mut gate = Gate::default();
+        for expected in [10, 20, 40, 80, 120, 120] {
+            let id = gate.reserve(ip(1), now, true).unwrap();
+            gate.hold(id, held()).unwrap();
+            gate.answer(id, false, now).unwrap();
+            assert!(
+                gate.in_cooldown(ip(1), now + (expected - 1) * SECOND),
+                "{expected}"
+            );
+            assert!(
+                !gate.in_cooldown(ip(1), now + expected * SECOND),
+                "{expected}"
+            );
+            now += expected * SECOND;
+        }
+    }
+
+    #[test]
+    fn accepting_starts_no_cooldown() {
+        let now = Instant::now();
+        let mut gate = Gate::default();
+        let id = gate.reserve(ip(1), now, true).unwrap();
+        gate.hold(id, held()).unwrap();
+        gate.answer(id, true, now).unwrap();
+        assert!(gate.reserve(ip(1), now, true).is_ok());
+    }
+
+    #[test]
+    fn a_made_job_with_no_document_gives_the_place_up_after_a_while() {
+        let now = Instant::now();
+        let mut gate = Gate::default();
+        let made = gate.reserve(ip(1), now, false).unwrap();
+        assert_eq!(gate.state(made, ip(1)), Some(JobState::Incoming));
+        assert_eq!(
+            gate.reserve(ip(2), now + CREATE_WAIT - SECOND, true),
+            Err(Refused::Busy)
+        );
+        let next = gate.reserve(ip(2), now + CREATE_WAIT, true).unwrap();
+        assert_eq!(gate.state(made, ip(1)), Some(JobState::Aborted));
+        assert_eq!(gate.start_document(made, ip(1)), Err(JobError::NotPossible));
+        // A job whose document is arriving is never pushed out.
+        assert_eq!(
+            gate.reserve(ip(1), now + 100 * CREATE_WAIT, true),
+            Err(Refused::Busy)
+        );
+        assert_eq!(gate.state(next, ip(2)), Some(JobState::Incoming));
+    }
+
+    #[test]
+    fn a_document_goes_only_to_a_made_job_of_the_same_address() {
+        let now = Instant::now();
+        let mut gate = Gate::default();
+        assert_eq!(
+            gate.start_document(JobId(1), ip(1)),
+            Err(JobError::NotFound)
+        );
+        let made = gate.reserve(ip(1), now, false).unwrap();
+        assert_eq!(gate.start_document(made, ip(2)), Err(JobError::NotFound));
+        assert_eq!(gate.start_document(made, ip(1)), Ok(()));
+        assert_eq!(gate.start_document(made, ip(1)), Err(JobError::NotPossible));
+        gate.hold(made, held()).unwrap();
+        assert_eq!(gate.start_document(made, ip(1)), Err(JobError::NotPossible));
+    }
+
+    #[test]
+    fn only_the_sender_can_cancel_and_a_cancelled_job_cannot_be_accepted() {
+        let now = Instant::now();
+        let mut gate = Gate::default();
+        let id = gate.reserve(ip(1), now, true).unwrap();
+        gate.hold(id, held()).unwrap();
+        assert_eq!(gate.cancel(id, ip(2)), Err(JobError::NotFound));
+        assert_eq!(gate.state(id, ip(2)), None);
+        assert!(gate.jobs(ip(2)).is_empty());
+        assert_eq!(
+            gate.cancel(id, ip(1)),
+            Ok(Canceled {
+                held: Some(held().path)
+            })
+        );
+        assert_eq!(gate.answer(id, true, now), None);
+        assert_eq!(gate.state(id, ip(1)), Some(JobState::Canceled));
+        assert_eq!(gate.cancel(id, ip(1)), Err(JobError::NotPossible));
+        assert!(!gate.is_busy());
+        // Cancelling is not a refusal: no cooldown.
+        assert!(!gate.in_cooldown(ip(1), now));
+    }
+
+    #[test]
+    fn a_job_cancelled_while_it_arrives_is_never_asked() {
+        let now = Instant::now();
+        let mut gate = Gate::default();
+        let id = gate.reserve(ip(1), now, true).unwrap();
+        assert_eq!(gate.cancel(id, ip(1)), Ok(Canceled { held: None }));
+        assert_eq!(gate.hold(id, held()), None);
+        // Nor does its late end disturb the job that took the place.
+        let next = gate.reserve(ip(2), now, true).unwrap();
+        assert_eq!(gate.hold(id, held()), None);
+        gate.abort(id);
+        assert_eq!(gate.state(next, ip(2)), Some(JobState::Incoming));
+    }
+
+    #[test]
+    fn abort_leaves_an_asked_job_alone() {
+        let now = Instant::now();
+        let mut gate = Gate::default();
+        let id = gate.reserve(ip(1), now, true).unwrap();
+        gate.hold(id, held()).unwrap();
+        gate.abort(id);
+        assert_eq!(gate.state(id, ip(1)), Some(JobState::Held));
+    }
+
+    #[test]
+    fn the_memory_of_finished_jobs_is_bounded() {
+        let now = Instant::now();
+        let mut gate = Gate::default();
+        for _ in 0..HISTORY + 10 {
+            let id = gate.reserve(ip(1), now, true).unwrap();
+            gate.abort(id);
+        }
+        assert_eq!(gate.jobs(ip(1)).len(), HISTORY);
+        assert_eq!(gate.state(JobId(1), ip(1)), None);
+    }
+}

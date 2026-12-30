@@ -9,3 +9,7 @@ The Print Inbox library. Status and limits: [the crate README](../README.md).
 | `http.rs` | The HTTP request head (through `httparse`) with every rule that refuses a request, Content-Length and chunked bodies, `100 Continue`, the response, the timeouts. |
 | `printer.rs` | The printer's identity: its attributes, a job's attributes, the mDNS TXT record, and the cut to `requested-attributes`. |
 | `advertise.rs` | The mDNS announcement: `_ipp._tcp` with the `_universal` subtype. |
+| `gate.rs` | One job at a time: received, then asked. The answer, the sender's cancel, the per-address cooldown after a refusal. No timer accepts. |
+| `spool.rs` | The private folder (0700) a job waits in, its files (0600, made new), the sweep at start. |
+| `name.rs` | The file name a job is saved under: the job name through Quick Send's `sanitize_file_name`, else "Printed <date>". |
+| `server.rs` | `PrintInbox`: the listener and its connection limits, the eight operations, the magic-byte check, `accept` (saves with Quick Send's `install`) and `refuse`. |

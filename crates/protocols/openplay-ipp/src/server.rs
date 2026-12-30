@@ -1,0 +1,650 @@
+//! The Print Inbox itself: the listener, the eight IPP operations, and the
+//! hand-over to the caller.
+//!
+//! A job is written to the private spool, then the caller gets
+//! [`Event::Question`] and nothing more happens until it calls
+//! [`PrintInbox::accept`] or [`PrintInbox::refuse`] for that job. Only
+//! `accept` writes into the folder where files are saved, and only with Quick
+//! Send's rules: a sanitised name, a new file, never over another. The
+//! document is checked by its first bytes and never opened or parsed.
+//!
+//! Logs hold the sender's address and the size, never a name.
+
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io;
+use std::net::{IpAddr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant, SystemTime};
+
+use openplay_abilities::quick_send::{install, DestError, STALE_TEMP_AGE};
+use thiserror::Error;
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+use tokio::task::{JoinHandle, JoinSet};
+use tracing::{info, warn};
+
+use crate::advertise::Advertiser;
+use crate::attr::{op, status, tag, Message};
+use crate::gate::{Format, Gate, Held, JobError, JobId, JobState, Question, Refused};
+use crate::http::{Body, Conn, HttpError, RawHead};
+use crate::name::file_name;
+use crate::printer::{requested, BadName, Printer, JPEG, PATH, PDF};
+use crate::spool::{half_file_name, new_private_file, remove_stale_half_files, Spool};
+
+/// Most connections at once, and most from one address.
+pub const MAX_CONNECTIONS: usize = 16;
+pub const MAX_CONNECTIONS_PER_ADDRESS: usize = 4;
+/// A document that has not arrived in full after this long is given up, so
+/// that a sender who sends a byte now and then cannot hold the one place.
+pub const DOCUMENT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
+/// What the caller decides.
+#[derive(Debug, Clone)]
+pub struct Config {
+    /// The printer name a phone lists, for example "OpenPlay on Den".
+    pub name: String,
+    /// Random, made once by the caller and kept between runs.
+    pub uuid: [u8; 16],
+    /// Where to listen. Port 0 takes a free port.
+    pub bind: SocketAddr,
+    /// A folder of the caller's own, for nothing else, on the user's disk.
+    pub spool_dir: PathBuf,
+    /// Where an accepted job is saved (Downloads). It must exist.
+    pub save_dir: PathBuf,
+    /// Announce the printer over mDNS. Without it only a device that is given
+    /// the address can print.
+    pub advertise: bool,
+}
+
+/// Why the Print Inbox did not start.
+#[derive(Debug, Error)]
+pub enum StartError {
+    #[error(transparent)]
+    Name(#[from] BadName),
+    #[error("cannot listen: {0}")]
+    Bind(io::Error),
+    #[error("cannot use the spool folder: {0}")]
+    Spool(io::Error),
+}
+
+/// What the caller is told. Events are few: one job is asked at a time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    /// A job waits. Show it to a person and call [`PrintInbox::accept`] or
+    /// [`PrintInbox::refuse`] with their answer. Never answer for them.
+    Question(Question),
+    /// The sender cancelled the job that was asked: take the question away.
+    Withdrawn(JobId),
+}
+
+/// Why an answer did nothing, or did not save.
+#[derive(Debug, Error)]
+pub enum AnswerError {
+    #[error("no job with this number waits for an answer")]
+    NoSuchQuestion,
+    #[error("the job could not be saved: {0}")]
+    Save(#[from] DestError),
+    #[error("the job could not be saved: {0}")]
+    Io(#[from] io::Error),
+}
+
+struct Shared {
+    gate: Mutex<Gate>,
+    spool: Spool,
+    save_dir: PathBuf,
+    printer: Printer,
+    events: UnboundedSender<Event>,
+    started: Instant,
+    per_address: Mutex<HashMap<IpAddr, usize>>,
+}
+
+/// A running Print Inbox. Dropping it stops the listener, ends every
+/// connection, takes the announcement down and deletes a job that still
+/// waits for its answer.
+pub struct PrintInbox {
+    shared: Arc<Shared>,
+    address: SocketAddr,
+    advertiser: Option<Advertiser>,
+    listener: JoinHandle<()>,
+}
+
+impl PrintInbox {
+    /// Starts listening and, if asked, announcing. A failed announcement is
+    /// logged and is not an error: see [`PrintInbox::is_advertised`].
+    pub async fn start(config: Config) -> Result<(Self, UnboundedReceiver<Event>), StartError> {
+        // The port first: a second Print Inbox on the same port stops here,
+        // before it could sweep the spool of the first.
+        let listener = TcpListener::bind(config.bind)
+            .await
+            .map_err(StartError::Bind)?;
+        let address = listener.local_addr().map_err(StartError::Bind)?;
+        let printer = Printer::new(&config.name, config.uuid, address.port(), &[PDF, JPEG])?;
+        let spool = Spool::open(&config.spool_dir).map_err(StartError::Spool)?;
+        remove_stale_half_files(&config.save_dir, STALE_TEMP_AGE);
+        let advertiser = if config.advertise {
+            Advertiser::start(&printer, &[])
+                .inspect_err(|why| warn!("the printer is not announced: {why}"))
+                .ok()
+        } else {
+            None
+        };
+        let (events, receiver) = unbounded_channel();
+        let shared = Arc::new(Shared {
+            gate: Mutex::new(Gate::default()),
+            spool,
+            save_dir: config.save_dir,
+            printer,
+            events,
+            started: Instant::now(),
+            per_address: Mutex::new(HashMap::new()),
+        });
+        let listener = tokio::spawn(accept_loop(listener, shared.clone()));
+        info!(port = address.port(), "Print Inbox started");
+        let inbox = Self {
+            shared,
+            address,
+            advertiser,
+            listener,
+        };
+        Ok((inbox, receiver))
+    }
+
+    /// The address it listens on.
+    pub fn local_addr(&self) -> SocketAddr {
+        self.address
+    }
+
+    /// The printer as announced: its name, host name and port.
+    pub fn printer(&self) -> &Printer {
+        &self.shared.printer
+    }
+
+    /// False if the announcement was not asked for or failed.
+    pub fn is_advertised(&self) -> bool {
+        self.advertiser.is_some()
+    }
+
+    /// The person accepted job `id`: saves it and returns where. Writes a
+    /// file, so call it off the async runtime's threads.
+    ///
+    /// The file is new: a taken name gets " (1)", " (2)"... and nothing is
+    /// ever written over. If saving fails the job is gone; the sender has to
+    /// print again.
+    pub fn accept(&self, id: JobId) -> Result<PathBuf, AnswerError> {
+        let shared = &self.shared;
+        let held = shared
+            .gate()
+            .answer(id, true, Instant::now())
+            .ok_or(AnswerError::NoSuchQuestion)?;
+        let saved = save(&held, &shared.save_dir, id);
+        shared.spool.remove(&held.path);
+        match &saved {
+            Ok(_) => info!(size = held.size, "print job accepted and saved"),
+            Err(why) => {
+                shared.gate().save_failed(id);
+                warn!(size = held.size, "print job accepted but not saved: {why}");
+            }
+        }
+        saved
+    }
+
+    /// The person refused job `id`: deletes it. Jobs from the same address
+    /// are turned away for a while afterwards.
+    pub fn refuse(&self, id: JobId) -> Result<(), AnswerError> {
+        let held = self
+            .shared
+            .gate()
+            .answer(id, false, Instant::now())
+            .ok_or(AnswerError::NoSuchQuestion)?;
+        self.shared.spool.remove(&held.path);
+        info!(size = held.size, "print job refused and deleted");
+        Ok(())
+    }
+}
+
+impl Drop for PrintInbox {
+    fn drop(&mut self) {
+        // Ends the accept loop, and with it every connection it holds.
+        self.listener.abort();
+        if let Some(path) = self.shared.gate().held_path() {
+            self.shared.spool.remove(path);
+        }
+    }
+}
+
+/// Copies the spooled document into a new hidden file in `save_dir` and
+/// gives it its name there with Quick Send's `install`.
+fn save(held: &Held, save_dir: &Path, id: JobId) -> Result<PathBuf, AnswerError> {
+    let half = save_dir.join(half_file_name(id.0));
+    // From here on the half file is ours: made new, by us.
+    let mut to = new_private_file(&half)?;
+    let installed = (|| {
+        io::copy(&mut File::open(&held.path)?, &mut to)?;
+        to.sync_all()?;
+        Ok(install(&half, save_dir, &held.name)?)
+    })();
+    if installed.is_err() {
+        let _ = fs::remove_file(&half);
+    }
+    installed
+}
+
+impl Shared {
+    fn gate(&self) -> MutexGuard<'_, Gate> {
+        // The gate is left consistent between calls, so a panic elsewhere
+        // while it was held does not make it unusable.
+        self.gate.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// One connection's place in the per-address count.
+struct Counted {
+    shared: Arc<Shared>,
+    ip: IpAddr,
+}
+
+impl Counted {
+    fn take(shared: &Arc<Shared>, ip: IpAddr) -> Option<Self> {
+        let mut counts = shared.per_address.lock().unwrap_or_else(|e| e.into_inner());
+        let count = counts.entry(ip).or_insert(0);
+        if *count >= MAX_CONNECTIONS_PER_ADDRESS {
+            return None;
+        }
+        *count += 1;
+        Some(Self {
+            shared: shared.clone(),
+            ip,
+        })
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        let mut counts = self
+            .shared
+            .per_address
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(count) = counts.get_mut(&self.ip) {
+            *count -= 1;
+            if *count == 0 {
+                counts.remove(&self.ip);
+            }
+        }
+    }
+}
+
+async fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
+    // Dropped with this task, which ends every connection.
+    let mut connections = JoinSet::new();
+    loop {
+        tokio::select! {
+            accepted = listener.accept() => {
+                let (stream, peer) = match accepted {
+                    Ok(accepted) => accepted,
+                    Err(why) => {
+                        warn!("accept failed: {why}");
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                        continue;
+                    }
+                };
+                // An IPv4 device on a dual-stack socket is its IPv4 address.
+                let ip = peer.ip().to_canonical();
+                if connections.len() >= MAX_CONNECTIONS {
+                    continue;
+                }
+                let Some(counted) = Counted::take(&shared, ip) else {
+                    continue;
+                };
+                let shared = shared.clone();
+                connections.spawn(async move {
+                    let _counted = counted;
+                    serve(&shared, ip, stream).await;
+                });
+            }
+            Some(_) = connections.join_next(), if !connections.is_empty() => {}
+        }
+    }
+}
+
+/// Serves requests on one connection until it ends or one is refused.
+async fn serve<S: AsyncRead + AsyncWrite + Unpin>(shared: &Shared, ip: IpAddr, stream: S) {
+    let mut conn = Conn::new(stream);
+    loop {
+        match request(shared, ip, &mut conn).await {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(HttpError::Refused(why)) => {
+                let _ = conn.respond(why.status(), None, true).await;
+                break;
+            }
+            // The request came, and it was not IPP or not whole.
+            Err(
+                HttpError::Attr(_)
+                | HttpError::Truncated
+                | HttpError::BadChunk
+                | HttpError::BodyTooLarge,
+            ) => {
+                let _ = conn.respond(400, None, true).await;
+                break;
+            }
+            Err(HttpError::Closed | HttpError::Timeout | HttpError::Io(_)) => break,
+        }
+    }
+    conn.close().await;
+}
+
+/// One request and its response. `Ok(true)`: the connection can go on.
+async fn request<S: AsyncRead + AsyncWrite + Unpin>(
+    shared: &Shared,
+    ip: IpAddr,
+    conn: &mut Conn<S>,
+) -> Result<bool, HttpError> {
+    let head = conn.read_head().await?;
+    let head = RawHead::parse(&head)?.check(&shared.printer.host(), PATH)?;
+    if head.expect_continue {
+        conn.send_continue().await?;
+    }
+    let mut body = Body::new(head.framing);
+    let (request, first) = conn.read_ipp(&mut body).await?;
+
+    let version = if matches!(request.version[0], 1 | 2) {
+        request.version
+    } else {
+        [2, 0]
+    };
+    let mut response = Message::new(version, status::OK, request.request_id);
+    response.code = if version == request.version {
+        operation(shared, ip, &request, first, conn, &mut body, &mut response).await
+    } else {
+        status::VERSION_NOT_SUPPORTED
+    };
+    // A body with bytes nobody read (a refused document, something after the
+    // attributes of an operation that has no document) ends the connection.
+    let clean = body.is_done() || matches!(conn.read_body(&mut body, &mut [0u8; 1]).await, Ok(0));
+    let close = head.close || !clean;
+    conn.respond(200, Some(&response.encode()), close).await?;
+    Ok(!close)
+}
+
+fn refused_status(why: Refused) -> u16 {
+    match why {
+        Refused::Busy => status::BUSY,
+        Refused::Cooldown => status::NOT_ACCEPTING_JOBS,
+    }
+}
+
+fn job_error_status(why: JobError) -> u16 {
+    match why {
+        JobError::NotFound => status::NOT_FOUND,
+        JobError::NotPossible => status::NOT_POSSIBLE,
+    }
+}
+
+/// The job a request is about: `job-id`, or the number at the end of
+/// `job-uri`.
+fn job_id(request: &Message) -> Option<JobId> {
+    request
+        .op_i32("job-id")
+        .or_else(|| {
+            let (_, number) = request.op_str("job-uri")?.rsplit_once('/')?;
+            number.parse().ok()
+        })
+        .map(JobId)
+}
+
+/// The kind of document a request announces, or the status that refuses it.
+fn declared_format(request: &Message) -> Result<Option<Format>, u16> {
+    if request
+        .op_str("compression")
+        .is_some_and(|c| !c.eq_ignore_ascii_case("none"))
+    {
+        return Err(status::COMPRESSION_NOT_SUPPORTED);
+    }
+    Format::from_declared(request.op_str("document-format"))
+        .map_err(|_| status::FORMAT_NOT_SUPPORTED)
+}
+
+/// Does what the request asks, fills `response`, and returns its status.
+async fn operation<S: AsyncRead + AsyncWrite + Unpin>(
+    shared: &Shared,
+    ip: IpAddr,
+    request: &Message,
+    first: Vec<u8>,
+    conn: &mut Conn<S>,
+    body: &mut Body,
+    response: &mut Message,
+) -> u16 {
+    let printer = &shared.printer;
+    let job_group = |response: &mut Message, id: JobId, state: JobState| {
+        let (number, reason) = state.ipp();
+        response.group(tag::JOB, printer.job_attributes(id.0, number, reason));
+    };
+    let now = Instant::now();
+    match request.code {
+        op::GET_PRINTER_ATTRIBUTES => {
+            let accepting = !shared.gate().is_busy();
+            let up = i32::try_from(shared.started.elapsed().as_secs()).unwrap_or(i32::MAX);
+            let all = printer.attributes(accepting, up);
+            response.group(tag::PRINTER, requested(request, all));
+            status::OK
+        }
+        op::VALIDATE_JOB => match declared_format(request) {
+            Ok(_) => match shared.gate().would_take(ip, now) {
+                Ok(()) => status::OK,
+                Err(why) => refused_status(why),
+            },
+            Err(code) => code,
+        },
+        op::PRINT_JOB => {
+            let declared = match declared_format(request) {
+                Ok(declared) => declared,
+                Err(code) => return code,
+            };
+            let reserved = shared.gate().reserve(ip, now, true);
+            match reserved {
+                Ok(id) => {
+                    let code = receive(shared, ip, id, request, declared, first, conn, body).await;
+                    if code == status::OK {
+                        job_group(response, id, JobState::Held);
+                    }
+                    code
+                }
+                Err(why) => refused_status(why),
+            }
+        }
+        op::CREATE_JOB => {
+            let reserved = shared.gate().reserve(ip, now, false);
+            match reserved {
+                Ok(id) => {
+                    job_group(response, id, JobState::Incoming);
+                    status::OK
+                }
+                Err(why) => refused_status(why),
+            }
+        }
+        op::SEND_DOCUMENT => {
+            let Some(id) = job_id(request) else {
+                return status::BAD_REQUEST;
+            };
+            let started = shared.gate().start_document(id, ip);
+            if let Err(why) = started {
+                return job_error_status(why);
+            }
+            let declared = match declared_format(request) {
+                Ok(declared) => declared,
+                Err(code) => {
+                    shared.gate().abort(id);
+                    return code;
+                }
+            };
+            let code = receive(shared, ip, id, request, declared, first, conn, body).await;
+            if code == status::OK {
+                job_group(response, id, JobState::Held);
+            }
+            code
+        }
+        op::CANCEL_JOB => {
+            let Some(id) = job_id(request) else {
+                return status::BAD_REQUEST;
+            };
+            let canceled = shared.gate().cancel(id, ip);
+            match canceled {
+                Ok(canceled) => {
+                    if let Some(path) = canceled.held {
+                        shared.spool.remove(&path);
+                        let _ = shared.events.send(Event::Withdrawn(id));
+                    }
+                    info!(address = %ip, "print job cancelled by its sender");
+                    status::OK
+                }
+                Err(why) => job_error_status(why),
+            }
+        }
+        op::GET_JOB_ATTRIBUTES => {
+            let Some(id) = job_id(request) else {
+                return status::BAD_REQUEST;
+            };
+            let state = shared.gate().state(id, ip);
+            match state {
+                Some(state) => {
+                    job_group(response, id, state);
+                    status::OK
+                }
+                None => status::NOT_FOUND,
+            }
+        }
+        op::GET_JOBS => {
+            // Only the asker's own jobs: the finished ones if it asks for
+            // those, else the ones still on their way.
+            let finished = request.op_str("which-jobs") == Some("completed");
+            let jobs = shared.gate().jobs(ip);
+            for (id, state) in jobs {
+                let over = !matches!(state, JobState::Incoming | JobState::Held);
+                if over == finished {
+                    job_group(response, id, state);
+                }
+            }
+            status::OK
+        }
+        _ => status::OPERATION_NOT_SUPPORTED,
+    }
+}
+
+/// Receives the document of job `id` into the spool and raises the question.
+#[allow(clippy::too_many_arguments)]
+async fn receive<S: AsyncRead + AsyncWrite + Unpin>(
+    shared: &Shared,
+    ip: IpAddr,
+    id: JobId,
+    request: &Message,
+    declared: Option<Format>,
+    first: Vec<u8>,
+    conn: &mut Conn<S>,
+    body: &mut Body,
+) -> u16 {
+    let spooling = spool_document(shared, id, declared, first, conn, body);
+    let spooled = match tokio::time::timeout(DOCUMENT_TIMEOUT, spooling).await {
+        Ok(spooled) => spooled,
+        Err(_) => {
+            shared.spool.remove(&shared.spool.path(id.0));
+            Err(status::BAD_REQUEST)
+        }
+    };
+    let (path, format, size) = match spooled {
+        Ok(spooled) => spooled,
+        Err(code) => {
+            shared.gate().abort(id);
+            info!(address = %ip, "print job not taken");
+            return code;
+        }
+    };
+    let job_name = request
+        .op_str("job-name")
+        .or_else(|| request.op_str("document-name"));
+    let held = Held {
+        path: path.clone(),
+        format,
+        size,
+        name: file_name(job_name, format, SystemTime::now()),
+    };
+    let question = shared.gate().hold(id, held);
+    match question {
+        Some(question) => {
+            if shared.events.send(Event::Question(question)).is_err() {
+                // Nobody is there to be asked, so nobody can accept it.
+                let _ = shared.gate().cancel(id, ip);
+                shared.spool.remove(&path);
+                return status::INTERNAL_ERROR;
+            }
+            info!(address = %ip, size, "print job received, waiting for an answer");
+            status::OK
+        }
+        // Cancelled by its sender while it arrived.
+        None => {
+            shared.spool.remove(&path);
+            status::JOB_CANCELED
+        }
+    }
+}
+
+/// Writes the document to a new spool file. The kind is told from the first
+/// bytes before anything is written; the rest is copied and never looked at.
+async fn spool_document<S: AsyncRead + AsyncWrite + Unpin>(
+    shared: &Shared,
+    id: JobId,
+    declared: Option<Format>,
+    first: Vec<u8>,
+    conn: &mut Conn<S>,
+    body: &mut Body,
+) -> Result<(PathBuf, Format, u64), u16> {
+    let mut start = first;
+    let mut step = vec![0u8; 16 * 1024];
+    while start.len() < 5 {
+        match conn.read_body(body, &mut step).await {
+            Ok(0) => break,
+            Ok(n) => start.extend_from_slice(&step[..n]),
+            Err(_) => return Err(status::BAD_REQUEST),
+        }
+    }
+    if start.is_empty() {
+        return Err(status::BAD_REQUEST);
+    }
+    let format = Format::from_magic(&start).ok_or(status::FORMAT_NOT_SUPPORTED)?;
+    if declared.is_some_and(|d| d != format) {
+        return Err(status::FORMAT_NOT_SUPPORTED);
+    }
+    let (path, file) = shared
+        .spool
+        .create(id.0)
+        .map_err(|_| status::INTERNAL_ERROR)?;
+    let mut file = tokio::fs::File::from_std(file);
+    let mut size = 0u64;
+    let written: Result<(), u16> = async {
+        let mut chunk = start.as_slice();
+        loop {
+            file.write_all(chunk)
+                .await
+                .map_err(|_| status::INTERNAL_ERROR)?;
+            size += chunk.len() as u64;
+            match conn.read_body(body, &mut step).await {
+                Ok(0) => break,
+                Ok(n) => chunk = &step[..n],
+                Err(_) => return Err(status::BAD_REQUEST),
+            }
+        }
+        file.flush().await.map_err(|_| status::INTERNAL_ERROR)
+    }
+    .await;
+    drop(file);
+    match written {
+        Ok(()) => Ok((path, format, size)),
+        Err(code) => {
+            shared.spool.remove(&path);
+            Err(code)
+        }
+    }
+}
