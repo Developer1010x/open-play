@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
@@ -22,9 +23,14 @@ import org.openplay.BuildConfig
 import org.openplay.app.receive.ReceiverController
 import org.openplay.app.ui.ButtonStyle
 import org.openplay.app.ui.Kit
+import org.openplay.app.ui.LinkEntry
 import org.openplay.app.ui.TextStyle
+import org.openplay.core.links.pickup.LinkOffer
+import org.openplay.core.links.pickup.LinkPromptId
+import org.openplay.core.net.QuestionSlot
 import org.openplay.core.reach.ReachTarget
 import org.openplay.core.reach.ReachWording
+import org.openplay.core.sender.PickUpShare
 import org.openplay.core.sender.ReceiverTarget
 
 /**
@@ -51,6 +57,19 @@ class ShareActivity : Activity() {
     private lateinit var notices: Switch
     private var showingNotices = false
     private lateinit var browser: NsdBrowser
+    private lateinit var scroll: View
+
+    /** The computer's link that waits, above everything else. */
+    private lateinit var question: LinearLayout
+    private var asked: LinkPromptId? = null
+    private var askedAt = 0L
+    private var answers: List<Button> = emptyList()
+    private lateinit var links: LinearLayout
+    private lateinit var linksStatus: TextView
+    private lateinit var linksStart: Button
+    private lateinit var linksStop: Button
+    private lateinit var linksRelayed: TextView
+    private lateinit var linkEntry: LinkEntry
     private var pending: ReceiverTarget? = null
     private var tone: TestTone? = null
 
@@ -63,6 +82,8 @@ class ShareActivity : Activity() {
         kit = Kit(this)
         val column = kit.column()
         column.addView(kit.header(this, "Share screen"))
+        question = kit.card().apply { visibility = View.GONE }
+        kit.put(column, question, 16)
         val now = kit.card()
         status = kit.label(TextStyle.BODY)
         now.addView(status)
@@ -109,6 +130,7 @@ class ShareActivity : Activity() {
         )
         abilityStatus = kit.label(TextStyle.BODY)
         kit.put(extras, abilityStatus)
+        kit.put(extras, linksSection())
         kit.put(column, extras, 16)
 
         choose = kit.stack()
@@ -158,9 +180,87 @@ class ShareActivity : Activity() {
         kit.put(choose, reachCard(), 16)
         kit.put(column, choose, 16)
 
-        setContentView(kit.page(column))
+        scroll = kit.page(column)
+        setContentView(scroll)
         browser = NsdBrowser(this, ::showReceivers)
         if (BuildConfig.DEBUG) TestTone.fromIntent(intent)?.let { tone = it.also(TestTone::start) }
+    }
+
+    /** Pick Up (#197): ask, type a link and send it, stop. */
+    private fun linksSection(): LinearLayout {
+        links = kit.stack()
+        links.addView(kit.label(TextStyle.SECTION, "Pick Up"))
+        linksStatus = kit.label(TextStyle.BODY)
+        kit.put(links, linksStatus, 4)
+        linksStart = kit.button("Pick Up") { ShareAbilities.current?.askLinks() }
+        kit.put(links, linksStart, 8)
+        linkEntry = LinkEntry(this, kit) { typed -> ShareAbilities.current?.sendLink(typed) }
+        kit.put(links, linkEntry.view, 8)
+        linksRelayed = kit.label(TextStyle.WARNING, "${ReachWording.VIA_INTERNET} Links cross the internet.")
+        kit.put(links, linksRelayed, 4)
+        linksStop = kit.button("Stop links") { ShareAbilities.current?.stopLinks() }
+        kit.put(links, linksStop, 8)
+        return links
+    }
+
+    private fun showLinks(v: AbilitiesState.View) {
+        val phase = v.links.phase
+        links.visibility = if (v.available) View.VISIBLE else View.GONE
+        linksStatus.text = listOfNotNull(
+            when (phase) {
+                PickUpShare.Phase.OFF -> v.links.status.ifEmpty { "Send a web link to the computer, or get one from it." }
+                PickUpShare.Phase.ASKING -> "Waiting for Allow on the computer, for Pick Up..."
+                PickUpShare.Phase.ON -> "Pick Up is on"
+            },
+            v.links.note,
+        ).joinToString("\n")
+        linksStart.visibility = if (phase == PickUpShare.Phase.OFF) View.VISIBLE else View.GONE
+        linkEntry.view.visibility = if (phase == PickUpShare.Phase.ON) View.VISIBLE else View.GONE
+        if (phase != PickUpShare.Phase.ON) linkEntry.forget()
+        linksRelayed.visibility = if (v.viaRelay && phase == PickUpShare.Phase.ON) View.VISIBLE else View.GONE
+        linksStop.visibility = if (phase == PickUpShare.Phase.OFF) View.GONE else View.VISIBLE
+        linksStop.text = if (phase == PickUpShare.Phase.ASKING) "Cancel" else "Stop links"
+        ask(v.links.offer, v.viaRelay)
+    }
+
+    /** Draws the waiting link, or takes it down. Its buttons work only after [QuestionSlot.ARM_AFTER_MS]. */
+    private fun ask(offer: LinkOffer?, viaRelay: Boolean) {
+        question.visibility = if (offer == null) View.GONE else View.VISIBLE
+        if (offer?.id == asked) return
+        asked = offer?.id
+        question.removeAllViews()
+        answers = emptyList()
+        if (offer == null) return
+        question.addView(kit.label(TextStyle.TITLE, "Open this link?"))
+        kit.put(question, kit.label(TextStyle.MUTED, "From ${ShareState.view.receiver ?: "the computer"}"), 4)
+        kit.put(question, kit.label(TextStyle.ACCENT_NAME, offer.host), 8)
+        kit.put(question, kit.label(TextStyle.MONO, offer.url), 8)
+        if (viaRelay) kit.put(question, kit.label(TextStyle.WARNING, ReachWording.VIA_INTERNET), 8)
+        if (offer.lookAlikeWarning) kit.put(question, kit.label(TextStyle.WARNING, "Careful: this address may imitate another one."), 8)
+        if (offer.localNetworkWarning) {
+            kit.put(question, kit.label(TextStyle.WARNING, "This address may be on this device or your local network."), 8)
+        }
+        kit.put(question, kit.label(TextStyle.BODY, "Nothing opens unless you press Open."), 8)
+        fun answer(open: Boolean) {
+            if (SystemClock.elapsedRealtime() - askedAt >= QuestionSlot.ARM_AFTER_MS) ShareAbilities.current?.decideLink(offer.id, open)
+        }
+        val row = kit.row()
+        val dismiss = kit.button("Dismiss") { answer(false) }
+        val open = kit.button("Open", ButtonStyle.PRIMARY) { answer(true) }
+        kit.share(row, dismiss)
+        kit.share(row, open)
+        kit.put(question, row)
+        answers = listOf(dismiss, open)
+        arm()
+        scroll.scrollTo(0, 0)
+    }
+
+    /** The buttons go off and come on again after the arming delay: also when the page comes back into view. */
+    private fun arm() {
+        askedAt = SystemClock.elapsedRealtime()
+        answers.forEach { it.isEnabled = false }
+        val these = answers
+        question.postDelayed({ these.forEach { it.isEnabled = true } }, QuestionSlot.ARM_AFTER_MS)
     }
 
     /** "Reach ID...": closed till asked for. Nothing is filled in by the app, and nothing typed is saved. */
@@ -214,6 +314,7 @@ class ShareActivity : Activity() {
         super.onStart()
         ShareState.observe(listener)
         AbilitiesState.observe(abilities)
+        arm()
         browser.start()
     }
 
@@ -240,7 +341,13 @@ class ShareActivity : Activity() {
         codeRow.visibility = if (view.wantsCode) View.VISIBLE else View.GONE
         stop.visibility = if (view.live) View.VISIBLE else View.GONE
         choose.visibility = if (view.live) View.GONE else View.VISIBLE
-        extras.visibility = if (view.phase == ShareState.Phase.SHARING) View.VISIBLE else View.GONE
+        showExtras(AbilitiesState.view)
+    }
+
+    /** The abilities, while sharing. They give way to a waiting link: one question at a time. */
+    private fun showExtras(v: AbilitiesState.View) {
+        val on = ShareState.view.phase == ShareState.Phase.SHARING && v.links.offer == null
+        extras.visibility = if (on) View.VISIBLE else View.GONE
     }
 
     private fun showAbilities(v: AbilitiesState.View) {
@@ -255,6 +362,8 @@ class ShareActivity : Activity() {
         ).joinToString("\n")
         abilityStatus.text = text
         abilityStatus.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+        showLinks(v)
+        showExtras(v)
     }
 
     /** The discovery reports often; the buttons change only when the list does. */

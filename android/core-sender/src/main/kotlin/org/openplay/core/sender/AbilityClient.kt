@@ -8,8 +8,8 @@ import org.openplay.core.protocol.SignalingMessage
 
 /**
  * The phone's side of the v3 `ability` exchange during a share, for the
- * abilities it asks the computer for (`input`, `camera`, `notices`;
- * docs/architecture.md, "Ability data channels"):
+ * abilities it asks the computer for (`input`, `camera`, `notices`, and `link`
+ * through [PickUpShare]; docs/architecture.md, "Ability data channels"):
  *
  * - [ask] sends `request`. Nothing opens until the computer answers `grant`;
  *   there is no timeout that turns waiting into a yes.
@@ -43,6 +43,8 @@ class AbilityClient(
     /** Opens the data channel labelled with the kind; null if it could not. */
     private val open: (String) -> DataChannel?,
     private val listener: Listener,
+    /** Closes [kind]'s channel after the computer's stop; Pick Up leaves the computer time to close it first. */
+    private val closeAfterComputer: (String, DataChannel) -> Unit = { _, channel -> channel.close() },
 ) {
     /** Told when an ability opens, is denied or ends. */
     interface Listener {
@@ -167,7 +169,8 @@ class AbilityClient(
         states[kind] = State.IDLE
         if (tell) tell(SignalingMessage.Ability(AbilityMessage(kind, AbilityAction.Stop)))
         listener.onEnded(kind, byComputer)
-        channels.remove(kind)?.close()
+        val channel = channels.remove(kind) ?: return
+        if (byComputer) closeAfterComputer(kind, channel) else channel.close()
     }
 
     /** Best effort: a connection that is gone ends the share anyway. */
