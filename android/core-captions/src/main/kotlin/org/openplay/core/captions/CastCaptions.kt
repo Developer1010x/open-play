@@ -104,9 +104,16 @@ class CastCaptions(
         }
     }
 
-    /** About once a second while on: old lines go. */
-    fun tick() {
-        captions?.tick()
+    /**
+     * About once a second while on: old lines go. Captions go off if the app has
+     * been given the microphone meanwhile ([captionsUnavailable] says why).
+     */
+    fun tick(microphoneAllowed: Boolean = false) {
+        if (microphoneAllowed) {
+            captions?.onRecognizerGone(problem = true, why = Notice.MICROPHONE_ALLOWED)
+        } else {
+            captions?.tick()
+        }
     }
 
     private fun show(from: LiveCaptions, next: CaptionsView) {

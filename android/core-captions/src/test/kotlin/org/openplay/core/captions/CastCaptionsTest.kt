@@ -123,6 +123,22 @@ class CastCaptionsTest {
     }
 
     @Test
+    fun `the microphone permission given while on turns them off at the next tick`() {
+        switch.follow(1)
+        switch.toggle(null)
+        switch.tick(microphoneAllowed = false)
+        assertEquals(Phase.STARTING, switch.view.phase)
+        switch.tick(microphoneAllowed = true)
+        assertEquals(CaptionsView(notice = Notice.MICROPHONE_ALLOWED), switch.view)
+        assertEquals(0, tapped.size)
+        assertEquals(1, backends[0].stops)
+        // Not a pause: they do not come back by themselves.
+        switch.follow(null)
+        switch.follow(1)
+        assertEquals(Phase.OFF, switch.view.phase)
+    }
+
+    @Test
     fun `words from a recogniser already let go are not shown`() {
         switch.follow(1)
         switch.toggle(null)

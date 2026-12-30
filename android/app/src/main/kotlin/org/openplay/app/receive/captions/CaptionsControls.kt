@@ -77,7 +77,7 @@ class CaptionsControls(private val activity: Activity, kit: Kit, private val onN
     private var hasSound = false
     private val tick = object : Runnable {
         override fun run() {
-            switch.tick()
+            switch.tick(microphoneAllowed())
             if (switch.view.phase != Phase.OFF) main.postDelayed(this, 1_000)
         }
     }
@@ -111,8 +111,11 @@ class CaptionsControls(private val activity: Activity, kit: Kit, private val onN
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(activity) }.getOrDefault(false),
         hasSound,
-        activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
+        microphoneAllowed(),
     )
+
+    private fun microphoneAllowed() =
+        activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     /** [captionsUnavailable] refuses anything older than 33 before [SpeechBackend.start] could be called. */
     private fun backend(): SpeechBackend =
