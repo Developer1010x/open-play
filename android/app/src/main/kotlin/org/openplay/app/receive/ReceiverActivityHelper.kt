@@ -33,10 +33,16 @@ class ReceiverActivityHelper(
     /** From `onStart`: the pages follow the receiver's state from now on. */
     fun onStart() = ReceiverController.observe(screen.listener)
 
-    /** From `onStop`: the pages stop following the state and let go of the video view. */
+    /**
+     * From `onStop`: the pages stop following the state and let go of the video
+     * view. Unless this is a rotation, the receiving page is no longer shown, so
+     * Reach goes off: nobody can see its ID or a prompt. A relayed cast already
+     * on screen carries on.
+     */
     fun onStop() {
         ReceiverController.unobserve(screen.listener)
         screen.detach()
+        if (!activity.isChangingConfigurations) ReceiverController.reachOff()
     }
 
     /** From `onDestroy`: stops the receiver when the activity is finishing, not on a rotation. */

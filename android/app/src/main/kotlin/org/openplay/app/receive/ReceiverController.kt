@@ -537,6 +537,8 @@ object ReceiverController {
 
     /** Turns Reach off: its ID stops working and a relayed request on screen is refused. */
     fun reachOff() = onReach {
+        // Also called each time the receiving page goes away: say nothing if it was not on.
+        if (!it.isOn) return@onReach
         val casting = session?.admitted?.any { sender -> sender.viaRelay } == true
         reachNote = if (casting) ReachWording.OFF_NOTE_CASTING else ReachWording.OFF_NOTE
         it.turnOff()
