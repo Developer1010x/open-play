@@ -8,7 +8,7 @@
 //! - `annotate` — drawing over the video;
 //! - `captions` — the caption toggle and band (feature `captions`; an engine
 //!   only with `captions-whisper`);
-//! - `files`, `clipboard`, `phone` — the questions and panels of the abilities;
+//! - `files`, `clipboard`, `phone`, `link` — the questions and panels of the abilities;
 //! - `question` — which question is on screen;
 //! - `apple`, `apple_rx` — the two receivers for iPhones and Macs (UxPlay,
 //!   Linux only, and OpenPlay's own);
@@ -27,6 +27,7 @@ mod captions;
 mod clipboard;
 mod files;
 mod layout;
+mod link;
 mod netaddr;
 mod phone;
 mod prompt;
@@ -73,8 +74,11 @@ pub struct ReceiverWindow {
     remember: bool,
     /// Shared Clipboard: a pending "Send clipboard" and what to tell the person.
     clipboard: clipboard::ClipboardPanel,
-    /// Touch control, Camera Link, Notice Sync: a sentence shown for a while.
+    /// Touch control, Camera Link, Notice Sync, Pick Up: a sentence shown for
+    /// a while.
     phone_note: Option<(String, Instant)>,
+    /// Pick Up: links typed here and not sent yet.
+    link_drafts: link::Drafts,
     /// The one question on screen.
     questions: question::QuestionSlot,
     show_stats: bool,
@@ -144,6 +148,7 @@ impl ReceiverWindow {
             remember: false,
             clipboard: Default::default(),
             phone_note: None,
+            link_drafts: Default::default(),
             questions: Default::default(),
             show_stats: false,
             reach: Default::default(),
@@ -541,6 +546,7 @@ impl ReceiverWindow {
         self.clipboard_overlay(ctx, &clipboard, question, phone.input.is_some());
         // The indicators are drawn whatever page is up.
         self.phone_overlay(ctx, &phone, question);
+        self.link_overlay(ctx, &phone, question);
 
         // Only over the waiting page: a question or a cast has the screen first.
         #[cfg(target_os = "linux")]

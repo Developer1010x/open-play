@@ -1,6 +1,7 @@
 //! Touch control, Camera Link and Notice Sync on the receiver's screen: the
 //! question, the "being controlled" and "camera is on" indicators with their
-//! Stop buttons, and each device's "Show this phone's notices" switch.
+//! Stop buttons, and each device's "Show this phone's notices" switch. The
+//! same question and the same corner serve Pick Up (`link.rs`).
 //!
 //! The indicators are drawn on top of everything else, on every frame, for
 //! as long as the session says so. Touch control plays nothing until this
@@ -89,7 +90,7 @@ impl ReceiverWindow {
                 });
         }
 
-        if view.notices.is_empty() && self.phone_note.is_none() {
+        if view.notices.is_empty() && view.links.is_empty() && self.phone_note.is_none() {
             return;
         }
         egui::Window::new("phone-notices")
@@ -121,6 +122,7 @@ impl ReceiverWindow {
                         net.stop_phone(peer.connection, Ability::Notices);
                     }
                 }
+                super::link::link_rows(ui, net, &view.links, &mut self.link_drafts, controlled);
                 if let Some((text, _)) = &self.phone_note {
                     ui.label(RichText::new(text).small().color(theme::MUTED));
                 }
@@ -180,6 +182,10 @@ fn explanation(ability: Ability) -> &'static str {
         Ability::Notices => {
             "For this cast only. Nothing is shown until you turn on \"Show this phone's \
              notices\"; the text is shown on this screen."
+        }
+        Ability::Link => {
+            "For this cast only. Each link it sends is shown here first, and opens only \
+             if you press Open. You can send links to it as well."
         }
         _ => "For this cast only.",
     }

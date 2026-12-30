@@ -1,14 +1,15 @@
 //! What the window shows for touch control (`input.rs`), Camera Link
-//! (`camera.rs`) and Notice Sync (`notices.rs`): the one question of the
-//! three that may be on screen, the "being controlled" and "camera is on"
-//! indicators, and each phone's "Show this phone's notices" switch.
+//! (`camera.rs`), Notice Sync (`notices.rs`) and Pick Up (`link.rs`): the one
+//! question of the four that may be on screen, the "being controlled" and
+//! "camera is on" indicators, each phone's "Show this phone's notices"
+//! switch, and a link that waits for Open.
 //!
 //! As for files and the clipboard, nothing here lets a device in. It reaches
 //! these only over a session approved with Allow and the code, and then a
 //! person must allow the ability itself, for this cast only. A grant never
 //! outlives the session.
 
-use openplay_abilities::{Ability, PromptId};
+use openplay_abilities::{Ability, PromptId, LINK_CHANNEL_LABEL};
 use openplay_protocol::{AbilityAction, AbilityMessage};
 
 use super::*;
@@ -24,6 +25,10 @@ pub struct PhoneView {
     pub camera: Option<CameraShown>,
     /// Devices allowed to send their notices, with their switch.
     pub notices: Vec<NoticesPeer>,
+    /// Devices links may be sent to and may come from (Pick Up).
+    pub links: Vec<LinkPeer>,
+    /// The link that waits for Open or Dismiss.
+    pub link: Option<LinkShown>,
     /// The last thing worth telling the person, in one sentence.
     pub note: Option<String>,
     /// Written by the window, not the session: a question (any of them,
@@ -32,7 +37,7 @@ pub struct PhoneView {
     pub question_on_screen: bool,
 }
 
-/// One of the three questions.
+/// One of the four questions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhoneAsk {
     pub connection: ConnectionId,
@@ -53,6 +58,7 @@ impl PhoneAsk {
             Ability::Input => "Let this device control this computer?",
             Ability::Camera => "Use this device's camera as this computer's webcam?",
             Ability::Notices => "Show this device's notifications here?",
+            Ability::Link => "Send web links to and from this device?",
             _ => "Allow this device?",
         }
     }
@@ -95,6 +101,27 @@ pub struct NoticesPeer {
     pub show: bool,
     /// The `notices` channel is open.
     pub connected: bool,
+}
+
+/// A device allowed to use Pick Up this cast.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkPeer {
+    pub connection: ConnectionId,
+    pub sender_name: String,
+    /// The `link` channel is open. Before that nothing can cross, but Stop
+    /// must already be there.
+    pub connected: bool,
+    /// The cast came through a relay.
+    pub via_internet: bool,
+}
+
+/// A checked link from a device, waiting for a person. `LinkOffer` prints
+/// nothing of the link in `Debug`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkShown {
+    pub connection: ConnectionId,
+    pub sender_name: String,
+    pub offer: openplay_abilities::LinkOffer,
 }
 
 pub type SharedPhoneView = Arc<Mutex<PhoneView>>;
@@ -169,11 +196,12 @@ pub(super) fn now_or_never<F: std::future::Future>(future: F) -> Option<F::Outpu
     }
 }
 
-/// Everything the session loop holds for the three phone abilities.
+/// Everything the session loop holds for these four abilities.
 pub(super) struct PhoneHub {
     pub(super) input: input::InputHub,
     pub(super) camera: camera::CameraHub,
     pub(super) notices: notices::NoticesHub,
+    pub(super) link: link::LinkHub,
     rules: Arc<files::Rules>,
 }
 
@@ -182,7 +210,8 @@ impl PhoneHub {
         Self {
             input: input::InputHub::new(Arc::clone(&rules), Arc::clone(&view)),
             camera: camera::CameraHub::new(Arc::clone(&rules), Arc::clone(&view)),
-            notices: notices::NoticesHub::new(Arc::clone(&rules), view),
+            notices: notices::NoticesHub::new(Arc::clone(&rules), Arc::clone(&view)),
+            link: link::LinkHub::new(Arc::clone(&rules), view),
             rules,
         }
     }
@@ -205,7 +234,7 @@ impl PhoneHub {
 }
 
 impl SessionLoop {
-    /// An ability message for one of the three, from an approved session.
+    /// An ability message for one of the four, from an approved session.
     /// True if it was one of them.
     pub(super) fn handle_phone_ability(
         &mut self,
@@ -251,12 +280,22 @@ impl SessionLoop {
                     room,
                 );
             }
+            LINK_CHANNEL_LABEL => {
+                hub.link.on_ability(
+                    connection,
+                    reply,
+                    name,
+                    ability.action.clone(),
+                    room,
+                    via_internet,
+                );
+            }
             _ => return false,
         }
         true
     }
 
-    /// A person answered one of the three questions.
+    /// A person answered one of the four questions.
     pub(super) fn handle_phone_decision(
         &mut self,
         connection: ConnectionId,
@@ -276,28 +315,33 @@ impl SessionLoop {
                     .notices
                     .decide(connection, &reply, &name, prompt, allow);
             }
-            _ => {}
-        }
-    }
-
-    /// Stop pressed here for one of the three. The cast carries on.
-    pub(super) fn stop_phone_ability(&mut self, connection: ConnectionId, ability: Ability) {
-        match ability {
-            Ability::Input => self.phone.input.take_back(connection),
-            Ability::Camera => self.phone.camera.stop_here(connection),
-            Ability::Notices => {
-                let reply = self
-                    .active
-                    .iter()
-                    .find(|a| a.connection == connection)
-                    .map(|a| a.reply.clone());
-                self.phone.notices.stop_here(connection, reply.as_ref());
+            Ability::Link => {
+                let via_internet = active.via_relay;
+                self.phone
+                    .link
+                    .decide(connection, &reply, &name, prompt, allow, via_internet);
             }
             _ => {}
         }
     }
 
-    /// A channel for one of the three. True if it was one of them.
+    /// Stop pressed here for one of the four. The cast carries on.
+    pub(super) fn stop_phone_ability(&mut self, connection: ConnectionId, ability: Ability) {
+        let reply = self
+            .active
+            .iter()
+            .find(|a| a.connection == connection)
+            .map(|a| a.reply.clone());
+        match ability {
+            Ability::Input => self.phone.input.take_back(connection),
+            Ability::Camera => self.phone.camera.stop_here(connection),
+            Ability::Notices => self.phone.notices.stop_here(connection, reply.as_ref()),
+            Ability::Link => self.phone.link.stop_here(connection, reply.as_ref()),
+            _ => {}
+        }
+    }
+
+    /// A channel for one of the four. Given back if it is for something else.
     pub(super) fn handle_phone_channel(
         &mut self,
         connection: ConnectionId,
@@ -314,6 +358,7 @@ impl SessionLoop {
                 openplay_abilities::input::INPUT_CHANNEL_LABEL,
                 openplay_abilities::camera_link::CAMERA_CHANNEL_LABEL,
                 openplay_abilities::notice_sync::NOTICES_CHANNEL_LABEL,
+                LINK_CHANNEL_LABEL,
             ]
             .contains(&label.as_str())
             {
@@ -334,25 +379,32 @@ impl SessionLoop {
                     .notices
                     .on_channel(connection, &name, &reply, opened);
             }
+            LINK_CHANNEL_LABEL => {
+                self.phone
+                    .link
+                    .on_channel(connection, &name, &reply, opened);
+            }
             _ => return Err(opened),
         }
         Ok(())
     }
 
-    /// The accept rule's flags of `connection` for the three channels.
+    /// The accept rule's flags of `connection` for the four channels.
     pub(super) fn phone_flags(&mut self, connection: ConnectionId) -> PhoneFlags {
         PhoneFlags {
             input: self.phone.input.flag(connection),
             camera: self.phone.camera.flag(connection),
             notices: self.phone.notices.flag(connection),
+            link: self.phone.link.flag(connection),
         }
     }
 
-    /// The session of `connection` is over: every grant of the three goes.
+    /// The session of `connection` is over: every grant of the four goes.
     pub(super) fn end_phone(&mut self, connection: ConnectionId) {
         self.phone.input.end(connection);
         self.phone.camera.end(connection);
         self.phone.notices.end(connection);
+        self.phone.link.end(connection);
     }
 
     /// Called on the liveness tick and after anything that may have changed
@@ -374,11 +426,12 @@ impl SessionLoop {
     }
 }
 
-/// What the accept rule of one connection reads for the three channels.
+/// What the accept rule of one connection reads for the four channels.
 pub(super) struct PhoneFlags {
     pub(super) input: Arc<std::sync::atomic::AtomicBool>,
     pub(super) camera: Arc<std::sync::atomic::AtomicBool>,
     pub(super) notices: Arc<std::sync::atomic::AtomicBool>,
+    pub(super) link: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl PhoneFlags {
@@ -389,6 +442,7 @@ impl PhoneFlags {
             openplay_abilities::input::INPUT_CHANNEL_LABEL => &self.input,
             openplay_abilities::camera_link::CAMERA_CHANNEL_LABEL => &self.camera,
             openplay_abilities::notice_sync::NOTICES_CHANNEL_LABEL => &self.notices,
+            LINK_CHANNEL_LABEL => &self.link,
             _ => return false,
         };
         flag.load(Ordering::SeqCst)
