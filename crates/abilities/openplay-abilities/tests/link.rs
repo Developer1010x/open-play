@@ -330,6 +330,36 @@ fn a_link_that_grows_when_normalised_is_refused_before_the_prompt() {
     assert_eq!(validate_link(&raw).unwrap_err(), LinkError::TooLong);
 }
 
+/// Other ways to write an address of this computer or its network.
+#[test]
+fn the_prompt_warns_for_mapped_shared_and_one_word_addresses_too() {
+    let f = fixture(Scope::Session);
+    let warned = |raw: &str| {
+        let mut p = LinkPrompt::new();
+        let offer = p.offer(&f.abilities, LAPTOP, "Laptop", raw).unwrap();
+        offer.local_network_warning
+    };
+    for local in [
+        "http://[::ffff:127.0.0.1]/",
+        "http://[::ffff:192.168.0.1]/",
+        "http://100.64.0.1/",
+        "http://100.127.255.255/",
+        "http://[::ffff:100.64.0.1]/",
+        "http://router/",
+        "http://router./",
+    ] {
+        assert!(warned(local), "{local}");
+    }
+    for public in [
+        "http://[::ffff:8.8.8.8]/",
+        "http://100.63.255.255/",
+        "http://100.128.0.1/",
+        "https://example.org./",
+    ] {
+        assert!(!warned(public), "{public}");
+    }
+}
+
 #[test]
 fn the_shown_host_has_the_port_and_local_addresses_are_flagged() {
     let with_port = validate_link("http://example.org:8080/x").unwrap();

@@ -24,6 +24,8 @@
 //! flagged ([`PickUpLink::is_idn`]). The Unicode form is not shown: that needs
 //! the `idna` crate, which is not a direct dependency.
 
+use std::net::Ipv4Addr;
+
 use thiserror::Error;
 use url::{Host, Url};
 
@@ -113,8 +115,28 @@ impl PickUpLink {
     /// True when the host is this computer or a private network address
     /// (loopback, private, link-local, `localhost`, `.local`): opening it
     /// reaches a device or service on the person's own network.
+    ///
+    /// The shared vectors (`fixtures/links/pickup.json`) pin this answer, and
+    /// the Android app gives the same one. A prompt warns for more:
+    /// [`Self::may_reach_local_network`].
     pub fn is_local_address(&self) -> bool {
         self.local
+    }
+
+    /// [`Self::is_local_address`], and other ways to get there: an IPv4
+    /// address written as IPv6, the shared range of carriers and VPNs
+    /// (100.64.0.0/10), and a name of one word, which is looked up on the
+    /// local network.
+    pub fn may_reach_local_network(&self) -> bool {
+        self.local
+            || match self.url.host() {
+                Some(Host::Domain(d)) => !d.trim_end_matches('.').contains('.'),
+                Some(Host::Ipv4(ip)) => is_shared_ipv4(ip),
+                Some(Host::Ipv6(ip)) => ip
+                    .to_ipv4_mapped()
+                    .is_some_and(|ip| is_local_ipv4(ip) || is_shared_ipv4(ip)),
+                None => false,
+            }
     }
 }
 
@@ -152,10 +174,7 @@ pub fn validate_link(raw: &str) -> Result<PickUpLink, LinkError> {
         None => return Err(LinkError::NoHost),
         Some(Host::Domain("")) => return Err(LinkError::NoHost),
         Some(Host::Domain(d)) => (d.to_string(), is_local_name(d)),
-        Some(Host::Ipv4(ip)) => (
-            ip.to_string(),
-            ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified(),
-        ),
+        Some(Host::Ipv4(ip)) => (ip.to_string(), is_local_ipv4(ip)),
         Some(Host::Ipv6(ip)) => (
             Host::<&str>::Ipv6(ip).to_string(),
             ip.is_loopback()
@@ -174,6 +193,16 @@ pub fn validate_link(raw: &str) -> Result<PickUpLink, LinkError> {
         idn,
         local,
     })
+}
+
+fn is_local_ipv4(ip: Ipv4Addr) -> bool {
+    ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified()
+}
+
+/// 100.64.0.0/10.
+fn is_shared_ipv4(ip: Ipv4Addr) -> bool {
+    let [a, b, ..] = ip.octets();
+    a == 100 && (64..128).contains(&b)
 }
 
 /// Names which reach this computer or the local network.
@@ -309,7 +338,7 @@ impl LinkPrompt {
             host: link.display_host().to_string(),
             url: link.url().to_string(),
             look_alike_warning: link.is_idn(),
-            local_network_warning: link.is_local_address(),
+            local_network_warning: link.may_reach_local_network(),
         };
         self.pending = Some(Pending {
             id,
