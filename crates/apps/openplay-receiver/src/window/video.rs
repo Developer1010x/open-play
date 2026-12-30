@@ -193,7 +193,8 @@ impl ReceiverWindow {
                 theme::TEXT,
                 (right - rect.left() - 26.0).max(0.0),
             );
-            job.wrap.max_rows = 3;
+            // The name takes up to three lines, the stats one each.
+            job.wrap.max_rows = lines.len() + 2;
             let galley = painter.layout_job(job);
             let at = rect.left_top() + Vec2::splat(10.0);
             painter.rect_filled(
