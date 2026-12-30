@@ -18,8 +18,19 @@ default). The code check runs exactly as on a LAN.
 - mDNS discovery does not cross a VPN (no multicast), which is why you add the
   receiver by address rather than picking it from the list.
 - WebRTC should connect: each side gathers a host candidate on the VPN
-  interface. **Unverified.** Watch the MTU — a VPN interface is smaller than
-  Ethernet, and large RTP packets can be dropped.
+  interface. **Unverified.**
+- Packet size should not be a problem: the sender makes video packets of at most
+  1200 bytes (`mtu` in `sender_pipeline.rs`), and Tailscale's interface takes 1280.
+- A firewall on the receiver must let the sender in on the VPN interface. With
+  `ufw` on Linux (not tried yet):
+
+  ```bash
+  sudo ufw allow in on tailscale0 to any port 7290 proto tcp   # signaling
+  sudo ufw allow in on tailscale0 proto udp                    # video, sound, files
+  ```
+
+The steps for a run between two networks are in
+[two-machine-test.md](two-machine-test.md), "Runbook: Tailscale".
 
 ## R1 — the receiver shows its VPN address
 
@@ -39,8 +50,8 @@ pure function with unit tests; the detection uses `if-addrs` (already in the tre
 via `mdns-sd`). The LAN line is unchanged; the VPN line is added only when a VPN
 address is found.
 
-Still to do for R1: the sender could label a receiver that was added by a VPN
-address as "via VPN". Not built yet.
+On the sender, a receiver whose address is in Tailscale's range has a "via VPN"
+label in the list. Unit tested; not seen with a real VPN receiver yet.
 
 ## R2 — no VPN, through a relay (EXPERIMENTAL)
 
@@ -67,3 +78,14 @@ computer only. No cast between two networks has been tried.**
 The relay does not carry video. If the two computers find no direct way to each
 other, the cast ends and says so. Use a VPN then (R0). When the connection is lost,
 the sender does not reconnect: ask for a new ID.
+
+## Results
+
+Only runs with a report count. A run is added here with its date, both systems,
+the way (R0, R1 or R2), and whether Tailscale said "direct" or "via DERP".
+
+| Run | Way | Result |
+|---|---|---|
+| Linux to Linux, two networks (#82) | R0 | No run on record |
+| Linux to Mac, two networks (#92) | R0 | No run on record |
+| Relay between two networks | R2 | No run on record |
