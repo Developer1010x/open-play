@@ -3744,7 +3744,7 @@ dependencies = [
 [[package]]
 name = "openpresser"
 version = "0.1.0"
-source = "git+https://github.com/Developer1010x/open-presser?rev=c2d6327a947b8b407cc7618300bb6b00fcdc9413#c2d6327a947b8b407cc7618300bb6b00fcdc9413"
+source = "git+https://github.com/Developer1010x/open-presser?rev=1b77d25d9a0912ba89dbc47631a7b337f1fe6158#1b77d25d9a0912ba89dbc47631a7b337f1fe6158"
 dependencies = [
  "thiserror 1.0.69",
 ]
