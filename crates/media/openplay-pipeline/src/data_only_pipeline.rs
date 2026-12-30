@@ -10,8 +10,13 @@ use crate::PipelineError;
 /// OpenPlay sender pipeline that sends no picture and no sound. There is no
 /// capture, no encoder and no media pad, so the offer has only an
 /// `m=application` line. The data channels are made by the caller
-/// ([`create_data_channel`](crate::create_data_channel)), the base channel
-/// before the pipeline plays, as for a cast.
+/// ([`create_data_channel`](crate::create_data_channel)).
+///
+/// The order differs from a cast. With no media pad, `webrtcbin` asks for
+/// negotiation as soon as the base channel exists, and an offer made then
+/// often has no data section. So: make the base channel with the element in
+/// READY, [`start`](Self::start), and only then attach the
+/// [`WebRtcPeer`](crate::WebRtcPeer) and call its `create_offer`.
 pub struct DataOnlyPipeline {
     pipeline: gst::Pipeline,
     webrtcbin: gst::Element,

@@ -8,7 +8,8 @@
 //! What this shows:
 //!
 //! - the sender makes exactly one offer, with a data section and no audio or
-//!   video section;
+//!   video section, when the offer is asked for by hand after the pipeline
+//!   plays (see the note at the sender below);
 //! - both ends reach `Connected` with no media;
 //! - the base channel opens, and a `files` channel opens later with no new
 //!   offer and carries a message each way;
@@ -87,20 +88,27 @@ async fn a_connection_with_no_media_carries_data_channels() {
     let (rx_events_tx, mut rx_events) = mpsc::unbounded_channel::<WebRtcEvent>();
     let receiver_peer = WebRtcPeer::new(receiver.webrtcbin(), Role::Answerer, rx_events_tx);
 
-    // ── Sender: offers. No media at all; the base channel is made before play.
+    // ── Sender: offers. No media at all.
+    //
+    // The order is not the one of a cast. With no media pad to wait for,
+    // `webrtcbin` asks for negotiation the moment the base channel exists,
+    // before the pipeline plays, and an offer made that early often has no
+    // data section (8 of 40 runs of this test when it listened from the
+    // start). So nobody listens while the channel is made: the peer is
+    // attached once the pipeline plays, and the one offer is asked for by hand.
     let sender = DataOnlyPipeline::new().expect("build the data-only sender");
-    let (tx_events_tx, mut tx_events) = mpsc::unbounded_channel::<WebRtcEvent>();
-    let sender_peer = WebRtcPeer::new(sender.webrtcbin(), Role::Offerer, tx_events_tx);
     sender
         .webrtcbin()
         .set_state(gst::State::Ready)
         .expect("webrtcbin to READY");
     let (base, mut base_events) =
         create_data_channel(sender.webrtcbin(), BASE_CHANNEL_LABEL).expect("base channel");
-    // With no media pad to wait for, `webrtcbin` asks for the offer as soon as
-    // the channel exists, before the pipeline plays. It waits in the queue.
+
     receiver.start().expect("start the receiver pipeline");
     sender.start().expect("start the data-only sender");
+    let (tx_events_tx, mut tx_events) = mpsc::unbounded_channel::<WebRtcEvent>();
+    let sender_peer = WebRtcPeer::new(sender.webrtcbin(), Role::Offerer, tx_events_tx);
+    sender_peer.create_offer();
 
     // ── Offer, answer and ICE, until the base channel is open and both ends
     //    say they are connected.
