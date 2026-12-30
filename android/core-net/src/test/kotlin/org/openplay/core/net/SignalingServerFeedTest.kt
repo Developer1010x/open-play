@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.openplay.core.protocol.Gate
@@ -19,6 +20,7 @@ import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -196,6 +198,22 @@ class SignalingServerFeedTest {
         val by = System.nanoTime() + 8_000_000_000
         while (stream.aborts.get() == 0 && System.nanoTime() < by) Thread.sleep(20)
         assertTrue(stream.aborts.get() > 0, "the stream was not aborted")
+    }
+
+    @Test
+    fun `the bridge gives up at its deadline and takes no other program's connection`() {
+        val loopback = InetAddress.getLoopbackAddress()
+        ServerSocket(0, 4, loopback).use { port ->
+            val stranger = Socket(loopback, port.localPort)
+            val near = Socket(loopback, port.localPort)
+            val own = ownConnection(port, near, System.nanoTime() + 5_000_000_000)
+            assertEquals(near.localPort, own.port)
+            // Nothing of its own left to come: the deadline ends it, strangers or not.
+            val second = Socket(loopback, port.localPort)
+            val absent = Socket()
+            assertThrows(SocketTimeoutException::class.java) { ownConnection(port, absent, System.nanoTime() + 200_000_000) }
+            listOf(stranger, near, own, second, absent).forEach { it.close() }
+        }
     }
 
     @Test

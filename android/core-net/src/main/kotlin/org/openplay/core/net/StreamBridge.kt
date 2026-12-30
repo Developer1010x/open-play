@@ -7,6 +7,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -36,9 +37,9 @@ fun bridge(stream: FedStream): Socket {
     val far: Socket
     try {
         ServerSocket(0, 4, InetAddress.getLoopbackAddress()).use { listener ->
-            listener.soTimeout = CONNECT_MS
+            val deadline = System.nanoTime() + CONNECT_MS * 1_000_000L
             near.connect(InetSocketAddress(listener.inetAddress, listener.localPort), CONNECT_MS)
-            far = ownConnection(listener, near)
+            far = ownConnection(listener, near, deadline)
         }
         near.tcpNoDelay = true
         far.tcpNoDelay = true
@@ -77,9 +78,16 @@ private val TIMER = Executors.newSingleThreadScheduledExecutor { r ->
     Thread(r, "openplay-bridge-timer").apply { isDaemon = true }
 }
 
-/** The connection [near] made, and no other: another program may connect to the port first. */
-private fun ownConnection(listener: ServerSocket, near: Socket): Socket {
+/**
+ * The connection [near] made, and no other: another program may connect to the
+ * port first. Gives up at [deadline] (a [System.nanoTime]), however many others
+ * keep coming.
+ */
+internal fun ownConnection(listener: ServerSocket, near: Socket, deadline: Long): Socket {
     while (true) {
+        val left = (deadline - System.nanoTime()) / 1_000_000
+        if (left <= 0) throw SocketTimeoutException("the bridge's own connection did not come")
+        listener.soTimeout = left.toInt()
         val accepted = listener.accept()
         if (accepted.port == near.localPort && accepted.inetAddress == near.localAddress) return accepted
         closeQuietly(accepted)

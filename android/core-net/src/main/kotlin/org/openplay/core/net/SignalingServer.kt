@@ -266,7 +266,9 @@ class SignalingServer private constructor(
      * Serves [stream] as one more connection (Rust's `StreamFeed::offer`).
      * False if the server has stopped (the stream is then aborted). True means
      * handed over, not served: like a TCP connection, it is closed without a
-     * word when the server is at its limits. Never blocks.
+     * word when the server is at its limits. Making the loopback socket
+     * ([bridge]) is done on this thread: well under a millisecond as a rule,
+     * and about 2 s at the worst, so not one for the gate or the UI.
      */
     fun feed(stream: FedStream): Boolean {
         if (stopped.get()) {
@@ -298,8 +300,6 @@ class SignalingServer private constructor(
         return true
     }
 
-    /** Stops accepting and drops every connection, including readers waiting on a full [events] queue. */
-    override fun close() {
     /**
      * Ends every fed connection that [keep] does not name (Reach turned off):
      * one past its upgrade as [ConnectionHandle.close] does, so that a refusal
@@ -312,6 +312,8 @@ class SignalingServer private constructor(
         }
     }
 
+    /** Stops accepting and drops every connection, including readers waiting on a full [events] queue. */
+    override fun close() {
         if (!stopped.compareAndSet(false, true)) return
         try {
             listener.close()
@@ -362,11 +364,11 @@ class SignalingServer private constructor(
             return
         }
         sockets[id] = raw
-        val release = {
-            sockets.remove(id)
         if (viaFeed) fed += id
-            giveIpSlot(ip)
+        val release = {
             fed -= id
+            sockets.remove(id)
+            giveIpSlot(ip)
             connectionSlots.release()
             releaseMore()
         }
