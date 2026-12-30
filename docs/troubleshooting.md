@@ -23,7 +23,7 @@ first.
 | "Casting failed: Receiver certificate is not usable" | The receiver's mDNS `fp` value is bad |
 | "Receiver did not publish a certificate fingerprint" | A discovered receiver had no `fp`. The sender will not connect unpinned |
 | No sound on an AirPlay or Miracast screen cast | Not implemented. Use "Sound Only" for AirPlay audio |
-| "Casting ended: time limit reached" | "Stop after" was ticked in the sender |
+| "Casting ended: time limit reached" | "Stop by itself after a time" was ticked in the sender. The window says that the time you set is up; the text on the left is in the log |
 | A Miracast cast ends within moments of the handshake succeeding | Was a fault, now fixed; if you still see it, report it — see [Miracast](#miracast) |
 | AirPlay says a receiver "does not advertise transient pairing support" | Expected on Apple TV 2nd and 3rd generation, which need FairPlay; see [crypto.md](crypto.md) |
 | No screen capture on macOS | Capture there has never been verified |
@@ -171,7 +171,7 @@ The TXT record must carry an `fp` key. Without it the sender refuses to cast to
 a discovered receiver. This is on purpose.
 
 If discovery does not work on your network (VPN, access point isolation, another
-subnet with a route), add the receiver by IP with **+ Add by address**. The
+subnet with a route), add the receiver by IP with **Not listed?**. The
 receiver's waiting page shows the address and port. The approval code checks that
 it is the right machine.
 
@@ -217,8 +217,8 @@ fixed with keepalive pings; if you see it, check that both ends are new builds.
 
 ### Picture but no sound
 
-- "Share computer sound" must be ticked before you start. It is off by default.
-- Not from a Mac: the box is greyed out there. From Windows it is built
+- "Share sound too" must be ticked before you start. It is off by default.
+- Not from a Mac: the box is not shown there, and More options says why. From Windows it is built
   (WASAPI loopback) but has never been run.
 - On a Linux sender PulseAudio or `pipewire-pulse` must be running. The sound
   comes from the monitor of the default output, not the microphone.

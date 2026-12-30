@@ -238,7 +238,7 @@ is selected (also OpenPlay, see below; disabled elsewhere, with a hover text).
 **To OpenPlay receivers: built, tier-2 tested, never tried between two
 machines.** Linux sender only. The **Sound Only** checkbox (the same one, now
 named exactly "Sound Only") is enabled for AirPlay and OpenPlay receivers; for
-OpenPlay it forces "Share computer sound" on and ignores Second Screen, crop and
+OpenPlay it forces "Share sound too" on and ignores Second Screen, crop and
 quality. It is disabled for Miracast and off Linux (the CLI-level start reports
 "Sound Only needs Linux").
 
@@ -424,7 +424,7 @@ a real cast from the command line has not.
   `start_*_cast` functions and `CastControl` as the window. The security rules
   hold unchanged: a discovered OpenPlay receiver is pinned to its published
   fingerprint and refused without one; one given by address is unpinned and
-  relies on the 6-digit code, the same as "Add receiver"; Allow is still
+  relies on the 6-digit code, the same as "Not listed?"; Allow is still
   pressed on the receiver.
 - **Not yet:** `openplay stop` (needs a way to reach a running instance),
   Wi-Fi Direct Miracast (the command line browses mDNS only), and the window's

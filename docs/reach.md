@@ -58,7 +58,7 @@ computer only. No cast between two networks has been tried.**
    most home networks, a STUN server (`stun://host:port`). Press **Turn Reach on**.
 3. Tell the other person the ID on the screen, by phone for example. It works for one
    cast and for 15 minutes; then a new one shows.
-4. On the sender press **Reach ID...**, type the ID, the relay and the STUN server,
+4. On the sender press **Not listed?**, then **On another network**, type the ID, the relay and the STUN server,
    and press **Cast once**.
 5. On the receiver press **Allow**. The prompt says that the request came through a
    relay. Then type the code from the receiver's screen on the sender. The code is
