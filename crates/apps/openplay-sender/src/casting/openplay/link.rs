@@ -386,10 +386,12 @@ impl LinkSharer {
         }
     }
 
-    /// The session is over.
+    /// The session is over. The channel is not closed here: the pipeline stops
+    /// next and takes it along, and traffic at that moment (a close is some)
+    /// can keep GStreamer's `dtlsenc` from ever stopping.
     pub(super) fn session_ended(&mut self, control: &CastControl) {
         self.forget();
-        self.close();
+        self.stage = Stage::Off;
         control.pick_up().session_ended();
     }
 }
@@ -516,6 +518,20 @@ mod tests {
         }
     }
 
+    /// Sends from the receiver's end. A channel that is still busy with the
+    /// message before is tried again, as `Outbox` does in the app.
+    async fn say(channel: &DataChannel, message: &[u8]) {
+        let mut outbox = Outbox::new();
+        outbox.queue([message.to_vec()]);
+        let sent = async {
+            while !outbox.is_empty() {
+                assert_ne!(outbox.flush(channel), Flush::Closed);
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        };
+        timeout(DEADLINE, sent).await.expect("the message leaves");
+    }
+
     fn peer_grants() -> Abilities {
         let mut grants = Abilities::new(PairedStore::new(std::path::PathBuf::new()));
         let id = grants
@@ -559,13 +575,13 @@ mod tests {
 
         // 2. From the receiver to here: shown with its host, opened by Open
         //    and by nothing else.
-        channel.send(b"https://two.example/page").unwrap();
+        say(&channel, b"https://two.example/page").await;
         let offer = rig.offered().await;
         assert_eq!(offer.host, "two.example");
         assert_eq!(offer.url, "https://two.example/page");
 
         // A second one while it waits is dropped.
-        channel.send(b"https://three.example/").unwrap();
+        say(&channel, b"https://three.example/").await;
         rig.noted("one is waiting already").await;
         assert_eq!(rig.control.pick_up().offer(), Some(&offer));
         assert!(rig.opener.opened().is_empty());
@@ -577,7 +593,7 @@ mod tests {
         assert!(rig.control.pick_up().offer().is_none());
 
         // 3. Dismiss opens nothing.
-        channel.send(b"https://four.example/").unwrap();
+        say(&channel, b"https://four.example/").await;
         let offer = rig.offered().await;
         rig.control.pick_up().answer(offer.id, false);
         rig.sharer.step(&rig.control, &rig.outgoing);
@@ -585,7 +601,7 @@ mod tests {
 
         // 4. Stop at the receiver takes a waiting link down, and this side
         //    leaves the close to it.
-        channel.send(b"https://five.example/").unwrap();
+        say(&channel, b"https://five.example/").await;
         rig.offered().await;
         rig.sharer.on_ability(
             &AbilityAction::Stop,
@@ -608,7 +624,7 @@ mod tests {
             "https://good.com@evil.com/",
             "https://example.org/\u{202E}gpj",
         ] {
-            channel.send(bad.as_bytes()).unwrap();
+            say(&channel, bad.as_bytes()).await;
         }
         rig.drive(|c| {
             assert!(c.pick_up().offer().is_none());
@@ -626,10 +642,11 @@ mod tests {
         for end_session in [false, true] {
             let mut rig = Rig::new().await;
             let (channel, mut events) = rig.turn_on().await;
-            channel.send(b"https://example.org/").unwrap();
+            say(&channel, b"https://example.org/").await;
             let offer = rig.offered().await;
             if end_session {
                 rig.sharer.session_ended(&rig.control);
+                assert!(matches!(rig.sharer.stage, Stage::Off));
             } else {
                 rig.control.pick_up().stop();
                 // Off the screen at once, before the cast's next round.
@@ -643,14 +660,16 @@ mod tests {
             rig.control.pick_up().answer(offer.id, true);
             rig.sharer.step(&rig.control, &rig.outgoing);
             assert!(rig.opener.opened().is_empty());
-            let closed = async {
-                while events
-                    .recv()
-                    .await
-                    .is_some_and(|e| e != DataChannelEvent::Closed)
-                {}
-            };
-            timeout(DEADLINE, closed).await.expect("the channel closes");
+            if !end_session {
+                let closed = async {
+                    while events
+                        .recv()
+                        .await
+                        .is_some_and(|e| e != DataChannelEvent::Closed)
+                    {}
+                };
+                timeout(DEADLINE, closed).await.expect("it closes");
+            }
         }
     }
 
