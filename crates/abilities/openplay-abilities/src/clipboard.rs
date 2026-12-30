@@ -188,14 +188,14 @@ pub enum Refused {
     RateLimited,
 }
 
-/// A fixed-size window of recent timestamps.
+/// A fixed-size window of recent timestamps. Pick Up uses it too.
 #[derive(Debug, Default)]
-struct RateLimit {
+pub(crate) struct RateLimit {
     times: VecDeque<Millis>,
 }
 
 impl RateLimit {
-    fn allow(&mut self, now: Millis) -> bool {
+    pub(crate) fn allow(&mut self, now: Millis) -> bool {
         while self
             .times
             .front()

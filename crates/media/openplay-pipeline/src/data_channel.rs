@@ -68,7 +68,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use gstreamer as gst;
 use gstreamer::glib;
@@ -515,8 +515,36 @@ impl Connection {
 /// make their own state for it.
 static FIRST_USE: Mutex<()> = Mutex::new(());
 
+/// Keeps the SCTP library running from the first data channel to the end of
+/// the program.
+///
+/// GStreamer shuts it down when the last connection with data channels is gone
+/// and starts it again for the next one. The shutdown fails if a socket is
+/// still being freed, GStreamer does not look, and the new start resets the
+/// library's state under its own running timer thread: a crash as one cast
+/// ends and another begins (`gst_sctp_association_finalize` and
+/// `usrsctp_init`, GStreamer 1.28.9). An `sctpdec` that is never stopped
+/// counts as a user and carries nothing. The cost is that the library's idle
+/// threads stay.
+fn keep_sctp_running() {
+    static KEEPER: OnceLock<Option<gst::Element>> = OnceLock::new();
+    KEEPER.get_or_init(|| {
+        // The highest id: `webrtcbin` counts up from 0 (from 1.28) or picks one
+        // at random (before).
+        let keeper = gst::ElementFactory::make("sctpdec")
+            .property("sctp-association-id", 65535u32)
+            .build()
+            .ok()?;
+        if let Err(e) = keeper.set_state(gst::State::Paused) {
+            warn!("Could not keep the SCTP library running: {e}");
+        }
+        Some(keeper)
+    });
+}
+
 /// The state of this `webrtcbin`, made on first use.
 fn connection_of(webrtcbin: &gst::Element) -> Arc<Connection> {
+    keep_sctp_running();
     let _one_at_a_time = FIRST_USE.lock().unwrap();
     // SAFETY: `CONNECTION_KEY` is used only here, and only ever with the type
     // `Arc<Connection>`, so the pointer read back has the type that was

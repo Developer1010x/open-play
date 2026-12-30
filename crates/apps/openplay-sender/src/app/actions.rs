@@ -152,7 +152,7 @@ impl SenderApp {
 
     /// The settings page and the opening animation, over everything else.
     pub(super) fn show_shell(&mut self, ctx: &egui::Context) {
-        let waiting = self.wants_code();
+        let waiting = self.wants_code() || self.link_waits();
         if let Some(shell) = &mut self.shell {
             shell.show(ctx, waiting);
         }

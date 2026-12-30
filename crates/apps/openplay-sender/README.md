@@ -57,9 +57,9 @@ The 720p scaling of Save data works for OpenPlay only.
 
 **`lib.rs`** — the sharing side as a library, also used by the PC app.
 
-**`app/`** (`SenderApp`) — the egui window: `mod.rs` (state, browsers, frame), `list.rs` (receiver list), `options.rs`, `casts.rs` (start/stop), `cast_view.rs` (running casts, footer), `add_dialog.rs` (add by address), `reach_dialog.rs` (Reach ID), `errors.rs` (what is said when something fails), `made_up.rs` (made-up data for tests and pictures), `files.rs` (Quick Send), `clipboard.rs` (Shared Clipboard), `media.rs` (play a file on a DLNA TV), `actions.rs` (shortcuts and tray). Runs the three mDNS browsers and Wi-Fi Direct discovery, keeps the list and starts casts on its tokio runtime.
+**`app/`** (`SenderApp`) — the egui window: `mod.rs` (state, browsers, frame), `list.rs` (receiver list), `options.rs`, `casts.rs` (start/stop), `cast_view.rs` (running casts, footer), `add_dialog.rs` (add by address), `reach_dialog.rs` (Reach ID), `errors.rs` (what is said when something fails), `made_up.rs` (made-up data for tests and pictures), `files.rs` (Quick Send), `clipboard.rs` (Shared Clipboard), `link.rs` (Pick Up), `media.rs` (play a file on a DLNA TV), `actions.rs` (shortcuts and tray). Runs the three mDNS browsers and Wi-Fi Direct discovery, keeps the list and starts casts on its tokio runtime.
 
-**`casting/`** — `airplay.rs`, `airplay_audio.rs` (Sound Only to AirPlay), `miracast.rs`, shared `capture.rs`, and `openplay/` split into `connect.rs`, `handshake.rs` (Allow wait and code proof, security-relevant), `identity.rs`, `session.rs`, `files.rs`, `clipboard.rs` and `reach.rs`.
+**`casting/`** — `airplay.rs`, `airplay_audio.rs` (Sound Only to AirPlay), `miracast.rs`, shared `capture.rs`, and `openplay/` split into `connect.rs`, `handshake.rs` (Allow wait and code proof, security-relevant), `identity.rs`, `session.rs`, `files.rs`, `clipboard.rs`, `link.rs` (Pick Up) and `reach.rs`.
 - `start_openplay_cast()` — capture, connect (pinned if discovered, unpinned if added by IP), approval by code or remembered secret, then `SenderPipeline` (or `SoundSenderPipeline` for Sound Only, which skips the screen capture), SDP and ICE. Reconnects if an approved session is lost.
 - `start_airplay_cast()` — capture, `AirPlaySession`, `AirPlaySenderPipeline`.
 - `start_miracast_cast()` — capture, RTSP negotiation, `MiracastSenderPipeline`.
@@ -67,7 +67,7 @@ The 720p scaling of Save data works for OpenPlay only.
 
 **`dnd.rs`** — Do Not Disturb while casting: Plasma's notification inhibition or GNOME's `show-banners`, behind a small trait with a test fake.
 
-**`control.rs`** — `CastControl`, shared between window and cast: Stop, time limit, typed code and live numbers.
+**`control.rs`** — `CastControl`, shared between window and cast: Stop, time limit, typed code and live numbers. **`pick_up.rs`** is its Pick Up part.
 
 **`receiver_list.rs`** — one list type for receivers from all sources.
 

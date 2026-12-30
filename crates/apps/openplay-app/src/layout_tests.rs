@@ -118,7 +118,12 @@ impl Drawn {
         let full = self.ctx.run(input, |ctx| {
             app.show(ctx, &mut |_, _| unreachable!("nothing is received here"));
             if let Some((window, files)) = question {
-                window.show(ctx, &local_send_question::tests::question(1, *files), now);
+                window.show(
+                    ctx,
+                    &local_send_question::tests::question(1, *files),
+                    false,
+                    now,
+                );
             }
         });
         self.output = full.platform_output;

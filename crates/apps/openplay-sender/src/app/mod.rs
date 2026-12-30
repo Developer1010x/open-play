@@ -18,6 +18,7 @@ mod file_dialog;
 #[cfg(target_os = "macos")]
 mod file_dialog_macos;
 mod files;
+mod link;
 mod list;
 mod made_up;
 mod media;
@@ -79,6 +80,10 @@ pub struct SenderApp {
     problem: Option<theme::Problem>,
     /// Text from a receiver was put on the clipboard; shown above the status.
     clipboard_arrived: Option<theme::Notice>,
+    /// Pick Up: which receiver's link is in view, and since when.
+    link_card: link::LinkCard,
+    /// Another device moves this computer's pointer now (`set_controlled`).
+    controlled: bool,
     /// Set when we paused the Wi-Fi Direct Find scan, so that we resume only a
     /// scan which we paused. Linux only, same as `wifi_direct`, which controls
     /// wpa_supplicant over D-Bus.
@@ -273,6 +278,8 @@ impl SenderApp {
             status: String::new(),
             problem: None,
             clipboard_arrived: None,
+            link_card: Default::default(),
+            controlled: false,
             casts: Vec::new(),
             #[cfg(target_os = "linux")]
             p2p_discovery_paused: false,
@@ -310,6 +317,13 @@ impl SenderApp {
         self.poll_status();
         self.poll_quick_send();
         self.media.poll();
+    }
+
+    /// Says whether another device controls this computer now, as the
+    /// receiver of the combined app knows. While it does, no link is opened
+    /// or sent from this page: the click may be that device's.
+    pub fn set_controlled(&mut self, controlled: bool) {
+        self.controlled = controlled;
     }
 
     /// Tells if anything is being shared now. Sending files without a cast
@@ -379,8 +393,8 @@ impl SenderApp {
             });
         });
 
-        // Never over a code that is asked for.
-        if !self.wants_code() {
+        // Never over a code that is asked for, nor over a link that waits.
+        if !self.wants_code() && !self.link_waits() {
             if self.show_add {
                 self.add_dialog(ctx);
             }
@@ -399,6 +413,7 @@ impl SenderApp {
         for (nth, index) in waiting.iter().enumerate() {
             self.code_entry(ui, *index, nth == 0);
         }
+        self.link_card(ui);
         self.active_casts(ui);
         // One thing at a time: with a code to type there is nothing to choose.
         if waiting.is_empty() {

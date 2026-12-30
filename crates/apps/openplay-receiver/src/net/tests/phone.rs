@@ -1,12 +1,12 @@
-//! Touch control, Camera Link and Notice Sync over real data channels into
-//! the receiver's own session loop.
+//! Touch control, Camera Link, Notice Sync and Pick Up over real data channels
+//! into the receiver's own session loop.
 //!
 //! A fake phone: a sound-only `webrtcbin` sender and the wire codecs of
 //! `openplay-abilities`. It is let in through Allow and the code (`join`),
 //! offers to the real `SessionLoop`, which builds the real
 //! `ReceiverPipeline` with its real accept rule, and then asks for an
-//! ability, opens its channel and writes to it. The injector, the desktop
-//! and the virtual camera are fakes; nothing else is.
+//! ability, opens its channel and writes to it. The injector, the desktop,
+//! the browser and the virtual camera are fakes; nothing else is.
 //!
 //! For each ability: granted, it works; not granted, the channel is closed;
 //! revoked, the channel is closed (and for touch control every input held
@@ -24,9 +24,10 @@ use openplay_abilities::camera_link::{
 };
 use openplay_abilities::input::{encode_heartbeat, INPUT_CHANNEL_LABEL};
 use openplay_abilities::notice_sync::{encode_post, sanitize, RawNotice, NOTICES_CHANNEL_LABEL};
-use openplay_abilities::platform::fake::FakeInputInjector;
-use openplay_abilities::platform::InputEvent;
-use openplay_abilities::Ability;
+use openplay_abilities::platform::fake::{FakeInputInjector, FakeUrlOpener};
+use openplay_abilities::platform::{open_link_with, InputEvent};
+use openplay_abilities::quick_send::{Flush, Outbox};
+use openplay_abilities::{validate_link, Ability, LINK_CHANNEL_LABEL};
 use openplay_pipeline::{
     create_data_channel, DataChannel, DataChannelEvent, DataChannelEvents, SoundSenderPipeline,
     BASE_CHANNEL_LABEL,
@@ -101,6 +102,7 @@ struct Phone {
     injector: Arc<FakeInputInjector>,
     desktop: Arc<Mutex<Vec<DesktopCall>>>,
     camera: Arc<Mutex<CameraLog>>,
+    opener: Arc<FakeUrlOpener>,
     _base: Option<OpenedChannel>,
 }
 
@@ -117,6 +119,8 @@ async fn cast() -> Phone {
     session.phone.input.backend = Backend::Fake(Arc::clone(&injector), true);
     let desktop = Arc::new(Mutex::new(Vec::new()));
     session.phone.notices.desktop = Desktop::Fake(Arc::clone(&desktop));
+    let opener = Arc::new(FakeUrlOpener::default());
+    session.phone.link.open = open_link_with(Arc::clone(&opener));
     let camera = Arc::new(Mutex::new(CameraLog::default()));
     let log = Arc::clone(&camera);
     session.phone.camera.find = Arc::new(move || {
@@ -155,6 +159,7 @@ async fn cast() -> Phone {
         injector,
         desktop,
         camera,
+        opener,
         _base: None,
     };
     phone
@@ -559,16 +564,17 @@ async fn camera_link_granted_streams_and_revoke_closes_the_device_and_channel() 
     assert!(phone.session.phone.view_now().camera.is_none());
 }
 
-/// Consent review: a shared board in room mode hands none of the three to a
+/// Consent review: a shared board in room mode hands none of the four to a
 /// guest's phone. No question is raised and nothing is opened.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn room_mode_refuses_touch_control_camera_link_and_notices() {
+async fn room_mode_refuses_touch_control_camera_link_notices_and_pick_up() {
     let mut phone = cast().await;
     phone.session.config.room_mode = true;
     for label in [
         CAMERA_CHANNEL_LABEL,
         INPUT_CHANNEL_LABEL,
         NOTICES_CHANNEL_LABEL,
+        LINK_CHANNEL_LABEL,
     ] {
         phone.send(ability_message(label, AbilityAction::Request));
         assert_eq!(
@@ -825,4 +831,226 @@ async fn the_end_of_the_session_ends_a_grant_with_no_channel_open() {
             "{ability:?} outlived the session"
         );
     }
+}
+
+/// Sends one link message. A channel that is still busy with the message
+/// before is tried again, as `Outbox` does in the app.
+async fn say(channel: &DataChannel, message: &[u8]) {
+    let mut outbox = Outbox::new();
+    outbox.queue([message.to_vec()]);
+    let sent = async {
+        while !outbox.is_empty() {
+            assert_ne!(outbox.flush(channel), Flush::Closed);
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    };
+    let sent = tokio::time::timeout(DEADLINE, sent).await;
+    sent.expect("the message leaves");
+}
+
+impl Phone {
+    /// Pick Up asked for, allowed, and its channel open.
+    async fn pick_up(&mut self) -> (DataChannel, DataChannelEvents) {
+        self.ask_and_allow(LINK_CHANNEL_LABEL, Ability::Link).await;
+        assert_eq!(self.answer(LINK_CHANNEL_LABEL).await, AbilityAction::Grant);
+        self.open(LINK_CHANNEL_LABEL).await.expect("link opens")
+    }
+
+    /// Waits for a link to be put to the person here.
+    async fn shown_link(&mut self) -> super::super::LinkShown {
+        self.pump(|p| p.session.phone.view_now().link.clone()).await
+    }
+
+    async fn noted(&mut self, words: &str) {
+        let words = words.to_string();
+        self.pump(|p| {
+            let note = p.session.phone.view_now().note;
+            note.is_some_and(|n| n.contains(&words)).then_some(())
+        })
+        .await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_link_crosses_the_link_channel_both_ways_and_opens_only_after_open() {
+    let mut phone = cast().await;
+    let (channel, mut events) = phone.pick_up().await;
+
+    // 1. From the device: shown with its host, and nothing opened.
+    say(&channel, b"https://example.org/a?b=1").await;
+    let shown = phone.shown_link().await;
+    assert_eq!(shown.sender_name, "Guest");
+    assert_eq!(shown.offer.host, "example.org");
+    assert_eq!(shown.offer.url, "https://example.org/a?b=1");
+    assert!(!format!("{:?}", phone.session.phone.view_now()).contains("example"));
+
+    // 2. A second one while it waits is dropped; the first stays.
+    say(&channel, b"https://two.example/").await;
+    phone.noted("one is waiting already").await;
+    assert_eq!(phone.shown_link().await, shown);
+    assert!(phone.opener.opened().is_empty(), "opened without Open");
+
+    // 3. Open opens that one link, once.
+    let id = shown.offer.id;
+    phone.session.phone.link.answer(me(), id, true);
+    phone.session.phone.link.answer(me(), id, true);
+    phone.noted("handed to the browser").await;
+    let opened: Vec<String> = phone
+        .opener
+        .opened()
+        .iter()
+        .map(|u| u.to_string())
+        .collect();
+    assert_eq!(opened, ["https://example.org/a?b=1"]);
+    assert!(phone.session.phone.view_now().link.is_none());
+
+    // 4. Dismiss opens nothing.
+    say(&channel, b"https://three.example/").await;
+    let id = phone.shown_link().await.offer.id;
+    phone.session.phone.link.answer(me(), id, false);
+    assert!(phone.session.phone.view_now().link.is_none());
+
+    // 5. From here to the device: one message, the link's own text.
+    let link = validate_link("https://EXAMPLE.org/back").unwrap();
+    phone.session.phone.link.send(me(), link);
+    let got = phone
+        .pump(|_| match events.try_recv() {
+            Some(DataChannelEvent::Message(m)) => Some(m),
+            _ => None,
+        })
+        .await;
+    assert_eq!(&got[..], b"https://example.org/back");
+
+    // 6. Stop here takes a waiting link down with it, tells the device,
+    //    closes the channel, and stands for the rest of the cast.
+    say(&channel, b"https://four.example/").await;
+    let id = phone.shown_link().await.offer.id;
+    phone.session.stop_phone_ability(me(), Ability::Link);
+    let view = phone.session.phone.view_now();
+    assert!(view.link.is_none() && view.links.is_empty());
+    phone.session.phone.link.answer(me(), id, true);
+    phone.closed(&mut events).await;
+    assert_eq!(phone.answer(LINK_CHANNEL_LABEL).await, AbilityAction::Stop);
+    assert_eq!(phone.opener.opened().len(), 1);
+    phone.send(ability_message(LINK_CHANNEL_LABEL, AbilityAction::Request));
+    assert_eq!(
+        phone.answer(LINK_CHANNEL_LABEL).await,
+        AbilityAction::Deny {
+            reason: AbilityDenyReason::Denied
+        }
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_link_channel_without_allow_is_closed_and_a_deny_stands() {
+    let mut phone = cast().await;
+    assert!(phone.open(LINK_CHANNEL_LABEL).await.is_none());
+    phone.send(ability_message(LINK_CHANNEL_LABEL, AbilityAction::Request));
+    let ask = phone.session.phone.view_now().ask.unwrap();
+    assert_eq!(ask.question(), "Send web links to and from this device?");
+    // A question for another ability is on screen: that one is busy.
+    phone.send(ability_message(
+        NOTICES_CHANNEL_LABEL,
+        AbilityAction::Request,
+    ));
+    assert_eq!(
+        phone.answer(NOTICES_CHANNEL_LABEL).await,
+        AbilityAction::Deny {
+            reason: AbilityDenyReason::Busy
+        }
+    );
+    phone
+        .session
+        .handle_phone_decision(me(), ask.prompt, Ability::Link, false);
+    for _ in 0..2 {
+        assert_eq!(
+            phone.answer(LINK_CHANNEL_LABEL).await,
+            AbilityAction::Deny {
+                reason: AbilityDenyReason::Denied
+            }
+        );
+        // Asked again: refused with no new question.
+        phone.send(ability_message(LINK_CHANNEL_LABEL, AbilityAction::Request));
+        assert!(phone.session.phone.view_now().ask.is_none());
+    }
+    // The accept rule itself, not a second channel: `webrtcbin` may never
+    // report one that reuses a refused channel's stream (`data_channel.rs`).
+    assert!(!phone.session.phone_flags(me()).allows(LINK_CHANNEL_LABEL));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hostile_links_raise_no_prompt_and_close_the_link_channel() {
+    let mut phone = cast().await;
+    let (channel, mut events) = phone.pick_up().await;
+    // Every kind of refused link is in `openplay-abilities/tests/link.rs`.
+    for bad in [
+        "file:///etc/passwd",
+        "https://good.com@evil.com/",
+        "https://example.org/\u{202E}gpj",
+    ] {
+        say(&channel, bad.as_bytes()).await;
+    }
+    phone
+        .pump(|p| {
+            let view = p.session.phone.view_now();
+            assert!(view.link.is_none(), "a hostile link was shown");
+            view.links.is_empty().then_some(())
+        })
+        .await;
+    phone.closed(&mut events).await;
+    assert_eq!(phone.answer(LINK_CHANNEL_LABEL).await, AbilityAction::Stop);
+    phone.send(ability_message(LINK_CHANNEL_LABEL, AbilityAction::Request));
+    assert_eq!(
+        phone.answer(LINK_CHANNEL_LABEL).await,
+        AbilityAction::Deny {
+            reason: AbilityDenyReason::Denied
+        }
+    );
+    assert!(phone.opener.opened().is_empty());
+}
+
+/// A device cannot hold the one question by sending link after link: three
+/// dismissed in a row stop it for the cast. One that was opened starts the
+/// count again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn three_links_dismissed_in_a_row_stop_pick_up_for_the_cast() {
+    let mut phone = cast().await;
+    let (channel, mut events) = phone.pick_up().await;
+    // Not over the rate limit: 5 links in 10 seconds.
+    for (n, open) in [false, true, false, false, false].into_iter().enumerate() {
+        say(&channel, format!("https://example.org/{n}").as_bytes()).await;
+        let id = phone.shown_link().await.offer.id;
+        assert_eq!(phone.session.phone.view_now().links.len(), 1, "after {n}");
+        phone.session.answer_link(me(), id, open);
+    }
+    assert!(phone.session.phone.view_now().links.is_empty());
+    phone.closed(&mut events).await;
+    assert_eq!(phone.answer(LINK_CHANNEL_LABEL).await, AbilityAction::Stop);
+    phone.send(ability_message(LINK_CHANNEL_LABEL, AbilityAction::Request));
+    assert_eq!(
+        phone.answer(LINK_CHANNEL_LABEL).await,
+        AbilityAction::Deny {
+            reason: AbilityDenyReason::Denied
+        }
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_end_of_the_session_withdraws_a_waiting_link() {
+    let mut phone = cast().await;
+    // As if it came through a relay: the question on the link must know.
+    phone.session.active[0].via_relay = true;
+    let (channel, _events) = phone.pick_up().await;
+    say(&channel, b"https://example.org/").await;
+    let shown = phone.shown_link().await;
+    assert!(shown.via_internet);
+    let id = shown.offer.id;
+    phone.session.tear_down(me(), SessionEndReason::UserStopped);
+    let view = phone.session.phone.view_now();
+    assert!(view.link.is_none() && view.links.is_empty() && view.ask.is_none());
+    phone.session.phone.link.answer(me(), id, true);
+    phone
+        .pump_for(Duration::from_millis(300), |_| None::<()>)
+        .await;
+    assert!(phone.opener.opened().is_empty());
 }

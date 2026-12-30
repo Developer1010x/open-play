@@ -1,9 +1,10 @@
-//! Windows: desktop notifications for Notice Sync, as WinRT toasts, and the
-//! keyboard and mouse events of touch control, through `SendInput`.
+//! Windows: desktop notifications for Notice Sync, as WinRT toasts, the
+//! keyboard and mouse events of touch control, through `SendInput`, and links
+//! for Pick Up, through `ShellExecuteExW`.
 //!
 //! **Never run on a Windows computer by a person.** It is compiled and its
-//! one test is run by CI; no toast has been seen on a screen, and no key or
-//! mouse event has been played. What `SendInput` is given is decided in
+//! one test is run by CI; no toast has been seen on a screen, no link has been
+//! opened, and no key or mouse event has been played. What `SendInput` is given is decided in
 //! `input_map.rs`, whose tests run on every system.
 //!
 //! **Notices.** The texts come from another device. The toast's XML is a fixed string
@@ -27,12 +28,17 @@
 //! (one run as administrator), and does not always say so.
 
 use std::collections::BTreeSet;
+use std::future::Future;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 
-use windows::core::{h, w, HSTRING};
+use url::Url;
+use windows::core::{h, w, HSTRING, PCWSTR};
 use windows::Data::Xml::Dom::XmlDocument;
 use windows::Win32::Foundation::POINT;
+use windows::Win32::System::Com::{
+    CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE,
     REG_OPTION_NON_VOLATILE, REG_SZ,
@@ -44,13 +50,16 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEINPUT,
     MOUSE_EVENT_FLAGS, VIRTUAL_KEY,
 };
+use windows::Win32::UI::Shell::{
+    ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN,
+    GetCursorPos, GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN, SW_SHOWNORMAL,
 };
 use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
 
 use super::input_map::{absolute, button, moved_pixel, scan_code, Button, Rest};
-use super::{InputEvent, InputInjector, ServiceError};
+use super::{check_link_url, InputEvent, InputInjector, ServiceError, UrlOpener};
 use crate::input::{MAX_MOTION_PER_TICK, MAX_SCROLL_PER_EVENT};
 
 /// The name Windows knows these toasts by.
@@ -179,6 +188,56 @@ impl DesktopNotifications {
         .await
         .map_err(failed)?
         .map_err(failed)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pick Up: links through `ShellExecuteExW`.
+
+/// Asks Windows to open `url`, which was checked: `http` or `https` only, so
+/// what starts is the program registered for web links, never the link's own.
+fn shell_open(url: &str) -> bool {
+    let url = HSTRING::from(url);
+    let mut call = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        // This thread has no message loop, so the call must finish before it
+        // returns; and OpenPlay says itself when it did not work.
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpVerb: w!("open"),
+        lpFile: PCWSTR(url.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // SAFETY: `call` and the strings it points to outlive the call, and COM
+    // is let go on this thread if and only if it was taken here.
+    unsafe {
+        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let started = ShellExecuteExW(&mut call).is_ok();
+        if com.is_ok() {
+            CoUninitialize();
+        }
+        started
+    }
+}
+
+/// Opens `http`/`https` links in the person's default browser. The link is
+/// one argument of one call; no command line is built.
+///
+/// Never run on Windows by a person.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SystemUrlOpener;
+
+impl UrlOpener for SystemUrlOpener {
+    fn open_url(&self, url: &Url) -> impl Future<Output = Result<(), ServiceError>> + Send {
+        let url = url.clone();
+        async move {
+            check_link_url(&url)?;
+            // The call can block; keep it off the runtime's own threads.
+            match tokio::task::spawn_blocking(move || shell_open(url.as_str())).await {
+                Ok(true) => Ok(()),
+                _ => Err(ServiceError::Failed("Windows did not open it".to_string())),
+            }
+        }
     }
 }
 

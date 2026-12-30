@@ -6,6 +6,7 @@ mod awake;
 mod casting;
 mod control;
 mod dnd;
+mod pick_up;
 mod receiver_list;
 mod remembered;
 

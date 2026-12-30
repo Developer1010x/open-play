@@ -16,6 +16,7 @@ The receiver's egui window. Each page or overlay has its own file; `mod.rs` hold
 | `files.rs` | Quick Send on screen: the two questions, the progress and where the files went. |
 | `clipboard.rs` | Shared Clipboard on screen: the question, the "Send clipboard" button and putting received text on the clipboard. |
 | `phone.rs` | Touch control, Camera Link and Notice Sync on screen: the question, the indicators with their Stop buttons and the notices switch. |
+| `link.rs` | Pick Up on screen: the link that waits for Open or Dismiss, and the box for a link to send. |
 | `reach.rs` | Reach on screen: the switch with its notice, and the ID to give away. |
 | `room.rs` | Room mode: the window stays fullscreen until an admin types the PIN, and the waiting page dims when nobody is near. |
 | `apple.rs` | "Receive from iPhone or Mac": the switch and status for the vendored UxPlay. |

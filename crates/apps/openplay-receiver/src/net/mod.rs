@@ -32,7 +32,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
-use openplay_abilities::PromptId;
+use openplay_abilities::{LinkPromptId, PickUpLink, PromptId};
 use openplay_common::{AppConfig, PROTOCOL_VERSION};
 use openplay_crypto::pairing::{self, CodeExchange, PairedStore, Side};
 use openplay_crypto::CertificateManager;
@@ -158,7 +158,7 @@ enum Command {
     ClipboardSend(ConnectionId, ClipboardText),
     /// Stop sharing clipboards with this device. Its cast carries on.
     ClipboardStop(ConnectionId),
-    /// The answer to a touch control, camera or notices question.
+    /// The answer to a touch control, camera, notices or links question.
     PhoneDecide {
         connection: ConnectionId,
         prompt: PromptId,
@@ -171,6 +171,15 @@ enum Command {
     InputDrawn(ConnectionId),
     /// "Show this phone's notices" was switched.
     NoticesShow(ConnectionId, bool),
+    /// Open or Dismiss was pressed on the link that waits (Pick Up).
+    LinkAnswer {
+        connection: ConnectionId,
+        link: LinkPromptId,
+        open: bool,
+    },
+    /// "Send link" was pressed. A `PickUpLink` prints nothing of itself in
+    /// `Debug`, so a logged command never shows the link.
+    LinkSend(ConnectionId, PickUpLink),
 }
 
 /// Clipboard text on its way from the window to the session loop. Its
@@ -242,6 +251,10 @@ impl NetHandle {
             Ok(Command::NoticesShow(connection, show)) => {
                 Some((connection, format!("notices {show}")))
             }
+            Ok(Command::LinkAnswer {
+                connection, open, ..
+            }) => Some((connection, format!("open {open}"))),
+            Ok(Command::LinkSend(connection, link)) => Some((connection, link.url().to_string())),
             _ => None,
         };
         (net, next)
@@ -402,12 +415,13 @@ impl NetHandle {
         self.send(Command::ClipboardStop(connection));
     }
 
-    /// What to show about touch control, Camera Link and Notice Sync.
+    /// What to show about touch control, Camera Link, Notice Sync and Pick
+    /// Up.
     pub fn phone(&self) -> PhoneView {
         self.phone.lock().map(|v| v.clone()).unwrap_or_default()
     }
 
-    /// Answers the touch control, camera or notices question on screen.
+    /// Answers the touch control, camera, notices or links question on screen.
     pub fn decide_phone(&self, ask: &PhoneAsk, allow: bool) {
         self.send(Command::PhoneDecide {
             connection: ask.connection,
@@ -418,7 +432,8 @@ impl NetHandle {
     }
 
     /// Stops `ability` for `connection`: control comes back, the camera
-    /// goes off, or its notices come down. The cast carries on.
+    /// goes off, its notices come down, or no more links cross. The cast
+    /// carries on.
     pub fn stop_phone(&self, connection: ConnectionId, ability: openplay_abilities::Ability) {
         self.send(Command::PhoneStop(connection, ability));
     }
@@ -431,6 +446,21 @@ impl NetHandle {
     /// Switches "Show this phone's notices" for `connection`.
     pub fn show_notices(&self, connection: ConnectionId, show: bool) {
         self.send(Command::NoticesShow(connection, show));
+    }
+
+    /// Opens or dismisses the link on screen. `link` names it, so the answer
+    /// cannot reach another one.
+    pub fn answer_link(&self, connection: ConnectionId, link: LinkPromptId, open: bool) {
+        self.send(Command::LinkAnswer {
+            connection,
+            link,
+            open,
+        });
+    }
+
+    /// Sends `link`, which a person here typed or pasted, to `connection`.
+    pub fn send_link(&self, connection: ConnectionId, link: PickUpLink) {
+        self.send(Command::LinkSend(connection, link));
     }
 
     /// Tells the session whether a question is on screen; touch control is
@@ -759,7 +789,7 @@ struct SessionLoop {
     reach: reach::SharedReach,
     /// Shared Clipboard: who clipboards are shared with. See `clipboard.rs`.
     clipboard: clipboard::ClipboardHub,
-    /// Touch control, Camera Link and Notice Sync. See `abilities.rs`.
+    /// Touch control, Camera Link, Notice Sync and Pick Up. See `abilities.rs`.
     phone: abilities::PhoneHub,
     /// Data channels the accept rule let through, tagged with their session.
     /// The sending end is cloned into each session's forwarding task.
@@ -828,12 +858,15 @@ mod clipboard;
 mod files;
 mod gate;
 mod input;
+mod link;
 mod notices;
 mod reach;
 mod session;
 
 #[allow(unused_imports)] // The window reads them through `PhoneView`.
-pub use abilities::{CameraShown, InputShown, NoticesPeer, PhoneAsk, PhoneView, SharedPhoneView};
+pub use abilities::{
+    CameraShown, InputShown, LinkPeer, LinkShown, NoticesPeer, PhoneAsk, PhoneView, SharedPhoneView,
+};
 pub use clipboard::{ArrivedText, ClipboardAsk, ClipboardPeer, ClipboardView, SharedClipboardView};
 pub use files::{FilesAsk, FilesView, SharedFiles, TransferStage, TransferView};
 use openplay_pipeline::OpenedChannel;
