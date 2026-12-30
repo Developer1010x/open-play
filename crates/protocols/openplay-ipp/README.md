@@ -48,7 +48,8 @@ Not wired into the receiver or the app yet: no OpenPlay program starts a
   or parsed. No Apple raster (`image/urf`), no PWG raster.
 - One job received or asked at a time. 16 connections, 4 from one address.
 - Request head 8 KiB, IPP attributes 64 KiB and 256 values, body 64 MiB,
-  10 s for a head, 30 s without a byte, 10 minutes for a whole document.
+  10 s for a head, 30 s for the IPP attributes, 30 s without a byte,
+  10 minutes for a whole document.
 - Refused before any IPP is read: every method but POST, every Content-Type
   but `application/ipp`, a request with `Origin`, `Referer`, `Cookie` or a
   `Sec-Fetch-*` header, a `Host` that is neither an IP address nor the

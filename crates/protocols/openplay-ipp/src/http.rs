@@ -30,6 +30,9 @@ pub const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
 /// A read of the body or a write that makes no progress for this long ends
 /// the connection.
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+/// The IPP header and attributes of a request must arrive within this,
+/// however slowly they drip in. They are a few hundred bytes.
+pub const ATTRIBUTES_TIMEOUT: Duration = Duration::from_secs(30);
 
 const MAX_HEADERS: usize = 32;
 const READ_STEP: usize = 16 * 1024;
@@ -511,22 +514,29 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
     /// Reads the IPP header and attributes a body starts with. Returns the
     /// message and the bytes already read past it: the start of the document.
     pub async fn read_ipp(&mut self, body: &mut Body) -> Result<(Message, Vec<u8>), HttpError> {
-        let mut bytes = Vec::new();
-        let mut scanner = Scanner::new();
-        let mut step = [0u8; 4096];
-        loop {
-            // The scanner refuses a section over its limit, so `bytes` stays
-            // within that limit plus one step.
-            if let Some(end) = scanner.advance(&bytes)? {
-                let rest = bytes.split_off(end);
-                return Ok((Message::decode(&bytes)?, rest));
+        let reading = async {
+            let mut bytes = Vec::new();
+            let mut scanner = Scanner::new();
+            let mut step = [0u8; 4096];
+            loop {
+                // The scanner refuses a section over its limit, so `bytes`
+                // stays within that limit plus one step.
+                if let Some(end) = scanner.advance(&bytes)? {
+                    let rest = bytes.split_off(end);
+                    return Ok((Message::decode(&bytes)?, rest));
+                }
+                let n = self.read_body(body, &mut step).await?;
+                if n == 0 {
+                    return Err(HttpError::Truncated);
+                }
+                bytes.extend_from_slice(&step[..n]);
             }
-            let n = self.read_body(body, &mut step).await?;
-            if n == 0 {
-                return Err(HttpError::Truncated);
-            }
-            bytes.extend_from_slice(&step[..n]);
-        }
+        };
+        // One limit for the whole section: the idle limit alone lets a
+        // sender hold a connection for days with a byte now and then.
+        timeout(ATTRIBUTES_TIMEOUT, reading)
+            .await
+            .map_err(|_| HttpError::Timeout)?
     }
 
     async fn write(&mut self, bytes: &[u8]) -> Result<(), HttpError> {
@@ -1164,6 +1174,38 @@ mod tests {
             read(framed(b"name=value&other=1")).await,
             Err(HttpError::Attr(_) | HttpError::Truncated)
         ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn attributes_that_drip_in_run_out_of_time() {
+        use crate::attr::{op, Attr, Value};
+        let mut message = Message::new([2, 0], op::PRINT_JOB, 9);
+        message.push(Attr::new("job-name", Value::name("a")));
+        let body_bytes = message.encode();
+        let length: &'static str = format!("Content-Length: {}", body_bytes.len()).leak();
+        let (mut client, server) = duplex(1024);
+        client
+            .write_all(&head(&swap("Content-Length", &[length])))
+            .await
+            .unwrap();
+        let drip = tokio::spawn(async move {
+            // One byte every 2 s: never idle for long, done after 2 minutes.
+            for byte in body_bytes {
+                client.write_all(&[byte]).await.unwrap();
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+            client
+        });
+        let mut conn = Conn::new(server);
+        let head = RawHead::parse(&conn.read_head().await.unwrap()).unwrap();
+        let mut body = Body::new(head.framing().unwrap());
+        let started = Instant::now();
+        assert!(matches!(
+            conn.read_ipp(&mut body).await,
+            Err(HttpError::Timeout)
+        ));
+        assert_eq!(started.elapsed(), ATTRIBUTES_TIMEOUT);
+        drip.abort();
     }
 
     #[tokio::test]
