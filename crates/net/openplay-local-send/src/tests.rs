@@ -760,29 +760,26 @@ fn a_client_that_never_reads_and_one_that_never_stops_are_dropped() {
     deaf.tell(&json!({"type": "look", "on": true}));
     let (writer, mut reader) = rig.connect();
     writer.look(true).unwrap();
-    let reading = std::thread::spawn(move || {
-        while let Some(message) = reader.next().unwrap() {
-            if matches!(message, ServerMessage::Peer { name, .. } if name == "last") {
-                return true;
+    let (read, news) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        while let Ok(Some(message)) = reader.next() {
+            if let ServerMessage::Peer { name, .. } = message {
+                let _ = read.send(name);
             }
         }
-        false
     });
-    // News at a pace that a client which reads keeps up with: 8 MB in all,
-    // more than the socket and the queue hold together.
+    // 8 MB of news in all, more than the socket and the queue hold together.
+    // It waits for the client that reads, however slow the machine is.
     let mut peers = board();
     for round in 0..2000 {
         peers[0].name = format!("{round}{}", "x".repeat(4000));
         rig.endpoint().set_peers(peers.clone());
         if round % 25 == 0 {
-            std::thread::sleep(Duration::from_millis(10));
+            while news.recv().expect("the client that reads was dropped") != peers[0].name {}
         }
     }
-    peers[0].name = "last".into();
-    rig.endpoint().set_peers(peers);
-    assert!(reading.join().unwrap(), "the client that reads was dropped");
     // Once this one has left there is room for two, so the deaf one is gone.
-    drop(writer);
+    writer.disconnect();
     until("room for two", || {
         let mut two = [rig.proven(), rig.proven()];
         two.iter_mut()
