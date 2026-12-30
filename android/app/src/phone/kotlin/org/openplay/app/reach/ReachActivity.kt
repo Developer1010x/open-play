@@ -63,8 +63,9 @@ class ReachActivity : Activity() {
 
     private fun address(hint: String, typed: String) = kit.field(hint).apply {
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-        // Not written to the saved state, which Android may keep on disk.
+        // Not written to the saved state, which Android may keep on disk, nor offered to autofill.
         isSaveEnabled = false
+        importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
         setText(typed)
     }
 
