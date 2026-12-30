@@ -16,14 +16,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
 use flate2::read::GzDecoder;
-use openplay_abilities::quick_send::{
-    create_folder_root, ensure_subdir, install, sanitize_file_name, DestError,
-};
+use openplay_abilities::quick_send::{create_folder_root, ensure_subdir, install, DestError};
 use tokio::sync::mpsc;
 
 use crate::cpio::{self, CpioError, Kind};
 use crate::limits::{Limits, RATIO_SLACK};
-use crate::message::OfferedFile;
+use crate::message::{plain_name, OfferedFile};
 
 /// Why an upload was refused or ended. Never holds a name or a byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -190,12 +188,13 @@ fn split(path: &str, max_depth: usize) -> Result<Option<Vec<String>>, UploadErro
     let path = path.strip_prefix("./").unwrap_or(path);
     let mut parts = Vec::new();
     // An absolute path starts with an empty name and is refused with the
-    // rest: empty, `.`, `..`, and whatever `sanitize_file_name` refuses.
+    // rest: empty, `.`, `..`, a name that starts with a dot, and whatever
+    // `sanitize_file_name` refuses.
     for part in path.split('/') {
         if part.is_empty() || part == "." || part == ".." {
             return Err(UploadError::BadPath);
         }
-        parts.push(sanitize_file_name(part).map_err(|_| UploadError::BadPath)?);
+        parts.push(plain_name(part).ok_or(UploadError::BadPath)?);
         if parts.len() > max_depth {
             return Err(UploadError::BadPath);
         }
@@ -573,6 +572,28 @@ mod tests {
             assert!(tree(dir.path()).is_empty(), "{path:?} left something");
         }
         assert!(fs::read_dir(outside.path()).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn a_hidden_file_inside_a_folder_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        for path in ["./Trip/.bashrc", "./Trip/.config/x", "./Trip/.hidden"] {
+            let kind = if path.ends_with("hidden") {
+                FOLDER
+            } else {
+                FILE
+            };
+            assert_eq!(
+                run(
+                    dir.path(),
+                    &[("Trip", true)],
+                    &[("./Trip/ok.jpg", FILE, b"ok"), (path, kind, b"")]
+                ),
+                Err(UploadError::BadPath),
+                "{path}"
+            );
+            assert!(tree(dir.path()).is_empty());
+        }
     }
 
     #[test]

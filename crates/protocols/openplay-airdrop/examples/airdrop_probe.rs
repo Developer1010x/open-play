@@ -95,7 +95,7 @@ async fn main() {
                     open = Some(question);
                 }
                 Some(Event::Withdrawn { id }) => {
-                    if open.as_ref().is_some_and(|q| q.id == id) {
+                    if open.as_ref().is_some_and(|q| q.id() == id) {
                         open = None;
                         println!("No answer in time, or the sender left: refused.");
                     }

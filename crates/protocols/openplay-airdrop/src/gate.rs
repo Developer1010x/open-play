@@ -13,22 +13,33 @@ use crate::message::OfferedFile;
 /// The question for the person at this computer. Nothing is received until
 /// [`Question::accept`] is called; a dropped question accepts nothing (the
 /// sender is turned away, without the cooldown of a refusal).
+///
+/// What the sender chose (its name, the file names) can be read only through
+/// [`Question::text`], where the name carries its label: a window cannot
+/// show the name without saying whose word it is.
 pub struct Question {
-    /// Names this question in [`crate::Event::Withdrawn`].
-    pub id: u64,
-    /// The name the sender gave itself, or `None` if it gave none. Nothing
-    /// proves it: use [`Question::text`], or label it as the sender's claim.
-    pub sender_name: Option<String>,
-    /// The address the offer came from.
-    pub address: IpAddr,
-    /// What would be saved. Every name is one plain, checked file name.
-    pub files: Vec<OfferedFile>,
-    /// The most that would be received; an offer does not say its size.
-    pub max_bytes: u64,
+    id: u64,
+    sender_name: Option<String>,
+    address: IpAddr,
+    files: Vec<OfferedFile>,
+    max_bytes: u64,
     answer: oneshot::Sender<bool>,
 }
 
+/// Names written out in [`Question::text`]; the rest are counted.
+const MAX_NAMES_SHOWN: usize = 10;
+
 impl Question {
+    /// Names this question in [`crate::Event::Withdrawn`].
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// The address the offer came from.
+    pub fn address(&self) -> IpAddr {
+        self.address
+    }
+
     /// The person allows this one transfer.
     pub fn accept(self) {
         let _ = self.answer.send(true);
@@ -40,24 +51,35 @@ impl Question {
         let _ = self.answer.send(false);
     }
 
-    /// The question in words, with the name marked as the sender's own.
+    /// The question in words, on one line. The sender's name is in quotes
+    /// it cannot close (a `"` or `\` of its own is written `\"` or `\\`)
+    /// and is followed by "(name chosen by the sender)". Every file name is
+    /// one checked, plain name; a folder is marked as one whose contents are
+    /// not listed; past the first names only their number is given.
     pub fn text(&self) -> String {
         let who = match &self.sender_name {
-            Some(name) => format!("\"{name}\" (name chosen by the sender)"),
+            Some(name) => format!(
+                "\"{}\" (name chosen by the sender)",
+                name.replace('\\', "\\\\").replace('"', "\\\"")
+            ),
             None => "A device that gave no name".to_string(),
         };
         let count = self.files.len();
-        let names: Vec<String> = self
+        let mut names: Vec<String> = self
             .files
             .iter()
+            .take(MAX_NAMES_SHOWN)
             .map(|f| {
                 if f.is_folder {
-                    format!("{} (folder)", f.name)
+                    format!("{} (folder, contents not listed)", f.name)
                 } else {
                     f.name.clone()
                 }
             })
             .collect();
+        if count > MAX_NAMES_SHOWN {
+            names.push(format!("and {} more", count - MAX_NAMES_SHOWN));
+        }
         format!(
             "{who} at {} wants to send {count} {}: {}. Size not announced; at most {} MiB is taken.",
             self.address,
@@ -436,6 +458,42 @@ mod tests {
             g.begin_ask(a, t0).unwrap().finish(Outcome::Refused, t0);
         }
         assert_eq!(g.lock().refused.len(), MAX_REFUSED);
+    }
+
+    #[test]
+    fn the_text_cannot_be_bent_by_what_the_sender_chose() {
+        // A name that tries to close its own quotes and add a false label.
+        let name = r#"Ann" (a trusted device) "\"#;
+        let (q, _rx) = question(1, Some(name.into()), addr(1), files(), 1 << 20);
+        let text = q.text();
+        assert!(
+            text.starts_with(r#""Ann\" (a trusted device) \"\\" (name chosen by the sender) at "#),
+            "{text}"
+        );
+
+        // A folder does not show what is in it, and the text says so.
+        let folder = vec![OfferedFile {
+            name: "Trip".into(),
+            is_folder: true,
+        }];
+        let (q, _rx) = question(2, None, addr(1), folder, 1 << 20);
+        assert!(q.text().contains("Trip (folder, contents not listed)"));
+
+        // Many names do not push the rest of the text off the screen.
+        let many: Vec<OfferedFile> = (0..40)
+            .map(|i| OfferedFile {
+                name: format!("f{i}.jpg"),
+                is_folder: false,
+            })
+            .collect();
+        let (q, _rx) = question(3, None, addr(1), many, 1 << 20);
+        let text = q.text();
+        assert!(text.contains("40 items"));
+        assert!(
+            text.contains("f9.jpg") && !text.contains("f10.jpg"),
+            "{text}"
+        );
+        assert!(text.contains("and 30 more"), "{text}");
     }
 
     #[test]

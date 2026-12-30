@@ -56,6 +56,14 @@ fn dictionary(body: &[u8]) -> Result<Node, MessageError> {
     }
 }
 
+/// One file or folder name from a sender, as it will be used on disk:
+/// Quick Send's `sanitize_file_name`, and no name that starts with a dot.
+/// A dot name is hidden on Unix and is how a shell, a login or a program is
+/// configured; nobody sees it arrive, so none is taken.
+pub(crate) fn plain_name(raw: &str) -> Option<String> {
+    sanitize_file_name(raw).ok().filter(|n| !n.starts_with('.'))
+}
+
 /// Reads the body of `/Ask`. `max_files` bounds the list before any name is
 /// looked at.
 pub fn parse_ask(body: &[u8], max_files: usize) -> Result<Offer, MessageError> {
@@ -89,7 +97,7 @@ pub fn parse_ask(body: &[u8], max_files: usize) -> Result<Offer, MessageError> {
             None => return Err(MessageError::BadFileEntry),
         };
         let raw = raw.strip_prefix("./").unwrap_or(raw);
-        let name = sanitize_file_name(raw).map_err(|_| MessageError::BadFileName)?;
+        let name = plain_name(raw).ok_or(MessageError::BadFileName)?;
         if files.iter().any(|f| f.name == name) {
             return Err(MessageError::DuplicateFileName);
         }
@@ -214,6 +222,18 @@ mod tests {
                 "{bad:?}"
             );
         }
+    }
+
+    #[test]
+    fn names_that_start_with_a_dot_are_refused() {
+        for bad in [".bashrc", ".ssh", "..hidden", " .profile"] {
+            assert_eq!(
+                parse_ask(&ask(Some("x"), &[(bad, None, false)]), 100),
+                Err(MessageError::BadFileName),
+                "{bad:?}"
+            );
+        }
+        assert!(parse_ask(&ask(Some("x"), &[("a.b", None, false)]), 100).is_ok());
     }
 
     #[test]

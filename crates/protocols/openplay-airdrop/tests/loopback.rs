@@ -291,15 +291,10 @@ async fn accept_saves_the_exact_bytes_on_one_connection() {
     let body = ask_body("Ann's phone", &files);
     let (reply, ()) = tokio::join!(post(&mut c, "/Ask", &body), async {
         let q = rig.question().await;
-        assert_eq!(q.sender_name.as_deref(), Some("Ann's phone"));
-        assert!(q.address.is_loopback());
-        let names: Vec<_> = q
-            .files
-            .iter()
-            .map(|f| (f.name.as_str(), f.is_folder))
-            .collect();
-        assert_eq!(names, files);
-        assert!(q.text().contains("(name chosen by the sender)"));
+        assert!(q.address().is_loopback());
+        let text = q.text();
+        assert!(text.starts_with("\"Ann's phone\" (name chosen by the sender) at 127.0.0.1"));
+        assert!(text.contains("3 items: photo.jpg, note.txt, Trip (folder, contents not listed)"));
         q.accept();
     });
     assert_eq!(reply.0, 200);
@@ -420,7 +415,7 @@ async fn time_refuses_an_unanswered_question_and_never_accepts() {
     let body = ask_body("x", &[("a.txt", false)]);
     let (reply, question) = tokio::join!(post(&mut c, "/Ask", &body), rig.question());
     assert_eq!(reply.0, 408);
-    assert!(matches!(rig.outcome().await, Event::Withdrawn { id } if id == question.id));
+    assert!(matches!(rig.outcome().await, Event::Withdrawn { id } if id == question.id()));
 
     // Saying yes after the time is up changes nothing.
     question.accept();
@@ -477,7 +472,7 @@ async fn a_sender_that_leaves_while_asked_gets_no_permission() {
     drop(c);
     let gone = timeout(Duration::from_secs(5), rig.outcome()).await;
     assert!(
-        matches!(gone, Ok(Event::Withdrawn { id }) if id == question.id),
+        matches!(gone, Ok(Event::Withdrawn { id }) if id == question.id()),
         "{gone:?}"
     );
     // A yes that comes after that gives nothing to whoever has the address.
@@ -759,6 +754,7 @@ async fn malformed_property_lists_raise_no_question() {
         ("/Ask", b"<plist><dict/></plist>".to_vec(), 400),
         ("/Ask", bplist(no_files), 400),
         ("/Ask", ask_body("x", &[("../a.txt", false)]), 400),
+        ("/Ask", ask_body("x", &[(".bashrc", false)]), 400),
         ("/Ask", ask_body("x", &[("a", false), ("a", false)]), 400),
         ("/Ask", ask_body("bad\u{202e}name", &[("a", false)]), 400),
         (
