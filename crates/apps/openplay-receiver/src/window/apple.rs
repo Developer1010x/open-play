@@ -13,7 +13,7 @@ use egui::RichText;
 use openplay_ui as theme;
 use tracing::{info, warn};
 
-use super::page::sized;
+use super::page::{question_window, sized};
 use crate::firewall::{self, Firewall, Helper, Local};
 use crate::uxplay::{self, Confirmation, Event, Phase, Pin, PinFile, Rotation, Seen, Supervisor};
 
@@ -321,14 +321,14 @@ impl ApplePanel {
     /// The PIN, in the middle of the screen over the waiting page, while a
     /// device asks for it. It used to be the last line of that page, under the
     /// firewall help, where a laptop screen cut it off.
-    pub(super) fn pin_window(&self, ctx: &egui::Context) {
+    pub(super) fn pin_window(&self, ctx: &egui::Context, room: bool) {
         if !self.showing_code() {
             return;
         }
         let Some(pin) = self.confirmed_code() else {
             return;
         };
-        super::files::question_window(ctx, "apple-pin", |ui| {
+        question_window(ctx, "apple-pin", room, |ui| {
             ui.label(
                 RichText::new("Type this code on the iPhone or Mac")
                     .size(sized(ui, 22.0))

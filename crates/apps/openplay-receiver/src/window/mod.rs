@@ -560,7 +560,7 @@ impl ReceiverWindow {
         // Only over the waiting page: a question or a cast has the screen first.
         #[cfg(target_os = "linux")]
         if !streaming && matches!(status, Status::Waiting) {
-            self.apple.pin_window(ctx);
+            self.apple.pin_window(ctx, room);
         }
 
         if dimmed {
