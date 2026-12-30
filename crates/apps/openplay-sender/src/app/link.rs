@@ -223,7 +223,9 @@ pub(super) fn link_row(ui: &mut egui::Ui, control: &CastControl, controlled: boo
         LinkShare::On => {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Pick Up is on").small().color(theme::SUCCESS));
-                if ui.button("Stop").clicked() {
+                let stop = ui.button("Stop");
+                theme::say_as(&stop, "Turn Pick Up off");
+                if stop.clicked() {
                     control.pick_up().stop();
                 }
             });

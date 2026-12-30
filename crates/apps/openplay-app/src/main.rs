@@ -276,15 +276,15 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             for (page, label) in [(Page::Share, "Share"), (Page::Receive, "Receive")] {
                 let label = egui::RichText::new(label).size(18.0);
-                ui.selectable_value(&mut self.page, page, label);
-            }
-            ui.menu_button(egui::RichText::new("More").size(18.0), |ui| {
-                if ui.button("Remote view").clicked() {
-                    self.page = Page::RemoteView;
-                    ui.close_menu();
+                let tab = ui.selectable_value(&mut self.page, page, label);
+                if self.page == page {
+                    // Known by a line too, and not by its colour alone.
+                    let line = egui::Stroke::new(3.0_f32, theme::TEXT);
+                    let across = tab.rect.shrink(12.0).x_range();
+                    ui.painter().hline(across, tab.rect.bottom() - 6.0, line);
                 }
-                self.shell.menu_items(ui);
-            });
+            }
+            self.more_menu(ui);
             if self.page == Page::Receive
                 && self.receiver.is_some()
                 && ui.button("Stop receiving").clicked()
@@ -305,6 +305,16 @@ impl App {
         if self.page != Page::Share && self.sender.is_casting() {
             ui.label(egui::RichText::new("You are sharing your screen now").color(theme::WARNING));
         }
+    }
+
+    fn more_menu(&mut self, ui: &mut egui::Ui) {
+        ui.menu_button(egui::RichText::new("More").size(18.0), |ui| {
+            if ui.button("Remote view").clicked() {
+                self.page = Page::RemoteView;
+                ui.close_menu();
+            }
+            self.shell.menu_items(ui);
+        });
     }
 
     /// Whether the receiver's prompt is on screen now.
@@ -378,9 +388,13 @@ impl App {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 theme::follow_focus(ui);
                 theme::column(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let right = egui::Layout::right_to_left(egui::Align::Center);
+                        ui.with_layout(right, |ui| self.more_menu(ui));
+                    });
                     self.waiting_device(ui);
                     self.local_send.incoming_row(ui);
-                    ui.add_space((ctx.screen_rect().height() * 0.12).min(120.0));
+                    ui.add_space((ctx.screen_rect().height() * 0.06).min(80.0));
                     ui.vertical_centered(|ui| {
                         theme::icon::picture(ui, 64.0);
                         ui.label(
@@ -489,7 +503,7 @@ impl App {
                 .as_ref()
                 .is_some_and(ReceiverWindow::is_showing_video);
         if !fullscreen_video {
-            // The first page asks one question and has nothing else on it.
+            // The first page asks one question, so it has no tabs.
             if self.page != Page::Welcome {
                 egui::TopBottomPanel::top("pages").show(ctx, |ui| {
                     ui.add_space(6.0);

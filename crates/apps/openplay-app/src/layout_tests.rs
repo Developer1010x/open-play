@@ -158,7 +158,9 @@ impl Drawn {
             let layers: Vec<_> = v.prev_pass.widgets.layer_ids().collect();
             layers
                 .into_iter()
-                .find(|l| l.order >= egui::Order::Middle && l.order < egui::Order::Tooltip)
+                .filter(|l| l.order >= egui::Order::Middle && l.order < egui::Order::Tooltip)
+                // One that was closed is still named, with nothing in it.
+                .find(|l| v.prev_pass.widgets.get_layer(*l).next().is_some())
         })?;
         let rect = self.ctx.memory(|m| m.area_rect(over.id))?;
         Some((over, rect.expand(2.0)))
@@ -580,6 +582,43 @@ fn a_code_to_type_is_said_on_every_other_page() {
     }
 }
 
+/// Text size can be reached with a finger from the first page on.
+#[test]
+fn the_welcome_page_has_the_more_menu() {
+    let drawn = Drawn::new(Scene::Welcome, SIZES[0], 1.0, true, TextSize::Normal);
+    assert!(place(&drawn, "More").is_some());
+}
+
+#[test]
+fn esc_closes_every_dialog() {
+    for (scene, title) in [
+        (Scene::NotListed, "Not listed?"),
+        (Scene::OtherNetwork, "Where is the other screen?"),
+        (Scene::Help, "If something goes wrong"),
+        (Scene::Settings, "Text size"),
+        (Scene::Shortcuts, "Keyboard shortcuts"),
+    ] {
+        let mut drawn = Drawn::new(scene, SIZES[1], 1.0, true, TextSize::Normal);
+        assert!(drawn.over().is_some(), "{scene:?}");
+        drawn.press(Key::Escape);
+        drawn.frame(Vec::new());
+        assert!(drawn.over().is_none(), "{scene:?}");
+        assert!(title == "Not listed?" || place(&drawn, title).is_none());
+    }
+}
+
+/// A question is answered with its buttons only.
+#[test]
+fn esc_answers_no_question() {
+    let mut drawn = Drawn::new(Scene::LinkWaits, SIZES[1], 1.0, true, TextSize::Normal);
+    drawn.question = Some((QuestionWindow::default(), 1));
+    for _ in 0..6 {
+        drawn.press(Key::Escape);
+    }
+    assert!(drawn.app.sender.link_waits());
+    assert!(place(&drawn, "Do not send").is_some());
+}
+
 /// Tab goes to every control that can be used, and each says its name to a screen
 /// reader when it is reached.
 #[test]
@@ -610,6 +649,12 @@ fn every_control_is_reached_with_tab_and_has_a_name() {
                     assert!(own || named, "{scene:?}: no name for {info:?}");
                 }
             }
+            // There may be several, so each says what it stops. The last name counts.
+            let last = drawn.output.events.iter().rev().find_map(|e| match e {
+                egui::output::OutputEvent::FocusGained(info) => info.label.as_deref(),
+                _ => None,
+            });
+            assert_ne!(last, Some("Stop"), "{scene:?}");
             // The page follows, so that the person sees where the keyboard is.
             for _ in 0..8 {
                 drawn.frame(Vec::new());

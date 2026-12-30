@@ -119,6 +119,7 @@ impl SenderApp {
                         size,
                         true,
                     );
+                    theme::say_as(&stops, &format!("Stop sharing to {}", cast.name));
                     if stops.clicked() {
                         stop = Some(index);
                     }

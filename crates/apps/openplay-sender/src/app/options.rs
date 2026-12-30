@@ -247,13 +247,14 @@ impl SenderApp {
 
         self.pause_option(ui);
         ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut self.limit_enabled, "Stop by itself after a time");
+            let limit = ui.checkbox(&mut self.limit_enabled, "Stop by itself after a time");
             if self.limit_enabled {
                 ui.add(
                     egui::DragValue::new(&mut self.limit_minutes)
                         .range(1..=24 * 60)
                         .suffix(" min"),
-                );
+                )
+                .labelled_by(limit.id);
             }
         });
         if !self.limit_enabled {

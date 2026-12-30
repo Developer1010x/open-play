@@ -141,6 +141,11 @@ impl SenderApp {
         self.config.do_not_disturb_while_casting = pause;
     }
 
+    /// Whether "Not listed?" is open.
+    pub fn dialog_is_open(&self) -> bool {
+        self.show_add || self.reach.is_open()
+    }
+
     /// The shortcuts of this window's own shell.
     pub(super) fn shell_actions(&mut self, ctx: &egui::Context) {
         let typing = self.wants_code();

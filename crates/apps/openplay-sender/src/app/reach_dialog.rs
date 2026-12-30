@@ -42,6 +42,10 @@ impl ReachDialog {
         }
     }
 
+    pub(super) fn is_open(&self) -> bool {
+        self.shown
+    }
+
     /// Draws the dialog. Gives the target when the user has agreed and all is right.
     /// `leave` is set when the other half of the dialog was asked for.
     fn show(&mut self, ctx: &egui::Context, leave: &mut bool) -> Option<ReachTarget> {

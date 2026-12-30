@@ -291,6 +291,13 @@ pub fn button_text(ui: &Ui, before: &str, name: &str, width: f32) -> String {
     before.trim_end().to_string()
 }
 
+/// Another name for a screen reader, for a button whose text alone does not say what
+/// it acts on.
+pub fn say_as(response: &Response, name: &str) {
+    let enabled = response.enabled();
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, name));
+}
+
 /// A plain button that may be greyed out. egui gives a greyed out one the keyboard
 /// focus and drops it at once, so Tab would start again from the top and never pass
 /// it; this one is left out by Tab.
@@ -331,7 +338,8 @@ pub fn follow_focus(ui: &mut Ui) {
 /// A window in the middle, over the page: `contents` scroll if they have to, and the
 /// button named `main` stays in sight below them. `contents` say whether it can be
 /// pressed. Returns whether it was; `open` is cleared by "Close" beside the title,
-/// which is not there if that is the main button anyway.
+/// which is not there if that is the main button anyway, and by Esc. So nothing that
+/// asks somebody to allow something may be a dialog of this kind.
 pub fn dialog(
     ctx: &egui::Context,
     title: &str,
@@ -374,6 +382,7 @@ pub fn dialog(
             pressed = button.clicked();
             keep_focus(ctx, button.layer_id, button.id);
         });
+    *open &= !ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     pressed
 }
 

@@ -51,14 +51,16 @@ impl App {
     /// Acts on the shortcuts pressed in this frame.
     pub(crate) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         // The receiver's own Esc works only on its page; elsewhere Esc still
-        // leaves a fullscreen window.
+        // leaves a fullscreen window, if there is no dialog for it to close.
         let (esc, fullscreen) = ctx.input(|i| {
             (
                 i.key_pressed(egui::Key::Escape),
                 i.viewport().fullscreen.unwrap_or(false),
             )
         });
-        if esc && fullscreen && self.page != Page::Receive {
+        let dialog =
+            self.shell.is_open() || (self.page == Page::Share && self.sender.dialog_is_open());
+        if esc && fullscreen && !dialog && self.page != Page::Receive {
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
         }
         // No shortcut acts on what lies under a program's question.

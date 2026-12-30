@@ -65,6 +65,8 @@ pub struct Shell {
     drawn: bool,
     /// The action that gets the next keys pressed.
     recording: Option<Action>,
+    /// Esc ended the recording in this frame, so it does not close the page too.
+    esc_used: bool,
     /// "Reset all" was pressed and waits for a yes.
     confirm_reset: bool,
     notes: Vec<Note>,
@@ -121,6 +123,7 @@ impl Shell {
             panel: Panel::Closed,
             drawn: false,
             recording: None,
+            esc_used: false,
             confirm_reset: false,
             notes: Vec::new(),
             problems,
@@ -158,6 +161,11 @@ impl Shell {
         self.panel = Panel::Help;
         self.drawn = false;
         self.recording = None;
+    }
+
+    /// Whether one of the shell's pages lies over the window.
+    pub fn is_open(&self) -> bool {
+        self.panel != Panel::Closed
     }
 
     /// The lines a window's "More" menu has for the pages of the shell.
@@ -234,6 +242,7 @@ impl Shell {
     /// is whether a code or a PIN is being entered, and `locked` whether this is
     /// a locked room screen.
     pub fn actions(&mut self, ctx: &egui::Context, typing: bool, locked: bool) -> Vec<Action> {
+        self.esc_used = false;
         if locked {
             self.close();
         }
@@ -274,6 +283,7 @@ impl Shell {
             Recorded::Nothing => return,
             Recorded::Cancel => {
                 self.recording = None;
+                self.esc_used = true;
                 self.notes.clear();
                 return;
             }
@@ -429,7 +439,8 @@ impl Shell {
             contents(self, ui);
             true
         });
-        if closed || !open {
+        let esc_used = std::mem::take(&mut self.esc_used);
+        if closed || (!open && !esc_used) {
             self.close();
         }
     }
@@ -896,6 +907,19 @@ mod tests {
         assert!(seen);
         assert_eq!(w.shell.recording, None);
         assert_eq!(w.shell.shortcuts, Shortcuts::default());
+    }
+
+    /// One press leaves one thing: the recording first, the settings page next.
+    #[test]
+    fn esc_closes_the_page_but_not_while_a_key_is_recorded() {
+        let mut w = Window::new(Host::App);
+        w.shell.open_settings();
+        w.texts();
+        w.shell.recording = Some(Action::Mute);
+        w.press(Key::Escape, Modifiers::NONE);
+        assert!(w.shell.is_open() && w.shell.recording.is_none());
+        w.press(Key::Escape, Modifiers::NONE);
+        assert!(!w.shell.is_open());
     }
 
     #[test]

@@ -177,7 +177,9 @@ pub(super) fn clipboard_row(ui: &mut egui::Ui, control: &CastControl, reading: b
                         theme::CopiedText::Later => control.begin_clipboard_read(),
                     }
                 }
-                if ui.button("Stop").clicked() {
+                let stop = ui.button("Stop");
+                theme::say_as(&stop, "Stop sharing the clipboard");
+                if stop.clicked() {
                     control.stop_clipboard();
                 }
             });
