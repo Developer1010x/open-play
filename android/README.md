@@ -839,8 +839,10 @@ board is the receiver of a computer's cast; the Rust originals are the receiver'
   phone's Allow, one link per message as UTF-8 text, both ways, as between the
   desktop apps (`docs/protocols.md`), with which this app has never been tried.
   Each link that arrives goes through core-links' `LinkPipe` and `LinkPrompt` (a
-  hostile one is refused before any prompt) and is shown with the host and the
-  full link, Open and Dismiss; three dismissed in a row stop Pick Up for the
+  hostile one is refused before any prompt) and is shown with the host on a line
+  of its own, the link (cut in the middle past 160 characters; Open opens the
+  whole one), the warnings, the host once more in one line right above the
+  buttons, Open and Dismiss; three dismissed in a row stop Pick Up for the
   cast, and an Open starts the count again. Open starts an `ACTION_VIEW` Intent;
   nothing opens by itself. The phone build also has a "Send link" box for each
   computer Pick Up is on with: a link is typed or pasted by the person, checked

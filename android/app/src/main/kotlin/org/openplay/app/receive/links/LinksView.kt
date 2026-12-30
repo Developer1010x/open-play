@@ -2,6 +2,7 @@ package org.openplay.app.receive.links
 
 import org.openplay.core.abilities.Ability
 import org.openplay.core.links.pickup.LinkPromptId
+import org.openplay.core.links.pickup.linkForDisplay
 import org.openplay.core.protocol.ConnectionId
 import org.openplay.core.abilities.PromptId as AbilityPromptId
 
@@ -80,6 +81,10 @@ class LinkView(
     val id: LinkPromptId,
     /** "<name> (name chosen by the sender) wants to open <host>". */
     val text: String,
+    /** The sender's name, which it chose itself. */
+    val sender: String,
+    /** The full host, with the port when the link names one: shown on a line of its own. */
+    val host: String,
     /** The full normalised link: what Open opens. */
     val url: String,
     val lookAlike: Boolean,
@@ -87,5 +92,8 @@ class LinkView(
     /** As [AbilityQuestion.viaRelay]. */
     val viaRelay: Boolean,
 ) {
+    /** [url] as the question draws it, cut in the middle when long. */
+    val shownUrl: String get() = linkForDisplay(url)
+
     override fun toString() = "LinkView { .. }"
 }

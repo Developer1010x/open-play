@@ -27,6 +27,7 @@ import org.openplay.app.ui.LinkEntry
 import org.openplay.app.ui.TextStyle
 import org.openplay.core.links.pickup.LinkOffer
 import org.openplay.core.links.pickup.LinkPromptId
+import org.openplay.core.links.pickup.linkForDisplay
 import org.openplay.core.net.QuestionSlot
 import org.openplay.core.reach.ReachTarget
 import org.openplay.core.reach.ReachWording
@@ -234,7 +235,7 @@ class ShareActivity : Activity() {
         question.addView(kit.label(TextStyle.TITLE, "Open this link?"))
         kit.put(question, kit.label(TextStyle.MUTED, "From ${ShareState.view.receiver ?: "the computer"}"), 4)
         kit.put(question, kit.label(TextStyle.ACCENT_NAME, offer.host), 8)
-        kit.put(question, kit.label(TextStyle.MONO, offer.url), 8)
+        kit.put(question, kit.label(TextStyle.LINK, linkForDisplay(offer.url)), 8)
         if (viaRelay) kit.put(question, kit.label(TextStyle.WARNING, ReachWording.VIA_INTERNET), 8)
         if (offer.lookAlikeWarning) kit.put(question, kit.label(TextStyle.WARNING, "Careful: this address may imitate another one."), 8)
         if (offer.localNetworkWarning) {
@@ -244,6 +245,8 @@ class ShareActivity : Activity() {
         fun answer(open: Boolean) {
             if (SystemClock.elapsedRealtime() - askedAt >= QuestionSlot.ARM_AFTER_MS) ShareAbilities.current?.decideLink(offer.id, open)
         }
+        // Right above the buttons, so that Open is never on screen without the host.
+        kit.put(question, kit.label(TextStyle.HOST_AT_ANSWER, offer.host), 8)
         val row = kit.row()
         val dismiss = kit.button("Dismiss") { answer(false) }
         val open = kit.button("Open", ButtonStyle.PRIMARY) { answer(true) }

@@ -441,6 +441,26 @@ class LinksHubTest {
         assertTrue(pair.receiver.sent.isEmpty())
     }
 
+    @Test
+    fun `the question has the host and the sender apart, and a long link is cut for the screen but opened whole`() {
+        val hub = hub()
+        allow(hub, 1, "link")
+        val pair = Wire("link")
+        hub.onChannel(1, pair.receiver)
+        val long = "https://example.org:8443/" + "a".repeat(600) + "?end=1"
+        pair.sender.send(long.toByteArray())
+        pair.pump()
+        val link = hub.current.link!!
+        assertEquals("example.org:8443", link.host)
+        assertEquals("Alice laptop", link.sender)
+        assertEquals(long, link.url)
+        assertTrue(link.shownUrl.length <= 160, "cut for the screen")
+        assertTrue(link.shownUrl.startsWith("https://example.org:8443/"))
+        assertTrue(link.shownUrl.contains("\u2026") && link.shownUrl.endsWith("?end=1"), "both ends are kept")
+        hub.decideLink(link.id, true)
+        assertEquals(listOf(long), opened)
+    }
+
     private fun grantedTo(device: String, ability: Ability): LinkGrants {
         val a = Abilities(RememberedDevices { false })
         val p = (a.request(device, "peer", ability, Scope.SESSION) as RequestResult.Prompted).prompt

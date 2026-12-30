@@ -41,6 +41,20 @@ import org.openplay.core.protocol.isHiddenOrMisleading
 /** Longest link text accepted, in characters (code points), before and after normalising. */
 const val MAX_LINK_CHARS = 2048
 
+/** Longest link a question draws; the whole one is what Open opens. */
+const val MAX_SHOWN_LINK_CHARS = 160
+
+/**
+ * A checked link as a question draws it: cut in the middle when long, so that
+ * its beginning and end are both seen and the buttons stay near the host. A
+ * checked link is ASCII here, so no character is split.
+ */
+fun linkForDisplay(url: String): String = if (url.length <= MAX_SHOWN_LINK_CHARS) {
+    url
+} else {
+    url.take(100) + "\u2026" + url.takeLast(MAX_SHOWN_LINK_CHARS - 101)
+}
+
 /** Longest host name, without a final dot: the limit of DNS (`MAX_HOST_CHARS`). */
 private const val MAX_HOST_CHARS = 253
 

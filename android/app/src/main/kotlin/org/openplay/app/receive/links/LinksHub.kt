@@ -508,7 +508,7 @@ class LinksHub(
             is LinkArrival.Prompt -> {
                 log("a link arrived; asking the user")
                 val o = arrival.offer
-                view = view.copy(link = LinkView(peer.connection, o.id, o.text, o.url, o.lookAlikeWarning, o.localNetworkWarning, peer.viaRelay))
+                view = view.copy(link = LinkView(peer.connection, o.id, o.text, peer.name, o.host, o.url, o.lookAlikeWarning, o.localNetworkWarning, peer.viaRelay))
             }
             LinkArrival.Busy -> note("Another link from ${peer.name} was not shown: one is waiting already.")
             is LinkArrival.Refused -> note("A link from ${peer.name} was refused: ${arrival.reason}.")

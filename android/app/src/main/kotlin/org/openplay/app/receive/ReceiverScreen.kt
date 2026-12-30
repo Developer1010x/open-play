@@ -322,12 +322,15 @@ class ReceiverScreen(
     private fun linkQuestion(l: LinkView) = page(
         "link" to l.id,
         title("Open this link?"),
-        name(l.text),
-        Node.Text(TextStyle.MONO, l.url),
+        muted("From ${l.sender} (name chosen by the sender)"),
+        name(l.host),
+        Node.Text(TextStyle.LINK, l.shownUrl),
         if (l.lookAlike) Node.Text(TextStyle.WARNING, "Careful: this address may imitate another one.") else null,
         if (l.localNetwork) text("This address may be on this device or your local network.") else null,
         text("Nothing opens unless you press Open."),
         overInternet(l.viaRelay),
+        // Right above the buttons, so that Open is never on screen without the host.
+        Node.Text(TextStyle.HOST_AT_ANSWER, l.host),
         yesNo("Open", "Dismiss", linksArmed(l.id)) { yes -> linksAnswer(l.id) { ReceiverController.decideLink(l.id, yes) } },
     )
 

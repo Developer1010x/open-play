@@ -10,6 +10,7 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
 import android.os.Build
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -42,7 +43,17 @@ object Palette {
 }
 
 /** The text styles of the pages: size in sp, colour, and whether bold, monospace or centred. */
-enum class TextStyle(val sp: Float, val color: Int, val bold: Boolean = false, val mono: Boolean = false, val centre: Boolean = false) {
+enum class TextStyle(
+    val sp: Float,
+    val color: Int,
+    val bold: Boolean = false,
+    val mono: Boolean = false,
+    val centre: Boolean = false,
+    /** At most this many lines; 0 for no limit. */
+    val maxLines: Int = 0,
+    /** One line that loses its beginning, not its end: a host's end says whose it is. */
+    val keepsEnd: Boolean = false,
+) {
     TITLE(24f, Palette.TEXT, bold = true),
     NAME(30f, Palette.TEXT, bold = true),
     ACCENT_NAME(28f, Palette.ACCENT, bold = true),
@@ -52,6 +63,10 @@ enum class TextStyle(val sp: Float, val color: Int, val bold: Boolean = false, v
     GOOD(16f, Palette.SUCCESS, bold = true),
     WARNING(16f, Palette.WARNING, bold = true),
     MONO(14f, Palette.TEXT, mono = true),
+    /** A link on a question: a few lines, so the buttons stay near. */
+    LINK(14f, Palette.TEXT, mono = true, maxLines = 6),
+    /** The host again, directly above the buttons that answer for it. */
+    HOST_AT_ANSWER(16f, Palette.ACCENT, bold = true, keepsEnd = true),
     CODE(60f, Palette.TEXT, bold = true, mono = true, centre = true),
     /** A Reach ID: 13 characters in one line on a small phone. */
     REACH_ID(28f, Palette.TEXT, bold = true, mono = true, centre = true),
@@ -76,6 +91,14 @@ class Kit(private val context: Context) {
         typeface = Typeface.create(if (style.mono) Typeface.MONOSPACE else Typeface.DEFAULT, if (style.bold) Typeface.BOLD else Typeface.NORMAL)
         if (style.centre) gravity = Gravity.CENTER
         setLineSpacing(0f, 1.15f)
+        if (style.maxLines > 0) {
+            maxLines = style.maxLines
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        if (style.keepsEnd) {
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.START
+        }
     }
 
     /** A button in [style]; [onClick] runs on a tap. */
