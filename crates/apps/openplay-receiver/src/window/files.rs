@@ -265,7 +265,7 @@ fn offered_files(ui: &mut egui::Ui, names: &[(String, u64)], count: usize) {
 /// A green and a red button, centred. Returns which was clicked.
 pub(super) fn two_buttons(ui: &mut egui::Ui, yes: &str, no: &str, enabled: bool) -> (bool, bool) {
     let mut clicked = (false, false);
-    ui.horizontal(|ui| {
+    ui.horizontal_top(|ui| {
         let button = answer_size(ui);
         ui.add_space(((ui.available_width() - 2.0 * button.x - 16.0) / 2.0).max(0.0));
         clicked.0 =

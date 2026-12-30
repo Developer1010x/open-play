@@ -79,7 +79,7 @@ impl ReceiverWindow {
             }
             ui.add_space(4.0);
             let armed = self.questions.armed(Instant::now());
-            ui.horizontal(|ui| {
+            ui.horizontal_top(|ui| {
                 let button = answer_size(ui);
                 ui.add_space(((ui.available_width() - 2.0 * button.x - 16.0) / 2.0).max(0.0));
                 if theme::marked_button(ui, Mark::Check, "Allow", theme::SUCCESS, button, armed)

@@ -441,6 +441,9 @@ fn a_warning_comes_before_the_answers_and_both_can_be_reached() {
             let mut faults = Vec::new();
             let mut fault = |text: String| faults.push(format!("{}: {text}", screen.what));
             let (yes, no) = (page.control(asked.yes).rect, page.control(asked.no).rect);
+            if (yes.top() - no.top()).abs() > 0.5 {
+                fault(format!("the answers are not at one height: {yes:?} {no:?}"));
+            }
             let mut last = f32::NEG_INFINITY;
             for warning in asked.warnings {
                 let rect = page.text(warning).rect;
