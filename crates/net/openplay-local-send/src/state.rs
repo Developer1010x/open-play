@@ -133,6 +133,8 @@ struct Client {
     commands: mpsc::Sender<Command>,
     look: bool,
     known: Vec<Known>,
+    /// The highest id it gave a send.
+    last_id: Option<u64>,
 }
 
 enum Phase {
@@ -253,6 +255,7 @@ impl<P: Clone> State<P> {
                 commands,
                 look: false,
                 known: Vec::new(),
+                last_id: None,
             },
         );
         info!(clients = self.clients.len(), "A helper program connected");
@@ -407,7 +410,9 @@ impl<P: Clone> State<P> {
     }
 
     /// A client asks to send. Returns `false` if it broke the protocol and
-    /// must be dropped: an id which is in use names two sends at once.
+    /// must be dropped. Each id must be higher than those before, so that none
+    /// is used twice: late bytes of an old send could not be told from bytes
+    /// that come before the new one was allowed.
     pub(crate) fn ask(
         &mut self,
         client: ClientId,
@@ -416,13 +421,13 @@ impl<P: Clone> State<P> {
         files: Vec<FileItem>,
         now: Instant,
     ) -> bool {
-        if self
-            .active
-            .as_ref()
-            .is_some_and(|a| a.client == client && a.id == id)
-        {
+        let Some(slot) = self.clients.get_mut(&client) else {
+            return false;
+        };
+        if slot.last_id.is_some_and(|last| id <= last) {
             return false;
         }
+        slot.last_id = Some(id);
         let total = files.iter().fold(0u64, |t, f| t.saturating_add(f.size));
         match self.may_ask(client, peer, &files, total, now) {
             Ok(target) => {
@@ -699,6 +704,8 @@ mod tests {
     struct Rig {
         state: State<&'static str>,
         now: Instant,
+        /// The last id used by `refused`.
+        id: u64,
     }
 
     /// One client's end of its two channels.
@@ -747,7 +754,7 @@ mod tests {
         let now = Instant::now();
         let mut state = State::new(Token::generate(), now);
         state.set_peers(vec![peer("key-1", "Board", "first")], now);
-        Rig { state, now }
+        Rig { state, now, id: 0 }
     }
 
     impl Rig {
@@ -778,7 +785,8 @@ mod tests {
         }
 
         fn refused(&mut self, side: &mut Side, files: Vec<FileItem>, peer: &str) -> Reason {
-            assert!(self.state.ask(side.client, 1, peer, files, self.now));
+            self.id += 1;
+            assert!(self.state.ask(side.client, self.id, peer, files, self.now));
             assert!(self.state.question().is_none(), "nobody may be asked");
             let (state, reason) = side.ended();
             assert_eq!(state, SendState::Failed);
@@ -871,7 +879,7 @@ mod tests {
         );
         // The most that is allowed is asked about.
         let most = vec![file("a", 1); 100];
-        assert!(rig.state.ask(side.client, 1, &peer, most, rig.now));
+        assert!(rig.state.ask(side.client, 100, &peer, most, rig.now));
         assert_eq!(rig.state.question().unwrap().total, 100);
     }
 
@@ -928,7 +936,7 @@ mod tests {
         assert_eq!(rig.state.question().unwrap().ticket, ticket);
         assert!(a.next().is_none() && b.next().is_none());
 
-        // An id in use is a broken client.
+        // An id used before is a broken client.
         assert!(!rig.ask(&a, 7, &peer_a));
 
         rig.state.cancel(a.client, 7, rig.now);

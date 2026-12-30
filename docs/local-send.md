@@ -86,7 +86,7 @@ or `sender`), `Ns`, `Nc`, the port in decimal.
 | Message | Meaning |
 |---|---|
 | `{"type":"look","on":true}` | Tell me the receivers, and changes. The whole list comes again after each `on`. |
-| `{"type":"send","id":1,"peer":"<peer id>","files":[{"name":"a.txt","size":3}]}` | Ask to send. `id` is any number not in use by an open send. Then wait for `ready`. |
+| `{"type":"send","id":1,"peer":"<peer id>","files":[{"name":"a.txt","size":3}]}` | Ask to send. `id` is a whole number from 0 that is higher than every one before on this connection, also after a send that failed. Then wait for `ready`. |
 | `{"type":"data","id":1,"file":0,"len":3}` and then exactly `len` raw bytes | Bytes of the file at place `file`. 1 to 262144 at a time, files in order, each with exactly the announced size. An empty file has no `data`. |
 | `{"type":"cancel","id":1}` | Take a send back, at any stage. |
 
@@ -118,7 +118,7 @@ end. It is refused, never changed.
 ### What closes the connection
 
 Anything else than the above: bytes before `ready`, in the wrong order or more
-than announced, an `id` in use, a line over 131072 bytes, more than 20 messages
+than announced, an `id` that is not higher than the last, a line over 131072 bytes, more than 20 messages
 in a second from all programs together (`data` does not count, it is slowed
 down), or a client that does not read. At most two programs are connected at a
 time, at most five may connect in a second, and four more may be in the

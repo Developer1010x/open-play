@@ -731,6 +731,21 @@ fn bytes_that_stop_coming_fail_the_send() {
     assert_eq!(Timing::default().stall, Duration::from_secs(60));
 }
 
+/// With an id used again, bytes for the new send that come before its `ready`
+/// would be taken for late ones of the old send, and thrown away.
+#[test]
+fn an_id_used_again_closes_the_connection() {
+    for reused in [7, 6] {
+        let rig = rig();
+        let mut raw = allowed(&rig, &json!([{"name": "a.txt", "size": 5}]));
+        raw.tell(&json!({"type": "cancel", "id": 7}));
+        assert_eq!(raw.line().unwrap()["state"], "cancelled");
+        raw.ask(reused, &json!([{"name": "a.txt", "size": 5}]));
+        assert!(raw.is_closed(), "{reused}");
+        assert!(rig.endpoint().question().is_none());
+    }
+}
+
 #[test]
 fn a_cancel_from_either_side_deletes_the_bytes() {
     let rig = rig();

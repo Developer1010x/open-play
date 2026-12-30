@@ -121,8 +121,9 @@ impl ClientWriter {
         self.write(&ClientMessage::Look { on }, &[])
     }
 
-    /// Asks to send `files` to the receiver `peer`. `id` is a number not in
-    /// use by an open send. Nothing may follow until `ready` comes, which can
+    /// Asks to send `files` to the receiver `peer`. Each `id` must be
+    /// higher than those before it on this connection, or the endpoint hangs
+    /// up. Nothing may follow until `ready` comes, which can
     /// take as long as the person takes.
     pub fn send(&self, id: u64, peer: &str, files: Vec<FileItem>) -> io::Result<()> {
         let peer = peer.to_string();
