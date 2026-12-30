@@ -106,6 +106,11 @@ struct Shared {
 /// A running Print Inbox. Dropping it stops the listener, ends every
 /// connection, takes the announcement down and deletes a job that still
 /// waits for its answer.
+///
+/// Drop it before the program ends, and do not end the program by killing
+/// it: taking the announcement down is what tells other computers that the
+/// printer is gone (see [`Advertiser`]), and it blocks the dropping thread
+/// for a quarter of a second, two seconds at most.
 pub struct PrintInbox {
     shared: Arc<Shared>,
     address: SocketAddr,

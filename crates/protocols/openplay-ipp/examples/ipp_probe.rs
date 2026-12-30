@@ -146,7 +146,7 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let _advertiser = if args.loopback {
+    let advertiser = if args.loopback {
         println!("--loopback: only this computer can connect, and nothing is announced");
         None
     } else {
@@ -193,8 +193,14 @@ async fn main() -> ExitCode {
         max_jobs: args.max_jobs,
     });
     let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let stop = stop_signal();
+    tokio::pin!(stop);
     loop {
-        let (stream, peer) = match listener.accept().await {
+        let accepted = tokio::select! {
+            () = &mut stop => break,
+            accepted = listener.accept() => accepted,
+        };
+        let (stream, peer) = match accepted {
             Ok(accepted) => accepted,
             Err(why) => {
                 eprintln!("accept: {why}");
@@ -215,6 +221,39 @@ async fn main() -> ExitCode {
                 Err(why) => println!("[{peer}] ended: {why}"),
             }
         });
+    }
+    // Not left to the end of the process: a program that is killed says no
+    // goodbye, and other computers then keep the printer in their lists (a
+    // Linux computer keeps a print queue for it) for more than an hour.
+    println!("\nstopping");
+    if advertiser.is_some() {
+        drop(advertiser);
+        println!("the printer is taken down: the network was told it is gone");
+    }
+    ExitCode::SUCCESS
+}
+
+/// Ends on Ctrl-C and, on Unix, on a plain `kill`.
+async fn stop_signal() {
+    let interrupt = tokio::signal::ctrl_c();
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        match signal(SignalKind::terminate()) {
+            Ok(mut terminate) => {
+                tokio::select! {
+                    _ = interrupt => {}
+                    _ = terminate.recv() => {}
+                }
+            }
+            Err(_) => {
+                let _ = interrupt.await;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = interrupt.await;
     }
 }
 

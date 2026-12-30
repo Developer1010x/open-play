@@ -63,6 +63,21 @@ waits out a cooldown of at most 2 minutes, and can do it again.
 Not wired into the receiver or the app yet: no OpenPlay program starts a
 `PrintInbox`. The caller has to keep it off until a person turns it on.
 
+## What other computers do with it
+
+While the printer is announced, every computer on the network sees it, not
+only iPhones. **A Linux computer that runs `cups-browsed` adds it as a print
+queue by itself**, and a Mac asks it for its attributes. On 30 December 2026
+the probe was stopped by killing it, so nothing told the network that the
+printer was gone: a Linux laptop kept, and made again, a print queue for it
+for more than 40 minutes (the announcement's records live 75 minutes).
+
+So stopping must say goodbye. Dropping a `PrintInbox` (or its `Advertiser`)
+unregisters the service and waits until the goodbye has been sent, and the
+probe does the same on Ctrl-C and on `kill`. A program that is killed with
+`kill -9`, that crashes, or whose computer loses power says nothing, and the
+printer stays in other computers' lists until its records run out.
+
 ## Limits
 
 - PDF and JPEG only, told from the first bytes; the document is never opened
