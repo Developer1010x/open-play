@@ -149,7 +149,10 @@ object ReceiverController {
     private var refresh: () -> Unit = {}
 
     /** Reach's switch, and the thread its network calls run on (never the main thread). */
+    @Volatile
     private var reach: ReachReceiver? = null
+
+    @Volatile
     private var reachThread: ExecutorService? = null
 
     @Volatile
