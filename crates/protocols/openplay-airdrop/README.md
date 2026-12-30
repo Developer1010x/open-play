@@ -62,7 +62,7 @@ Wi-Fi. This crate serves on whatever network interface its caller names:
 | Leave half a transfer | A failed upload removes its half files and the folders it made | `upload.rs` |
 | Oversized or odd requests | Head 8 KiB and 48 headers, `/Discover` 64 KiB, `/Ask` 512 KiB and 100 entries, a length given twice or with chunking is refused | `http.rs`, `message.rs` |
 | A small property list that unfolds into gigabytes | Every object reached counts against 4096, every string byte copied against twice the body's size; `/Discover`'s body is not parsed | `bplist.rs` |
-| Hold connections | 16 connections; 20 s for the TLS handshake and for a small body, 60 s for a request head, 20 s of silence or 1 hour in all for an upload | `server.rs`, `limits.rs` |
+| Hold connections | 16 connections, 2 from one address, 32 requests and 2 hours for one connection; 20 s for the TLS handshake and for a small body, 60 s for a request head, 20 s of silence or 1 hour in all for an upload | `server.rs`, `limits.rs` |
 | Fake a name | The sender's name passes `check_name` (no hidden or direction-changing characters, 64 characters) and is shown as the sender's own claim | `message.rs`, `gate.rs` |
 
 Nothing received is opened, run or previewed, and a saved file is owner-only and not

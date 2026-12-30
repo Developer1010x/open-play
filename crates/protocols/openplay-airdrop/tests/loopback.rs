@@ -108,6 +108,7 @@ impl Rig {
 fn quick() -> Limits {
     Limits {
         question_gap: Duration::ZERO,
+        max_per_address: 16,
         ..Limits::default()
     }
 }
@@ -824,6 +825,57 @@ async fn connections_over_the_limit_are_dropped() {
     }
     let mut again = again.expect("room after one left");
     assert_eq!(post(&mut again, "/Discover", b"").await.0, 200);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_address_gets_two_connections_and_no_more() {
+    // The shipped limits: 16 connections in all, 2 from one address.
+    let rig = rig(Limits::default()).await;
+    let mut a = connect(rig.addr).await;
+    let b = connect(rig.addr).await;
+    assert_eq!(post(&mut a, "/Discover", b"").await.0, 200);
+    let third = timeout(Duration::from_secs(5), try_connect(rig.addr)).await;
+    assert!(third.expect("dropped at once").is_err());
+    assert_eq!(post(&mut a, "/Discover", b"").await.0, 200);
+    drop(b);
+    let mut again = None;
+    for _ in 0..50 {
+        if let Ok(c) = try_connect(rig.addr).await {
+            again = Some(c);
+            break;
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        post(&mut again.expect("room"), "/Discover", b"").await.0,
+        200
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connection_ends_after_its_share_of_requests_or_of_time() {
+    let rig = rig(Limits {
+        max_requests: 3,
+        connection_time: Duration::from_millis(600),
+        ..quick()
+    })
+    .await;
+    let mut c = connect(rig.addr).await;
+    for _ in 0..3 {
+        assert_eq!(post(&mut c, "/Discover", b"").await.0, 200);
+    }
+    let _ = c
+        .write_all(b"POST /Discover HTTP/1.1\r\nContent-Length: 0\r\n\r\n")
+        .await;
+    assert!(answer(&mut c).await.is_err(), "a fourth request was served");
+
+    let mut c = connect(rig.addr).await;
+    assert_eq!(post(&mut c, "/Discover", b"").await.0, 200);
+    sleep(Duration::from_millis(800)).await;
+    let _ = c
+        .write_all(b"POST /Discover HTTP/1.1\r\nContent-Length: 0\r\n\r\n")
+        .await;
+    assert!(answer(&mut c).await.is_err(), "served past its time");
 }
 
 #[tokio::test(flavor = "multi_thread")]

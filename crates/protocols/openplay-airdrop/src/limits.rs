@@ -9,6 +9,13 @@ use std::time::Duration;
 pub struct Limits {
     /// Connections served at once. One more is closed at once.
     pub max_connections: usize,
+    /// Connections served at once from one address.
+    pub max_per_address: usize,
+    /// Requests answered on one connection; the last one closes it.
+    pub max_requests: usize,
+    /// A connection older than this gets no further request. A request that
+    /// is under way ends by its own limits.
+    pub connection_time: Duration,
     /// The HTTP request line and headers together.
     pub max_head_bytes: usize,
     /// The body of `/Discover`.
@@ -58,6 +65,9 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             max_connections: 16,
+            max_per_address: 2,
+            max_requests: 32,
+            connection_time: Duration::from_secs(2 * 60 * 60),
             max_head_bytes: 8 * 1024,
             max_discover_bytes: 64 * 1024,
             max_ask_bytes: 512 * 1024,

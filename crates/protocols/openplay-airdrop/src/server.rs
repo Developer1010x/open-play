@@ -5,10 +5,11 @@
 //! waits; only a person's answer accepts, and a time limit only refuses.
 //! `/Upload` is taken only from the address whose offer was accepted, once.
 
+use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, SocketAddr, SocketAddrV6};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use openplay_protocol::check_name;
@@ -123,6 +124,47 @@ struct Shared {
     limits: Limits,
     gate: Gate,
     events: mpsc::Sender<Event>,
+    /// How many connections each address has open now.
+    per_address: Mutex<HashMap<IpAddr, usize>>,
+}
+
+/// One of an address's connections; given back when dropped.
+struct AddressSlot {
+    shared: Arc<Shared>,
+    address: IpAddr,
+}
+
+impl AddressSlot {
+    /// A slot for `address`, unless it has its share of connections already.
+    fn take(shared: &Arc<Shared>, address: IpAddr) -> Option<Self> {
+        let mut open = shared.per_address.lock().unwrap_or_else(|e| e.into_inner());
+        let count = open.entry(address).or_insert(0);
+        if *count >= shared.limits.max_per_address {
+            return None;
+        }
+        *count += 1;
+        Some(Self {
+            shared: Arc::clone(shared),
+            address,
+        })
+    }
+}
+
+impl Drop for AddressSlot {
+    fn drop(&mut self) {
+        let mut open = self
+            .shared
+            .per_address
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(count) = open.get_mut(&self.address) {
+            *count -= 1;
+            if *count == 0 {
+                // The map never holds more addresses than open connections.
+                open.remove(&self.address);
+            }
+        }
+    }
 }
 
 /// A running receiver. It stops, and its mDNS record goes, when dropped.
@@ -211,6 +253,7 @@ impl Receiver {
             ),
             limits: config.limits,
             events,
+            per_address: Mutex::new(HashMap::new()),
         });
         let permits = Arc::new(Semaphore::new(shared.limits.max_connections));
         let acceptor = TlsAcceptor::from(tls);
@@ -347,13 +390,19 @@ async fn accept_loop(
                 let Ok(permit) = Arc::clone(&permits).try_acquire_owned() else {
                     continue;
                 };
+                // One address cannot take every place: its third connection
+                // is dropped the same way.
+                let address = peer.ip().to_canonical();
+                let Some(slot) = AddressSlot::take(&shared, address) else {
+                    continue;
+                };
                 let acceptor = acceptor.clone();
                 let shared = Arc::clone(&shared);
                 conns.spawn(async move {
-                    let _permit = permit;
+                    let (_permit, _slot) = (permit, slot);
                     let handshake = timeout(shared.limits.request_time, acceptor.accept(stream));
                     if let Ok(Ok(tls)) = handshake.await {
-                        serve(tls, peer.ip().to_canonical(), &shared).await;
+                        serve(tls, address, &shared).await;
                     }
                 });
             }
@@ -395,8 +444,15 @@ const DRAIN_TIME: Duration = Duration::from_secs(2);
 async fn serve<S: AsyncRead + AsyncWrite + Unpin>(stream: S, address: IpAddr, shared: &Shared) {
     let limits = &shared.limits;
     let mut conn = Conn::new(stream);
+    let opened = Instant::now();
+    let mut requests = 0usize;
     loop {
-        let head = match timeout(limits.idle_time, conn.read_head(limits.max_head_bytes)).await {
+        // An old connection gets no further request.
+        let Some(left) = limits.connection_time.checked_sub(opened.elapsed()) else {
+            return;
+        };
+        let wait = left.min(limits.idle_time);
+        let head = match timeout(wait, conn.read_head(limits.max_head_bytes)).await {
             Ok(Ok(Some(head))) => head,
             Ok(Err(HttpError::BadHead | HttpError::HeadTooLong | HttpError::BadLength)) => {
                 let _ = conn.answer(400, &[], true).await;
@@ -425,7 +481,9 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(stream: S, address: IpAddr, sh
             status: reply.status,
         });
         // A body that was not read to its end cannot be followed by a request.
-        let close = reply.close || head.close || body != Body::Done;
+        requests += 1;
+        let close =
+            reply.close || head.close || body != Body::Done || requests >= limits.max_requests;
         if conn.answer(reply.status, &reply.body, close).await.is_err() {
             // The sender left before it could be told yes: no permission
             // stays behind for whoever has its address next.
