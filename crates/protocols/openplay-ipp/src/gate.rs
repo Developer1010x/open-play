@@ -10,6 +10,7 @@
 //! [`MIN_QUESTION_GAP`], so that a person is not flooded with them.
 
 use std::collections::{HashMap, VecDeque};
+use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
@@ -133,7 +134,7 @@ impl Format {
 
 /// What the caller shows a person. The job is saved only if the person
 /// accepts it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Question {
     pub id: JobId,
     /// Where the job came from. Any device on the network can print, and the
@@ -142,10 +143,36 @@ pub struct Question {
     pub format: Format,
     /// The size of the document in bytes.
     pub size: u64,
-    /// The file name it would be saved under (before " (1)" is added if that
-    /// name is taken): the sender's job name if it is a safe file name, else
-    /// "Printed <date>". Chosen by the sender, so it proves nothing.
-    pub name: String,
+    /// Not public: the name is read through [`Question::name_line`], which
+    /// says whose word it is.
+    name: String,
+}
+
+impl Question {
+    /// The line to show for the name, as one piece of text:
+    /// `Name chosen by the sender: Holiday.pdf`. The name is the file name
+    /// the job would be saved under (before " (1)" is added if that name is
+    /// taken): the sender's job name if it is a safe file name, else
+    /// "Printed <date>". The sender chose it, so it proves nothing about
+    /// what the document is or who sent it, and the line says so.
+    pub fn name_line(&self) -> String {
+        format!("{NAME_LABEL}{}", self.name)
+    }
+}
+
+/// How [`Question::name_line`] starts.
+pub const NAME_LABEL: &str = "Name chosen by the sender: ";
+
+/// Without the name: it is the sender's text, and a `{:?}` ends up in logs.
+impl fmt::Debug for Question {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Question")
+            .field("id", &self.id)
+            .field("address", &self.address)
+            .field("format", &self.format)
+            .field("size", &self.size)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Where a job stands.
@@ -182,13 +209,24 @@ impl JobState {
 }
 
 /// A received document that waits for its answer.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Held {
     /// The file in the spool folder.
     pub path: PathBuf,
     pub format: Format,
     pub size: u64,
     pub name: String,
+}
+
+/// Without the name, as for [`Question`].
+impl fmt::Debug for Held {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Held")
+            .field("path", &self.path)
+            .field("format", &self.format)
+            .field("size", &self.size)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Why a new job is turned away.
@@ -858,6 +896,37 @@ mod tests {
         let id = gate.reserve(ip(1), now, true).unwrap();
         gate.cancel(id, ip(1), now).unwrap();
         assert!(!gate.in_cooldown(ip(1), now));
+    }
+
+    #[test]
+    fn debug_output_never_holds_the_job_name() {
+        let now = Instant::now();
+        let mut gate = Gate::new(Duration::ZERO);
+        let id = gate.reserve(ip(1), now, true).unwrap();
+        let secret = Held {
+            name: "Diagnosis Jane Doe.pdf".into(),
+            ..held()
+        };
+        let held_text = format!("{secret:?}");
+        let question = gate.hold(id, secret, now).unwrap();
+        let texts = [
+            held_text,
+            format!("{question:?}"),
+            format!("{:?}", gate.view()),
+        ];
+        for text in texts {
+            assert!(
+                !text.contains("Diagnosis") && !text.contains("Jane"),
+                "{text}"
+            );
+            // What a log may hold is still there.
+            assert!(text.contains("size: 9"), "{text}");
+        }
+        // The name reaches the caller in one way only, with its label.
+        assert_eq!(
+            question.name_line(),
+            "Name chosen by the sender: Diagnosis Jane Doe.pdf"
+        );
     }
 
     #[test]

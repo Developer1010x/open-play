@@ -8,7 +8,9 @@ use std::time::Duration;
 
 use openplay_ipp::attr::{op, status, tag, Attr, Message, Value};
 use openplay_ipp::server::MAX_CONNECTIONS_PER_ADDRESS;
-use openplay_ipp::{AnswerError, Config, Format, JobId, PrintInbox, State, MIN_QUESTION_GAP};
+use openplay_ipp::{
+    AnswerError, Config, Format, JobId, PrintInbox, State, MIN_QUESTION_GAP, NAME_LABEL,
+};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -100,6 +102,12 @@ impl Fixture {
         let response = self.send(&request, b"").await;
         response.get(tag::JOB, "job-state")?.values[0].as_i32()
     }
+}
+
+/// The file name in a question, which the crate gives out only with its label.
+fn name(question: &openplay_ipp::Question) -> String {
+    let line = question.name_line();
+    line.strip_prefix(NAME_LABEL).unwrap().to_string()
 }
 
 fn names(dir: &Path) -> Vec<String> {
@@ -214,7 +222,10 @@ async fn an_accepted_job_is_saved_with_its_exact_bytes() {
     assert_eq!(question.address, IpAddr::V4(Ipv4Addr::LOCALHOST));
     assert_eq!(question.format, Format::Pdf);
     assert_eq!(question.size, document.len() as u64);
-    assert_eq!(question.name, "Holiday.pdf");
+    assert_eq!(
+        question.name_line(),
+        "Name chosen by the sender: Holiday.pdf"
+    );
 
     // Asked, not saved: the job lies in the private spool only.
     assert!(fx.saved().is_empty());
@@ -265,7 +276,7 @@ async fn a_second_job_with_the_same_name_never_replaces_the_first() {
     fx.send(&print_job("Scan.pdf"), &second).await;
     let question = fx.question().await;
     assert_eq!(
-        (question.format, question.name.as_str()),
+        (question.format, name(&question).as_str()),
         (Format::Jpeg, "Scan.pdf.jpg")
     );
     fx.inbox.accept(question.id).unwrap();
@@ -288,11 +299,11 @@ async fn a_job_name_that_is_not_a_safe_file_name_becomes_printed_and_the_date() 
         fx.send(&print_job(hostile), &pdf(100)).await;
         let question = fx.question().await;
         assert!(
-            question.name.starts_with("Printed 2"),
+            name(&question).starts_with("Printed 2"),
             "{hostile:?} gave {:?}",
-            question.name
+            name(&question)
         );
-        assert!(question.name.ends_with(".pdf"));
+        assert!(name(&question).ends_with(".pdf"));
         let path = fx.inbox.accept(question.id).unwrap();
         assert_eq!(
             path.parent().unwrap(),
@@ -352,7 +363,7 @@ async fn create_job_then_a_chunked_document_after_100_continue() {
 
     let question = fx.question().await;
     assert_eq!((question.id, question.format), (JobId(id), Format::Jpeg));
-    assert!(question.name.starts_with("Printed 2") && question.name.ends_with(".jpg"));
+    assert!(name(&question).starts_with("Printed 2") && name(&question).ends_with(".jpg"));
     let path = fx.inbox.accept(question.id).unwrap();
     assert_eq!(fs::read(path).unwrap(), document);
 

@@ -10,6 +10,8 @@
 //! A collection is kept flat: its begin, member-name and end records become
 //! further values of the attribute that opened it, which is enough to skip it.
 
+use std::fmt;
+
 use thiserror::Error;
 
 /// Longest header plus attribute section accepted, in bytes.
@@ -112,10 +114,34 @@ pub enum AttrError {
 }
 
 /// One value: its tag and its bytes as sent.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Value {
     pub tag: u8,
     pub data: Vec<u8>,
+}
+
+/// A number, a boolean, a keyword, a URI, a charset, a language or a MIME
+/// type is shown. Anything else, a name or a text above all, is shown as its
+/// tag and length only: a job name or a user name must not reach a log or a
+/// panic message through `{:?}`.
+impl fmt::Debug for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let shown = match self.tag {
+            tag::INTEGER | tag::ENUM => self.as_i32().map(|n| n.to_string()),
+            tag::BOOLEAN => self.data.first().map(|b| (*b != 0).to_string()),
+            tag::KEYWORD
+            | tag::URI
+            | tag::URI_SCHEME
+            | tag::CHARSET
+            | tag::LANGUAGE
+            | tag::MIME => self.as_str().map(|s| format!("{s:?}")),
+            _ => None,
+        };
+        match shown {
+            Some(shown) => f.write_str(&shown),
+            None => write!(f, "<tag 0x{:02x}, {} bytes>", self.tag, self.data.len()),
+        }
+    }
 }
 
 impl Value {
@@ -730,6 +756,37 @@ mod tests {
         assert_eq!(m.groups[0].attrs.len(), 2);
         assert_eq!(m.groups[0].attrs[0].values.len(), 4);
         assert_eq!(m.get(tag::JOB, "n").unwrap().values[0].as_i32(), Some(1));
+    }
+
+    #[test]
+    fn debug_output_never_holds_a_name_or_a_text() {
+        let mut m = Message::new([2, 0], op::PRINT_JOB, 7);
+        m.push(Attr::new("job-name", Value::name("Diagnosis Jane Doe.pdf")));
+        m.push(Attr::new("requesting-user-name", Value::name("jane")));
+        m.push(Attr::new("document-format", Value::mime("application/pdf")));
+        m.push(Attr::new("copies", Value::integer(3)));
+        m.push(Attr::new(
+            "note",
+            Value::bytes(
+                tag::TEXT_WITH_LANGUAGE,
+                &[0, 2, b'e', b'n', 0, 4, b'j', b'a', b'n', b'e'],
+            ),
+        ));
+        let text = format!("{m:?}");
+        assert!(
+            !text.contains("Diagnosis") && !text.to_lowercase().contains("jane"),
+            "{text}"
+        );
+        // Names of attributes, and values that are not free text, are there.
+        for shown in [
+            "job-name",
+            "requesting-user-name",
+            "application/pdf",
+            "copies",
+            "3",
+        ] {
+            assert!(text.contains(shown), "{shown} not in {text}");
+        }
     }
 
     #[test]

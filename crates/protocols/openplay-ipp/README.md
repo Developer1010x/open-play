@@ -39,6 +39,11 @@ file name becomes `Printed 2026-12-30.pdf` (the date is UTC). `refuse` deletes
 the job and turns jobs from the same address away for 10 seconds, doubling to
 2 minutes when it happens again.
 
+The name reaches the caller in one way: `Question::name_line()`, which gives
+`Name chosen by the sender: Holiday.pdf` as one piece of text. `{:?}` of a
+question, a state or an IPP message shows no job name, no user name and no
+other text a sender wrote.
+
 The state is one value that is replaced, not a queue of events: however many
 jobs are thrown at the printer, the caller has one thing to show. A sender
 that cancels a job a person was already asked about gets the same cooldown as

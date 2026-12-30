@@ -28,5 +28,5 @@ pub mod printer;
 pub mod server;
 pub mod spool;
 
-pub use gate::{Format, JobId, Question, State, MIN_QUESTION_GAP};
+pub use gate::{Format, JobId, Question, State, MIN_QUESTION_GAP, NAME_LABEL};
 pub use server::{AnswerError, Config, PrintInbox, StartError};

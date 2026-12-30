@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 use openplay_ipp::advertise::Advertiser;
-use openplay_ipp::attr::{op, status, tag, Attr, Message, Value};
+use openplay_ipp::attr::{op, status, tag, Attr, Message};
 use openplay_ipp::http::{Body, Conn, HttpError, RawHead};
 use openplay_ipp::printer::{requested, Printer, JPEG, PATH, PDF};
 use tokio::net::{TcpListener, TcpStream};
@@ -279,23 +279,11 @@ fn describe(peer: SocketAddr, request: &Message) {
         };
         println!("[{peer}]   group 0x{:02x} ({group_name})", group.tag);
         for Attr { name, values } in &group.attrs {
-            let shown: Vec<String> = values.iter().map(show).collect();
+            // `{:?}` of a value shows no name and no text: see `attr.rs`.
+            let shown: Vec<String> = values.iter().map(|v| format!("{v:?}")).collect();
             println!("[{peer}]     {name} = {}", shown.join(", "));
         }
     }
-}
-
-/// A value, unless it is free text a person typed or a document was named by.
-fn show(value: &Value) -> String {
-    match value.tag {
-        tag::INTEGER | tag::ENUM => value.as_i32().map(|n| n.to_string()),
-        tag::BOOLEAN => value.data.first().map(|b| (*b != 0).to_string()),
-        tag::KEYWORD | tag::URI | tag::URI_SCHEME | tag::CHARSET | tag::LANGUAGE | tag::MIME => {
-            value.as_str().map(str::to_string)
-        }
-        _ => None,
-    }
-    .unwrap_or_else(|| format!("<tag 0x{:02x}, {} bytes>", value.tag, value.data.len()))
 }
 
 /// Writes the document to a new file. The kind is told from its first bytes;
