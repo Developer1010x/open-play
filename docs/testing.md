@@ -35,6 +35,9 @@ Two real peers in one process.
   real `files` data channel, checked byte for byte; and a channel that closes
   in the middle of a file, after which no half file is left. One process, one
   machine.
+- `crates/net/openplay-local-send/src/tests.rs`: Quick Send for helper programs,
+  over real sockets on 127.0.0.1: who gets in, what goes out, the bytes and
+  their copies. No helper program, no window and no receiver takes part.
 - `crates/media/openplay-pipeline/tests/webrtc_loopback.rs`: WebRTC, video and
   video with audio, using test sources instead of the screen. Needs the GStreamer
   `nice` plugin (`gst-inspect-1.0 nice`); the test fails up front without it.
