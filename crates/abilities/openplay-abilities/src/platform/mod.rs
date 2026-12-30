@@ -5,7 +5,7 @@
 //!
 //! | Trait | Real implementation | Fake |
 //! |---|---|---|
-//! | [`UrlOpener`] | `PortalUrlOpener` (Linux, XDG OpenURI portal) | [`fake::FakeUrlOpener`] |
+//! | [`UrlOpener`] | `SystemUrlOpener`: the XDG OpenURI portal on Linux (`PortalUrlOpener`), `/usr/bin/open` on macOS, `ShellExecuteExW` on Windows; none run on a real desktop yet | [`fake::FakeUrlOpener`] |
 //! | [`Clipboard`] | none yet — Shared Clipboard job | [`fake::FakeClipboard`] |
 //! | [`Notifier`] | none (Notice Sync uses `DesktopNotifications`: D-Bus on Linux, `osascript` on macOS, toasts on Windows) | [`fake::FakeNotifier`] |
 //! | [`InputInjector`] | `PortalInputInjector` (Linux, XDG RemoteDesktop portal); `SystemInputInjector` (macOS, `CGEventPost`; Windows, `SendInput`) | [`fake::FakeInputInjector`] |
@@ -26,9 +26,13 @@
 
 use std::fmt;
 use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
 
 use thiserror::Error;
 use url::Url;
+
+use crate::PickUpLink;
 
 pub mod fake;
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
@@ -42,11 +46,14 @@ mod windows;
 #[cfg(target_os = "linux")]
 pub use linux::{
     is_v4l2loopback, loopback_devices, DesktopNotifications, PortalInputInjector, PortalUrlOpener,
+    PortalUrlOpener as SystemUrlOpener,
 };
 #[cfg(target_os = "macos")]
-pub use macos::{accessibility_allowed, DesktopNotifications, SystemInputInjector};
+pub use macos::{
+    accessibility_allowed, DesktopNotifications, SystemInputInjector, SystemUrlOpener,
+};
 #[cfg(target_os = "windows")]
-pub use windows::{DesktopNotifications, SystemInputInjector};
+pub use windows::{DesktopNotifications, SystemInputInjector, SystemUrlOpener};
 
 /// Why an OS service did not do what was asked. Never holds the payload.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -69,6 +76,54 @@ pub enum ServiceError {
 /// Opens a link on this device (Pick Up).
 pub trait UrlOpener {
     fn open_url(&self, url: &Url) -> impl Future<Output = Result<(), ServiceError>> + Send;
+}
+
+/// This system has no way to open a link: it says so each time.
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SystemUrlOpener;
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+impl UrlOpener for SystemUrlOpener {
+    fn open_url(&self, _url: &Url) -> impl Future<Output = Result<(), ServiceError>> + Send {
+        async {
+            Err(ServiceError::NotAllowed(
+                "OpenPlay cannot open links on this system",
+            ))
+        }
+    }
+}
+
+/// How an app opens a link after a person pressed Open. The link type says
+/// that it was checked.
+pub type OpenLink = Arc<
+    dyn Fn(PickUpLink) -> Pin<Box<dyn Future<Output = Result<(), ServiceError>> + Send>>
+        + Send
+        + Sync,
+>;
+
+/// [`OpenLink`] through `opener`: `SystemUrlOpener`, or a fake in a test.
+pub fn open_link_with<O>(opener: Arc<O>) -> OpenLink
+where
+    O: UrlOpener + Send + Sync + 'static,
+{
+    Arc::new(move |link| {
+        let opener = Arc::clone(&opener);
+        Box::pin(async move { opener.open_url(link.url()).await })
+    })
+}
+
+/// What to tell the person after [`OpenLink`]. Never the link.
+pub fn opened_text(result: &Result<(), ServiceError>) -> String {
+    match result {
+        Ok(()) => "The link was handed to the browser.".to_string(),
+        Err(ServiceError::Refused) => "The link was not opened: the system said no.".to_string(),
+        Err(ServiceError::TimedOut) => {
+            "The link was not opened: the system did not answer.".to_string()
+        }
+        Err(ServiceError::NotAllowed(why)) => format!("The link was not opened: {why}."),
+        Err(ServiceError::Failed(why)) => format!("The link was not opened: {why}."),
+    }
 }
 
 /// Reads and writes the clipboard text (Shared Clipboard).

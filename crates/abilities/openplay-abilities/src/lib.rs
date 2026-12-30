@@ -21,8 +21,9 @@ pub mod platform;
 pub mod quick_send;
 
 pub use link::{
-    validate_link, LinkError, LinkOffer, LinkOutcome, LinkPrompt, LinkPromptId, OfferError,
-    PickUpLink, MAX_LINK_CHARS,
+    validate_link, LinkAnswer, LinkArrival, LinkError, LinkOffer, LinkOutcome, LinkPipe,
+    LinkPrompt, LinkPromptId, LinkSendError, OfferError, PickUpLink, LINK_CHANNEL_LABEL,
+    MAX_BAD_LINKS_IN_A_ROW, MAX_LIMITED_LINKS_IN_A_ROW, MAX_LINK_BYTES, MAX_LINK_CHARS,
 };
 
 pub use ability::Ability;
