@@ -10,6 +10,7 @@ use openplay_discovery::{MiracastReceiverInfo, ReceiverInfo};
 
 use super::{errors, media, runtime, Cast, SenderApp};
 use crate::control::{CastControl, CastStats, ClipboardShare};
+use crate::pick_up::LinkShare;
 use crate::receiver_list::{DiscoveredReceiver, Protocol};
 
 /// What the made-up window shows.
@@ -32,6 +33,8 @@ pub struct MadeUp {
     pub not_listed: bool,
     /// The same dialog, at "On another network".
     pub other_network: bool,
+    /// The first cast has a link that waits for Open.
+    pub link: bool,
     /// The last try did not work.
     pub problem: bool,
 }
@@ -98,6 +101,21 @@ fn screen(n: usize, long: bool) -> DiscoveredReceiver {
     })
 }
 
+/// A link such as another screen could send.
+fn link_offer() -> openplay_abilities::LinkOffer {
+    use openplay_abilities::{Abilities, Ability, LinkPrompt, Scope};
+    let store = openplay_crypto::pairing::PairedStore::new(Default::default());
+    let mut grants = Abilities::new(store);
+    let id = grants
+        .request("made-up", "Screen", Ability::Link, Scope::Session)
+        .expect("the first question")
+        .id();
+    grants.decide(id, true);
+    LinkPrompt::new()
+        .offer(&grants, "made-up", "Screen", "https://www.example.org/plan")
+        .expect("a plain link")
+}
+
 fn cast(n: usize, made_up: &MadeUp) -> Cast {
     let control = CastControl::new((n == 0).then(|| Duration::from_secs(45 * 60)));
     let (status_tx, status_rx) = std_mpsc::channel();
@@ -114,6 +132,12 @@ fn cast(n: usize, made_up: &MadeUp) -> Cast {
         } else {
             ClipboardShare::Off
         });
+        if n == 0 {
+            control.pick_up().set_status(LinkShare::On);
+            if made_up.link {
+                control.pick_up().set_offer(link_offer());
+            }
+        }
         control.set_stats(Some(CastStats {
             encoder: "x264 (Software)",
             fps: 30.0,

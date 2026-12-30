@@ -21,6 +21,7 @@ pub enum Scene {
     MoreOptions,
     Code,
     TwoCasts,
+    LinkWaits,
     Problem,
     NotListed,
     OtherNetwork,
@@ -33,7 +34,7 @@ pub enum Scene {
 }
 
 impl Scene {
-    pub const ALL: [Scene; 17] = [
+    pub const ALL: [Scene; 18] = [
         Scene::Welcome,
         Scene::NothingFound,
         Scene::OneScreen,
@@ -42,6 +43,7 @@ impl Scene {
         Scene::MoreOptions,
         Scene::Code,
         Scene::TwoCasts,
+        Scene::LinkWaits,
         Scene::Problem,
         Scene::NotListed,
         Scene::OtherNetwork,
@@ -86,6 +88,11 @@ impl Scene {
             Scene::TwoCasts => MadeUp {
                 screens: 3,
                 casts: 2,
+                ..one
+            },
+            Scene::LinkWaits => MadeUp {
+                casts: 1,
+                link: true,
                 ..one
             },
             Scene::Problem => MadeUp {

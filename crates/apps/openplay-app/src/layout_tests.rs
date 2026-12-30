@@ -304,6 +304,7 @@ fn main_buttons(scene: Scene) -> &'static [&'static str] {
         Scene::Chosen | Scene::ManyScreens | Scene::MoreOptions | Scene::Problem => &["Share to "],
         Scene::Code => &["Connect", "Cancel"],
         Scene::TwoCasts => &["Stop all"],
+        Scene::LinkWaits => &["Open", "Dismiss", "Stop sharing"],
         Scene::NotListed => &["Add"],
         Scene::OtherNetwork => &["Share once"],
         Scene::Receive | Scene::ReceiveProblem => &["Start receiving"],
@@ -353,7 +354,12 @@ fn many_screens_and_all_options_fit_every_window() {
 
 #[test]
 fn a_code_running_casts_and_a_problem_fit_every_window() {
-    check(&[Scene::Code, Scene::TwoCasts, Scene::Problem]);
+    check(&[
+        Scene::Code,
+        Scene::TwoCasts,
+        Scene::LinkWaits,
+        Scene::Problem,
+    ]);
 }
 
 #[test]
@@ -471,6 +477,7 @@ fn the_first_pages_have_no_technical_word() {
         Scene::Chosen,
         Scene::Code,
         Scene::TwoCasts,
+        Scene::LinkWaits,
         Scene::Problem,
         Scene::Receive,
         Scene::ReceiveProblem,

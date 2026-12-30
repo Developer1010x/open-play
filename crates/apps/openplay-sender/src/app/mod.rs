@@ -388,8 +388,10 @@ impl SenderApp {
                 page = page.vertical_scroll_offset(0.0);
             }
             page.show(ui, |ui| {
-                theme::follow_focus(ui);
                 theme::column(ui, |ui| self.page(ui));
+                // Last: a link that waits has scrolling parts of its own, which
+                // would take the wish to scroll for themselves.
+                theme::follow_focus(ui);
             });
         });
 
