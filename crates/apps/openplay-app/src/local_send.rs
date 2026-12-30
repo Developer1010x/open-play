@@ -273,6 +273,8 @@ impl LocalSend {
                 let paths = arrived.files.paths().to_vec();
                 match sessions.start(arrived.target, paths) {
                     Ok(control) => {
+                        let stop = control.clone();
+                        endpoint.stop_with(arrived.ticket, move || stop.stop());
                         self.running = Some(Running {
                             ticket: arrived.ticket,
                             control,
@@ -301,8 +303,7 @@ impl LocalSend {
         }
     }
 
-    /// Looks after the running session: tells the program how it goes, and
-    /// stops it when the program left or it was switched off.
+    /// Looks after the running session: tells the program how it goes.
     fn follow(&mut self, sessions: &impl Sessions) {
         let Some(running) = &mut self.running else {
             return;
@@ -322,10 +323,8 @@ impl LocalSend {
                 .as_ref()
                 .filter(|e| e.is_wanted(running.ticket));
             match (wanted, report) {
-                (None, _) => {
-                    running.control.stop();
-                    running.told = true;
-                }
+                // The endpoint stopped the session already.
+                (None, _) => running.told = true,
                 (Some(endpoint), Some(report)) => {
                     endpoint.report(running.ticket, report);
                     running.told = !matches!(report, Report::Progress(_));
@@ -868,6 +867,31 @@ mod tests {
             rig.sessions.running = false;
             assert_eq!(end(&mut rig, &rx), expected);
             assert_eq!(rig.copies(), 0);
+        }
+    }
+
+    /// A hidden window may draw no frame for a long time, so the session must
+    /// not wait for one.
+    #[test]
+    fn the_session_stops_without_another_frame_of_the_window() {
+        for how in ["cancel", "leave", "switch", "token"] {
+            let mut rig = rig();
+            let (writer, _rx) = under_way(&mut rig);
+            rig.until(|rig| rig.sessions.running.then_some(()));
+            let control = rig.sessions.started[0].2.clone();
+            assert!(!control.is_stopped());
+            match how {
+                "cancel" => writer.cancel(1).unwrap(),
+                "leave" => writer.disconnect(),
+                "switch" => rig.local.switch(false),
+                _ => rig.local.new_token(),
+            }
+            // No `poll` from here on.
+            let end = Instant::now() + Duration::from_secs(5);
+            while !control.is_stopped() {
+                assert!(Instant::now() < end, "still running after: {how}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
         }
     }
 

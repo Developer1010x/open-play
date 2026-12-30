@@ -138,6 +138,10 @@ enum Phase {
     },
 }
 
+/// Stops a session. Called with the state locked, so it must be quick and must
+/// not call the endpoint.
+pub(crate) type Stop = Box<dyn FnOnce() + Send>;
+
 struct Active<P> {
     ticket: Ticket,
     client: ClientId,
@@ -146,6 +150,8 @@ struct Active<P> {
     files: Arc<[FileItem]>,
     total: u64,
     phase: Phase,
+    /// Stops the app's session for it, once there is one.
+    stop: Option<Stop>,
 }
 
 pub(crate) struct State<P> {
@@ -192,7 +198,9 @@ impl<P: Clone> State<P> {
         self.epoch += 1;
         // Closes both channels of each, which ends its connection.
         self.clients.clear();
-        self.active = None;
+        if let Some(stop) = self.active.take().and_then(|active| active.stop) {
+            stop();
+        }
     }
 
     pub(crate) fn set_token(&mut self, token: Token) {
@@ -248,6 +256,9 @@ impl<P: Clone> State<P> {
         let Some(active) = self.active.take() else {
             return;
         };
+        if let Some(stop) = active.stop {
+            stop();
+        }
         if let Phase::Asked { since } = active.phase {
             // Otherwise a program could make a question come and go under the
             // pointer for ever, without once being refused. One that a person
@@ -392,6 +403,7 @@ impl<P: Clone> State<P> {
                     files: files.into(),
                     total,
                     phase: Phase::Asked { since: now },
+                    stop: None,
                 });
             }
             Err(reason) => {
@@ -581,13 +593,26 @@ impl<P: Clone> State<P> {
         })
     }
 
+    /// How to stop the session for a send, which is done at once if the send
+    /// is over already.
+    pub(crate) fn stop_with(&mut self, ticket: Ticket, stop: Stop) {
+        match self.active_mut(ticket) {
+            Some(active) => active.stop = Some(stop),
+            None => stop(),
+        }
+    }
+
     pub(crate) fn is_wanted(&self, ticket: Ticket) -> bool {
         self.active.as_ref().is_some_and(|a| a.ticket == ticket)
     }
 
     pub(crate) fn report(&mut self, ticket: Ticket, report: Report, now: Instant) {
-        if self.active_mut(ticket).is_none() {
+        let Some(active) = self.active_mut(ticket) else {
             return;
+        };
+        if !matches!(report, Report::Progress(_)) {
+            // The app says itself that the session is over.
+            active.stop = None;
         }
         match report {
             Report::Progress(done) => self.tell_progress(done, now),
@@ -987,6 +1012,45 @@ mod tests {
             assert!(rig.ask(&side, 1, &peer));
             let ticket = rig.state.question().unwrap().ticket;
             assert!(seen.insert(ticket), "{ticket} was used before");
+        }
+    }
+
+    #[test]
+    fn the_session_is_stopped_once_whoever_ends_the_send_but_the_app() {
+        use std::sync::atomic::AtomicUsize;
+        type End = fn(&mut Rig, &Side, Ticket);
+        let ends: [(End, usize); 6] = [
+            (|rig, side, _| rig.state.cancel(side.client, 1, rig.now), 1),
+            (|rig, side, _| rig.state.leave(side.client, rig.now), 1),
+            (|rig, _, _| rig.state.drop_everyone(), 1),
+            (|rig, _, _| rig.state.set_token(Token::generate()), 1),
+            (|rig, _, t| rig.state.report(t, Report::Sent, rig.now), 0),
+            (
+                |rig, _, t| rig.state.report(t, Report::Progress(1), rig.now),
+                0,
+            ),
+        ];
+        for (at, (end, expected)) in ends.into_iter().enumerate() {
+            let mut rig = rig();
+            let (side, peer) = rig.looking();
+            assert!(rig.ask(&side, 1, &peer));
+            let ticket = rig.state.question().unwrap().ticket;
+            rig.state.answer(ticket, true, rig.now);
+            let stopped = Arc::new(AtomicUsize::new(0));
+            let stop = |count: &Arc<AtomicUsize>| -> Stop {
+                let count = Arc::clone(count);
+                Box::new(move || {
+                    count.fetch_add(1, Ordering::Relaxed);
+                })
+            };
+            rig.state.stop_with(ticket, stop(&stopped));
+            end(&mut rig, &side, ticket);
+            assert_eq!(stopped.load(Ordering::Relaxed), expected, "end {at}");
+            // Told too late: it is stopped right then.
+            if expected == 1 {
+                rig.state.stop_with(ticket, stop(&stopped));
+                assert_eq!(stopped.load(Ordering::Relaxed), 2);
+            }
         }
     }
 

@@ -177,6 +177,16 @@ impl<P: Clone + Send + 'static> Endpoint<P> {
         state.take_arrived()
     }
 
+    /// How to stop the session for this send. Called once, from any thread,
+    /// as soon as the client cancels or leaves, or this endpoint is switched
+    /// off or gets a new token; at once if that has happened already. Not
+    /// called after the app itself reported an end. It must be quick and must
+    /// not call this endpoint.
+    pub fn stop_with(&self, ticket: Ticket, stop: impl FnOnce() + Send + 'static) {
+        self.shared
+            .change(|state, _| state.stop_with(ticket, Box::new(stop)));
+    }
+
     /// Whether the client still wants this send. `false` once it cancelled,
     /// left or was dropped, and after the end was reported.
     pub fn is_wanted(&self, ticket: Ticket) -> bool {
