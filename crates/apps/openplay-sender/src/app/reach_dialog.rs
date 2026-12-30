@@ -63,6 +63,9 @@ impl ReachDialog {
         });
         let cast = pressed || entered;
         self.shown = open && !*leave;
+        if !self.shown {
+            self.id.clear();
+        }
         if !cast {
             return None;
         }
@@ -115,6 +118,56 @@ mod tests {
         for wrong in ["0000-0000-001", "0000-0000-0000", "UUUU-UUUU-UUU"] {
             assert!(mistyped(wrong), "{wrong:?}");
         }
+    }
+
+    /// An ID is as good as a key till it is used, so it does not wait in the box.
+    #[test]
+    fn closing_the_dialog_forgets_the_id_and_keeps_the_relay() {
+        let ctx = egui::Context::default();
+        let mut dialog = ReachDialog::default();
+        dialog.open(&AppConfig::default());
+        dialog.id = "0000-0000-000".into();
+        dialog.relay = "relay.example.org".into();
+        let mut close = egui::Pos2::ZERO;
+        let mut frame = |events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(480.0, 760.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                assert!(dialog.show(ctx, &mut false).is_none());
+            });
+            for shape in output.shapes {
+                if let egui::Shape::Text(t) = &shape.shape {
+                    if t.galley.text() == "Close" {
+                        close = t.visual_bounding_rect().center();
+                    }
+                }
+            }
+            close
+        };
+        for _ in 0..3 {
+            frame(vec![]);
+        }
+        let pos = frame(vec![]);
+        for pressed in [true, false] {
+            frame(vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+        }
+        assert!(!dialog.shown, "Close was not pressed");
+        assert_eq!(dialog.id, "");
+        assert_eq!(dialog.relay, "relay.example.org");
     }
 
     #[test]
