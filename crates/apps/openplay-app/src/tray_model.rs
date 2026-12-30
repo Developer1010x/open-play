@@ -21,6 +21,8 @@ pub struct TrayState {
     /// Somebody is waiting for this computer's answer: to a cast, or to a
     /// files or clipboard question over a cast.
     pub cast_request: bool,
+    /// A program on this computer waits for the answer to a Quick Send.
+    pub send_request: bool,
     /// Screens found on the network, as `(key, label)`, for the "Cast to" list.
     pub screens: Vec<(String, String)>,
     /// The senders shown on this computer.
@@ -73,6 +75,8 @@ pub fn native_label(label: &str) -> String {
 pub fn description(state: &TrayState) -> &'static str {
     if state.cast_request {
         "A device is waiting for an answer"
+    } else if state.send_request {
+        "A program wants to send files"
     } else if !state.casts.is_empty() {
         "Sharing your screen"
     } else if state.receiving {
@@ -205,6 +209,15 @@ pub fn menu(state: &TrayState) -> Vec<MenuEntry> {
         entries.push(action(
             "A device is waiting for an answer — show",
             TrayCommand::ShowCastPrompt,
+        ));
+        entries.push(MenuEntry::Separator);
+    }
+    // Only opens the window, like the one above: the question is over every
+    // page, and Send is there and nowhere else.
+    if state.send_request {
+        entries.push(action(
+            "A program wants to send files — show",
+            TrayCommand::OpenWindow,
         ));
         entries.push(MenuEntry::Separator);
     }
@@ -361,7 +374,7 @@ mod tests {
 
     fn all_states() -> Vec<TrayState> {
         let mut states = Vec::new();
-        for bits in 0..8u8 {
+        for bits in 0..16u8 {
             states.push(TrayState {
                 casts: if bits & 1 != 0 {
                     vec![("tv".into(), "TV".into())]
@@ -370,6 +383,7 @@ mod tests {
                 },
                 receiving: bits & 2 != 0,
                 cast_request: bits & 4 != 0,
+                send_request: bits & 8 != 0,
                 ..Default::default()
             });
         }
@@ -439,6 +453,26 @@ mod tests {
             }
         ));
         assert!(!commands(&TrayState::default()).contains(&TrayCommand::ShowCastPrompt));
+    }
+
+    #[test]
+    fn a_programs_question_only_opens_the_window() {
+        let asking = TrayState {
+            send_request: true,
+            ..Default::default()
+        };
+        assert!(matches!(
+            &menu(&asking)[0],
+            MenuEntry::Action { label, command: TrayCommand::OpenWindow }
+                if label.contains("wants to send files")
+        ));
+        assert_eq!(description(&asking), "A program wants to send files");
+        // Nothing else in the menu is new: no entry answers it.
+        assert_eq!(
+            commands(&asking)[1..],
+            commands(&TrayState::default())[..],
+            "more than the one entry"
+        );
     }
 
     #[test]
