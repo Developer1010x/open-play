@@ -332,12 +332,13 @@ class ReceiverScreen(
         name(l.host),
         Node.Text(TextStyle.LINK, l.shownUrl),
         if (l.lookAlike) Node.Text(TextStyle.WARNING, "Careful: this address may imitate another one.") else null,
-        if (l.localNetwork) text("This address may be on this device or your local network.") else null,
+        if (l.localNetwork) Node.Text(TextStyle.WARNING, "This address may be on this device or your local network.") else null,
         text("Nothing opens unless you press Open."),
         overInternet(l.viaRelay),
         // Right above the buttons, so that Open is never on screen without the host.
         Node.Text(TextStyle.HOST_AT_ANSWER, l.host),
-        yesNo("Open", "Dismiss", linksArmed(l.id)) { yes -> linksAnswer(l.id) { ReceiverController.decideLink(l.id, yes) } },
+        // Dismiss first, so that the first button in focus order opens nothing.
+        yesNo("Open", "Dismiss", linksArmed(l.id), noFirst = true) { yes -> linksAnswer(l.id) { ReceiverController.decideLink(l.id, yes) } },
     )
 
     /** The warning on a question from a sender that came through a relay. */
@@ -633,11 +634,11 @@ class ReceiverScreen(
 
     private fun section(s: String) = Node.Text(TextStyle.SECTION, s)
 
-    private fun yesNo(yes: String, no: String, armed: Boolean, answer: (Boolean) -> Unit) = Node.Group(
-        Node.Kind.ROW,
-        Node.Action(yes, ButtonStyle.PRIMARY, armed, guarded = true) { answer(true) },
-        Node.Action(no, enabled = armed) { answer(false) },
-    )
+    private fun yesNo(yes: String, no: String, armed: Boolean, noFirst: Boolean = false, answer: (Boolean) -> Unit): Node {
+        val grant = Node.Action(yes, ButtonStyle.PRIMARY, armed, guarded = true) { answer(true) }
+        val refuse = Node.Action(no, enabled = armed) { answer(false) }
+        return Node.Group(Node.Kind.ROW, if (noFirst) listOf(refuse, grant) else listOf(grant, refuse))
+    }
 
     private fun dp(v: Int) = (v * activity.resources.displayMetrics.density).toInt()
 

@@ -18,6 +18,7 @@ class PickUpShareTest {
     private class Channel(override val label: String) : DataChannel {
         var closed = false
         var busy = false
+        override var isOpen = true
         var listener: ((ByteArray) -> Unit)? = null
         val sent = mutableListOf<String>()
 
@@ -39,6 +40,7 @@ class PickUpShareTest {
     }
 
     private var now = 0L
+    private var opens = true
     private val toComputer = mutableListOf<SignalingMessage>()
     private val channels = mutableListOf<Channel>()
     private val closingLater = mutableListOf<DataChannel>()
@@ -49,7 +51,7 @@ class PickUpShareTest {
         dataChannels = true,
         kinds = setOf(PickUpShare.KIND),
         send = { toComputer += it; true },
-        open = { label -> Channel(label).also { channels += it } },
+        open = { label -> Channel(label).also { it.isOpen = opens; channels += it } },
         listener = object : AbilityClient.Listener {
             override fun onOpen(kind: String, channel: DataChannel) = share.opened(channel)
 
@@ -118,7 +120,7 @@ class PickUpShareTest {
     }
 
     @Test
-    fun `a busy channel keeps the link, and one that never opens ends Pick Up`() {
+    fun `a busy channel keeps the link`() {
         val channel = on()
         channel.busy = true
         share.send("https://example.org/")
@@ -127,14 +129,48 @@ class PickUpShareTest {
         channel.busy = false
         share.tick()
         assertEquals(listOf("https://example.org/"), channel.sent)
+    }
 
-        channel.busy = true
-        share.send("https://example.org/2")
-        now += PickUpShare.OPEN_WAIT_MS
+    @Test
+    fun `Pick Up is not on before the channel is open, and one that never opens ends it`() {
+        opens = false
+        val channel = on()
+        assertEquals(PickUpShare.Phase.OPENING, share.view.phase)
+        share.send("https://example.org/")
+        share.tick()
+        assertTrue(channel.sent.isEmpty())
+        channel.isOpen = true
+        share.tick()
+        assertEquals(PickUpShare.Phase.ON, share.view.phase)
+        assertTrue(channel.sent.isEmpty(), "nothing was kept to send by itself")
+        share.stop()
+
+        now += PickUpShare.QUIET_AFTER_STOP_MS
+        on()
+        now += PickUpShare.OPEN_WAIT_MS - 1
+        share.tick()
+        assertEquals(PickUpShare.Phase.OPENING, share.view.phase)
+        now += 1
         share.tick()
         assertEquals(PickUpShare.Phase.OFF, share.view.phase)
         assertEquals("The connection for links did not open. Try again.", share.view.status)
         assertEquals(wire(AbilityAction.Stop), toComputer.last())
+        assertTrue(channels.last().closed)
+    }
+
+    @Test
+    fun `two shares' first links are two different questions`() {
+        on().sends("https://example.org/")
+        val first = share.view.question
+        client.end()
+        val other = PickUpShare({ now }, LinkOpener {}, { AbilityClient.AskResult.SENT }, {}, {})
+        val channel = Channel("link")
+        other.start()
+        other.opened(channel)
+        channel.arrives("https://example.org/")
+        assertEquals(share.view.question, null)
+        assertTrue(first != null && other.view.question != null)
+        assertTrue(first != other.view.question, "the ids start again with each share, the key does not")
     }
 
     @Test

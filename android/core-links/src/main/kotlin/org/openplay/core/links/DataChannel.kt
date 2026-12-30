@@ -16,6 +16,9 @@ interface DataChannel {
     /** `clipboard`, `files` or `link`: the wire name of the ability. */
     val label: String
 
+    /** Whether the channel is open now. A channel just made is not, until the peer answers. */
+    val isOpen: Boolean get() = true
+
     /**
      * Hands one message to the channel. [SendResult.SENT] means it was taken,
      * in order; not that the peer has it. [SendResult.BUSY]: too much is

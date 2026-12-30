@@ -1,5 +1,6 @@
 package org.openplay.core.sender
 
+import java.util.concurrent.atomic.AtomicLong
 import org.openplay.core.links.DataChannel
 import org.openplay.core.links.Flush
 import org.openplay.core.links.LinkAbility
@@ -41,8 +42,8 @@ class PickUpShare(
     private val giveUp: () -> Unit,
     private val onChange: (View) -> Unit,
 ) {
-    /** Off, waiting for the computer's answer, or on. */
-    enum class Phase { OFF, ASKING, ON }
+    /** Off, waiting for the computer's answer, waiting for the channel to open, or on. */
+    enum class Phase { OFF, ASKING, OPENING, ON }
 
     /** What the screen draws. */
     data class View(
@@ -53,7 +54,11 @@ class PickUpShare(
         val offer: LinkOffer? = null,
         /** The last thing worth telling the person. Never a link. */
         val note: String? = null,
+        /** Names [offer] among all shares: the prompt's ids start again with each one. */
+        val question: Any? = null,
     )
+
+    private val serial = SHARES.incrementAndGet()
 
     var view = View()
         private set
@@ -73,8 +78,8 @@ class PickUpShare(
     /** The reason to show when the end that was asked for comes. */
     private var endReason: String? = null
 
-    /** When the oldest link still waiting for the channel was queued. */
-    private var queuedAt: Long? = null
+    /** When the channel was made; [OPEN_WAIT_MS] later it must be open. */
+    private var openingSince = 0L
 
     private val grants = LinkGrants { _, a -> a == LinkAbility.LINK && view.phase == Phase.ON }
 
@@ -105,9 +110,10 @@ class PickUpShare(
         pipe = LinkPipe()
         outbox = Outbox()
         dismissed = 0
-        queuedAt = null
-        show(View(Phase.ON))
+        openingSince = clock.nowMs()
+        show(View(Phase.OPENING))
         channel.setOnMessage { if (this.channel === channel) onMessage(it) }
+        if (channel.isOpen) show(View(Phase.ON))
     }
 
     /** The computer said no. */
@@ -130,7 +136,7 @@ class PickUpShare(
         if (!byComputer) stoppedAt = clock.nowMs()
         val why = endReason ?: when {
             byComputer -> "The computer turned Pick Up off."
-            view.phase == Phase.ASKING -> "Could not open a connection for links."
+            view.phase == Phase.ASKING || view.phase == Phase.OPENING -> "Could not open a connection for links."
             else -> "The connection for links closed."
         }
         forget()
@@ -146,7 +152,6 @@ class PickUpShare(
                 is LinkSend.NotSent -> sent.text
                 is LinkSend.Message -> {
                     outbox.queue(listOf(sent.bytes))
-                    if (queuedAt == null) queuedAt = clock.nowMs()
                     "Link sent. It opens on the computer only if someone presses Open there."
                 }
             }
@@ -158,7 +163,7 @@ class PickUpShare(
     /** Open or Dismiss was pressed on the link named [id]. */
     fun decide(id: LinkPromptId, open: Boolean) {
         if (view.offer?.id != id) return
-        show(view.copy(offer = null))
+        show(view.copy(offer = null, question = null))
         val outcome = prompt.decide(grants, opener, id, open)
         if (outcome == LinkOutcome.Stale) return
         if (outcome is LinkOutcome.OpenFailed) show(view.copy(note = "The link could not be opened: ${outcome.reason}."))
@@ -172,12 +177,15 @@ class PickUpShare(
     /** Every few milliseconds: a waiting request goes, and a busy channel is retried. */
     fun tick() {
         if (askLater) askWhenQuiet()
-        flush()
-        val since = queuedAt
-        if (since != null && clock.nowMs() - since >= OPEN_WAIT_MS) {
-            endReason = "The connection for links did not open. Try again."
-            giveUp()
+        if (view.phase == Phase.OPENING) {
+            if (channel?.isOpen == true) {
+                show(View(Phase.ON))
+            } else if (clock.nowMs() - openingSince >= OPEN_WAIT_MS) {
+                endReason = "The connection for links did not open. Try again."
+                giveUp()
+            }
         }
+        flush()
     }
 
     private fun askWhenQuiet() {
@@ -193,9 +201,11 @@ class PickUpShare(
     }
 
     private fun onMessage(message: ByteArray) {
+        // A message is proof that the channel is open.
+        if (view.phase == Phase.OPENING) show(View(Phase.ON))
         if (view.phase != Phase.ON) return
         when (val arrival = pipe.onMessage(prompt, grants, COMPUTER, COMPUTER, message, clock.nowMs())) {
-            is LinkArrival.Prompt -> show(view.copy(offer = arrival.offer))
+            is LinkArrival.Prompt -> show(view.copy(offer = arrival.offer, question = serial to arrival.offer.id))
             LinkArrival.Busy -> show(view.copy(note = "Another link was not shown: one is waiting already."))
             is LinkArrival.Refused -> show(view.copy(note = "A link from the computer was refused: ${arrival.reason}."))
             LinkArrival.Dropped -> {}
@@ -208,13 +218,9 @@ class PickUpShare(
 
     private fun flush() {
         val c = channel ?: return
-        when (outbox.flush(c)) {
-            Flush.SENT -> queuedAt = null
-            Flush.BUSY -> {}
-            Flush.CLOSED -> {
-                endReason = "The connection for links closed."
-                giveUp()
-            }
+        if (outbox.flush(c) == Flush.CLOSED) {
+            endReason = "The connection for links closed."
+            giveUp()
         }
     }
 
@@ -223,7 +229,6 @@ class PickUpShare(
         channel?.setOnMessage(null)
         channel = null
         outbox = Outbox()
-        queuedAt = null
         askLater = false
         endReason = null
         prompt.endSession(COMPUTER)
@@ -237,6 +242,8 @@ class PickUpShare(
     override fun toString(): String = "PickUpShare(${view.phase})"
 
     companion object {
+        private val SHARES = AtomicLong()
+
         /** The kind to give [AbilityClient]. */
         const val KIND = "link"
 

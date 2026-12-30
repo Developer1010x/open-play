@@ -780,9 +780,10 @@ peer connection, and nothing happens without a share.
 - **Pick Up.** A "Pick Up" button on the share page; pressing it is this
   phone's yes, and the computer asks "Send web links to and from this device?".
   `core-sender`'s `PickUpShare` is the port of the desktop sender's
-  `casting/openplay/link.rs`: "Send link" for a typed or pasted link, and a link
-  from the computer waits, above everything else on the page, for Open or
-  Dismiss (buttons off for 800 ms; on a relayed share it says that the cast
+  `casting/openplay/link.rs` (on only once the channel is open, ended if it is
+  not open after 15 s): "Send link" for a typed or pasted link, and a link
+  from the computer waits, above everything else on the page, for Dismiss or
+  Open (buttons off for 800 ms; on a relayed share it says that the cast
   comes over the internet). Three dismissed in a row end it; asking again takes
   a new press and a new Allow on the computer. A link waits until the share page
   is looked at: there is no notification, and the other share pages do not show

@@ -26,7 +26,6 @@ import org.openplay.app.ui.LinkEntry
 import org.openplay.app.ui.RecentsPicture
 import org.openplay.app.ui.TextStyle
 import org.openplay.core.links.pickup.LinkOffer
-import org.openplay.core.links.pickup.LinkPromptId
 import org.openplay.core.links.pickup.linkForDisplay
 import org.openplay.core.net.ArmedKey
 import org.openplay.core.net.QuestionSlot
@@ -63,7 +62,8 @@ class ShareActivity : Activity() {
 
     /** The computer's link that waits, above everything else. */
     private lateinit var question: LinearLayout
-    private var asked: LinkPromptId? = null
+    /** Which question is drawn: [PickUpShare.View.question]. */
+    private var asked: Any? = null
     private val arming = ArmedKey()
 
     /** The recents picture is stored by Android: off while a link is on this page or in the box. */
@@ -218,6 +218,7 @@ class ShareActivity : Activity() {
             when (phase) {
                 PickUpShare.Phase.OFF -> v.links.status.ifEmpty { "Send a web link to the computer, or get one from it." }
                 PickUpShare.Phase.ASKING -> "Waiting for Allow on the computer, for Pick Up..."
+                PickUpShare.Phase.OPENING -> "Allowed. Connecting for links..."
                 PickUpShare.Phase.ON -> "Pick Up is on"
             },
             v.links.note,
@@ -227,16 +228,16 @@ class ShareActivity : Activity() {
         if (phase != PickUpShare.Phase.ON) linkEntry.forget()
         linksRelayed.visibility = if (v.viaRelay && phase == PickUpShare.Phase.ON) View.VISIBLE else View.GONE
         linksStop.visibility = if (phase == PickUpShare.Phase.OFF) View.GONE else View.VISIBLE
-        linksStop.text = if (phase == PickUpShare.Phase.ASKING) "Cancel" else "Stop links"
+        linksStop.text = if (phase == PickUpShare.Phase.ON) "Stop links" else "Cancel"
         recents.hold(RecentsPicture.Reason.LINK_QUESTION, v.links.offer != null)
-        ask(v.links.offer, v.viaRelay)
+        ask(v.links.offer, v.links.question, v.viaRelay)
     }
 
     /** Draws the waiting link, or takes it down. Its buttons work only after [QuestionSlot.ARM_AFTER_MS]. */
-    private fun ask(offer: LinkOffer?, viaRelay: Boolean) {
+    private fun ask(offer: LinkOffer?, key: Any?, viaRelay: Boolean) {
         question.visibility = if (offer == null) View.GONE else View.VISIBLE
-        if (offer?.id == asked) return
-        asked = offer?.id
+        if (key == asked) return
+        asked = key
         question.removeAllViews()
         answers = emptyList()
         if (offer == null) return
@@ -251,7 +252,7 @@ class ShareActivity : Activity() {
         }
         kit.put(question, kit.label(TextStyle.BODY, "Nothing opens unless you press Open."), 8)
         fun answer(open: Boolean) {
-            if (arming.armed(offer.id)) ShareAbilities.current?.decideLink(offer.id, open)
+            if (arming.armed(key)) ShareAbilities.current?.decideLink(offer.id, open)
         }
         // Right above the buttons, so that Open is never on screen without the host.
         kit.put(question, kit.label(TextStyle.HOST_AT_ANSWER, offer.host), 8)
