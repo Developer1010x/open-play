@@ -23,7 +23,8 @@ pub mod quick_send;
 pub use link::{
     validate_link, LinkAnswer, LinkArrival, LinkError, LinkOffer, LinkOutcome, LinkPipe,
     LinkPrompt, LinkPromptId, LinkSendError, OfferError, PickUpLink, LINK_CHANNEL_LABEL,
-    MAX_BAD_LINKS_IN_A_ROW, MAX_LIMITED_LINKS_IN_A_ROW, MAX_LINK_BYTES, MAX_LINK_CHARS,
+    MAX_BAD_LINKS_IN_A_ROW, MAX_DISMISSED_LINKS_IN_A_ROW, MAX_LIMITED_LINKS_IN_A_ROW,
+    MAX_LINK_BYTES, MAX_LINK_CHARS,
 };
 
 pub use ability::Ability;

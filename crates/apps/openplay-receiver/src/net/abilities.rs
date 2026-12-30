@@ -327,6 +327,22 @@ impl SessionLoop {
         }
     }
 
+    /// Open or Dismiss was pressed on a link. A device whose links are
+    /// dismissed again and again is stopped, as if Stop was pressed.
+    pub(super) fn answer_link(
+        &mut self,
+        connection: ConnectionId,
+        id: openplay_abilities::LinkPromptId,
+        open: bool,
+    ) {
+        if self.phone.link.answer(connection, id, open) {
+            self.stop_phone_ability(connection, Ability::Link);
+            edit_view(&self.phone.link.view, |view| {
+                view.note = Some("Pick Up is off: too many links were dismissed.".to_string());
+            });
+        }
+    }
+
     /// Stop pressed here for one of the four. The cast carries on.
     pub(super) fn stop_phone_ability(&mut self, connection: ConnectionId, ability: Ability) {
         let reply = self

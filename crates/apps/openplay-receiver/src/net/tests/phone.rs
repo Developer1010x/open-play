@@ -1009,6 +1009,32 @@ async fn hostile_links_raise_no_prompt_and_close_the_link_channel() {
     assert!(phone.opener.opened().is_empty());
 }
 
+/// A device cannot hold the one question by sending link after link: three
+/// dismissed in a row stop it for the cast. One that was opened starts the
+/// count again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn three_links_dismissed_in_a_row_stop_pick_up_for_the_cast() {
+    let mut phone = cast().await;
+    let (channel, mut events) = phone.pick_up().await;
+    // Not over the rate limit: 5 links in 10 seconds.
+    for (n, open) in [false, true, false, false, false].into_iter().enumerate() {
+        say(&channel, format!("https://example.org/{n}").as_bytes()).await;
+        let id = phone.shown_link().await.offer.id;
+        assert_eq!(phone.session.phone.view_now().links.len(), 1, "after {n}");
+        phone.session.answer_link(me(), id, open);
+    }
+    assert!(phone.session.phone.view_now().links.is_empty());
+    phone.closed(&mut events).await;
+    assert_eq!(phone.answer(LINK_CHANNEL_LABEL).await, AbilityAction::Stop);
+    phone.send(ability_message(LINK_CHANNEL_LABEL, AbilityAction::Request));
+    assert_eq!(
+        phone.answer(LINK_CHANNEL_LABEL).await,
+        AbilityAction::Deny {
+            reason: AbilityDenyReason::Denied
+        }
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_end_of_the_session_withdraws_a_waiting_link() {
     let mut phone = cast().await;

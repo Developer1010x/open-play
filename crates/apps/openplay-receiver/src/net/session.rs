@@ -114,7 +114,7 @@ impl SessionLoop {
                         connection,
                         link,
                         open,
-                    } => self.phone.link.answer(connection, link, open),
+                    } => self.answer_link(connection, link, open),
                     Command::LinkSend(connection, link) => self.phone.link.send(connection, link),
                 },
                 Some((connection, opened)) = channels.recv() => {

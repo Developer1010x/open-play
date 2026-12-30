@@ -24,7 +24,7 @@ use openplay_abilities::platform::{open_link_with, opened_text, OpenLink, System
 use openplay_abilities::quick_send::{Channel, Flush, Outbox};
 use openplay_abilities::{
     Abilities, Ability, LinkAnswer, LinkArrival, LinkPipe, LinkPrompt, LinkPromptId, Outcome,
-    PickUpLink, PromptId, RequestError, Scope, LINK_CHANNEL_LABEL,
+    PickUpLink, PromptId, RequestError, Scope, LINK_CHANNEL_LABEL, MAX_DISMISSED_LINKS_IN_A_ROW,
 };
 use openplay_pipeline::OpenedChannel;
 use openplay_protocol::{AbilityAction, AbilityDenyReason};
@@ -47,6 +47,8 @@ struct Link {
     prompt: Option<PromptId>,
     /// Questions the device took back before a person answered.
     withdrawn: u32,
+    /// Links a person dismissed since the last one that was opened.
+    dismissed: u32,
     /// Links to send. Dropping it ends the channel's task, which closes the
     /// channel.
     task: Option<mpsc::UnboundedSender<PickUpLink>>,
@@ -58,7 +60,7 @@ struct Link {
 pub(super) struct LinkHub {
     links: HashMap<ConnectionId, Link>,
     rules: Arc<files::Rules>,
-    view: SharedPhoneView,
+    pub(super) view: SharedPhoneView,
     /// The one link that waits for a person. Locked before the grants and
     /// before the view, never after them.
     waiting: Arc<Mutex<LinkPrompt>>,
@@ -274,22 +276,32 @@ impl LinkHub {
     }
 
     /// Open or Dismiss was pressed on the link named `id`. Only here is a
-    /// link ever opened.
-    pub(super) fn answer(&mut self, connection: ConnectionId, id: LinkPromptId, open: bool) {
+    /// link ever opened. True when the person has now dismissed so many of
+    /// this device's links in a row that Pick Up must stop for it.
+    pub(super) fn answer(
+        &mut self,
+        connection: ConnectionId,
+        id: LinkPromptId,
+        open: bool,
+    ) -> bool {
         let Ok(mut waiting) = self.waiting.lock() else {
-            return;
+            return false;
         };
         let grants = self.rules.abilities.lock().ok().map(|a| a.clone());
-        let Some(grants) = grants else { return };
+        let Some(grants) = grants else { return false };
         let answered = waiting.answer(&grants, id, open);
         if answered == LinkAnswer::Stale {
             debug!(%connection, "Answer for a link that no longer waits");
-            return;
+            return false;
         }
         edit_view(&self.view, |view| view.link = None);
         drop(waiting);
+        let dismissed = self.links.get_mut(&connection).map_or(0, |link| {
+            link.dismissed = if open { 0 } else { link.dismissed + 1 };
+            link.dismissed
+        });
         let LinkAnswer::Open(link) = answered else {
-            return;
+            return dismissed >= MAX_DISMISSED_LINKS_IN_A_ROW;
         };
         info!(%connection, "Opening a link after Open was pressed");
         // The system may ask the person something first, so nobody waits here.
@@ -298,6 +310,7 @@ impl LinkHub {
             let text = opened_text(&opening.await);
             edit_view(&view, |view| view.note = Some(text));
         });
+        false
     }
 
     /// The grant goes, the channel closes, and its waiting link comes down.

@@ -51,6 +51,10 @@ const MAX_HOST_CHARS: usize = 253;
 /// that checks its links before sending, as OpenPlay's do, sends none.
 pub const MAX_BAD_LINKS_IN_A_ROW: u32 = 3;
 
+/// Links in a row that a person dismissed before the ability is stopped, so
+/// that a device cannot keep a question on the screen.
+pub const MAX_DISMISSED_LINKS_IN_A_ROW: u32 = 3;
+
 /// Links in a row over the rate limit before the channel is closed. The
 /// device may ask again.
 pub const MAX_LIMITED_LINKS_IN_A_ROW: u32 = 20;

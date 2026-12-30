@@ -19,6 +19,7 @@ use openplay_abilities::platform::{open_link_with, opened_text, OpenLink, System
 use openplay_abilities::quick_send::{Flush, Outbox};
 use openplay_abilities::{
     Abilities, Ability, LinkAnswer, LinkArrival, LinkPipe, LinkPrompt, Scope, LINK_CHANNEL_LABEL,
+    MAX_DISMISSED_LINKS_IN_A_ROW,
 };
 use openplay_crypto::pairing::PairedStore;
 use openplay_pipeline::{DataChannel, DataChannelEvent, DataChannelEvents};
@@ -47,6 +48,8 @@ enum Stage {
         outbox: Outbox,
         channel: DataChannel,
         events: DataChannelEvents,
+        /// Links dismissed here since the last one that was opened.
+        dismissed: u32,
     },
     /// The receiver stopped and is closing the channel; only one end starts
     /// a close (see `files.rs`).
@@ -134,7 +137,18 @@ impl LinkSharer {
         }
         let answer = control.pick_up().take_answer();
         if let Some((id, open)) = answer {
-            if let LinkAnswer::Open(link) = self.waiting.answer(&self.grants, id, open) {
+            let answered = self.waiting.answer(&self.grants, id, open);
+            let mut too_many = false;
+            if let (Stage::On { dismissed, .. }, true) =
+                (&mut self.stage, answered != LinkAnswer::Stale)
+            {
+                *dismissed = if open { 0 } else { *dismissed + 1 };
+                too_many = *dismissed >= MAX_DISMISSED_LINKS_IN_A_ROW;
+            }
+            if too_many {
+                self.end_and_tell(control, "Pick Up is off: too many links were dismissed.");
+            }
+            if let LinkAnswer::Open(link) = answered {
                 info!("Opening a link after Open was pressed");
                 // The system may ask the person something first, so the cast
                 // does not wait for it.
@@ -263,6 +277,7 @@ impl LinkSharer {
                     outbox: Outbox::new(),
                     channel,
                     events,
+                    dismissed: 0,
                 };
             }
             other => self.stage = other,
@@ -635,6 +650,22 @@ mod tests {
         rig.sharer.step(&rig.control, &rig.outgoing);
         assert_eq!(rig.next_signal(), Some(message(AbilityAction::Stop)));
         assert!(rig.opener.opened().is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn three_links_dismissed_in_a_row_end_pick_up() {
+        let mut rig = Rig::new().await;
+        let (channel, _events) = rig.turn_on().await;
+        for (n, open) in [false, true, false, false, false].into_iter().enumerate() {
+            say(&channel, format!("https://example.org/{n}").as_bytes()).await;
+            let id = rig.offered().await.id;
+            assert_eq!(rig.status(), LinkShare::On, "after {n}");
+            rig.control.pick_up().answer(id, open);
+            rig.sharer.step(&rig.control, &rig.outgoing);
+        }
+        assert!(matches!(rig.status(), LinkShare::NotOn(_)));
+        rig.sharer.step(&rig.control, &rig.outgoing);
+        assert_eq!(rig.next_signal(), Some(message(AbilityAction::Stop)));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
