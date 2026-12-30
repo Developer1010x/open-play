@@ -88,8 +88,15 @@ class ReceiverSession(
     fun decide(connection: ConnectionId, prompt: PromptId, accept: Boolean, remember: Boolean) =
         post { gate.decide(connection, prompt, accept, remember) }
 
-    /** Reach on or off (`Gate.setReach`): while it is off, nothing from the relay gets a prompt. */
-    fun setReach(on: Boolean) = post { gate.setReach(on) }
+    /**
+     * Reach on or off (`Gate.setReach`): while it is off, nothing from the relay
+     * gets a prompt. Off also ends every relayed connection that is not a sender
+     * on screen; a relayed cast carries on.
+     */
+    fun setReach(on: Boolean) = post {
+        gate.setReach(on)
+        if (!on) server.closeFed(keep = gate::isAdmitted)
+    }
 
     /** The person takes one sender off the screen. */
     fun endSession(connection: ConnectionId) = post { gate.endSession(connection) }
