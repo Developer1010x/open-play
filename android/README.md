@@ -817,10 +817,9 @@ board is the receiver of a computer's cast; the Rust originals are the receiver'
   marked sensitive is refused (`SourceHints.concealed`), as is anything over
   64 KiB, not plain text, or with control characters; 5 items per 10 s.
   Rust's 60 s "waited too long" rule is not needed: text is written as it comes.
-- **Pick Up**: Rust has no transport for it yet. This app reads a `link` channel
-  (the ability's name, as protocol 3 says), one link per message as UTF-8 text;
-  that framing is this app's and the `cast_to_android` example's only, and the
-  desktop receiver answers `link` with `unsupported`. Each link goes through
+- **Pick Up**: this app reads a `link` channel (the ability's name, as protocol 3
+  says), one link per message as UTF-8 text. The desktop apps use the same
+  channel (`docs/protocols.md`), never tried with this app. Each link goes through
   core-links' `LinkPrompt` (a hostile one is refused before any prompt; three
   refused in a row close the channel and stop the grant) and is shown with the
   host and the full link, Open and Dismiss. Open starts an `ACTION_VIEW` Intent;
@@ -899,8 +898,7 @@ screen, real speech, a real phone.
 - **Quick Send, Shared Clipboard and Pick Up on a phone (#195-#197).** Run on the
   emulator only, from a Rust sender on the same laptop. Not done: a 1 GB folder
   both ways, the phone as the sender of files, clipboard text or links, a
-  password manager's copy on a real phone, and Pick Up from the desktop apps
-  (they have no Pick Up transport).
+  password manager's copy on a real phone, and Pick Up from the desktop apps.
 - **mDNS seen from a computer.** `NsdReceiverAdvertiser` registers (the log says
   so on the emulator), but a Linux `openplay list` finding a phone needs a real
   phone on the same Wi-Fi: issue #186's "done when" is **not** met yet.

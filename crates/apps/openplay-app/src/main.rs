@@ -250,6 +250,12 @@ impl App {
         {
             self.page = Page::Receive;
         }
+        if self.page != Page::Share
+            && self.sender.link_waits()
+            && ui.button("A link is waiting — show").clicked()
+        {
+            self.page = Page::Share;
+        }
         self.local_send.incoming_row(ui);
         if self.page == Page::Receive && self.sender.is_casting() {
             ui.label(
@@ -263,11 +269,18 @@ impl App {
     /// Whether another question is open. A program's question waits for it:
     /// two at once would have their buttons in the same place.
     fn asks_something_else(&self) -> bool {
-        self.sender.wants_code()
-            || self
-                .receiver
-                .as_ref()
-                .is_some_and(ReceiverWindow::wants_attention)
+        let receiver = self.receiver.as_ref();
+        another_question(
+            self.sender.wants_code(),
+            self.sender.link_waits(),
+            receiver.is_some_and(ReceiverWindow::wants_attention),
+        )
+    }
+
+    /// Whether another device controls this computer now.
+    fn is_controlled(&self) -> bool {
+        let receiver = self.receiver.as_ref();
+        receiver.is_some_and(ReceiverWindow::is_controlled)
     }
 
     /// Whether a program's question is on screen.
@@ -335,6 +348,7 @@ impl eframe::App for App {
         if let Some(receiver) = &mut self.receiver {
             receiver.poll_background(ctx);
         }
+        self.sender.set_controlled(self.is_controlled());
         self.handle_shortcuts(ctx);
 
         let fullscreen_video = self.page == Page::Receive
@@ -369,12 +383,19 @@ impl eframe::App for App {
         }
         self.show_shell(ctx);
         let covered = self.asks_something_else();
-        if self.local_send.question(ctx, covered) {
+        let controlled = self.is_controlled();
+        if self.local_send.question(ctx, covered, controlled) {
             // Where the session is shown, and the receiver's code is typed.
             self.page = Page::Share;
         }
         self.publish_tray_state(ctx);
     }
+}
+
+/// Whether a question of the two sides is open: a code to type, a link that
+/// waits for Open, or anything the receiver asks.
+fn another_question(code: bool, link: bool, receiver: bool) -> bool {
+    code || link || receiver
 }
 
 fn main() -> anyhow::Result<()> {

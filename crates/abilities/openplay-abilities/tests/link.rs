@@ -3,7 +3,9 @@
 use openplay_abilities::platform::fake::FakeUrlOpener;
 use openplay_abilities::platform::{ServiceError, UrlOpener};
 use openplay_abilities::{
-    validate_link, Ability, LinkError, LinkOutcome, LinkPrompt, OfferError, Scope, MAX_LINK_CHARS,
+    validate_link, Ability, LinkAnswer, LinkArrival, LinkError, LinkOutcome, LinkPipe, LinkPrompt,
+    LinkSendError, OfferError, Scope, MAX_BAD_LINKS_IN_A_ROW, MAX_LIMITED_LINKS_IN_A_ROW,
+    MAX_LINK_BYTES, MAX_LINK_CHARS,
 };
 use url::Url;
 
@@ -295,6 +297,8 @@ fn debug_and_errors_show_no_url() {
         format!("{o:?}"),
         format!("{p:?}"),
         format!("{link:?}"),
+        format!("{:?}", LinkArrival::Prompt(o.clone())),
+        format!("{:?}", LinkAnswer::Open(link.clone())),
         format!("{err:?}"),
         format!("{err}"),
         format!("{:?}", OfferError::InvalidLink(err)),
@@ -324,6 +328,56 @@ fn a_link_that_grows_when_normalised_is_refused_before_the_prompt() {
     let raw = format!("{GOOD}{}", "\u{0430}".repeat(1500));
     assert!(raw.chars().count() <= MAX_LINK_CHARS);
     assert_eq!(validate_link(&raw).unwrap_err(), LinkError::TooLong);
+}
+
+/// A host no name server could answer for is only there to fill the screen.
+#[test]
+fn a_host_longer_than_a_domain_name_can_be_is_refused() {
+    let longest = format!("{}org", "a.".repeat(125));
+    let over = format!("{longest}o");
+    assert_eq!((longest.len(), over.len()), (253, 254));
+    for ok in [
+        format!("https://{longest}/"),
+        format!("https://{longest}.:8080/"),
+    ] {
+        assert!(validate_link(&ok).is_ok(), "{ok}");
+    }
+    for bad in [
+        format!("https://{over}/"),
+        format!("https://{}org/", "a.".repeat(950)),
+    ] {
+        assert_eq!(validate_link(&bad).unwrap_err(), LinkError::TooLong);
+    }
+}
+
+/// Other ways to write an address of this computer or its network.
+#[test]
+fn the_prompt_warns_for_mapped_shared_and_one_word_addresses_too() {
+    let f = fixture(Scope::Session);
+    let warned = |raw: &str| {
+        let mut p = LinkPrompt::new();
+        let offer = p.offer(&f.abilities, LAPTOP, "Laptop", raw).unwrap();
+        offer.local_network_warning
+    };
+    for local in [
+        "http://[::ffff:127.0.0.1]/",
+        "http://[::ffff:192.168.0.1]/",
+        "http://100.64.0.1/",
+        "http://100.127.255.255/",
+        "http://[::ffff:100.64.0.1]/",
+        "http://router/",
+        "http://router./",
+    ] {
+        assert!(warned(local), "{local}");
+    }
+    for public in [
+        "http://[::ffff:8.8.8.8]/",
+        "http://100.63.255.255/",
+        "http://100.128.0.1/",
+        "https://example.org./",
+    ] {
+        assert!(!warned(public), "{public}");
+    }
 }
 
 #[test]
@@ -361,4 +415,148 @@ fn the_shown_host_has_the_port_and_local_addresses_are_flagged() {
         validate_link("http://[::1]:99/").unwrap().display_host(),
         "[::1]:99"
     );
+}
+
+// The `link` data channel: one message is one link.
+
+#[test]
+fn a_link_is_one_message_of_its_own_text() {
+    let mut f = fixture(Scope::Session);
+    let link = validate_link("https://EXAMPLE.org/a?b=c").unwrap();
+    let mut here = LinkPipe::new();
+    let message = here
+        .send(&f.abilities, LAPTOP, &link, f.clock.now())
+        .unwrap();
+    assert_eq!(message, b"https://example.org/a?b=c");
+
+    let mut there = LinkPipe::new();
+    let mut p = LinkPrompt::new();
+    let arrival = there.on_message(
+        &mut p,
+        &f.abilities,
+        LAPTOP,
+        "Laptop",
+        &message,
+        f.clock.now(),
+    );
+    let LinkArrival::Prompt(offer) = arrival else {
+        panic!("{arrival:?}");
+    };
+    assert_eq!(offer.host, "example.org");
+    assert_eq!(offer.url, "https://example.org/a?b=c");
+
+    // A second one while the first waits is dropped, and the first stays.
+    assert_eq!(
+        there.on_message(
+            &mut p,
+            &f.abilities,
+            LAPTOP,
+            "Laptop",
+            b"https://two.example/",
+            f.clock.now(),
+        ),
+        LinkArrival::Busy
+    );
+    let LinkAnswer::Open(opened) = p.answer(&f.abilities, offer.id, true) else {
+        panic!("not opened");
+    };
+    assert_eq!(opened, link);
+    assert_eq!(p.answer(&f.abilities, offer.id, true), LinkAnswer::Stale);
+
+    // Without the grant nothing leaves, and what arrives is dropped.
+    f.abilities.stop(LAPTOP, Ability::Link);
+    let now = f.clock.advance(60_000);
+    assert_eq!(
+        here.send(&f.abilities, LAPTOP, &link, now),
+        Err(LinkSendError::NotGranted)
+    );
+    assert_eq!(
+        there.on_message(&mut p, &f.abilities, LAPTOP, "Laptop", &message, now),
+        LinkArrival::Dropped
+    );
+    assert!(!p.is_pending());
+}
+
+#[test]
+fn hostile_messages_get_no_prompt_and_a_run_of_them_closes_the_channel() {
+    let mut f = fixture(Scope::Session);
+    let too_long = format!("{GOOD}{}", "a".repeat(MAX_LINK_CHARS));
+    let far_too_long = vec![b'a'; MAX_LINK_BYTES + 1];
+    let hostile: [&[u8]; 13] = [
+        b"javascript:alert(1)",
+        b"file:///etc/passwd",
+        b"data:text/html,<script>alert(1)</script>",
+        b"https://good.com@evil.com/",
+        "https://example.org/\u{202E}gpj.exe".as_bytes(),
+        "https://example.org/\u{200B}".as_bytes(),
+        b"https://example.org/a b",
+        b"https://example.org/\nhttps://two.example/",
+        b" https://example.org/",
+        too_long.as_bytes(),
+        &far_too_long,
+        &[0xff, 0xfe, 0x00],
+        b"",
+    ];
+    for message in hostile {
+        let mut pipe = LinkPipe::new();
+        let mut p = LinkPrompt::new();
+        let arrival = pipe.on_message(
+            &mut p,
+            &f.abilities,
+            LAPTOP,
+            "Laptop",
+            message,
+            f.clock.now(),
+        );
+        assert!(matches!(arrival, LinkArrival::Refused(_)), "{arrival:?}");
+        assert!(!p.is_pending());
+    }
+
+    let mut pipe = LinkPipe::new();
+    let mut p = LinkPrompt::new();
+    for n in 1..=MAX_BAD_LINKS_IN_A_ROW {
+        let now = f.clock.advance(60_000);
+        let arrival = pipe.on_message(&mut p, &f.abilities, LAPTOP, "Laptop", b"file:///x", now);
+        assert_eq!(
+            arrival == LinkArrival::CloseChannel { ask_again: false },
+            n == MAX_BAD_LINKS_IN_A_ROW,
+            "{n}"
+        );
+    }
+}
+
+#[test]
+fn a_flood_of_links_is_dropped_and_then_the_channel_closes() {
+    let f = fixture(Scope::Session);
+    let mut pipe = LinkPipe::new();
+    let mut p = LinkPrompt::new();
+    let link = validate_link(GOOD).unwrap();
+    let now = f.clock.now();
+    let mut results = Vec::new();
+    for _ in 0..(5 + MAX_LIMITED_LINKS_IN_A_ROW) {
+        let arrival = pipe.on_message(&mut p, &f.abilities, LAPTOP, "Laptop", GOOD.as_bytes(), now);
+        // Answered at once, so that it is the limit and not the open prompt
+        // that stops the next one.
+        if let LinkArrival::Prompt(offer) = &arrival {
+            p.answer(&f.abilities, offer.id, false);
+        }
+        results.push(arrival);
+    }
+    let prompts = |r: &[LinkArrival]| {
+        r.iter()
+            .filter(|a| matches!(a, LinkArrival::Prompt(_)))
+            .count()
+    };
+    assert_eq!((prompts(&results[..5]), prompts(&results[5..])), (5, 0));
+    assert_eq!(
+        results.last(),
+        Some(&LinkArrival::CloseChannel { ask_again: true })
+    );
+
+    // The sending end keeps to the same limit.
+    let mut out = LinkPipe::new();
+    for n in 0..6 {
+        let sent = out.send(&f.abilities, LAPTOP, &link, now);
+        assert_eq!(sent == Err(LinkSendError::RateLimited), n == 5, "{n}");
+    }
 }

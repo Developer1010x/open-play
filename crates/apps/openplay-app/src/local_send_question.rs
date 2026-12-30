@@ -1,7 +1,8 @@
 //! The question "send these files?" for a helper program's send
 //! (`local_send.rs`), and when its buttons can be pressed.
 //!
-//! Only a click on Send says yes. No key does, and no time.
+//! Only a click on Send says yes. No key does, and no time, and not while
+//! another device controls this computer: the click may be that device's.
 
 use std::time::{Duration, Instant};
 
@@ -35,11 +36,13 @@ impl QuestionWindow {
     }
 
     /// Draws `question`. `Some(true)` when Send was clicked, `Some(false)` for
-    /// "Do not send".
+    /// "Do not send". While this computer is `controlled` by another device,
+    /// only "Do not send" works.
     pub(crate) fn show(
         &mut self,
         ctx: &egui::Context,
         question: &Question<DiscoveredReceiver>,
+        controlled: bool,
         now: Instant,
     ) -> Option<bool> {
         if self.ticket != Some(question.ticket) {
@@ -64,7 +67,7 @@ impl QuestionWindow {
                 ui.set_width((screen.x - 60.0).clamp(300.0, 460.0));
                 ui.vertical_centered(|ui| {
                     self.what(ui, question, (screen.y - 400.0).clamp(80.0, 260.0));
-                    answer = self.buttons(ui, now);
+                    answer = self.buttons(ui, controlled, now);
                 });
             });
         // The buttons come alive without a move of the mouse.
@@ -156,7 +159,7 @@ impl QuestionWindow {
         );
     }
 
-    fn buttons(&mut self, ui: &mut egui::Ui, now: Instant) -> Option<bool> {
+    fn buttons(&mut self, ui: &mut egui::Ui, controlled: bool, now: Instant) -> Option<bool> {
         let armed = self.armed(now);
         if !self.end_seen {
             ui.label(RichText::new("Scroll to the end of the list to send.").color(theme::WARNING));
@@ -171,7 +174,7 @@ impl QuestionWindow {
                 "Send",
                 theme::SUCCESS,
                 size,
-                armed && self.end_seen,
+                armed && self.end_seen && !controlled,
             );
             ui.add_space(8.0);
             let refuse = theme::marked_button(
@@ -193,6 +196,13 @@ impl QuestionWindow {
                 answer = Some(true);
             }
         });
+        if controlled {
+            ui.label(
+                RichText::new("Locked while another device controls this computer.")
+                    .small()
+                    .color(theme::MUTED),
+            );
+        }
         answer
     }
 }
@@ -234,6 +244,7 @@ pub(crate) mod tests {
         window: QuestionWindow,
         now: Instant,
         focused: bool,
+        controlled: bool,
         /// What the last frame drew: each text and where.
         texts: Vec<(String, egui::Rect)>,
     }
@@ -248,6 +259,7 @@ pub(crate) mod tests {
                 window: QuestionWindow::default(),
                 now: Instant::now(),
                 focused: true,
+                controlled: false,
                 texts: Vec::new(),
             }
         }
@@ -265,7 +277,7 @@ pub(crate) mod tests {
             let mut answer = None;
             let output = self.ctx.run(input, |ctx| {
                 theme::block_button_keys(ctx);
-                let shown = self.window.show(ctx, q, self.now);
+                let shown = self.window.show(ctx, q, self.controlled, self.now);
                 answer = answer.or(shown);
             });
             self.texts.clear();
@@ -341,6 +353,27 @@ pub(crate) mod tests {
             screen.wait(1);
             screen.frame(&q, vec![]);
             assert_eq!(screen.click(&q, button), Some(expected), "{button}");
+        }
+    }
+
+    /// A device that controls this computer could press Send itself.
+    #[test]
+    fn send_is_locked_while_another_device_controls() {
+        const NOTE: &str = "Locked while another device controls this computer.";
+        for (button, controlled, expected) in [
+            ("Send", true, None),
+            ("Do not send", true, Some(false)),
+            ("Send", false, Some(true)),
+        ] {
+            let mut screen = Screen::new();
+            screen.controlled = controlled;
+            let q = question(1, 1);
+            screen.frame(&q, vec![]);
+            screen.frame(&q, vec![]);
+            screen.wait(1000);
+            screen.frame(&q, vec![]);
+            assert_eq!(screen.click(&q, button), expected, "{button}, {controlled}");
+            assert_eq!(screen.texts.iter().any(|(t, _)| t == NOTE), controlled);
         }
     }
 
