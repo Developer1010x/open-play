@@ -222,6 +222,35 @@ async fn accepted_upload(rig: &mut Rig, files: &[(&str, bool)], packed: &[u8]) -
     (status, rig.outcome().await)
 }
 
+/// A binary property list of a few kilobytes whose lists name one another
+/// again and again: `n` to the power of `levels` strings once unfolded.
+fn bomb(levels: usize, n: usize) -> Vec<u8> {
+    let mut out = b"bplist00".to_vec();
+    let mut offsets = vec![out.len()];
+    out.push(0xd1);
+    out.extend_from_slice(&((levels + 1) as u16).to_be_bytes());
+    out.extend_from_slice(&1u16.to_be_bytes());
+    for level in 1..=levels {
+        offsets.push(out.len());
+        out.extend_from_slice(&[0xaf, 0x11]);
+        out.extend_from_slice(&(n as u16).to_be_bytes());
+        for _ in 0..n {
+            out.extend_from_slice(&((level + 1) as u16).to_be_bytes());
+        }
+    }
+    offsets.push(out.len());
+    out.extend_from_slice(&[0x51, b'k']);
+    let table = out.len();
+    for o in &offsets {
+        out.extend_from_slice(&(*o as u32).to_be_bytes());
+    }
+    out.extend_from_slice(&[0, 0, 0, 0, 0, 0, 4, 2]);
+    out.extend_from_slice(&(offsets.len() as u64).to_be_bytes());
+    out.extend_from_slice(&0u64.to_be_bytes());
+    out.extend_from_slice(&(table as u64).to_be_bytes());
+    out
+}
+
 fn noise(len: usize) -> Vec<u8> {
     (0..len as u32)
         .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
@@ -624,7 +653,10 @@ async fn malformed_property_lists_raise_no_question() {
             400,
         ),
         ("/Ask", vec![0u8; 10_001], 413),
-        ("/Discover", b"hello".to_vec(), 400),
+        // The body of /Discover is never parsed, whatever it is.
+        ("/Discover", b"hello".to_vec(), 200),
+        ("/Discover", bomb(3, 400), 200),
+        ("/Ask", bomb(3, 400), 400),
         ("/Discover", vec![0u8; 70_000], 413),
         ("/Discover", b"".to_vec(), 200),
     ] {

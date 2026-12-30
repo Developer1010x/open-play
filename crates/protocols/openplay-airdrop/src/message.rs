@@ -3,11 +3,11 @@
 //! descriptions of the protocol and unconfirmed against an Apple device
 //! (see the crate README).
 
-use std::io::Cursor;
-
 use openplay_abilities::quick_send::sanitize_file_name;
 use openplay_protocol::check_name;
 use plist::{Dictionary, Value};
+
+use crate::bplist::{self, Node};
 
 /// Why a body was refused. Never holds what the sender sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -45,27 +45,15 @@ pub struct Offer {
     pub files: Vec<OfferedFile>,
 }
 
-/// A body must be a binary property list whose top object is a dictionary.
-/// XML and other forms the `plist` crate would also read are refused: the
-/// protocol does not use them.
-fn dictionary(body: &[u8]) -> Result<Dictionary, MessageError> {
-    if !body.starts_with(b"bplist00") {
-        return Err(MessageError::NotAPlist);
+/// The body of `/Ask` as a dictionary. It is read by our own bounded reader
+/// (`bplist.rs`), never by one that builds whatever the body describes: the
+/// body comes from a stranger, before any consent. XML and the other forms
+/// of a property list are refused: the protocol does not use them.
+fn dictionary(body: &[u8]) -> Result<Node, MessageError> {
+    match bplist::parse(body) {
+        Ok(node @ Node::Dict(_)) => Ok(node),
+        _ => Err(MessageError::NotAPlist),
     }
-    Value::from_reader(Cursor::new(body))
-        .ok()
-        .and_then(Value::into_dictionary)
-        .ok_or(MessageError::NotAPlist)
-}
-
-/// Checks the body of `/Discover`. Nothing in it is used: in the open
-/// "Everyone" mode the receiver answers the same to everyone. A body with
-/// no bytes is allowed.
-pub fn parse_discover(body: &[u8]) -> Result<(), MessageError> {
-    if body.is_empty() {
-        return Ok(());
-    }
-    dictionary(body).map(|_| ())
 }
 
 /// Reads the body of `/Ask`. `max_files` bounds the list before any name is
@@ -75,7 +63,7 @@ pub fn parse_ask(body: &[u8], max_files: usize) -> Result<Offer, MessageError> {
     let sender_name = match dict.get("SenderComputerName") {
         None => None,
         Some(v) => {
-            let name = v.as_string().ok_or(MessageError::BadSenderName)?;
+            let name = v.as_str().ok_or(MessageError::BadSenderName)?;
             check_name("SenderComputerName", name).map_err(|_| MessageError::BadSenderName)?;
             Some(name.to_string())
         }
@@ -92,10 +80,12 @@ pub fn parse_ask(body: &[u8], max_files: usize) -> Result<Offer, MessageError> {
     }
     let mut files: Vec<OfferedFile> = Vec::with_capacity(list.len());
     for entry in list {
-        let entry = entry.as_dictionary().ok_or(MessageError::BadFileEntry)?;
+        if !matches!(entry, Node::Dict(_)) {
+            return Err(MessageError::BadFileEntry);
+        }
         // The path in the archive when there is one, else the shown name.
         let raw = match entry.get("FileBomPath").or_else(|| entry.get("FileName")) {
-            Some(v) => v.as_string().ok_or(MessageError::BadFileEntry)?,
+            Some(v) => v.as_str().ok_or(MessageError::BadFileEntry)?,
             None => return Err(MessageError::BadFileEntry),
         };
         let raw = raw.strip_prefix("./").unwrap_or(raw);
@@ -105,7 +95,7 @@ pub fn parse_ask(body: &[u8], max_files: usize) -> Result<Offer, MessageError> {
         }
         let is_folder = match entry.get("FileIsDirectory") {
             None => false,
-            Some(v) => v.as_boolean().ok_or(MessageError::BadFileEntry)?,
+            Some(v) => v.as_bool().ok_or(MessageError::BadFileEntry)?,
         };
         files.push(OfferedFile { name, is_folder });
     }
@@ -269,9 +259,6 @@ mod tests {
             .to_writer_binary(&mut list)
             .unwrap();
         assert_eq!(parse_ask(&list, 100), Err(MessageError::NotAPlist));
-        assert_eq!(parse_discover(&list), Err(MessageError::NotAPlist));
-        assert_eq!(parse_discover(b""), Ok(()));
-        assert_eq!(parse_discover(&good), Ok(()));
 
         // Wrong types where a string, a list or a flag is expected.
         let mut dict = Dictionary::new();
@@ -294,13 +281,36 @@ mod tests {
         );
     }
 
+    /// A few kilobytes that would unfold into millions of objects are
+    /// refused at once, before anything is built from them.
+    #[test]
+    fn a_body_that_unfolds_is_refused_fast() {
+        let body = crate::bplist::tests::bomb(3, BOMB_N);
+        let started = std::time::Instant::now();
+        assert_eq!(parse_ask(&body, 100), Err(MessageError::NotAPlist));
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(500),
+            "took {:?}",
+            started.elapsed()
+        );
+    }
+    const BOMB_N: usize = 400;
+
     #[test]
     fn answers_are_binary_property_lists_with_no_identity() {
         let d = dictionary(&discover_answer("Den PC", "OpenPlay")).unwrap();
-        assert_eq!(d["ReceiverComputerName"].as_string(), Some("Den PC"));
-        assert_eq!(d["ReceiverModelName"].as_string(), Some("OpenPlay"));
-        assert!(!d.contains_key("ReceiverRecordData"));
-        let a = dictionary(&ask_answer("Den PC", "OpenPlay")).unwrap();
-        assert_eq!(a.len(), 2);
+        assert_eq!(
+            d.get("ReceiverComputerName").and_then(Node::as_str),
+            Some("Den PC")
+        );
+        assert_eq!(
+            d.get("ReceiverModelName").and_then(Node::as_str),
+            Some("OpenPlay")
+        );
+        assert_eq!(d.get("ReceiverRecordData"), None);
+        let Node::Dict(pairs) = dictionary(&ask_answer("Den PC", "OpenPlay")).unwrap() else {
+            panic!("not a dictionary");
+        };
+        assert_eq!(pairs.len(), 2);
     }
 }

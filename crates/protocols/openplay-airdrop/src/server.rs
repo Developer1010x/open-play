@@ -23,7 +23,7 @@ use crate::advertise::{random_service_id, AdvertiseError, Advertiser, DEFAULT_FL
 use crate::gate::{question, Gate, Outcome, Question, Turned};
 use crate::http::{Body, Conn, HttpError};
 use crate::limits::Limits;
-use crate::message::{ask_answer, discover_answer, parse_ask, parse_discover};
+use crate::message::{ask_answer, discover_answer, parse_ask};
 use crate::upload::{unpack, ChannelReader, SavedFile, UploadError};
 
 /// The port Apple's own receivers use. Any port works: it is in the mDNS
@@ -461,7 +461,10 @@ async fn discover<S: AsyncRead + AsyncWrite + Unpin>(
     shared: &Shared,
 ) -> Reply {
     let limits = &shared.limits;
-    let bytes = match small_body(
+    // The body is read to its end, so that the next request can follow, and
+    // thrown away unparsed: in "Everyone" mode nothing in it is used, and it
+    // comes from a stranger before any consent.
+    if let Err(reply) = small_body(
         conn,
         body,
         go,
@@ -470,11 +473,7 @@ async fn discover<S: AsyncRead + AsyncWrite + Unpin>(
     )
     .await
     {
-        Ok(bytes) => bytes,
-        Err(reply) => return reply,
-    };
-    if parse_discover(&bytes).is_err() {
-        return Reply::status(400);
+        return reply;
     }
     Reply::ok(discover_answer(&shared.computer_name, &shared.model_name))
 }

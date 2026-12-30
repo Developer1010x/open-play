@@ -19,6 +19,7 @@
 //! iPhone must confirm are listed in the crate README.
 
 pub mod advertise;
+mod bplist;
 pub mod cpio;
 mod gate;
 mod http;

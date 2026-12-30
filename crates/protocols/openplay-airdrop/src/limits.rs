@@ -13,7 +13,8 @@ pub struct Limits {
     pub max_head_bytes: usize,
     /// The body of `/Discover`.
     pub max_discover_bytes: usize,
-    /// The body of `/Ask` (it may hold a small picture of the file).
+    /// The body of `/Ask` (it may hold a small picture of the file). The
+    /// reader's own budget (`bplist.rs`) bounds what it can unfold into.
     pub max_ask_bytes: usize,
     /// One upload: the unpacked archive, and the packed bytes too.
     pub max_upload_bytes: u64,
@@ -56,7 +57,7 @@ impl Default for Limits {
             max_connections: 16,
             max_head_bytes: 8 * 1024,
             max_discover_bytes: 64 * 1024,
-            max_ask_bytes: 4 * 1024 * 1024,
+            max_ask_bytes: 512 * 1024,
             max_upload_bytes: 2 * 1024 * 1024 * 1024,
             max_files: 100,
             max_depth: 16,

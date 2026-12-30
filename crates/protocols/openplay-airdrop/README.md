@@ -27,7 +27,10 @@ Wi-Fi. This crate serves on whatever network interface its caller names:
 - **HTTPS** (rustls, a self-signed certificate the caller passes in;
   `CertificateManager::server_config` of `openplay-crypto` fits) on every address of the
   named interface and on no other: `POST /Discover`, `/Ask`, `/Upload`, several on one
-  connection, bodies as binary property lists (the `plist` crate, already in the tree).
+  connection, bodies as binary property lists. The body of `/Ask` comes from a stranger
+  before any consent, so it is read by our own reader with a fixed budget
+  (`src/bplist.rs`: 4096 objects, 8 levels); the `plist` crate only writes our answers.
+  The body of `/Discover` is never parsed.
 - **`/Ask` is the consent step.** It gives the caller a `Question`: the name the sender
   gave itself (always labelled as the sender's own choice), the sender's address, the
   checked file names and their count. It waits for `accept()` or `refuse()`.
@@ -54,7 +57,8 @@ Wi-Fi. This crate serves on whatever network interface its caller names:
 | Overwrite a file | Files are written to hidden `.part` names and moved with Quick Send's `install`, which never overwrites and never follows a link; a received folder is always a new folder | `upload.rs` |
 | Fill the disk or memory | 2 GiB in all (packed and unpacked), 100 files and 100 folders, 16 levels, 1024-byte paths, 200 unpacked bytes per packed byte after the first 1 MiB | `limits.rs`, `upload.rs` |
 | Leave half a transfer | A failed upload removes its half files and the folders it made | `upload.rs` |
-| Oversized or odd requests | Head 8 KiB and 48 headers, `/Discover` 64 KiB, `/Ask` 4 MiB and 100 entries, a length given twice or with chunking is refused | `http.rs`, `message.rs` |
+| Oversized or odd requests | Head 8 KiB and 48 headers, `/Discover` 64 KiB, `/Ask` 512 KiB and 100 entries, a length given twice or with chunking is refused | `http.rs`, `message.rs` |
+| A small property list that unfolds into gigabytes | Every object reached counts against 4096, every string byte copied against twice the body's size; `/Discover`'s body is not parsed | `bplist.rs` |
 | Hold connections | 16 connections; 20 s for the TLS handshake and for a small body, 60 s for a request head, 20 s of silence or 1 hour in all for an upload | `server.rs`, `limits.rs` |
 | Fake a name | The sender's name passes `check_name` (no hidden or direction-changing characters, 64 characters) and is shown as the sender's own claim | `message.rs`, `gate.rs` |
 
