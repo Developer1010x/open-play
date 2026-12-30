@@ -41,6 +41,9 @@ const BAD_NAME: &str = "OpenPlay does not take a file with such a name";
 const TOO_MANY: &str = "Too many files for one send (100 at most)";
 const TOO_BIG: &str = "The files are too big for one send (2 GB at most together)";
 
+/// The lowest port taken from the settings, as in `plugin.json`.
+const LOWEST_PORT: u16 = 1024;
+
 /// What the bridge thread waits for.
 pub enum Event {
     Host(HostLine),
@@ -187,15 +190,7 @@ impl<W: Write> Bridge<W> {
         if token.is_none() {
             log("No token in the settings, or not one of OpenPlay's");
         }
-        let port = values.get("port").and_then(|port| match port.as_u64() {
-            Some(port) => u16::try_from(port).ok(),
-            // A settings page may write a whole number as 7295.0.
-            None => port
-                .as_f64()
-                .filter(|port| port.fract() == 0.0 && (1.0..=65535.0).contains(port))
-                .map(|port| port as u16),
-        });
-        let port = port.filter(|&port| port != 0);
+        let port = port_in(values);
         if port.is_none() && values.contains_key("port") {
             log("The port in the settings is not a port; the usual one is used");
         }
@@ -471,5 +466,57 @@ fn words(reason: Reason) -> &'static str {
         Reason::CannotStart => "OpenPlay could not reach that receiver",
         Reason::NotSent => "The files were not sent. The OpenPlay window says why",
         Reason::Other => "OpenPlay could not send the files",
+    }
+}
+
+/// The port in the settings, if it is one.
+fn port_in(values: &Map<String, Value>) -> Option<u16> {
+    let port = values.get("port")?;
+    let port = match port.as_u64() {
+        Some(port) => u16::try_from(port).ok(),
+        // A settings page may write a whole number as 7295.0.
+        None => port
+            .as_f64()
+            .filter(|port| port.fract() == 0.0 && (0.0..=65535.0).contains(port))
+            .map(|port| port as u16),
+    };
+    // The manifest allows 1024 and up. Lower ones belong to the system's own
+    // services, which this plugin has no business to call.
+    port.filter(|&port| port >= LOWEST_PORT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_port_a_program_of_the_user_can_have_is_taken_from_the_settings() {
+        let port =
+            |value: Value| port_in(serde_json::json!({ "port": value }).as_object().unwrap());
+        assert_eq!(port(7295.into()), Some(7295));
+        assert_eq!(port(7295.0.into()), Some(7295));
+        assert_eq!(port(1024.into()), Some(1024));
+        assert_eq!(port(65535.into()), Some(65535));
+        // Below 1024 are the ports of the system's own services.
+        for bad in [
+            0.into(),
+            1.into(),
+            80.into(),
+            445.into(),
+            1023.into(),
+            1023.0.into(),
+        ] {
+            assert_eq!(port(bad), None);
+        }
+        for bad in [
+            65536.into(),
+            (-7295).into(),
+            7295.5.into(),
+            "7295".into(),
+            Value::Null,
+        ] {
+            assert_eq!(port(bad), None);
+        }
+        assert_eq!(port_in(&Map::new()), None);
     }
 }
