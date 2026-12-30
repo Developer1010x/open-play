@@ -265,6 +265,7 @@ class ReceiverScreen(
                 Ability.LINK -> text("Each link is shown to you first and opens only if you press Open.")
                 else -> null
             },
+            overInternet(q.viaRelay, clipboard = q.ability == Ability.CLIPBOARD),
             yesNo("Allow", "Deny", armed) { decide(it) },
         )
     }
@@ -277,6 +278,7 @@ class ReceiverScreen(
         *o.names.map { (name, size) -> text("$name (${bytes(size)})") }.toTypedArray(),
         if (o.count > o.names.size) text("and ${o.count - o.names.size} more") else null,
         text("Total ${bytes(o.total)}. Files are saved, never opened."),
+        overInternet(t.viaRelay),
         yesNo("Accept", "Decline", linksArmed(o.offer)) { yes ->
             linksAnswer(o.offer) { ReceiverController.decideTransfer(t.connection, o.offer, yes) }
         },
@@ -290,8 +292,17 @@ class ReceiverScreen(
         if (l.lookAlike) Node.Text(TextStyle.WARNING, "Careful: this address may imitate another one.") else null,
         if (l.localNetwork) text("This address is on this device or your local network.") else null,
         text("Nothing opens unless you press Open."),
+        overInternet(l.viaRelay),
         yesNo("Open", "Dismiss", linksArmed(l.id)) { yes -> linksAnswer(l.id) { ReceiverController.decideLink(l.id, yes) } },
     )
+
+    /** The warning on a question from a sender that came through a relay. */
+    private fun overInternet(viaRelay: Boolean, clipboard: Boolean = false): Node? =
+        if (viaRelay) {
+            Node.Text(TextStyle.WARNING, if (clipboard) ReachWording.CLIPBOARD_VIA_INTERNET else ReachWording.VIA_INTERNET)
+        } else {
+            null
+        }
 
     /** Progress, results, Send clipboard and Stop, for the page or the bar over the video. */
     private fun linksControls(links: LinksView): List<Node> {

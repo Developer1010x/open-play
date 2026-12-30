@@ -35,6 +35,8 @@ data class AbilityQuestion(
     val ability: Ability,
     /** core-abilities' sentence: "<name> wants to send you files". The name is the sender's, sanitised by the gate. */
     val text: String,
+    /** The sender came through a relay: the question says the cast is over the internet. */
+    val viaRelay: Boolean,
 )
 
 /** One ability one sender is allowed now, for its Stop button. */
@@ -47,7 +49,7 @@ data class GrantView(
 )
 
 /** The Quick Send transfer on screen: its sender and the stage it is at. */
-data class TransferView(val connection: ConnectionId, val sender: String, val stage: TransferStage)
+data class TransferView(val connection: ConnectionId, val sender: String, val stage: TransferStage, val viaRelay: Boolean)
 
 /** Where a Quick Send transfer is: offered, receiving, saving, saved, or ended without every file. */
 sealed interface TransferStage {
@@ -80,6 +82,8 @@ class LinkView(
     val url: String,
     val lookAlike: Boolean,
     val localNetwork: Boolean,
+    /** As [AbilityQuestion.viaRelay]. */
+    val viaRelay: Boolean,
 ) {
     override fun toString() = "LinkView { .. }"
 }

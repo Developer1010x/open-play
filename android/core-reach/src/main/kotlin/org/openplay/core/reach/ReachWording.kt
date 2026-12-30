@@ -25,6 +25,12 @@ object ReachWording {
     const val NO_STUN =
         "Without a STUN server the cast connects only if the two computers can already reach each other."
 
+    /** On a question from a sender that came through a relay (window/clipboard.rs). */
+    const val VIA_INTERNET = "This cast comes over the internet, through a relay."
+
+    /** The same on the clipboard question, the desktop's two sentences whole. */
+    const val CLIPBOARD_VIA_INTERNET = "$VIA_INTERNET Text sent in either direction crosses the internet."
+
     const val OFF_NOTE = "Reach is off and its ID no longer works."
 
     const val OFF_NOTE_CASTING =

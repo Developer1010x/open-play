@@ -33,6 +33,14 @@ class ReachWordingTest {
     }
 
     @Test
+    fun `what a relayed sender's questions say is the desktop's`() {
+        val source = File(repo, "crates/apps/openplay-receiver/src/window/clipboard.rs").readText()
+            .replace(Regex("""\\\r?\n\s*"""), "")
+        assertTrue(source.contains("\"${ReachWording.CLIPBOARD_VIA_INTERNET}\""))
+        assertTrue(ReachWording.CLIPBOARD_VIA_INTERNET.startsWith(ReachWording.VIA_INTERNET))
+    }
+
+    @Test
     fun `the status lines`() {
         val id = ReachId.random()
         assertEquals("New ID in 14:05", ReachWording.status(ReachView.Ready(id, 845_900), 0))
