@@ -84,6 +84,7 @@ async fn cast(target: &ReachTarget, typed: &str) -> anyhow::Result<Admission> {
         store: None,
         control: &control,
         status: &status,
+        files_only: false,
     };
     let answer = wait_for_session_accept(&connection.outgoing, &mut connection.incoming, handshake);
     tokio::time::timeout(STEP, answer).await.expect("stuck")

@@ -63,6 +63,9 @@ impl FileSend {
 struct Files {
     /// Files and folders the user chose, until the cast takes them.
     request: Option<Vec<PathBuf>>,
+    /// Files and folders chosen before there was a session (Quick Send
+    /// without a cast), until its link is up.
+    queued: Option<Vec<PathBuf>>,
     cancel: bool,
     status: FileSend,
     /// The cast is live and both ends carry data channels.
@@ -251,6 +254,26 @@ impl CastControl {
         live.files.request = Some(paths);
     }
 
+    /// Keeps files and folders chosen before there is a session, for Quick
+    /// Send without a cast, till [`Self::release_queued_files`].
+    pub fn queue_files(&self, paths: Vec<PathBuf>) {
+        let mut live = self.live();
+        live.files.status = FileSend::Preparing;
+        live.files.cancel = false;
+        live.files.queued = Some(paths);
+    }
+
+    /// Set by the session when its link is up: the files chosen before it
+    /// are now a request like one made during a cast. Dropped if a Cancel
+    /// got there first, or if the session cannot carry files.
+    pub fn release_queued_files(&self) {
+        let mut live = self.live();
+        let queued = live.files.queued.take();
+        if live.files.possible && live.files.status == FileSend::Preparing {
+            live.files.request = queued;
+        }
+    }
+
     /// Gives the chosen files to the cast, only once.
     pub fn take_file_request(&self) -> Option<Vec<PathBuf>> {
         self.live().files.request.take()
@@ -293,6 +316,7 @@ impl CastControl {
         live.files.possible = possible;
         if !possible {
             live.files.request = None;
+            live.files.queued = None;
         }
     }
 
@@ -530,6 +554,43 @@ mod tests {
         control.set_file_send(FileSend::Idle);
         control.send_files(files());
         control.set_files_possible(false);
+        assert_eq!(control.take_file_request(), None);
+    }
+
+    /// Quick Send without a cast: the files are chosen first, so they wait
+    /// for a session that does not exist yet.
+    #[test]
+    fn files_chosen_before_the_session_wait_for_it() {
+        let control = CastControl::new(None);
+        let files = || vec![PathBuf::from("/tmp/a.txt")];
+        control.queue_files(files());
+        assert!(!control.files_possible());
+        assert!(control.file_send().is_active());
+        // The receiver let us in, but the link is not up: not taken yet.
+        control.set_files_possible(true);
+        assert_eq!(control.take_file_request(), None);
+        // The link is up: the session takes them, once.
+        control.release_queued_files();
+        assert_eq!(control.take_file_request(), Some(files()));
+        control.release_queued_files();
+        assert_eq!(control.take_file_request(), None);
+
+        // A session that cannot carry files drops them.
+        let control = CastControl::new(None);
+        control.queue_files(files());
+        control.set_files_possible(false);
+        control.set_files_possible(true);
+        control.release_queued_files();
+        assert_eq!(control.take_file_request(), None);
+
+        // Cancel before the link was up: they are not sent after all.
+        let control = CastControl::new(None);
+        control.queue_files(files());
+        control.set_files_possible(true);
+        control.cancel_files();
+        assert!(control.take_files_cancel());
+        control.set_file_send(FileSend::NotSent("Cancelled.".into()));
+        control.release_queued_files();
         assert_eq!(control.take_file_request(), None);
     }
 

@@ -1,5 +1,6 @@
 //! Starting, polling and stopping casts from the window: which cast may start,
 //! the route to an OpenPlay receiver, and the status each cast reports.
+use std::path::PathBuf;
 use std::sync::mpsc as std_mpsc;
 use std::time::Duration;
 
@@ -25,7 +26,7 @@ pub(super) fn why_not(
     protocol: Protocol,
 ) -> Option<&'static str> {
     if active.iter().any(|(k, _)| *k == key) {
-        return Some("Already casting to this receiver");
+        return Some("Already casting or sending files to this receiver");
     }
     if active.len() >= MAX_SCREENS as usize {
         return Some("That is the most receivers at one time");
@@ -34,6 +35,17 @@ pub(super) fn why_not(
         return Some("Only one AirPlay and one Miracast cast can run at a time");
     }
     None
+}
+
+/// Whether files can be sent to this receiver with no cast ("Quick Send").
+///
+/// Only an OpenPlay receiver takes files. One reached through a relay is left
+/// out: its ID works once, and it was typed for a cast.
+pub(super) fn offers_quick_send(receiver: &DiscoveredReceiver) -> bool {
+    matches!(
+        receiver,
+        DiscoveredReceiver::OpenPlay(_) | DiscoveredReceiver::ManualOpenPlay { .. }
+    )
 }
 
 /// How to get to an OpenPlay receiver, or why we cannot.
@@ -108,7 +120,7 @@ impl SenderApp {
         }
         // Runs every frame, so every way a cast starts or ends gets here.
         self.dnd
-            .set_casting(self.config.do_not_disturb_while_casting && !self.casts.is_empty());
+            .set_casting(self.config.do_not_disturb_while_casting && self.is_casting());
         self.awake.set_casting(!self.casts.is_empty());
     }
     /// Pauses the Wi-Fi Direct Find scan during a cast which does not need it.
@@ -145,6 +157,25 @@ impl SenderApp {
     }
 
     pub(super) fn start_cast(&mut self, receiver: DiscoveredReceiver) {
+        self.start(receiver, None);
+    }
+
+    /// Quick Send without a cast: a session that carries only `paths`, and
+    /// is over when they are sent. The receiver asks its user as for a cast.
+    pub(super) fn start_quick_send(&mut self, receiver: DiscoveredReceiver, paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        if !offers_quick_send(&receiver) {
+            self.status = "Files can be sent only to an OpenPlay receiver on this network".into();
+            return;
+        }
+        self.start(receiver, Some(paths));
+    }
+
+    /// Starts a cast, or with `files` a session for those files only.
+    fn start(&mut self, receiver: DiscoveredReceiver, files: Option<Vec<PathBuf>>) {
+        let files_only = files.is_some();
         // P2P cast needs Find running for GO negotiation, all other casts get
         // disturbed by it. So decide before building any pipeline.
         #[cfg(target_os = "linux")]
@@ -178,18 +209,25 @@ impl SenderApp {
             // Only an OpenPlay cast takes it here: AirPlay has its own sound-only
             // path below, and Miracast has none.
             sound_only: self.sound_only
+                && !files_only
                 && cfg!(target_os = "linux")
                 && receiver.protocol() == Protocol::OpenPlay,
+            files_only,
         };
         // All casts must run on the app's own runtime, never one per cast. ashpd
         // caches its D-Bus connection for the whole process, and the task which reads
         // it dies with the runtime which created it. The next portal request would
         // then wait forever.
         let handle = self.tokio_rt.handle().clone();
-        let limit = self
-            .limit_enabled
+        // The time limit is for sharing. Sending files shares nothing, and
+        // ends by itself.
+        let limit = (self.limit_enabled && !files_only)
             .then(|| Duration::from_secs(u64::from(self.limit_minutes) * 60));
         let control = CastControl::new(limit);
+        // Chosen before there is a session: it takes them once it is up.
+        if let Some(paths) = files {
+            control.queue_files(paths);
+        }
         // Unbounded, so a cast thread never waits for the window to be drawn.
         let (tx, status_rx) = std_mpsc::channel::<String>();
         self.casts.push(Cast {
@@ -197,9 +235,15 @@ impl SenderApp {
             name: receiver.display_name().to_string(),
             protocol: receiver.protocol(),
             control: control.clone(),
-            status: "Starting capture...".to_string(),
+            status: if files_only {
+                "Connecting..."
+            } else {
+                "Starting capture..."
+            }
+            .to_string(),
             status_rx,
             code_input: String::new(),
+            files_only,
         });
         self.status.clear();
 
@@ -322,6 +366,32 @@ mod tests {
         assert!(why_not(&full, "6", Protocol::OpenPlay).is_some());
     }
 
+    /// Files without a cast go to OpenPlay receivers on this network or added
+    /// by address, and to nothing else.
+    #[test]
+    fn quick_send_is_offered_only_for_openplay_receivers_not_behind_a_relay() {
+        let ip: std::net::IpAddr = "192.168.1.5".parse().unwrap();
+        let manual = |protocol| DiscoveredReceiver::manual_ip(protocol, "Board".into(), ip, 7290);
+        let found = DiscoveredReceiver::OpenPlay(openplay_discovery::ReceiverInfo {
+            name: "board-1".into(),
+            display_name: "Board".into(),
+            addresses: vec![ip],
+            port: 7290,
+            fingerprint: "aabb".into(),
+            video_codecs: vec![],
+            resolution: String::new(),
+            max_fps: 60,
+        });
+        assert!(offers_quick_send(&found));
+        assert!(offers_quick_send(&manual(Protocol::OpenPlay)));
+        assert!(!offers_quick_send(&manual(Protocol::AirPlay)));
+        assert!(!offers_quick_send(&manual(Protocol::Miracast)));
+        let relay = crate::casting::ReachTarget::typed("relay.example.org", "0000-0000-000", "");
+        let reach = DiscoveredReceiver::reach(relay.expect("a well-formed ID"));
+        assert_eq!(reach.protocol(), Protocol::OpenPlay);
+        assert!(!offers_quick_send(&reach));
+    }
+
     /// What the network says must never lead to an unpinned connection.
     #[test]
     fn a_receiver_found_on_the_network_is_pinned_or_refused() {
@@ -356,6 +426,7 @@ mod tests {
             status: String::new(),
             status_rx: rx,
             code_input: String::new(),
+            files_only: false,
         }
     }
 

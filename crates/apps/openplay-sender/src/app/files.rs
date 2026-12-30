@@ -1,8 +1,11 @@
 //! Quick Send in the sender's window: choosing files for the receiver of a
-//! live OpenPlay cast, and showing how the sending goes.
+//! live OpenPlay cast, or for an OpenPlay receiver with no cast, and showing
+//! how the sending goes.
 //!
 //! Choosing is all that happens here. The receiver's user is asked twice
-//! before anything is saved there (`casting/openplay/files.rs`).
+//! before anything is saved there (`casting/openplay/files.rs`). With no
+//! cast the files are chosen first and the session for them starts after
+//! (`casts.rs`), so closing the chooser asks the receiver nothing.
 
 use std::path::PathBuf;
 
@@ -11,6 +14,16 @@ use openplay_ui as theme;
 
 use super::SenderApp;
 use crate::control::{CastControl, FileSend};
+use crate::receiver_list::DiscoveredReceiver;
+
+/// What the file chooser of "Quick Send" gave back, for a receiver with no cast.
+pub(super) enum Chosen {
+    /// The receiver it was opened for, and the files and folders chosen.
+    /// None, if the person closed the chooser.
+    Files(Box<DiscoveredReceiver>, Vec<PathBuf>),
+    /// The chooser could not be opened.
+    NoChooser,
+}
 
 impl SenderApp {
     /// Files dropped on the window go to the cast that can take files, if
@@ -37,11 +50,77 @@ impl SenderApp {
                     "Several casts can take files. Use \"Send files\" on the one you mean.".into();
             }
             (None, _) => {
-                self.status =
-                    "Files can be sent only during a cast to an OpenPlay receiver.".into();
+                self.status = "Dropped files go to a cast that can take files. With no cast, \
+                               select an OpenPlay receiver and use Quick Send."
+                    .into();
             }
         }
     }
+
+    /// "Quick Send" for the selected receiver, which has no cast: choose
+    /// first, and only then is the receiver asked anything.
+    pub(super) fn quick_send_row(&self, ui: &mut egui::Ui, receiver: &DiscoveredReceiver) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Quick Send").strong());
+            quick_send_buttons(ui, receiver, &self.quick_send_tx, self.tokio_rt.handle());
+        });
+    }
+
+    /// Takes what a chooser gave back, and starts the session for the files.
+    pub(super) fn poll_quick_send(&mut self) {
+        while let Ok(chosen) = self.quick_send_rx.try_recv() {
+            match chosen {
+                Chosen::Files(receiver, paths) => self.start_quick_send(*receiver, paths),
+                Chosen::NoChooser => {
+                    self.status = "The file chooser could not be opened.".into();
+                }
+            }
+        }
+    }
+}
+
+/// The chooser buttons of [`SenderApp::quick_send_row`]. What is chosen goes
+/// back to the window, which starts the session.
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn quick_send_buttons(
+    ui: &mut egui::Ui,
+    receiver: &DiscoveredReceiver,
+    chosen: &std::sync::mpsc::Sender<Chosen>,
+    rt: &tokio::runtime::Handle,
+) {
+    for (label, folder) in [("Send files...", false), ("Send a folder...", true)] {
+        if ui.button(label).clicked() {
+            let receiver = Box::new(receiver.clone());
+            let chosen = chosen.clone();
+            // On the app's own runtime, as in `choose_buttons`.
+            rt.spawn(async move {
+                let answer = match choose(folder).await {
+                    Ok(paths) => Chosen::Files(receiver, paths),
+                    Err(e) => {
+                        tracing::warn!(%e, "The file chooser could not be opened");
+                        Chosen::NoChooser
+                    }
+                };
+                // The window is gone if this fails, and nobody is waiting.
+                let _ = chosen.send(answer);
+            });
+        }
+    }
+}
+
+/// Elsewhere there is no chooser yet, and so no way to choose before a cast.
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn quick_send_buttons(
+    ui: &mut egui::Ui,
+    _receiver: &DiscoveredReceiver,
+    _chosen: &std::sync::mpsc::Sender<Chosen>,
+    _rt: &tokio::runtime::Handle,
+) {
+    ui.label(
+        RichText::new("needs a cast on this system")
+            .small()
+            .color(theme::MUTED),
+    );
 }
 
 /// The files line of one cast card: the buttons, or how the sending goes.

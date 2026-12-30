@@ -5,7 +5,7 @@ use std::time::Duration;
 use egui::{RichText, Vec2};
 use openplay_ui as theme;
 
-use super::casts::why_not;
+use super::casts::{offers_quick_send, why_not};
 use super::SenderApp;
 use crate::control::CastStats;
 use crate::receiver_list::Protocol;
@@ -59,6 +59,9 @@ impl SenderApp {
                 ui.horizontal(|ui| {
                     ui.spinner();
                     ui.label(RichText::new(&cast.name).strong());
+                    if cast.files_only {
+                        theme::badge(ui, "Quick Send", theme::ACCENT);
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button("Stop").clicked() {
                             stop = Some(index);
@@ -73,8 +76,14 @@ impl SenderApp {
                 if let Some(stats) = cast.control.stats() {
                     stats_row(ui, &stats);
                 }
-                super::files::files_row(ui, &cast.control, self.tokio_rt.handle());
-                super::clipboard::clipboard_row(ui, &cast.control, reading);
+                if !cast.files_only {
+                    super::files::files_row(ui, &cast.control, self.tokio_rt.handle());
+                    super::clipboard::clipboard_row(ui, &cast.control, reading);
+                } else if cast.control.files_possible() {
+                    // Till the receiver has let us in, the line above says
+                    // what is waited for. Nothing but files in this session.
+                    super::files::files_row(ui, &cast.control, self.tokio_rt.handle());
+                }
             });
         }
         if let Some(index) = stop {
@@ -111,12 +120,17 @@ impl SenderApp {
         if let Some(why) = why {
             ui.label(RichText::new(why).color(theme::MUTED));
         }
-        let text = if active.is_empty() {
+        // A session for files only is not a cast.
+        let casting = self.casts.iter().filter(|c| !c.files_only).count();
+        let text = if casting == 0 {
             "Start casting"
         } else {
             "Cast to this one also"
         };
         let ready = why.is_none();
+        if let Some(receiver) = selected.as_ref().filter(|r| ready && offers_quick_send(r)) {
+            self.quick_send_row(ui, receiver);
+        }
         if theme::marked_button(
             ui,
             theme::Mark::Play,
@@ -131,9 +145,10 @@ impl SenderApp {
                 self.start_cast(receiver);
             }
         }
-        let stop_all = match self.casts.len() {
-            0 => return,
-            1 => "Stop casting",
+        let stop_all = match (self.casts.len(), casting) {
+            (0, _) => return,
+            (_, 0) => "Stop sending files",
+            (1, _) => "Stop casting",
             _ => "Stop all",
         };
         if theme::marked_button(

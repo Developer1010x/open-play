@@ -31,8 +31,8 @@ use openplay_crypto::pairing::{self, CodeExchange, PairedStore, SessionKey, Side
 use openplay_miracast::session::{MiracastSession, SessionEvent as MiracastEvent};
 use openplay_pipeline::{
     probe_best_encoder, system_audio_source, AirPlaySenderPipeline, CaptureConfig, Crop,
-    EncoderType, MiracastSenderPipeline, Role, SdpKind, SenderPipeline, SoundSenderPipeline,
-    StreamCounters, WebRtcEvent, WebRtcPeer,
+    DataOnlyPipeline, EncoderType, MiracastSenderPipeline, Role, SdpKind, SenderPipeline,
+    SoundSenderPipeline, StreamCounters, WebRtcEvent, WebRtcPeer,
 };
 use openplay_protocol::{
     Capabilities, RejectReason, Resolution, SessionEndReason, SignalingMessage,
@@ -40,7 +40,7 @@ use openplay_protocol::{
 use openplay_signaling::SignalingClient;
 use url::Url;
 
-use crate::control::{CastControl, CastStats};
+use crate::control::{CastControl, CastStats, FileSend};
 
 use capture::{make_capture_config, select_encoder, sound_only_capture_config};
 
@@ -77,14 +77,22 @@ pub struct CastSettings {
     /// OpenPlay, and only on Linux. Use [`Self::effective`] before reading the
     /// video settings.
     pub sound_only: bool,
+    /// Quick Send without a cast: no picture and no sound, only the files
+    /// queued on the cast's `CastControl` (`queue_files`). Only for OpenPlay.
+    /// The session is over when the files are sent, or are not going to be.
+    pub files_only: bool,
 }
 
 impl CastSettings {
     /// The settings a cast really runs with. Sound Only needs the sound, and
-    /// has no picture, so the video-only settings are ignored.
+    /// has no picture, so the video-only settings are ignored. A files-only
+    /// session has neither.
     pub fn effective(mut self) -> Self {
-        if self.sound_only {
-            self.share_audio = true;
+        if self.files_only {
+            self.sound_only = false;
+        }
+        if self.sound_only || self.files_only {
+            self.share_audio = self.sound_only;
             self.crop = Crop::default();
             self.max_height = None;
             self.second_screen = false;
@@ -203,6 +211,7 @@ mod tests {
             second_screen: false,
             second_screen_size: Some((2560, 1440)),
             sound_only: false,
+            files_only: false,
         };
         // A mirror has a real screen, whose size nobody may change.
         assert_eq!(settings.virtual_size(), None);
@@ -230,6 +239,7 @@ mod tests {
             second_screen: true,
             second_screen_size: Some((2560, 1440)),
             sound_only: true,
+            files_only: false,
         };
         let effective = settings.clone().effective();
         assert!(effective.share_audio, "Sound Only must send the sound");
@@ -242,6 +252,17 @@ mod tests {
         let same = plain.clone().effective();
         assert!(!same.share_audio);
         assert_eq!(same.max_height, Some(720));
+
+        // Files only: no sound and no picture, whatever else was set.
+        let mut files = same;
+        files.files_only = true;
+        files.sound_only = true;
+        files.share_audio = true;
+        let files = files.effective();
+        assert!(!files.share_audio && !files.sound_only);
+        assert!(files.crop.is_none());
+        assert_eq!(files.max_height, None);
+        assert_eq!(files.virtual_size(), None);
     }
 
     #[test]

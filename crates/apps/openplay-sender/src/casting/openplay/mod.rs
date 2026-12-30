@@ -3,12 +3,14 @@
 //! - `connect`: reaching the receiver over TLS, pinned or not
 //! - `handshake`: the Allow wait and the code / remembered-device proof
 //! - `session`: the media pipeline and the WebRTC offer/ICE loop
-//! - `files`: Quick Send, sending files to the receiver of a live cast
+//! - `files`: Quick Send, sending files to the receiver of a live cast, or of
+//!   a session for files only (`CastSettings::files_only`)
 //! - `reach`: a receiver on another network, through a relay (EXPERIMENTAL)
 //! - `clipboard`: Shared Clipboard with the receiver of a live cast
 //! - `identity`: this sender's name and id, and where pairings are remembered
 //!
-//! This file holds the cast loop which reconnects when a session is lost.
+//! This file holds the cast loop which reconnects when a session is lost. A
+//! session for files only is never reconnected.
 
 mod clipboard;
 mod connect;
@@ -52,6 +54,8 @@ const STATUS_AWAITING_CONSENT: &str = "Waiting for Allow to be pressed on the re
 const STATUS_ENTER_CODE: &str = "Type the code shown on the receiver";
 const STATUS_CHECKING_CODE: &str = "Checking the code...";
 const STATUS_STREAMING: &str = "Casting";
+/// Quick Send without a cast: nothing is cast, so the card must not say so.
+const STATUS_FILES_CONNECTED: &str = "Connected, for files only";
 const STATUS_RECONNECTING: &str = "Connection lost — reconnecting...";
 
 /// Result of one session attempt, when it is not a final error.
@@ -101,6 +105,41 @@ fn reconnect_delay(failures: u32) -> std::time::Duration {
     std::time::Duration::from_secs((1u64 << failures.min(4)).min(10))
 }
 
+/// Makes every end of a files-only session the last one. A reconnect would
+/// put Allow on the receiver's screen again and send the files again, with
+/// nobody at this end having asked for it.
+fn only_once(
+    files_only: bool,
+    outcome: anyhow::Result<SessionOutcome>,
+) -> anyhow::Result<SessionOutcome> {
+    if !files_only {
+        return outcome;
+    }
+    match outcome {
+        Ok(
+            SessionOutcome::NotStarted(reason)
+            | SessionOutcome::Lost(reason)
+            | SessionOutcome::LostEarly(reason),
+        ) => Err(anyhow::anyhow!(reason)),
+        other => other,
+    }
+}
+
+/// The final status line of a files-only session. Like every final line it
+/// contains "ended", "failed" or "stopped", and it does not call it a cast.
+fn files_final_status(result: &anyhow::Result<()>, files: &FileSend) -> String {
+    match (result, files) {
+        (Err(e), _) if e.to_string().contains("stopped by user") => {
+            "Quick Send stopped".to_string()
+        }
+        (Err(e), _) => format!("Quick Send failed: {e}"),
+        (Ok(()), FileSend::Sent { files: 1 }) => "Quick Send ended: 1 file sent".to_string(),
+        (Ok(()), FileSend::Sent { files }) => format!("Quick Send ended: {files} files sent"),
+        (Ok(()), FileSend::NotSent(why)) => format!("Quick Send ended: {why}"),
+        (Ok(()), _) => "Quick Send ended".to_string(),
+    }
+}
+
 /// Sleeps for `delay`. Returns `false` immediately if Stop is pressed.
 async fn sleep_unless_stopped(delay: std::time::Duration, control: &CastControl) -> bool {
     let deadline = tokio::time::Instant::now() + delay;
@@ -136,8 +175,16 @@ pub async fn start_openplay_cast(
         return;
     }
 
+    // Files without a cast are for a receiver reached directly. A Reach ID
+    // works once, and it was typed for a cast.
+    if settings.files_only && target.is_reach() {
+        status_callback("Quick Send failed: files cannot be sent through a relay without a cast");
+        return;
+    }
+
     // Sound Only has no screen, so no screen-sharing dialog and no capture.
-    let mut capture = if settings.sound_only {
+    // The same for a files-only session.
+    let mut capture = if settings.sound_only || settings.files_only {
         None
     } else {
         status_callback("Starting screen capture...");
@@ -191,7 +238,7 @@ pub async fn start_openplay_cast(
         }
 
         let outcome = match task.await {
-            Ok(outcome) => Ok(target.last_word(outcome)),
+            Ok(outcome) => Ok(only_once(settings.files_only, target.last_word(outcome))),
             Err(e) => Err(e),
         };
         let capture_used = match outcome {
@@ -255,6 +302,13 @@ pub async fn start_openplay_cast(
     // Every branch must end with a message having "ended", "failed", "stopped" or
     // "error". The UI uses that to know the cast is over. Without it the Stop
     // button never goes away.
+    if settings.files_only {
+        if let Err(e) = &result {
+            info!(%e, "The files-only session did not finish");
+        }
+        status_callback(&files_final_status(&result, &control.file_send()));
+        return;
+    }
     match result {
         Ok(()) => status_callback("Casting ended"),
         Err(e) if e.to_string().contains("stopped by user") => status_callback("Casting stopped"),
@@ -294,6 +348,67 @@ mod tests {
         assert!(early.record_early_loss());
     }
 
+    /// A reconnect is a new request: Allow again on the receiver, and the
+    /// files again. A files-only session must end instead.
+    #[test]
+    fn a_files_only_session_does_not_reconnect() {
+        let ends = || {
+            [
+                SessionOutcome::NotStarted("busy".into()),
+                SessionOutcome::Lost("gone".into()),
+                SessionOutcome::LostEarly("gone early".into()),
+            ]
+        };
+        for end in ends() {
+            let error = only_once(true, Ok(end)).expect_err("it would reconnect");
+            assert!(["busy", "gone", "gone early"].contains(&error.to_string().as_str()));
+        }
+        // A cast is left as it is, and may reconnect.
+        for end in ends() {
+            assert!(only_once(false, Ok(end)).is_ok());
+        }
+        assert!(matches!(
+            only_once(true, Ok(SessionOutcome::Ended)),
+            Ok(SessionOutcome::Ended)
+        ));
+        let stopped = only_once(true, Err(anyhow::anyhow!("Casting stopped by user")));
+        assert_eq!(stopped.unwrap_err().to_string(), "Casting stopped by user");
+    }
+
+    /// The UI takes the session as over only on one of its end words, and a
+    /// files-only session never cast anything.
+    #[test]
+    fn the_last_line_of_a_files_only_session_says_what_became_of_the_files() {
+        let sent = |files| FileSend::Sent { files };
+        let declined = FileSend::NotSent("The files were declined on the receiver.".into());
+        let lines = [
+            files_final_status(&Ok(()), &sent(1)),
+            files_final_status(&Ok(()), &sent(3)),
+            files_final_status(&Ok(()), &declined),
+            files_final_status(&Ok(()), &FileSend::Idle),
+            files_final_status(&Err(anyhow::anyhow!("Casting stopped by user")), &sent(1)),
+            files_final_status(&Err(anyhow::anyhow!("no route")), &FileSend::Preparing),
+        ];
+        assert_eq!(
+            lines,
+            [
+                "Quick Send ended: 1 file sent",
+                "Quick Send ended: 3 files sent",
+                "Quick Send ended: The files were declined on the receiver.",
+                "Quick Send ended",
+                "Quick Send stopped",
+                "Quick Send failed: no route",
+            ]
+        );
+        for line in lines {
+            let lower = line.to_lowercase();
+            assert!(["ended", "failed", "stopped"]
+                .iter()
+                .any(|w| lower.contains(w)));
+            assert!(!lower.contains("cast"), "{line}");
+        }
+    }
+
     #[tokio::test]
     async fn stop_interrupts_the_wait_before_a_reconnect() {
         let started = std::time::Instant::now();
@@ -313,6 +428,7 @@ mod tests {
             STATUS_ENTER_CODE,
             STATUS_CHECKING_CODE,
             STATUS_STREAMING,
+            STATUS_FILES_CONNECTED,
             STATUS_RECONNECTING,
         ] {
             for word in ["ended", "failed", "stopped", "error"] {

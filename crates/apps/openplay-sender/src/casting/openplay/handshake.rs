@@ -29,6 +29,8 @@ pub(super) struct Handshake<'a> {
     pub(super) store: Option<&'a PairedStore>,
     pub(super) control: &'a CastControl,
     pub(super) status: &'a mpsc::UnboundedSender<&'static str>,
+    /// The request was for files only, so a refusal is worded for that.
+    pub(super) files_only: bool,
 }
 
 /// Progress of the handshake.
@@ -66,6 +68,7 @@ pub(super) async fn wait_for_session_accept(
         store,
         control,
         status,
+        files_only,
     } = handshake;
     let mut proof = Proof::NotAsked;
     let closed = || {
@@ -187,7 +190,12 @@ pub(super) async fn wait_for_session_accept(
             }
             SignalingMessage::SessionReject {
                 reason: RejectReason::Busy,
-            } => return Ok(Admission::NotNow(describe_rejection(&RejectReason::Busy))),
+            } => {
+                return Ok(Admission::NotNow(describe_rejection(
+                    &RejectReason::Busy,
+                    files_only,
+                )))
+            }
             SignalingMessage::SessionReject { reason } => {
                 // The secret is useless now. Next cast will ask for a code.
                 if let (RejectReason::NotPaired, Some(store)) = (&reason, store) {
@@ -195,7 +203,10 @@ pub(super) async fn wait_for_session_accept(
                         warn!(%e, "Could not forget the old pairing");
                     }
                 }
-                return Err(anyhow::anyhow!("{}", describe_rejection(&reason)));
+                return Err(anyhow::anyhow!(
+                    "{}",
+                    describe_rejection(&reason, files_only)
+                ));
             }
             other => {
                 debug!(msg = ?std::mem::discriminant(&other), "Ignoring pre-session message");
@@ -204,9 +215,30 @@ pub(super) async fn wait_for_session_accept(
     }
 }
 
-/// Converts a rejection into a message for the user.
-fn describe_rejection(reason: &RejectReason) -> String {
+/// Converts a rejection into a message for the user. `files_only` is whether
+/// the request was for Quick Send without a cast.
+fn describe_rejection(reason: &RejectReason, files_only: bool) -> String {
+    // What to do next, where the text says it.
+    let again = if files_only {
+        "Send the files again"
+    } else {
+        "Cast again"
+    };
     match reason {
+        RejectReason::Busy if files_only => "The receiver cannot take files right now. \
+             It may be busy with another device, \
+             or making you wait after a refused try. \
+             Wait a little and send them again"
+            .to_string(),
+        // A files-only request names no codec. A receiver from before such
+        // requests sees only that, and one without data channels answers the
+        // same way: neither can take files on their own.
+        RejectReason::NoCompatibleCodecs if files_only => {
+            "This receiver cannot take files without a cast. It needs a newer OpenPlay".to_string()
+        }
+        RejectReason::Denied if files_only => {
+            "The person at the receiver declined the files".to_string()
+        }
         // The receiver answers `Busy` for several causes and does not say which:
         // another device has the screen or the prompt, or this one was refused a
         // moment ago and has to wait. So the text names both.
@@ -220,10 +252,10 @@ fn describe_rejection(reason: &RejectReason) -> String {
         }
         RejectReason::NoCompatibleCodecs => "Receiver does not support H.264".to_string(),
         RejectReason::NotPaired => {
-            "The old pairing did not match. Cast again and type the new code".to_string()
+            format!("The old pairing did not match. {again} and type the new code")
         }
         RejectReason::Denied => "The person at the receiver declined the cast".to_string(),
-        RejectReason::WrongCode => "Wrong code. Cast again to get a new one".to_string(),
+        RejectReason::WrongCode => format!("Wrong code. {again} to get a new one"),
     }
 }
 
@@ -232,7 +264,10 @@ mod tests {
     use super::*;
 
     /// Gives `replies` to the handshake of a sender which has no secret.
-    async fn admission_for(replies: Vec<SignalingMessage>) -> anyhow::Result<Admission> {
+    async fn admission(
+        replies: Vec<SignalingMessage>,
+        files_only: bool,
+    ) -> anyhow::Result<Admission> {
         let (tx, mut rx) = mpsc::channel(4);
         for reply in replies {
             tx.send(reply).await.expect("queue the reply");
@@ -247,8 +282,58 @@ mod tests {
             store: Some(&PairedStore::new(dir.path().join("paired.json"))),
             control: &CastControl::new(None),
             status: &status,
+            files_only,
         };
         wait_for_session_accept(&outgoing, &mut rx, handshake).await
+    }
+
+    async fn admission_for(replies: Vec<SignalingMessage>) -> anyhow::Result<Admission> {
+        admission(replies, false).await
+    }
+
+    /// An older receiver, or one without data channels, refuses a files-only
+    /// request for its missing codec. The person must not read about H.264.
+    #[tokio::test]
+    async fn a_files_only_refusal_is_about_files_and_not_about_the_picture() {
+        let no_codecs = || {
+            vec![SignalingMessage::SessionReject {
+                reason: RejectReason::NoCompatibleCodecs,
+            }]
+        };
+        let text = admission(no_codecs(), true)
+            .await
+            .expect_err("a refusal is final")
+            .to_string();
+        assert!(text.contains("cannot take files without a cast"), "{text}");
+        assert!(text.contains("newer OpenPlay"), "{text}");
+        assert!(!text.contains("H.264"), "{text}");
+
+        // A cast is told what it was told before.
+        let text = admission(no_codecs(), false)
+            .await
+            .expect_err("a refusal is final")
+            .to_string();
+        assert_eq!(text, "Receiver does not support H.264");
+
+        let denied = vec![SignalingMessage::SessionReject {
+            reason: RejectReason::Denied,
+        }];
+        let text = admission(denied, true).await.unwrap_err().to_string();
+        assert!(!text.contains("cast"), "{text}");
+
+        // Nothing a files-only sender is told is about casting.
+        for reason in [
+            RejectReason::Busy,
+            RejectReason::NotPaired,
+            RejectReason::WrongCode,
+        ] {
+            let text = describe_rejection(&reason, true);
+            assert!(!text.to_lowercase().contains("cast"), "{text}");
+        }
+        assert_eq!(
+            describe_rejection(&RejectReason::WrongCode, false),
+            "Wrong code. Cast again to get a new one"
+        );
     }
 
     /// Reconnect must not become a way to keep troubling someone who said no.
@@ -339,6 +424,7 @@ mod tests {
             store: Some(&store),
             control: &control,
             status: &status,
+            files_only: false,
         };
 
         let receiver = async {
