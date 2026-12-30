@@ -42,7 +42,9 @@ impl TryFrom<Value> for SendId {
 }
 
 /// One line from NekoDrop. Fields this plugin has no use for are not read.
-#[derive(Debug, Deserialize)]
+// No `Debug`: a `config` line holds the token and a `send` line the paths,
+// and neither may reach a log by way of `{:?}`.
+#[derive(Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 pub enum HostLine {
     /// The settings of the plugin. The first line, by the documentation.
