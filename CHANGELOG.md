@@ -63,6 +63,7 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 
 ### Fixed
 
+- **Ending a cast could crash or hang OpenPlay while an ability was in use** (#228; found and tested in one process on one Mac and one Linux laptop, not yet run on Windows, where the crash was first seen). Three faults in GStreamer 1.28 are avoided: a rare crash when a cast with open channels (Quick Send, Shared Clipboard, touch control) ends; a rarer one when one cast ends as another starts; and, seen only on the Mac, a stop in the middle of a file that never finished and filled the memory.
 - **"Send clipboard" pressed while the window is hidden (macOS)** (#240): the
   text was asked for in a way that needs two more drawn frames, and macOS draws
   a hidden window only every few seconds, so OpenPlay gave up first. A press

@@ -5,6 +5,7 @@ use gstreamer as gst;
 use gstreamer::prelude::*;
 use tracing::{debug, error, info};
 
+use crate::webrtc::stop_pipeline;
 use crate::PipelineError;
 
 /// OpenPlay sender pipeline that sends no picture and no sound. There is no
@@ -62,8 +63,7 @@ impl DataOnlyPipeline {
 
     /// Sets the pipeline to Null, which stops it.
     pub fn stop(&self) -> Result<()> {
-        self.pipeline
-            .set_state(gst::State::Null)
+        stop_pipeline(&self.pipeline, &self.webrtcbin)
             .map_err(|e| PipelineError::StateChange(format!("Failed to stop pipeline: {e}")))?;
         info!("Data-only sender pipeline stopped");
         Ok(())
@@ -83,7 +83,7 @@ impl DataOnlyPipeline {
 
 impl Drop for DataOnlyPipeline {
     fn drop(&mut self) {
-        if let Err(e) = self.pipeline.set_state(gst::State::Null) {
+        if let Err(e) = stop_pipeline(&self.pipeline, &self.webrtcbin) {
             error!("Failed to stop pipeline on drop: {e}");
         }
     }
