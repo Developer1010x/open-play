@@ -240,7 +240,7 @@ impl SenderApp {
             remark(
                 ui,
                 "Choose the size of the other screen, and the picture is sharp there. It \
-                 shows its size under Second screen in its controls.",
+                 shows its size under Second Screen in its controls.",
             );
         }
         ui.separator();

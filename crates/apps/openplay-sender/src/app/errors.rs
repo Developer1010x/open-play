@@ -374,7 +374,7 @@ static TABLE: &[Row] = &[
     ),
     row(
         "stopped files from this device",
-        "The person at the other screen stopped the files.",
+        "The person at the other screen turned off files from this computer.",
         "Ask them before you send them again.",
     ),
     row(
@@ -384,7 +384,7 @@ static TABLE: &[Row] = &[
     ),
     row(
         "Cancelled on the receiver",
-        "The person at the other screen stopped the files.",
+        "The person at the other screen cancelled the files.",
         "Ask them before you send them again.",
     ),
     row(
@@ -415,7 +415,7 @@ static TABLE: &[Row] = &[
     ),
     row(
         "stopped sharing clipboards",
-        "The person at the other screen stopped sharing the clipboard.",
+        "The person at the other screen turned off sharing the clipboard.",
         "Press Share clipboard to ask again.",
     ),
     row(
@@ -620,22 +620,22 @@ static TABLE: &[Row] = &[
     ),
     row(
         "WebRTC event channel closed",
-        "OpenPlay had a fault and stopped sharing.",
+        "OpenPlay had a fault and no longer shares.",
         RESTART,
     ),
     row(
         "internal error",
-        "OpenPlay had a fault and stopped sharing.",
+        "OpenPlay had a fault and no longer shares.",
         RESTART,
     ),
     row(
         "Casting error",
-        "OpenPlay had a fault and stopped sharing.",
+        "OpenPlay had a fault and no longer shares.",
         RESTART,
     ),
     row(
         "ended unexpectedly",
-        "OpenPlay had a fault and stopped sharing.",
+        "OpenPlay had a fault and no longer shares.",
         RESTART,
     ),
     row(
@@ -686,13 +686,13 @@ pub(super) enum Over {
 /// What to say about the last status of the cast to `name`.
 pub(super) fn over(name: &str, raw: &str) -> Over {
     let news = match raw {
-        "Casting stopped" | "Casting stopped by user" => format!("Stopped sharing to {name}."),
+        "Casting stopped" | "Casting stopped by user" => format!("No longer sharing to {name}."),
         "Casting ended" | "Sound ended" => format!("Sharing to {name} is over."),
         "Casting ended: time limit reached" => {
             format!("Sharing to {name} is over: the time you set is up.")
         }
         "Quick Send stopped" | "Quick Send ended: Cancelled." => {
-            format!("Stopped sending files to {name}.")
+            format!("No longer sending files to {name}.")
         }
         "Quick Send ended" => format!("Sending files to {name} is over."),
         _ => match raw.strip_prefix("Quick Send ended: ") {
@@ -924,7 +924,7 @@ mod tests {
     #[test]
     fn a_wanted_end_is_news_and_any_other_a_problem_with_the_raw_text_kept_apart() {
         for (raw, said) in [
-            ("Casting stopped", "Stopped sharing to TV."),
+            ("Casting stopped", "No longer sharing to TV."),
             ("Casting ended", "Sharing to TV is over."),
             (
                 "Casting ended: time limit reached",
@@ -984,12 +984,36 @@ mod tests {
 
     #[test]
     fn a_running_cast_is_never_told_as_one_that_is_over() {
-        for (_, text) in LIVE {
+        // Also what its card says of files and the clipboard, and what is said of
+        // another cast while this one goes on.
+        let news = [
+            "Casting stopped",
+            "Casting ended",
+            "Casting ended: time limit reached",
+            "Quick Send stopped",
+            "Quick Send ended",
+            "Quick Send ended: 1 file sent",
+        ]
+        .map(|raw| match over("TV", raw) {
+            Over::News(news) => news,
+            Over::Problem(p) => panic!("{p:?}"),
+        });
+        let mut wrong = Vec::new();
+        for text in LIVE
+            .iter()
+            .map(|(_, text)| *text)
+            .chain(TABLE.iter().flat_map(|row| [row.what, row.next]))
+            .chain(news.iter().map(String::as_str))
+        {
             let lower = text.to_lowercase();
-            for word in ["ended", "failed", "stopped", "error"] {
-                assert!(!lower.contains(word), "{text:?}");
+            if ["ended", "failed", "stopped", "error"]
+                .iter()
+                .any(|w| lower.contains(w))
+            {
+                wrong.push(text);
             }
         }
+        assert!(wrong.is_empty(), "{wrong:#?}");
         let control = CastControl::new(None);
         let (heading, text) = live(&control, false, "Connecting to OpenPlay receiver...");
         assert_eq!((heading, text.as_str()), ("Connecting to", "Connecting..."));
