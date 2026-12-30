@@ -35,8 +35,9 @@ openplay-receiver --config /path/to/config.toml
   with **More** closed.
 - When something went wrong the page says what happened and what to do; the
   reason as the program words it is under **Details**, and in the log.
-- Text and buttons grow with a large window. A page or question that is higher
-  than the window scrolls.
+- Text and buttons grow with a large window. A page that is higher than the
+  window scrolls. Of a question only the answers scroll: the name and every
+  warning stay in sight.
 - **Allow**, then read out or type the code on the sender. "Remember this device"
   skips the code next time, never the Allow button.
 - **Forget remembered devices** appears under **More** when something is
