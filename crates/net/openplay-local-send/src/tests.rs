@@ -490,6 +490,30 @@ fn no_other_program_can_share_the_port() {
     rig.connect();
 }
 
+/// Two OpenPlay apps with different ports have one data folder.
+#[test]
+fn another_endpoint_that_starts_leaves_the_bytes_of_this_one() {
+    let rig = rig();
+    let mut raw = allowed(&rig, &json!([{"name": "a.txt", "size": 3}]));
+    raw.data(7, 0, b"ab");
+    until("the bytes", || {
+        rig.endpoint().incoming().filter(|i| i.done == 2)
+    });
+    let other: Endpoint<String> = Endpoint::start(
+        rig.runtime.handle(),
+        0,
+        Token::generate(),
+        rig.root.path().to_path_buf(),
+        || {},
+    )
+    .unwrap();
+    assert_ne!(other.port(), rig.port);
+    raw.data(7, 0, b"c");
+    assert_eq!(raw.line().unwrap()["state"], "sending");
+    let arrived = rig.endpoint().take_arrived().unwrap();
+    assert_eq!(std::fs::read(&arrived.files.paths()[0]).unwrap(), b"abc");
+}
+
 #[test]
 fn off_is_off_and_on_again_gets_the_same_port() {
     let mut rig = rig();

@@ -14,7 +14,7 @@ use tokio::task::{JoinHandle, JoinSet};
 use tracing::info;
 
 use crate::connection;
-use crate::spool::sweep;
+use crate::spool::sweep_port;
 use crate::state::{Arrived, Incoming, Peer, Question, Report, State, Ticket};
 use crate::token::Token;
 
@@ -128,8 +128,8 @@ impl<P: Clone + Send + 'static> Endpoint<P> {
             listen(port)?
         };
         let port = listener.local_addr()?.port();
-        // With the port ours, no other endpoint is using these folders.
-        sweep(&root, Duration::ZERO);
+        // With the port ours, no other endpoint is using the folders for it.
+        sweep_port(&root, port);
         let shared = Arc::new(Shared {
             state: Mutex::new(State::new(token, Instant::now())),
             wake: Box::new(wake),

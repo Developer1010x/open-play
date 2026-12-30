@@ -139,7 +139,8 @@ What it does:
   names, so links, network paths and "does this file exist" play no part.
 - The bytes wait in a private folder with a random name in the local data
   folder. It is deleted when the send is over, for whatever reason. What a
-  killed run left is deleted when this is next switched on, or after a day.
+  killed run left is deleted when this is next switched on with the same port,
+  or after a day.
 - A program is told receivers' names and nothing else about them: no address,
   no certificate, no key. Only receivers found on the network, not those added
   by address, none behind a relay. A failure is a word from the list above.

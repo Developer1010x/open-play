@@ -902,7 +902,7 @@ mod tests {
         assert!(rig.state.ready(question.ticket, rig.now));
         assert!(matches!(side.next(), Some(ServerMessage::Ready { id: 1 })));
         let root = tempfile::tempdir().unwrap();
-        let spool = crate::spool::Spool::create(root.path()).unwrap();
+        let spool = crate::spool::Spool::create(root.path(), 7295).unwrap();
         rig.state
             .arrived(question.ticket, SpooledFiles::new(spool, vec![]), rig.now);
         assert_eq!(rig.state.take_arrived().unwrap().target, "first");
@@ -1174,7 +1174,7 @@ mod tests {
         assert!(rig.state.received(ticket, 1, rig.now));
         assert_eq!(rig.state.incoming().unwrap().done, 2);
         let root = tempfile::tempdir().unwrap();
-        let spool = crate::spool::Spool::create(root.path()).unwrap();
+        let spool = crate::spool::Spool::create(root.path(), 7295).unwrap();
         rig.state
             .arrived(ticket, SpooledFiles::new(spool, vec![]), rig.now);
         assert_eq!(side.ended(), (SendState::Sending, None));

@@ -288,7 +288,7 @@ async fn begin<P: Clone + Send + 'static>(
     id: u64,
     files: Arc<[FileItem]>,
 ) -> Option<Upload> {
-    let mut upload = match Spool::create(&shared.root) {
+    let mut upload = match Spool::create(&shared.root, shared.port) {
         Ok(spool) => Upload::new(ticket, id, files, spool),
         Err(e) => {
             warn!(kind = ?e.kind(), "No folder could be made for a local send");

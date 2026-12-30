@@ -10,7 +10,8 @@ use std::time::Duration;
 use openplay_crypto::pairing::random_hex;
 use tracing::{info, warn};
 
-/// Start of the name of every such folder, and of nothing else.
+/// Start of the name of every such folder, and of nothing else. The port and
+/// 64 random digits follow.
 const PREFIX: &str = "local-send-spool-";
 
 /// The folder of one send. Dropping it deletes it.
@@ -19,10 +20,11 @@ pub(crate) struct Spool {
 }
 
 impl Spool {
-    /// Makes a new folder in `root`. It is an error if the name is taken.
-    pub(crate) fn create(root: &Path) -> io::Result<Self> {
+    /// Makes a new folder in `root` for the endpoint on `port`. It is an error
+    /// if the name is taken.
+    pub(crate) fn create(root: &Path, port: u16) -> io::Result<Self> {
         fs::create_dir_all(root)?;
-        let dir = root.join(format!("{PREFIX}{}", random_hex()));
+        let dir = root.join(format!("{PREFIX}{port}-{}", random_hex()));
         private_dir(&dir)?;
         Ok(Self { dir })
     }
@@ -94,6 +96,16 @@ impl std::fmt::Debug for SpooledFiles {
 /// if nothing was put in them for `older_than`. Returns how many went. Only a
 /// real folder (never a link) named exactly as this file names one is touched.
 pub fn sweep(root: &Path, older_than: Duration) -> usize {
+    sweep_if(root, older_than, |_| true)
+}
+
+/// [`sweep`] for the folders of one port, of any age. Only for who has that
+/// port: another OpenPlay with another port may be using its own.
+pub(crate) fn sweep_port(root: &Path, port: u16) -> usize {
+    sweep_if(root, Duration::ZERO, |other| other == port)
+}
+
+fn sweep_if(root: &Path, older_than: Duration, port: impl Fn(u16) -> bool) -> usize {
     let Ok(entries) = fs::read_dir(root) else {
         return 0;
     };
@@ -103,7 +115,10 @@ pub fn sweep(root: &Path, older_than: Duration) -> usize {
             .file_name()
             .to_str()
             .and_then(|name| name.strip_prefix(PREFIX))
-            .is_some_and(crate::token::is_hex_64);
+            .and_then(|rest| rest.split_once('-'))
+            .is_some_and(|(of, random)| {
+                of.parse().is_ok_and(&port) && crate::token::is_hex_64(random)
+            });
         let old = || {
             fs::symlink_metadata(entry.path()).is_ok_and(|meta| {
                 meta.is_dir()
@@ -131,7 +146,7 @@ mod tests {
     fn a_spool_is_private_never_overwrites_and_goes_with_its_value() {
         let root = tempfile::tempdir().unwrap();
         let root = root.path().join("not there yet");
-        let spool = Spool::create(&root).unwrap();
+        let spool = Spool::create(&root, 7295).unwrap();
         let (mut file, path) = spool.create_file(0, "a.txt").unwrap();
         file.write_all(b"one").unwrap();
         // The same place again is an error, and the file stays as it was.
@@ -159,7 +174,7 @@ mod tests {
     fn a_link_in_the_place_of_a_file_is_not_followed() {
         let root = tempfile::tempdir().unwrap();
         let outside = root.path().join("outside");
-        let spool = Spool::create(root.path()).unwrap();
+        let spool = Spool::create(root.path(), 7295).unwrap();
         fs::create_dir(spool.dir.join("0")).unwrap();
         std::os::unix::fs::symlink(&outside, spool.dir.join("0/a.txt")).unwrap();
         assert!(spool.create_file(0, "a.txt").is_err());
@@ -170,30 +185,35 @@ mod tests {
     fn the_sweep_takes_only_our_own_old_folders() {
         let root = tempfile::tempdir().unwrap();
         let root = root.path();
-        let left = root.join(format!("{PREFIX}{}", random_hex()));
+        let left = root.join(format!("{PREFIX}7295-{}", random_hex()));
         fs::create_dir_all(left.join("0")).unwrap();
         fs::write(left.join("0/a.txt"), b"x").unwrap();
         let kept = [
             "local-send-token".to_string(),
             "paired-senders.json".to_string(),
             format!("{PREFIX}notes"),
-            format!("x{PREFIX}{}", random_hex()),
+            format!("x{PREFIX}7295-{}", random_hex()),
+            format!("{PREFIX}{}", random_hex()),
         ];
         for name in &kept {
             fs::create_dir(root.join(name)).unwrap();
         }
         // A file with such a name is not a folder of ours.
-        let file = root.join(format!("{PREFIX}{}", random_hex()));
+        let file = root.join(format!("{PREFIX}7295-{}", random_hex()));
         fs::write(&file, b"x").unwrap();
         #[cfg(unix)]
         let link = {
-            let link = root.join(format!("{PREFIX}{}", random_hex()));
+            let link = root.join(format!("{PREFIX}7295-{}", random_hex()));
             std::os::unix::fs::symlink(root.join(&kept[0]), &link).unwrap();
             link
         };
 
         assert_eq!(sweep(root, Duration::from_secs(3600)), 0);
         assert!(left.exists());
+        assert_eq!(sweep_port(root, 7296), 0);
+        assert!(left.exists(), "another endpoint may be using it");
+        assert_eq!(sweep_port(root, 7295), 1);
+        fs::create_dir(&left).unwrap();
         assert_eq!(sweep(root, Duration::ZERO), 1);
         assert!(!left.exists() && file.exists());
         #[cfg(unix)]
