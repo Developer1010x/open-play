@@ -56,6 +56,7 @@ import org.openplay.core.protocol.SignalingMessage
 import org.openplay.core.protocol.ValidationException
 import org.openplay.core.protocol.checkName
 import org.openplay.core.protocol.maxKbps
+import org.webrtc.AudioTrackSink
 import org.webrtc.EglBase
 import org.webrtc.VideoFrame
 import org.webrtc.VideoSink
@@ -105,6 +106,8 @@ object ReceiverController {
             val egl: EglBase? = null,
             /** Quick Send, Shared Clipboard and Pick Up. */
             val links: LinksView = LinksView(),
+            /** The casts that have a sound track. */
+            val sounding: Set<ConnectionId> = emptySet(),
         ) : State
     }
 
@@ -210,7 +213,8 @@ object ReceiverController {
             lateinit var cs: CastSessions<MediaEngine>
             fun running(status: GateStatus, admitted: List<Admitted>) {
                 val engine = cs.currentEngine
-                publish(State.Running(name, port, identity.fingerprint, status, admitted, cs.casts, engine?.eglBase, linksView))
+                val sounding = medias.filterValues { it.hasSound }.keys.toSet()
+                publish(State.Running(name, port, identity.fingerprint, status, admitted, cs.casts, engine?.eglBase, linksView, sounding))
             }
             cs = CastSessions(
                 openEngine = {
@@ -360,6 +364,10 @@ object ReceiverController {
 
                 override fun onDisconnected() = events.onDisconnected()
 
+                override fun onSoundTrack() {
+                    refresh()
+                }
+
                 override fun onDataChannel(channel: WebRtcDataChannel) = onLinks {
                     channel.setOnClosed { step { hub.channelClosed(connection, channel) } }
                     hub.onChannel(connection, channel)
@@ -475,6 +483,11 @@ object ReceiverController {
             }
             if (medias.isNotEmpty()) main.postDelayed(this, STATS_MS)
         }
+    }
+
+    /** Hands [connection]'s decoded sound to [sink] (live captions), or to nobody when `null`. */
+    fun setAudioSink(connection: ConnectionId, sink: AudioTrackSink?) {
+        medias[connection]?.setAudioSink(sink)
     }
 
     /** The person's answer to the prompt or code on screen. */

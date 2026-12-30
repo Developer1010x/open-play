@@ -109,6 +109,9 @@ dependencies {
     // Quick Send, Shared Clipboard and Pick Up (#195-#197): grants and the ability prompt.
     // core-links comes with core-media (its data channels implement core-links' DataChannel).
     implementation(project(":core-abilities"))
+    // Live captions of a cast's sound (#194): the rules and the recogniser's
+    // controller. Both flavours; neither needs a permission for it.
+    implementation(project(":core-captions"))
     // Notice Sync (#198) is phone only: the board never reads notifications.
     "phoneImplementation"(project(":core-notices"))
     // Share screen (#190, #192) is phone only: the sender's handshake and libwebrtc

@@ -15,6 +15,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import org.openplay.BuildConfig
+import org.openplay.app.receive.captions.CaptionsControls
 import org.openplay.app.receive.links.AbilityQuestion
 import org.openplay.app.receive.links.AndroidLinks
 import org.openplay.app.receive.links.LinkView
@@ -69,12 +70,20 @@ class ReceiverScreen(
         setPadding(dp(12), 0, dp(12), 0)
     }
     private var castEnd: () -> Unit = {}
+    /** Live captions of the cast on screen (#194). A notice brings the bars up. */
+    private val captions: CaptionsControls = CaptionsControls(activity, kit) { showBars(true) }
     private val castBar = LinearLayout(activity).apply {
-        gravity = Gravity.CENTER_VERTICAL
+        orientation = LinearLayout.VERTICAL
         setBackgroundColor(Color.argb(0x99, 0, 0, 0))
         setPadding(dp(8), dp(8), dp(8), dp(8))
-        addView(castStatus, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        addView(kit.button("End", ButtonStyle.DANGER) { castEnd() })
+        val row = LinearLayout(activity).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(castStatus, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(captions.button)
+            addView(kit.button("End", ButtonStyle.DANGER) { castEnd() })
+        }
+        addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(captions.reason)
         setOnApplyWindowInsetsListener { v, insets ->
             @Suppress("DEPRECATION")
             v.setPadding(dp(8) + insets.systemWindowInsetLeft, dp(8) + insets.systemWindowInsetTop, dp(8) + insets.systemWindowInsetRight, dp(8))
@@ -89,12 +98,18 @@ class ReceiverScreen(
         setPadding(dp(8), dp(4), dp(8), dp(4))
         visibility = View.GONE
     }
+    /** The bottom of the cast: the captions above the links bar. */
+    private val lowerBars = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(captions.band, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(linksBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
     private val castLayer = FrameLayout(activity).apply {
         setBackgroundColor(Color.BLACK)
         visibility = View.GONE
         addView(videoBox, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         addView(castBar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
-        addView(linksBar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        addView(lowerBars, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         setOnClickListener { showBars(castBar.visibility != View.VISIBLE) }
     }
 
@@ -144,6 +159,8 @@ class ReceiverScreen(
     /** The activity stopped: let go of the video view (it is made again on the next state). */
     fun detach() {
         main.removeCallbacks(rearm)
+        // Leaving the screen turns captions off and lets the recogniser go.
+        captions.follow(null, false)
         hideCast()
     }
 
@@ -152,6 +169,7 @@ class ReceiverScreen(
         main.removeCallbacks(rearm)
         val running = state as? ReceiverController.State.Running
         val cast = running?.casts?.firstOrNull()
+        captions.follow(cast?.connection, cast != null && cast.connection in running.sounding)
         // A prompt or code for another sender, or a links question, always comes first: it needs the person.
         if (cast != null && running.egl != null && running.status == GateStatus.Waiting && !running.links.asks) {
             showCast(cast, running.egl)
