@@ -82,7 +82,7 @@ class ReachClient(
                 raw.connect(InetSocketAddress(relay.host, relay.port), ANSWER_TIMEOUT_MS)
                 val socket = if (relay.secure) tls(raw) else raw
                 val host = if (relay.toText().endsWith(":${relay.port}")) "${relay.hostForUrl}:${relay.port}" else relay.hostForUrl
-                ClientWebSocket.open(socket, socket.getInputStream(), socket.getOutputStream(), host, path, Relay.MAX_FRAME_BYTES)
+                ClientWebSocket.open(socket, socket.getInputStream(), socket.getOutputStream(), host, path, Relay.MAX_FRAME_BYTES, raw = raw)
             } catch (e: IOException) {
                 // Only the kind of failure: its message and its trace can hold the relay's
                 // address or text the relay sent, so neither goes on to a log or the screen.
