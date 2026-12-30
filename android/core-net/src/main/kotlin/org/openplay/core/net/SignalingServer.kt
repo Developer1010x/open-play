@@ -273,16 +273,23 @@ class SignalingServer private constructor(
         }
         val id = nextId.getAndIncrement()
         val ip = fedAddress(id)
-        val raw = FedSocket(stream, ip)
         if (!connectionSlots.tryAcquire()) {
             log("Connection limit reached, refusing a relayed connection")
-            kill(raw)
+            abortQuietly(stream)
             return true
         }
         if (!fedSlots.tryAcquire()) {
             connectionSlots.release()
             log("Too many relayed connections, refusing")
-            kill(raw)
+            abortQuietly(stream)
+            return true
+        }
+        val raw = try {
+            bridge(stream)
+        } catch (e: IOException) {
+            log("No local socket for a relayed connection: ${e.javaClass.simpleName}")
+            connectionSlots.release()
+            fedSlots.release()
             return true
         }
         serve(raw, ip, id, viaFeed = true) { fedSlots.release() }
@@ -674,56 +681,4 @@ internal fun inFedBlock(ip: InetAddress): Boolean {
     if (ip !is Inet6Address) return false
     val b = ip.address
     return b[0] == 0x01.toByte() && (1 until 8).all { b[it] == 0.toByte() }
-}
-
-private fun abortQuietly(stream: FedStream) {
-    try {
-        stream.abort()
-    } catch (_: Exception) {
-    }
-}
-
-/**
- * A [FedStream] dressed as a connected [Socket], so the server's TLS layering
- * (`createSocket(raw, ...)`), deadlines and clean-up treat it as a TCP
- * connection. Closing it, gently ([end]) or not ([kill]), aborts the stream:
- * that never blocks, and what was written before still goes out first.
- */
-private class FedSocket(private val stream: FedStream, private val address: InetAddress) : Socket() {
-    @Volatile
-    private var closed = false
-
-    override fun getInputStream(): InputStream = stream.inputStream
-
-    override fun getOutputStream(): OutputStream = stream.outputStream
-
-    override fun isConnected() = true
-
-    override fun isBound() = true
-
-    override fun isClosed() = closed
-
-    override fun isInputShutdown() = closed
-
-    override fun isOutputShutdown() = closed
-
-    override fun getInetAddress(): InetAddress = address
-
-    override fun getPort() = 0
-
-    override fun setSoLinger(on: Boolean, linger: Int) = Unit
-
-    override fun setSoTimeout(timeout: Int) = Unit
-
-    override fun getSoTimeout() = 0
-
-    override fun shutdownInput() = close()
-
-    override fun shutdownOutput() = close()
-
-    override fun close() {
-        if (closed) return
-        closed = true
-        abortQuietly(stream)
-    }
 }

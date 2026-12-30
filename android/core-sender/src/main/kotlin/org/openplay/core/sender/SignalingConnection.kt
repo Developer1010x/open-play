@@ -1,6 +1,7 @@
 package org.openplay.core.sender
 
 import org.openplay.core.net.FedStream
+import org.openplay.core.net.bridge
 import org.openplay.core.protocol.SignalingCodec
 import org.openplay.core.protocol.ValidationException
 import org.openplay.core.protocol.SignalingMessage
@@ -9,7 +10,6 @@ import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.Timer
@@ -201,9 +201,11 @@ class SignalingConnection private constructor(
             silenceMs: Long = SILENCE_LIMIT_MS.toLong(),
         ): SignalingConnection {
             val (context, seen) = SenderTls.unpinned()
-            val raw = PipeSocket(stream)
+            val heard = Heard(stream)
+            var raw: Socket? = null
             val timer = Timer("openplay-reach-handshake", true)
             try {
+                raw = bridge(heard)
                 timer.schedule(handshakeMs) { stream.abort() }
                 // The name is for nobody: any certificate is taken and noted.
                 val tls = context.socketFactory.createSocket(raw, PIPE_HOST, ReceiverTarget.DEFAULT_PORT, true) as SSLSocket
@@ -212,11 +214,15 @@ class SignalingConnection private constructor(
                 val ws = ClientWebSocket.open(tls, tls.inputStream, tls.outputStream, PIPE_HOST, "/", MAX_MESSAGE_BYTES)
                 log("connected to the receiver through the relay")
                 return SignalingConnection(ws, fingerprint, log) {
-                    if (raw.silentForMs() > silenceMs) stream.abort()
+                    if (heard.silentForMs() > silenceMs) stream.abort()
                 }.start()
             } catch (e: Exception) {
-                // Not only IOException: a TLS provider may not like a socket which is not one.
+                // Not only IOException: a TLS provider may throw what it likes.
                 stream.abort()
+                try {
+                    raw?.close()
+                } catch (_: IOException) {
+                }
                 throw IOException("could not reach the receiver through the relay (${e.javaClass.simpleName})")
             } finally {
                 timer.cancel()
@@ -227,52 +233,20 @@ class SignalingConnection private constructor(
     }
 }
 
-/** A pipe dressed as a connected [Socket], so that TLS can be laid over it, as core-net does for a fed stream. */
-private class PipeSocket(private val stream: FedStream) : Socket() {
-    @Volatile
-    private var closed = false
-
+/** A pipe which knows how long nothing has come out of it. */
+private class Heard(private val stream: FedStream) : FedStream {
     @Volatile
     private var lastRead = System.nanoTime()
 
-    private val input = object : FilterInputStream(stream.inputStream) {
+    override val inputStream: InputStream = object : FilterInputStream(stream.inputStream) {
         override fun read(): Int = super.read().also { lastRead = System.nanoTime() }
 
         override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { lastRead = System.nanoTime() }
     }
 
+    override val outputStream: OutputStream get() = stream.outputStream
+
+    override fun abort() = stream.abort()
+
     fun silentForMs(): Long = (System.nanoTime() - lastRead) / 1_000_000
-
-    override fun getInputStream(): InputStream = input
-
-    override fun getOutputStream(): OutputStream = stream.outputStream
-
-    override fun isConnected() = true
-
-    override fun isBound() = true
-
-    override fun isClosed() = closed
-
-    override fun isInputShutdown() = closed
-
-    override fun isOutputShutdown() = closed
-
-    override fun getInetAddress(): InetAddress = InetAddress.getLoopbackAddress()
-
-    override fun getPort() = ReceiverTarget.DEFAULT_PORT
-
-    override fun setSoTimeout(timeout: Int) = Unit
-
-    override fun getSoTimeout() = 0
-
-    override fun setSoLinger(on: Boolean, linger: Int) = Unit
-
-    override fun shutdownInput() = close()
-
-    override fun shutdownOutput() = close()
-
-    override fun close() {
-        closed = true
-        stream.abort()
-    }
 }
