@@ -57,9 +57,11 @@ impl ReceiverWindow {
     }
 
     /// The page when something went wrong: what happened, then what to do.
-    /// `reason`, as the program words it, is under "Details".
+    /// `reason`, as the program words it, is under "Details". On a locked room
+    /// screen that and "More" wait for the admin.
     pub(super) fn failed_page(&mut self, ui: &mut egui::Ui, reason: &str) {
         let problem = Problem::of(reason, self.net.is_some());
+        let locked = self.is_room_locked();
         page(ui, "failed", self.room.is_some(), |ui| {
             self.name_line(ui, 28.0);
             ui.label(
@@ -71,10 +73,15 @@ impl ReceiverWindow {
             ui.label(problem.next());
             // Not found by name, but a sender can still come by address.
             self.version_note(ui);
-            self.states(ui);
+            if !locked {
+                self.states(ui);
+            }
             self.main_button(ui);
             if problem.still_receiving() {
                 self.not_listed(ui);
+            }
+            if locked {
+                return;
             }
             section(ui, DETAILS, &mut self.open.details);
             if self.open.details {
@@ -239,11 +246,15 @@ impl ReceiverWindow {
         self.reach_ui(ui);
         self.forget_button(ui);
         // On a locked room screen these wait for the admin.
-        if !self.room.as_ref().is_some_and(super::RoomLock::is_locked) {
+        if !self.is_room_locked() {
             let stats = theme::with_key(ui.ctx(), "Show stats", theme::Action::Stats);
             ui.checkbox(&mut self.show_stats, stats);
             self.settings_buttons(ui);
         }
+    }
+
+    fn is_room_locked(&self) -> bool {
+        self.room.as_ref().is_some_and(super::RoomLock::is_locked)
     }
 
     /// The two receivers for iPhones, iPads and Macs: only one may be on. On

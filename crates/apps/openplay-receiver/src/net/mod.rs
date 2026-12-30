@@ -275,6 +275,12 @@ impl NetHandle {
         self.reach.show_for_test(self._runtime.handle(), view);
     }
 
+    /// Reads the remembered devices from `path` instead of nowhere.
+    #[cfg(test)]
+    pub(crate) fn paired_for_test(&mut self, path: std::path::PathBuf) {
+        self.paired = PairedStore::new(path);
+    }
+
     /// As if a sender with another version had just been refused.
     pub(crate) fn refuse_version_for_test(&self) {
         *self.version_refused.lock().expect("version") = Some(std::time::Instant::now());

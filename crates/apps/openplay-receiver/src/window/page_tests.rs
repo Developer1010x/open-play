@@ -11,7 +11,7 @@ use openplay_ui as theme;
 
 use super::errors::tests::technical_words;
 use super::scenes::{scene, Scene, NAMES};
-use super::waiting::{MORE, NOT_LISTED};
+use super::waiting::{DETAILS, MORE, NOT_LISTED};
 
 /// Window sizes in points, from the smallest window to a 4K board.
 const SIZES: [(f32, f32); 6] = [
@@ -639,32 +639,81 @@ fn every_question_is_larger_in_room_mode() {
     }
 }
 
-/// Room mode keeps what it hid: Reach, and everything of the admin.
+/// The controls of a room screen with a remembered device and every section
+/// open. `unlock`: after the admin typed the PIN.
+fn room_controls(scene: &str, unlock: bool) -> BTreeSet<String> {
+    let dir = std::env::temp_dir().join(format!("openplay-{scene}-{unlock}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut screen = Screen::new(scene, (1920.0, 1080.0), 1.0, true);
+    let w = screen.scene.window();
+    let net = w.net.as_mut().expect("a network side");
+    net.paired_for_test(dir.join("paired.json"));
+    net.paired().remember("guest", "00").unwrap();
+    if unlock {
+        let room = w.room.as_mut().expect("a room");
+        room.try_unlock("2468", std::time::Instant::now());
+    }
+    w.open = super::waiting::Sections {
+        not_listed: true,
+        more: true,
+        details: true,
+    };
+    screen.frame(vec![]);
+    let page = screen.frame(vec![]);
+    std::fs::remove_dir_all(&dir).unwrap();
+    let names = page.names().into_iter();
+    // The switch of the other Apple receiver, where that one is installed.
+    names
+        .filter(|n| !n.ends_with("(AirPlay)"))
+        .map(String::from)
+        .collect()
+}
+
+/// Room mode keeps what it hid: Reach, and everything of the admin. These are
+/// the controls the pages of a room had before they were made simpler, and
+/// the closed sections.
 #[test]
 fn a_locked_room_offers_no_more_than_before() {
-    let mut screen = Screen::new("room-more", (1920.0, 1080.0), 1.0, true);
-    let page = screen.frame(vec![]);
-    page.control("Admin");
-    for hidden in [
+    let apple = "Receive from iPhone, iPad or Mac with OpenPlay's own receiver (beta)";
+    let forget = "Forget remembered devices (1)";
+    let set = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>();
+    assert_eq!(
+        room_controls("room-more", false),
+        set(&["Admin", NOT_LISTED, MORE, apple, forget])
+    );
+    // No way to forget devices from the page of a fault, no switch, and no
+    // text of the program: it is in the log, and shown once unlocked.
+    assert_eq!(
+        room_controls("failed-cast-details-room", false),
+        set(&["Admin", NOT_LISTED])
+    );
+    let mut screen = Screen::new("failed-cast-details-room", (1920.0, 1080.0), 1.0, true);
+    let text = screen.frame(vec![]).all_text();
+    assert!(!text.contains("avdec_h264"), "{text}");
+
+    // The admin has what there was, on both pages.
+    let admin = [
+        "Lock room mode",
+        "Fullscreen (F11)",
+        NOT_LISTED,
+        MORE,
+        forget,
+        "Show stats (S)",
         "Settings",
         "Keyboard shortcuts",
-        "Show stats",
-        "Fullscreen",
-        "Reach",
-    ] {
-        assert!(
-            !page.names().iter().any(|n| n.starts_with(hidden)),
-            "{hidden} on a locked room screen"
-        );
-    }
+    ];
+    let mut wanted = set(&admin);
+    wanted.insert(DETAILS.into());
+    assert_eq!(room_controls("failed-cast-details-room", true), wanted);
+    let mut wanted = set(&admin);
+    wanted.insert(apple.into());
+    assert_eq!(room_controls("room-more", true), wanted);
+
     // Its text is not smaller than it was.
+    let page = Screen::new("room-more", (1920.0, 1080.0), 1.0, true).frame(vec![]);
     let name = page.text("Living room");
     assert!(name.points >= 72.0, "{name:?}");
     assert!(page.text("Open OpenPlay.").points >= 30.0);
-    let mut screen = Screen::new("room-unlocked", (1920.0, 1080.0), 1.0, true);
-    let page = screen.frame(vec![]);
-    page.control("Lock room mode");
-    page.control("Settings");
 }
 
 /// OK and Cancel of the PIN pad can be reached in the smallest window too.

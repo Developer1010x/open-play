@@ -37,6 +37,8 @@ pub const NAMES: &[&str] = &[
     "failed-lost",
     "failed-no-way",
     "failed-cast-details",
+    "failed-cast-details-room",
+    "failed-not-listed-room",
     "failed-start",
     "failed-port",
     "consent",
