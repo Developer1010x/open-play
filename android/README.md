@@ -798,6 +798,7 @@ Issue #194; design in [`docs/live-captions-design.md`](../docs/live-captions-des
 - A "Turn captions on" button in the cast's top bar. Off at every start and for every
   new cast; nothing is remembered. While on, a band over the picture says
   "Captions on: automatic captions, may be wrong" above at most two lines.
+  While a question covers the picture they pause, and come back with it.
   Leaving the screen turns them off.
 - The sound is the cast's, tapped from libwebrtc's decoded track
   (`ReceiverMedia.setAudioSink`) on its way to the speaker: copied into a 10 s

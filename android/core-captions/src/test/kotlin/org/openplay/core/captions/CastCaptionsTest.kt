@@ -73,6 +73,56 @@ class CastCaptionsTest {
     }
 
     @Test
+    fun `hidden behind a question they pause, and come back with the picture`() {
+        switch.follow(1)
+        switch.toggle(null)
+        backends[0].captions!!.onText("before", final = true)
+        switch.follow(null)
+        assertEquals(CaptionsView(), switch.view)
+        assertEquals(0, tapped.size)
+        assertEquals(1, backends[0].stops)
+        switch.follow(null)
+        switch.follow(1)
+        assertEquals(Phase.STARTING, switch.view.phase)
+        assertEquals(setOf(1L), tapped.keys)
+        assertEquals(2, backends.size)
+        assertEquals(emptyList<String>(), switch.view.lines)
+    }
+
+    @Test
+    fun `no coming back for another cast, after leaving, after off, or once unavailable`() {
+        switch.follow(1)
+        switch.toggle(null)
+        switch.follow(null)
+        switch.follow(2)
+        switch.follow(1)
+        assertEquals(Phase.OFF, switch.view.phase)
+
+        switch.toggle(null)
+        switch.leave()
+        switch.follow(1)
+        assertEquals(Phase.OFF, switch.view.phase)
+
+        switch.toggle(null)
+        switch.follow(null)
+        switch.leave()
+        switch.follow(1)
+        assertEquals(Phase.OFF, switch.view.phase)
+
+        switch.toggle(null)
+        switch.toggle(null)
+        switch.follow(null)
+        switch.follow(1)
+        assertEquals(Phase.OFF, switch.view.phase)
+
+        switch.toggle(null)
+        switch.follow(null)
+        switch.follow(1) { Notice.MICROPHONE_ALLOWED }
+        assertEquals(CaptionsView(notice = Notice.MICROPHONE_ALLOWED), switch.view)
+        assertEquals(0, tapped.size)
+    }
+
+    @Test
     fun `words from a recogniser already let go are not shown`() {
         switch.follow(1)
         switch.toggle(null)

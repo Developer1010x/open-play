@@ -745,8 +745,10 @@ notice, lines)` to draw; `SpeechBackend.start/stop` for the adapter;
 
 **As built in the app, and where it differs from the text above:**
 - The switch is for the one cast on screen, in its top bar (`CastCaptions`), off
-  for every new cast. A question for another sender covers the picture and the
-  band; captions stay on behind it. Leaving the screen turns them off.
+  for every new cast. While a question for another sender or an ability question
+  covers the picture, captions pause (nothing is tapped or recognised) and come
+  back with the picture, without the earlier words. Leaving the screen turns them
+  off.
 - The tap is `ReceiverMedia.setAudioSink` (`AudioTrack.addSink`). Unlike the
   desktop's, it is after libwebrtc's jitter buffer and has no valve: without a
   sink nothing is called.

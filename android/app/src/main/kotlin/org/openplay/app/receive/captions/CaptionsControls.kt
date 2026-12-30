@@ -88,11 +88,21 @@ class CaptionsControls(private val activity: Activity, kit: Kit, private val onN
         changed = ::draw,
     )
 
-    /** The cast on screen (`null` for none) and whether it has sound. Another cast starts with captions off. */
+    /**
+     * The cast whose picture is shown (`null` while none is) and whether it has
+     * sound. Captions pause while hidden; another cast starts with them off.
+     */
     fun follow(shown: Long?, sound: Boolean) {
         cast = shown
         hasSound = sound
-        switch.follow(shown)
+        switch.follow(shown, ::unavailable)
+        draw(switch.view)
+    }
+
+    /** The screen is left: captions off. */
+    fun leave() {
+        cast = null
+        switch.leave()
         draw(switch.view)
     }
 

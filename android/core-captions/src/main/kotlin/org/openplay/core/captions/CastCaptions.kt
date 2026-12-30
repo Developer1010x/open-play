@@ -41,22 +41,42 @@ class CastCaptions(
     private val clock: () -> Long = System::nanoTime,
 ) {
     private var cast: Long? = null
+    /** The cast whose captions the person has on, kept while its picture is hidden. */
+    private var wanted: Long? = null
     private var captions: LiveCaptions? = null
 
     var view = CaptionsView()
         private set
 
-    /** The cast now on screen, `null` for none. Another cast starts with captions off. */
-    fun follow(shown: Long?) {
+    /**
+     * The cast whose picture is on screen, `null` while none is shown: captions
+     * then pause, with nothing tapped or recognised, and come back with the same
+     * cast's picture unless [unavailable] says why not by then. Another cast
+     * starts with captions off.
+     */
+    fun follow(shown: Long?, unavailable: () -> Notice? = { null }) {
         if (shown == cast) return
-        off()
+        stop()
         cast = shown
+        if (shown == null) return
+        if (shown == wanted) start(shown, unavailable()) else wanted = null
+    }
+
+    /** The screen is left: captions off, and nothing comes back by itself. */
+    fun leave() {
+        off()
+        cast = null
     }
 
     /** The switch: off if on; else on, unless [unavailable] (from [captionsUnavailable]) says why not. */
     fun toggle(unavailable: Notice?) {
         if (view.phase != Phase.OFF) return off()
         val on = cast ?: return
+        wanted = on
+        start(on, unavailable)
+    }
+
+    private fun start(on: Long, unavailable: Notice?) {
         lateinit var mine: LiveCaptions
         mine = LiveCaptions(backend(), { phase, notice, lines -> show(mine, CaptionsView(phase, notice, lines)) }, clock)
         captions = mine
@@ -67,6 +87,11 @@ class CastCaptions(
 
     /** Captions off: the tap taken away, the recogniser let go, every word forgotten. */
     fun off() {
+        wanted = null
+        stop()
+    }
+
+    private fun stop() {
         val gone = captions
         captions = null
         if (gone != null) {
@@ -89,6 +114,7 @@ class CastCaptions(
         if (next.phase == Phase.OFF) {
             // Refused or given up: keep only the notice.
             captions = null
+            wanted = null
             cast?.let { audio.listen(it, null) }
         }
         if (next != view) {

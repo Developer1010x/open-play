@@ -160,7 +160,7 @@ class ReceiverScreen(
     fun detach() {
         main.removeCallbacks(rearm)
         // Leaving the screen turns captions off and lets the recogniser go.
-        captions.follow(null, false)
+        captions.leave()
         hideCast()
     }
 
@@ -169,9 +169,11 @@ class ReceiverScreen(
         main.removeCallbacks(rearm)
         val running = state as? ReceiverController.State.Running
         val cast = running?.casts?.firstOrNull()
-        captions.follow(cast?.connection, cast != null && cast.connection in running.sounding)
         // A prompt or code for another sender, or a links question, always comes first: it needs the person.
-        if (cast != null && running.egl != null && running.status == GateStatus.Waiting && !running.links.asks) {
+        val shown = cast != null && running.egl != null && running.status == GateStatus.Waiting && !running.links.asks
+        // Captions only run while their picture is on screen.
+        captions.follow(cast?.connection?.takeIf { shown }, cast != null && cast.connection in running.sounding)
+        if (cast != null && running.egl != null && shown) {
             showCast(cast, running.egl)
         } else {
             hideCast()
