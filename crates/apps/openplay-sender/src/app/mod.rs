@@ -68,6 +68,8 @@ pub struct SenderApp {
     empty_since: Option<Instant>,
     /// A row was just picked: the keyboard goes on to the main button.
     focus_main: bool,
+    /// Which main buttons the bar below has, and since when.
+    bar: cast_view::Bar,
     /// Something new stands at the top of the page, so show the top.
     show_top: bool,
 
@@ -274,6 +276,7 @@ impl SenderApp {
             selected_key: None,
             empty_since: None,
             focus_main: false,
+            bar: Default::default(),
             show_top: false,
             status: String::new(),
             problem: None,

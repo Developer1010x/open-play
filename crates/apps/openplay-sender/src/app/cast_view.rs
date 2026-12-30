@@ -10,6 +10,34 @@ use super::{errors, Cast, SenderApp};
 use crate::control::CastStats;
 use crate::receiver_list::{DiscoveredReceiver, Protocol};
 
+/// What the bar with the main button has: the code's buttons, Share, Stop.
+type BarKind = (bool, bool, bool);
+
+/// The kind of the bar, and since when it is so in the window's own time. When a
+/// cast ends by itself, Share comes to where Stop was: for a moment a press there
+/// does nothing, as with a new question.
+#[derive(Default)]
+pub(super) struct Bar(Option<(BarKind, f64)>);
+
+impl Bar {
+    /// Whether Share and Stop work yet, now that the bar is of this `kind`.
+    fn armed(&mut self, ctx: &egui::Context, kind: BarKind) -> bool {
+        let now = ctx.input(|i| i.time);
+        let since = match self.0 {
+            // Nothing was there before that a press could be meant for.
+            None => f64::NEG_INFINITY,
+            Some((before, since)) if before == kind => since,
+            Some(_) => now,
+        };
+        self.0 = Some((kind, since));
+        let armed = now - since >= theme::ARM_AFTER.as_secs_f64();
+        if !armed {
+            ctx.request_repaint_after(theme::ARM_AFTER);
+        }
+        armed
+    }
+}
+
 impl SenderApp {
     /// Input box for the code shown on the receiver of cast `index`. The `first` one
     /// has its Connect button in the bar below, always in sight.
@@ -130,10 +158,7 @@ impl SenderApp {
         if !self.status.is_empty() {
             ui.label(&self.status);
         }
-        if let Some(index) = self.casts.iter().position(|c| c.control.wants_code()) {
-            self.code_buttons(ui, index, full_width);
-            return;
-        }
+        let code = self.casts.iter().position(|c| c.control.wants_code());
         let selected = self
             .selected_key
             .as_ref()
@@ -143,8 +168,15 @@ impl SenderApp {
             .as_ref()
             .is_some_and(|r| self.casts.iter().any(|c| c.key == r.key()));
         // While sharing, Stop is the main thing unless another screen was chosen.
-        if self.casts.is_empty() || (selected.is_some() && !already) {
-            self.share_button(ui, selected, full_width);
+        let share = self.casts.is_empty() || (selected.is_some() && !already);
+        let kind = (code.is_some(), share, !self.casts.is_empty());
+        let armed = self.bar.armed(ui.ctx(), kind);
+        if let Some(index) = code {
+            self.code_buttons(ui, index, full_width);
+            return;
+        }
+        if share {
+            self.share_button(ui, selected, full_width, armed);
         }
         // A session for files only is not a cast.
         let casting = self.casts.iter().filter(|c| !c.files_only).count();
@@ -160,7 +192,7 @@ impl SenderApp {
             stop_all,
             theme::DANGER,
             full_width,
-            true,
+            armed,
         )
         .clicked()
         {
@@ -173,6 +205,7 @@ impl SenderApp {
         ui: &mut egui::Ui,
         selected: Option<DiscoveredReceiver>,
         size: Vec2,
+        armed: bool,
     ) {
         let active: Vec<(&str, Protocol)> = self
             .casts
@@ -198,10 +231,10 @@ impl SenderApp {
                 theme::button_text(ui, "Share to ", name, size.x)
             }
         };
-        let ready = selected.is_some() && why.is_none();
+        let ready = armed && selected.is_some() && why.is_none();
         let button =
             theme::marked_button(ui, theme::Mark::Play, &text, theme::SUCCESS, size, ready);
-        if std::mem::take(&mut self.focus_main) && ready {
+        if armed && std::mem::take(&mut self.focus_main) && ready {
             button.request_focus();
         }
         if button.clicked() {
@@ -317,6 +350,94 @@ mod tests {
             "Picture made by the processor"
         );
         assert_eq!(encoder_words("Sound only"), "Sound only");
+    }
+
+    /// The bar drawn once at `time`, with a press of the mouse at `at`. Gives the
+    /// texts with their places.
+    fn bar(
+        ctx: &egui::Context,
+        app: &mut SenderApp,
+        time: f64,
+        at: Option<egui::Pos2>,
+    ) -> Vec<(String, egui::Pos2)> {
+        let mut texts = Vec::new();
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let steps = at.map_or(vec![vec![]], |at| {
+            vec![
+                vec![egui::Event::PointerMoved(at)],
+                vec![button(at, true)],
+                vec![button(at, false)],
+            ]
+        });
+        for events in steps {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(480.0, 760.0),
+                )),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                egui::TopBottomPanel::bottom("footer").show(ctx, |ui| app.footer(ui));
+            });
+            texts = output
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => Some((
+                        t.galley.text().to_string(),
+                        t.visual_bounding_rect().center(),
+                    )),
+                    _ => None,
+                })
+                .collect();
+        }
+        texts
+    }
+
+    /// The cast ends by itself just as somebody presses Stop: the press must not
+    /// share again.
+    #[test]
+    fn a_press_meant_for_stop_does_not_start_a_cast() {
+        let made_up = crate::app::MadeUp {
+            screens: 1,
+            casts: 1,
+            ..Default::default()
+        };
+        let config = openplay_common::AppConfig::default();
+        let mut app = SenderApp::made_up(config, &made_up);
+        app.selected_key = Some("made-up-0".into());
+        // With no address, so that a start is refused and connects to nothing.
+        let Some(DiscoveredReceiver::OpenPlay(info)) = app.receivers.get_mut("made-up-0") else {
+            panic!("the made-up screen is there");
+        };
+        info.addresses.clear();
+        let ctx = egui::Context::default();
+        bar(&ctx, &mut app, 10.0, None);
+        let texts = bar(&ctx, &mut app, 20.0, None);
+        let place = |texts: &[(String, egui::Pos2)], start: &str| {
+            texts.iter().find(|(t, _)| t.starts_with(start)).unwrap().1
+        };
+        let stop = place(&texts, "Stop sharing");
+
+        app.casts.clear();
+        let texts = bar(&ctx, &mut app, 20.1, None);
+        assert!((place(&texts, "Share to").y - stop.y).abs() < 1.0);
+        for time in [20.2, 20.8] {
+            bar(&ctx, &mut app, time, Some(stop));
+            assert!(app.problem.is_none(), "a cast was started at {time}");
+        }
+        // And later it works.
+        bar(&ctx, &mut app, 21.0, None);
+        bar(&ctx, &mut app, 21.0, Some(stop));
+        assert!(app.problem.is_some(), "the button stays dead");
     }
 
     #[test]
