@@ -150,6 +150,13 @@
     },
     {
       "expect": "refused",
+      "input": "{\"capabilities\":{\"audio_codecs\":[\"opus\"],\"max_framerate\":60,\"max_resolution\":null,\"supports_cursor\":true,\"video_codecs\":[\"h264\"]},\"display_name\":\"Alice\",\"files_only\":null,\"paired\":false,\"protocol_version\":3,\"sender_id\":\"openplay-0123456789abcdef0123456789abcdef\",\"type\":\"session_request\"}",
+      "name": "files_only_null",
+      "refused_by": "parse",
+      "why": "files_only may be missing, but not null"
+    },
+    {
+      "expect": "refused",
       "input": "{\"capabilities\":{\"audio_codecs\":[\"opus\"],\"max_framerate\":60,\"max_resolution\":null,\"supports_cursor\":true,\"video_codecs\":[\"h264\"]},\"display_name\":\"\\ud800\",\"paired\":false,\"protocol_version\":3,\"sender_id\":\"openplay-0123456789abcdef0123456789abcdef\",\"type\":\"session_request\"}",
       "name": "lone_surrogate_escape",
       "refused_by": "parse",

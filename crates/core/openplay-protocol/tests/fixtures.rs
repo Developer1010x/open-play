@@ -201,6 +201,24 @@ fn messages() -> Vec<(&'static str, SignalingMessage)> {
             },
         ),
         (
+            // No codec, as the sender writes it (`files_only` in message.rs).
+            "session_request_files_only",
+            M::SessionRequest {
+                sender_id: "openplay-0123456789abcdef0123456789abcdef".into(),
+                display_name: "Alice's Laptop".into(),
+                protocol_version: PROTOCOL_VERSION,
+                capabilities: Capabilities {
+                    video_codecs: vec![],
+                    audio_codecs: vec![],
+                    max_resolution: None,
+                    max_framerate: None,
+                    supports_cursor: false,
+                },
+                paired: false,
+                files_only: true,
+            },
+        ),
+        (
             "session_accept_with_sound_and_data_channels",
             M::SessionAccept {
                 receiver_id: "Meeting Room".into(),
@@ -454,7 +472,9 @@ const RECEIVER_ABILITIES: [&str; 1] = ["files"];
 /// - `before_allow`: the gate's checks on a session request, made before any
 ///   prompt (`handle_session_request` in
 ///   `crates/apps/openplay-receiver/src/net/gate.rs`). A files-only request
-///   needs no codec there and asks the user, so it has no fixed answer;
+///   needs no codec there and asks the user, so it has no fixed answer. The
+///   Android receiver refuses such a request instead (`Gate.kt`), so this file
+///   gives no reply for one: the two receivers differ on it;
 /// - `after_admit`: an ability request for a kind the receiver lacks, answered
 ///   only on a connection whose session was admitted. With no admitted session
 ///   every ability message is ignored (`crates/apps/openplay-receiver/src/net/files.rs:210-220`).
@@ -552,6 +572,7 @@ fn inputs() -> Vec<(&'static str, Expect, &'static str, String)> {
         ("u64_with_fraction", Refused, "1.0 is a float, not an integer", r#"{"type":"ping","timestamp_ms":1.0}"#.into()),
         ("u64_with_exponent", Refused, "1e3 is a float, not an integer", r#"{"type":"ping","timestamp_ms":1e3}"#.into()),
         ("paired_null", Refused, "paired may be missing, but not null", with_field(&request("Alice"), "paired", Value::Null)),
+        ("files_only_null", Refused, "files_only may be missing, but not null", with_field(&request("Alice"), "files_only", Value::Null)),
         ("lone_surrogate_escape", Refused, "\\ud800 with no low surrogate is not a string", request("SURROGATE").replace("SURROGATE", r"\ud800")),
         // ── Refused by validate(): within the shape, outside the limits ──
         ("display_name_empty", Refused, "names must not be empty", request("")),
