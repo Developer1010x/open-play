@@ -119,8 +119,9 @@ end. It is refused, never changed.
 
 Anything else than the above: bytes before `ready`, in the wrong order or more
 than announced, an `id` in use, a line over 131072 bytes, more than 20 messages
-in a second (`data` does not count, it is slowed down), or a client that does not
-read. At most two programs are connected at a time, and four more may be in the
+in a second from all programs together (`data` does not count, it is slowed
+down), or a client that does not read. At most two programs are connected at a
+time, at most five may connect in a second, and four more may be in the
 handshake. Closing the connection withdraws the question and stops the send;
 ending only the sending half counts as closing.
 

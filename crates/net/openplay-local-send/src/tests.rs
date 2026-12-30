@@ -816,6 +816,65 @@ fn a_client_that_never_reads_and_one_that_never_stops_are_dropped() {
     assert!(noisy.is_closed());
 }
 
+/// Two connections do not get two allowances: it belongs to the token.
+#[test]
+fn two_clients_share_one_allowance_of_messages() {
+    let burst = "{\"type\":\"look\",\"on\":false}\n".repeat(19);
+    let closed = |raw: &mut Raw| {
+        // A receiver is told to whoever may still speak, a second later.
+        std::thread::sleep(Duration::from_millis(1100));
+        raw.tell(&json!({"type": "look", "on": true}));
+        raw.line().is_none()
+    };
+    // More than once, in case the second ended between the two bursts.
+    until("one of the two to be dropped", || {
+        let rig = rig();
+        let mut two = [rig.proven(), rig.proven()];
+        for raw in &mut two {
+            raw.say(burst.as_bytes());
+        }
+        two.iter_mut().map(closed).any(|c| c).then_some(())
+    });
+}
+
+/// The window draws its progress ten times a second, not once for each piece.
+#[test]
+fn bytes_that_come_in_do_not_wake_the_window_each_time() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let wakes = std::sync::Arc::new(AtomicUsize::new(0));
+    let runtime = Runtime::new().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let token = Token::generate();
+    let count = std::sync::Arc::clone(&wakes);
+    let endpoint = Endpoint::start(
+        runtime.handle(),
+        0,
+        token.clone(),
+        root.path().to_path_buf(),
+        move || {
+            count.fetch_add(1, Ordering::Relaxed);
+        },
+    )
+    .unwrap();
+    endpoint.set_peers(board());
+    let rig = Rig {
+        port: endpoint.port(),
+        endpoint: Some(endpoint),
+        token,
+        root,
+        runtime,
+    };
+    let mut raw = allowed(&rig, &json!([{"name": "a.txt", "size": 500}]));
+    let (before, start) = (wakes.load(Ordering::Relaxed), Instant::now());
+    for _ in 0..500 {
+        raw.data(7, 0, b"x");
+    }
+    assert_eq!(raw.line().unwrap()["state"], "sending");
+    let woken = wakes.load(Ordering::Relaxed) - before;
+    let most = start.elapsed().as_millis() / 100 + 5;
+    assert!(woken as u128 <= most, "{woken} times, not {most}");
+}
+
 #[test]
 fn a_control_line_without_end_closes_the_connection() {
     let rig = rig();

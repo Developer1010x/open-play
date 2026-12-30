@@ -19,6 +19,7 @@ use crate::line::Lines;
 use crate::message::{
     ClientMessage, FileItem, Reason, ServerMessage, MAX_CONTROL_LINE, MAX_DATA_BYTES,
 };
+use crate::rate::Rate;
 use crate::server::Shared;
 use crate::spool::{Spool, SpooledFiles};
 use crate::state::{ClientId, Command, Ticket, OUT_QUEUE};
@@ -28,9 +29,6 @@ const COMMAND_QUEUE: usize = 8;
 
 /// How long one message may take to be taken by the client.
 const WRITE_LIMIT: Duration = Duration::from_secs(10);
-
-/// Messages other than `data` accepted in a second. More is a flood.
-const MESSAGES_PER_SECOND: u32 = 20;
 
 /// `data` lines read in a second. At full size that is 1 GiB; a client that
 /// sends smaller ones is slowed down, not dropped.
@@ -68,7 +66,8 @@ pub(crate) async fn run<P: Clone + Send + 'static>(
     }
     let (out_tx, out) = mpsc::channel(OUT_QUEUE);
     let (commands_tx, commands) = mpsc::channel(COMMAND_QUEUE);
-    let Some(client) = shared.change(|state, _| state.join(epoch, out_tx, commands_tx)) else {
+    let Some(client) = shared.change(|state, now| state.join(epoch, out_tx, commands_tx, now))
+    else {
         return;
     };
     drop(unproven);
@@ -90,34 +89,6 @@ async fn write(
         tokio::time::timeout(WRITE_LIMIT, writer.write_all(&to_line(&message))).await??;
     }
     Ok(())
-}
-
-/// Counts per second, for one kind of message.
-struct Rate {
-    most: u32,
-    since: Instant,
-    count: u32,
-}
-
-impl Rate {
-    fn new(most: u32) -> Self {
-        Self {
-            most,
-            since: Instant::now(),
-            count: 0,
-        }
-    }
-
-    /// Counts one. The time until the next second begins, if this one is full.
-    fn over(&mut self) -> Option<Duration> {
-        let gone = self.since.elapsed();
-        if gone >= Duration::from_secs(1) {
-            self.since = Instant::now();
-            self.count = 0;
-        }
-        self.count += 1;
-        (self.count > self.most).then(|| Duration::from_secs(1).saturating_sub(gone))
-    }
 }
 
 /// The files being written.
@@ -244,8 +215,7 @@ async fn serve<P: Clone + Send + 'static, R: AsyncRead + Unpin>(
     mut commands: mpsc::Receiver<Command>,
 ) {
     let mut upload: Option<Upload> = None;
-    let mut messages = Rate::new(MESSAGES_PER_SECOND);
-    let mut data = Rate::new(DATA_PER_SECOND);
+    let mut data = Rate::new(DATA_PER_SECOND, std::time::Instant::now());
     loop {
         let raw = upload.as_ref().map_or(0, |u| u.raw);
         let quiet_since = upload
@@ -277,7 +247,7 @@ async fn serve<P: Clone + Send + 'static, R: AsyncRead + Unpin>(
                     let live = upload.sink.is_some();
                     let kept = upload.take(&bytes).await;
                     if live {
-                        shared.change(|state, _| state.received(upload.ticket, bytes.len() as u64));
+                        shared.received(upload.ticket, bytes.len() as u64);
                         settle_with(shared, upload, kept);
                     }
                 }
@@ -290,29 +260,12 @@ async fn serve<P: Clone + Send + 'static, R: AsyncRead + Unpin>(
                             return;
                         };
                         upload.raw = len;
-                        if let Some(wait) = data.over() {
+                        if let Some(wait) = data.over(std::time::Instant::now()) {
                             tokio::time::sleep(wait).await;
                         }
                         continue;
                     }
-                    if messages.over().is_some() {
-                        return;
-                    }
-                    let fine = shared.change(|state, now| match message {
-                        ClientMessage::Look { on } => {
-                            state.look(client, on, now);
-                            true
-                        }
-                        ClientMessage::Send { id, peer, files } => {
-                            state.ask(client, id, &peer, files, now)
-                        }
-                        ClientMessage::Cancel { id } => {
-                            state.cancel(client, id, now);
-                            true
-                        }
-                        ClientMessage::Data { .. } => false,
-                    });
-                    if !fine {
+                    if !shared.change(|state, now| state.hear(client, message, now)) {
                         return;
                     }
                 }

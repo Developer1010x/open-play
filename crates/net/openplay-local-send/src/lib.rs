@@ -23,6 +23,7 @@ mod connection;
 mod handshake;
 mod line;
 mod message;
+mod rate;
 mod server;
 mod spool;
 mod state;

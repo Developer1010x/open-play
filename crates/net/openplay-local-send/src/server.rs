@@ -73,6 +73,18 @@ impl<P: Clone + Send + 'static> Shared<P> {
         result
     }
 
+    /// Counts bytes that came in. Wakes the window now and then, not for each
+    /// piece: a client chooses how small those are.
+    pub(crate) fn received(&self, ticket: Ticket, bytes: u64) {
+        let news = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.received(ticket, bytes, Instant::now())
+        };
+        if news {
+            (self.wake)();
+        }
+    }
+
     /// The token to prove, and which one it is in the row of tokens.
     pub(crate) fn token(&self) -> (Token, u64) {
         self.read(|state| (state.token.clone(), state.epoch))

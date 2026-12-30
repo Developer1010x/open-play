@@ -17,7 +17,8 @@ use openplay_crypto::pairing::random_hex;
 use tokio::sync::mpsc;
 use tracing::info;
 
-use crate::message::{FileItem, Reason, SendState, ServerMessage};
+use crate::message::{ClientMessage, FileItem, Reason, SendState, ServerMessage};
+use crate::rate::Rate;
 use crate::spool::SpooledFiles;
 use crate::token::Token;
 
@@ -30,6 +31,16 @@ pub(crate) const OUT_QUEUE: usize = 256;
 
 /// How often progress is told, at most.
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
+
+/// How often bytes that come in wake the window, at most.
+const SHOWN_EVERY: Duration = Duration::from_millis(100);
+
+/// Messages other than `data` accepted in a second, from all clients together:
+/// a second connection is no second allowance. More is a flood.
+const MESSAGES_PER_SECOND: u32 = 20;
+
+/// Callers that proved the token and are let in, in a second.
+const JOINS_PER_SECOND: u32 = 5;
 
 /// How long a question must be seen before its buttons work. The window keeps
 /// this time (the receiver's window has the same), so that a click meant for
@@ -130,6 +141,8 @@ enum Phase {
     },
     Incoming {
         done: u64,
+        /// When the window was last woken for it.
+        shown: Instant,
     },
     Arrived(SpooledFiles),
     /// The app has the files.
@@ -167,6 +180,8 @@ pub(crate) struct State<P> {
     taken_back: u32,
     /// No new question before this: the last one was taken back.
     quiet_until: Option<Instant>,
+    messages: Rate,
+    joins: Rate,
     started: Instant,
     /// The last client's id.
     next: ClientId,
@@ -183,6 +198,8 @@ impl<P: Clone> State<P> {
             refused: Cooldowns::default(),
             taken_back: 0,
             quiet_until: None,
+            messages: Rate::new(MESSAGES_PER_SECOND, now),
+            joins: Rate::new(JOINS_PER_SECOND, now),
             started: now,
             next: 0,
         }
@@ -212,15 +229,19 @@ impl<P: Clone> State<P> {
         self.quiet_until = None;
     }
 
-    /// A caller proved the token of `epoch`. `None` if there is no room, or if
-    /// the token was changed meanwhile.
+    /// A caller proved the token of `epoch`. `None` if there is no room, if
+    /// too many came in this second, or if the token was changed meanwhile.
     pub(crate) fn join(
         &mut self,
         epoch: u64,
         out: mpsc::Sender<ServerMessage>,
         commands: mpsc::Sender<Command>,
+        now: Instant,
     ) -> Option<ClientId> {
-        if epoch != self.epoch || self.clients.len() >= MAX_CLIENTS {
+        if epoch != self.epoch
+            || self.joins.over(now).is_some()
+            || self.clients.len() >= MAX_CLIENTS
+        {
             return None;
         }
         self.next += 1;
@@ -310,6 +331,22 @@ impl<P: Clone> State<P> {
     }
 
     // ── From a client ───────────────────────────────────────────────────
+
+    /// One message other than `data`. `false` if the client must be dropped.
+    pub(crate) fn hear(&mut self, client: ClientId, message: ClientMessage, now: Instant) -> bool {
+        if self.messages.over(now).is_some() {
+            return false;
+        }
+        match message {
+            ClientMessage::Look { on } => self.look(client, on, now),
+            ClientMessage::Send { id, peer, files } => {
+                return self.ask(client, id, &peer, files, now);
+            }
+            ClientMessage::Cancel { id } => self.cancel(client, id, now),
+            ClientMessage::Data { .. } => return false,
+        }
+        true
+    }
 
     pub(crate) fn look(&mut self, client: ClientId, on: bool, now: Instant) {
         let Some(slot) = self.clients.get_mut(&client) else {
@@ -487,10 +524,18 @@ impl<P: Clone> State<P> {
         true
     }
 
-    pub(crate) fn received(&mut self, ticket: Ticket, bytes: u64) {
-        if let Some(Phase::Incoming { done }) = self.active_mut(ticket).map(|a| &mut a.phase) {
-            *done += bytes;
+    /// Counts bytes in. Returns whether it is time to show it.
+    pub(crate) fn received(&mut self, ticket: Ticket, bytes: u64, now: Instant) -> bool {
+        let Some(Phase::Incoming { done, shown }) = self.active_mut(ticket).map(|a| &mut a.phase)
+        else {
+            return false;
+        };
+        *done += bytes;
+        let due = now.saturating_duration_since(*shown) >= SHOWN_EVERY;
+        if due {
+            *shown = now;
         }
+        due
     }
 
     /// All bytes are here. Dropped, and so deleted, if the send is over.
@@ -540,7 +585,10 @@ impl<P: Clone> State<P> {
             return;
         }
         // Answered: this question was not taken back.
-        active.phase = Phase::Incoming { done: 0 };
+        active.phase = Phase::Incoming {
+            done: 0,
+            shown: now,
+        };
         if !send {
             self.refused.record(TOKEN_HOLDER, Ability::Files, millis);
             self.finish(SendState::Declined, None, now);
@@ -568,7 +616,7 @@ impl<P: Clone> State<P> {
     pub(crate) fn incoming(&self) -> Option<Incoming> {
         let active = self.active.as_ref()?;
         match active.phase {
-            Phase::Incoming { done } => Some(Incoming {
+            Phase::Incoming { done, .. } => Some(Incoming {
                 ticket: active.ticket,
                 done,
                 total: active.total,
@@ -706,7 +754,10 @@ mod tests {
         fn join(&mut self) -> Side {
             let (out_tx, out) = mpsc::channel(OUT_QUEUE);
             let (tx, commands) = mpsc::channel(8);
-            let client = self.state.join(self.state.epoch, out_tx, tx).unwrap();
+            let client = self
+                .state
+                .join(self.state.epoch, out_tx, tx, self.now)
+                .unwrap();
             Side {
                 client,
                 out,
@@ -1055,6 +1106,24 @@ mod tests {
     }
 
     #[test]
+    fn coming_and_going_is_limited_for_the_token() {
+        let mut rig = rig();
+        let come_and_go = |rig: &mut Rig| {
+            let (out, _keep) = mpsc::channel(1);
+            let (commands, _keep) = mpsc::channel(1);
+            let client = rig.state.join(rig.state.epoch, out, commands, rig.now);
+            client.map(|client| rig.state.leave(client, rig.now))
+        };
+        for _ in 0..JOINS_PER_SECOND {
+            assert!(come_and_go(&mut rig).is_some());
+        }
+        rig.wait(999);
+        assert!(come_and_go(&mut rig).is_none());
+        rig.wait(1);
+        assert!(come_and_go(&mut rig).is_some());
+    }
+
+    #[test]
     fn a_new_token_and_switching_off_drop_every_client_and_the_question() {
         let mut rig = rig();
         let epoch = rig.state.epoch;
@@ -1069,7 +1138,7 @@ mod tests {
         // A handshake begun with the old token ends in nothing.
         let (out, _keep) = mpsc::channel(1);
         let (commands, _keep) = mpsc::channel(1);
-        assert!(rig.state.join(epoch, out, commands).is_none());
+        assert!(rig.state.join(epoch, out, commands, rig.now).is_none());
     }
 
     #[test]
@@ -1079,7 +1148,10 @@ mod tests {
         let _second = rig.join();
         let (out, _keep) = mpsc::channel(1);
         let (commands, _keep) = mpsc::channel(1);
-        assert!(rig.state.join(rig.state.epoch, out, commands).is_none());
+        assert!(rig
+            .state
+            .join(rig.state.epoch, out, commands, rig.now)
+            .is_none());
 
         assert!(rig.ask(&side, 1, &peer));
         for _ in 0..=OUT_QUEUE {
@@ -1097,7 +1169,9 @@ mod tests {
         let ticket = rig.state.question().unwrap().ticket;
         rig.state.answer(ticket, true, rig.now);
         assert_eq!(rig.state.incoming().unwrap().total, 3);
-        rig.state.received(ticket, 2);
+        assert!(!rig.state.received(ticket, 1, rig.now), "just shown");
+        rig.wait(100);
+        assert!(rig.state.received(ticket, 1, rig.now));
         assert_eq!(rig.state.incoming().unwrap().done, 2);
         let root = tempfile::tempdir().unwrap();
         let spool = crate::spool::Spool::create(root.path()).unwrap();
