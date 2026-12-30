@@ -40,6 +40,17 @@ ignore = [
         (eframe 0.29), which talks to the accessibility bus of the same user; there is no \
         fixed zbus 4. What can be lost is the screen reader's link to the window, and only a \
         program of the same user can cause it. Remove this when eframe is upgraded from 0.29.""" },
+    { id = "RUSTSEC-2026-0740", reason = """\
+        zbus 4.4.0, one message can end the program's D-Bus connection or cause a panic. Our own \
+        zbus is 5.19.2, which has the fix. Same copy and same reach as RUSTSEC-2026-0724: only \
+        accesskit_unix (eframe 0.29) uses it, on the accessibility bus of the same user, and \
+        there is no fixed zbus 4. Remove this when eframe is upgraded from 0.29.""" },
+    { id = "RUSTSEC-2026-0741", reason = """\
+        zvariant 4.2.0, a panic on some conversions of received data (the memory part of the \
+        advisory is zvariant 5 only). Our own zvariant is 5.15.2, which has the fix. This copy \
+        comes with the zbus 4.4.0 above and with zbus-lockstep, which runs at build time on \
+        definitions that ship inside atspi-common. There is no fixed zvariant 4. Remove this \
+        when eframe is upgraded from 0.29.""" },
 ]
 
 [licenses]
