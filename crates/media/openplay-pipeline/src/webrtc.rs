@@ -31,6 +31,8 @@
 //! third-party STUN server would leak that a cast is going on. Only a cast through
 //! a relay (Reach) calls [`WebRtcPeer::set_stun_server`], before negotiation.
 
+use std::time::Duration;
+
 use gstreamer as gst;
 use gstreamer::prelude::*;
 use gstreamer_sdp as gst_sdp;
@@ -378,6 +380,86 @@ impl WebRtcPeer {
             &format!("create-{field}"),
             &[&None::<gst::Structure>, &promise],
         );
+    }
+}
+
+/// How long [`stop_pipeline`] waits for `webrtcbin`'s own thread to stop the
+/// data transport. Normally it takes milliseconds; this only keeps a stuck
+/// GStreamer from holding up the end of a cast for ever.
+const DATA_STOP_GRACE: Duration = Duration::from_secs(5);
+
+/// Sets `pipeline`, which holds `webrtcbin`, to Null.
+///
+/// Every pipeline with a `webrtcbin` stops through this, because setting it to
+/// Null directly is not safe while data channels are open (GStreamer 1.28.9,
+/// and `main` in December 2026). `sctpenc`, the element that sends for all the
+/// channels, is then stopped on the caller's thread while two other threads
+/// still use it:
+///
+/// - `webrtcbin`'s own thread, which runs until the last step of the state
+///   change, closes the channels. Closing one uses the SCTP association that
+///   `sctpenc` is just freeing (`gst_sctp_enc_release_pad` against
+///   `sctpenc_cleanup`): a crash (#228).
+/// - The thread that hands packets to `dtlsenc`. That element is stopped
+///   first, refuses the packet, and its `sink_chain` tries the same packet
+///   again for ever: the stop never returns and memory fills up (seen on a Mac
+///   with 1.28.9 and OpenSSL 4, not on Linux with 1.28.2).
+///
+/// So `sctpenc` is stopped first, on `webrtcbin`'s own thread. A channel being
+/// closed then runs before it or after it, never at the same time, and
+/// `dtlsenc` still takes what is under way. Before that nothing more is let
+/// into `sctpdec`: it feeds the same SCTP socket on the receiving thread, and
+/// `sctpenc` closing the socket meanwhile frees it twice.
+pub(crate) fn stop_pipeline(
+    pipeline: &gst::Pipeline,
+    webrtcbin: &gst::Element,
+) -> std::result::Result<gst::StateChangeSuccess, gst::StateChangeError> {
+    stop_sending_data(webrtcbin);
+    pipeline.set_state(gst::State::Null)
+}
+
+/// Stops the data transport of `webrtcbin` on `webrtcbin`'s own thread, and waits
+/// for that. Does nothing if data channels were never started or are stopped
+/// already.
+fn stop_sending_data(webrtcbin: &gst::Element) {
+    let Some(bin) = webrtcbin.downcast_ref::<gst::Bin>() else {
+        return;
+    };
+    let children = bin.children();
+    let find = |name: &str| {
+        children
+            .iter()
+            .find(|e| e.factory().is_some_and(|f| f.name() == name))
+            .cloned()
+    };
+    let (Some(sctpdec), Some(sctpenc)) = (find("sctpdec"), find("sctpenc")) else {
+        return;
+    };
+    // `webrtcbin` keeps it locked until it starts it, and we lock it again.
+    if sctpenc.is_locked_state() {
+        return;
+    }
+    let (stopped_tx, stopped_rx) = std::sync::mpsc::channel();
+    // The reply to any request comes on the thread we need, between two of its
+    // tasks. The statistics themselves are not looked at.
+    let promise = gst::Promise::with_change_func(move |_| {
+        // Waits for a packet being taken in; later ones are refused.
+        if let Some(input) = sctpdec.static_pad("sink") {
+            if let Err(e) = input.set_active(false) {
+                warn!("Could not stop the data transport's input: {e}");
+            }
+        }
+        // Locked, so that the state change of `webrtcbin` does not start it
+        // again on the way down.
+        sctpenc.set_locked_state(true);
+        if let Err(e) = sctpenc.set_state(gst::State::Null) {
+            warn!("Could not stop the data transport: {e}");
+        }
+        let _ = stopped_tx.send(());
+    });
+    webrtcbin.emit_by_name::<()>("get-stats", &[&None::<gst::Pad>, &promise]);
+    if stopped_rx.recv_timeout(DATA_STOP_GRACE).is_err() {
+        warn!("The data transport did not stop in time; stopping the pipeline anyway");
     }
 }
 

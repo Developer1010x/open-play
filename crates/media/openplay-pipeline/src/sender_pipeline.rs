@@ -16,6 +16,7 @@ use crate::encoder::{build_capture_element, configure_encoder, set_encoder_bitra
 use crate::pace::pace;
 use crate::stats::StreamCounters;
 use crate::steady::steady_rate;
+use crate::webrtc::stop_pipeline;
 use crate::PipelineError;
 
 /// Seconds between regular keyframes.
@@ -391,8 +392,7 @@ impl SenderPipeline {
 
     /// Sets the pipeline to Null, which stops it.
     pub fn stop(&self) -> Result<()> {
-        self.pipeline
-            .set_state(gst::State::Null)
+        stop_pipeline(&self.pipeline, &self.webrtcbin)
             .map_err(|e| PipelineError::StateChange(format!("Failed to stop pipeline: {e}")))?;
         info!("Sender pipeline stopped");
         Ok(())
@@ -727,7 +727,7 @@ pub fn attach_audio(
 
 impl Drop for SenderPipeline {
     fn drop(&mut self) {
-        if let Err(e) = self.pipeline.set_state(gst::State::Null) {
+        if let Err(e) = stop_pipeline(&self.pipeline, &self.webrtcbin) {
             error!("Failed to stop pipeline on drop: {e}");
         }
     }
