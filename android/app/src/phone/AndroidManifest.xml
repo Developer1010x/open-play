@@ -39,6 +39,12 @@
             </intent-filter>
         </activity>
 
+        <!-- Reach (EXPERIMENTAL): the relay address, the notice and the switch for
+             receiving from another network. Phone only; not exported. -->
+        <activity
+            android:name="org.openplay.app.reach.ReachActivity"
+            android:exported="false" />
+
         <!-- Exported so adb can open it; a release build ignores every extra. -->
         <activity
             android:name="org.openplay.app.share.ShareActivity"

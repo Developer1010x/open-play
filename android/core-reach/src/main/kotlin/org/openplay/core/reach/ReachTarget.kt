@@ -4,7 +4,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * A receiver on another network, for the sender. A port of `ReachTarget` in
- * `crates/apps/openplay-sender/src/casting/openplay/reach.rs`, without STUN.
+ * `crates/apps/openplay-sender/src/casting/openplay/reach.rs`.
  *
  * The rules of Reach, which the app built on this must keep:
  *
@@ -19,7 +19,12 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   call throws [ReachError.USED] without touching the network.
  * - The relay carries signaling only, never video.
  */
-class ReachTarget private constructor(val relay: RelayAddress, private val id: ReachId) {
+class ReachTarget private constructor(
+    val relay: RelayAddress,
+    private val id: ReachId,
+    /** The STUN server the user typed, as libwebrtc takes it, or null: then none is contacted. */
+    val stun: String?,
+) {
     private val used = AtomicBoolean(false)
 
     /** Connects through the relay with the typed ID. Once. */
@@ -29,7 +34,7 @@ class ReachTarget private constructor(val relay: RelayAddress, private val id: R
         return client.connect(id)
     }
 
-    override fun toString(): String = "ReachTarget($relay, $id)"
+    override fun toString(): String = "ReachTarget(<hidden>)"
 
     companion object {
         /** Rust's text when the relay field is empty. */
@@ -39,14 +44,15 @@ class ReachTarget private constructor(val relay: RelayAddress, private val id: R
          * Checks what the user typed, before anything goes over the network. The
          * [IllegalArgumentException]'s message is for the user.
          */
-        fun typed(relay: String, id: String): ReachTarget {
+        fun typed(relay: String, id: String, stun: String = ""): ReachTarget {
             if (relay.trim { ReachId.isRustWhitespace(it) }.isEmpty()) throw IllegalArgumentException(NO_RELAY)
             val address = try {
                 RelayAddress.parse(relay)
             } catch (e: ReachException) {
                 throw IllegalArgumentException(e.message, e)
             }
-            return ReachTarget(address, ReachId.of(id))
+            val typedId = ReachId.of(id)
+            return ReachTarget(address, typedId, StunServer.parse(stun))
         }
     }
 }

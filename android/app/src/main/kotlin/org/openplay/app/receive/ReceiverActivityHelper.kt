@@ -11,15 +11,17 @@ import android.view.WindowManager
 /**
  * [extras] are buttons (a string resource and an action) that a flavour adds to
  * the waiting page, such as the phone's Notice Sync. The theme has no action
- * bar, so an options menu would never show.
+ * bar, so an options menu would never show. [openReach] is the phone's way to the
+ * Reach page; the board gives none.
  */
 class ReceiverActivityHelper(
     private val activity: Activity,
     private val role: String,
     private val extras: List<Pair<Int, () -> Unit>> = emptyList(),
+    private val openReach: (() -> Unit)? = null,
 ) {
     // Made in onCreate: the activity has no resources before that.
-    private val screen by lazy { ReceiverScreen(activity, role, extras) }
+    private val screen by lazy { ReceiverScreen(activity, role, extras, openReach) }
 
     /** From the activity's `onCreate`: keeps the screen on, shows the receiver's pages and starts the receiver. */
     fun onCreate() {
@@ -31,10 +33,16 @@ class ReceiverActivityHelper(
     /** From `onStart`: the pages follow the receiver's state from now on. */
     fun onStart() = ReceiverController.observe(screen.listener)
 
-    /** From `onStop`: the pages stop following the state and let go of the video view. */
+    /**
+     * From `onStop`: the pages stop following the state and let go of the video
+     * view. Unless this is a rotation, the receiving page is no longer shown, so
+     * Reach goes off: nobody can see its ID or a prompt. A relayed cast already
+     * on screen carries on.
+     */
     fun onStop() {
         ReceiverController.unobserve(screen.listener)
         screen.detach()
+        if (!activity.isChangingConfigurations) ReceiverController.reachOff()
     }
 
     /** From `onDestroy`: stops the receiver when the activity is finishing, not on a rotation. */

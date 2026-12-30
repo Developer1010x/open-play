@@ -8,7 +8,7 @@ use tracing::{info, warn};
 
 use crate::error::OpenPlayError;
 use crate::paths::config_dir;
-use crate::DEFAULT_PORT;
+use crate::{DEFAULT_LOCAL_SEND_PORT, DEFAULT_PORT};
 
 /// Lowest video bitrate (kbps) that produces a usable stream.
 pub const MIN_BITRATE_KBPS: u32 = 100;
@@ -83,6 +83,15 @@ pub struct AppConfig {
     /// Reach only: STUN server to fill in, as `stun://host:port`. Empty by default.
     /// It learns this computer's public address. Never used for a cast on the LAN.
     pub reach_stun_server: String,
+
+    /// PC app only: other programs on this computer may ask to Quick Send files
+    /// (`openplay-local-send`). Off unless the person switched it on. Each send is
+    /// still asked in the window.
+    pub local_send_enabled: bool,
+
+    /// The port for that, on 127.0.0.1 only.
+    pub local_send_port: u16,
+
     /// No opening animation and no moving widgets.
     #[serde(deserialize_with = "lenient")]
     pub reduce_motion: bool,
@@ -147,6 +156,8 @@ impl Default for AppConfig {
             room_admin_pin: String::new(),
             reach_relay: String::new(),
             reach_stun_server: String::new(),
+            local_send_enabled: false,
+            local_send_port: DEFAULT_LOCAL_SEND_PORT,
             reduce_motion: false,
             icon_colour: "indigo".to_string(),
             shortcuts: BTreeMap::new(),
@@ -250,6 +261,13 @@ impl AppConfig {
         if self.port == 0 {
             return Err(OpenPlayError::Config(
                 "port must be between 1 and 65535".to_string(),
+            ));
+        }
+
+        // As above. A helper program must know which port to call.
+        if self.local_send_port == 0 {
+            return Err(OpenPlayError::Config(
+                "local_send_port must be between 1 and 65535".to_string(),
             ));
         }
 

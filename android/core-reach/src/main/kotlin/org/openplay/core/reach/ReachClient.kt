@@ -81,10 +81,12 @@ class ReachClient(
                 raw.soTimeout = SILENCE_LIMIT_MS
                 raw.connect(InetSocketAddress(relay.host, relay.port), ANSWER_TIMEOUT_MS)
                 val socket = if (relay.secure) tls(raw) else raw
-                val host = if (relay.toString().endsWith(":${relay.port}")) "${relay.hostForUrl}:${relay.port}" else relay.hostForUrl
-                ClientWebSocket.open(socket, socket.getInputStream(), socket.getOutputStream(), host, path, Relay.MAX_FRAME_BYTES)
+                val host = if (relay.toText().endsWith(":${relay.port}")) "${relay.hostForUrl}:${relay.port}" else relay.hostForUrl
+                ClientWebSocket.open(socket, socket.getInputStream(), socket.getOutputStream(), host, path, Relay.MAX_FRAME_BYTES, raw = raw)
             } catch (e: IOException) {
-                throw ReachException(ReachError.UNREACHABLE, e.message ?: e.javaClass.simpleName, e)
+                // Only the kind of failure: its message and its trace can hold the relay's
+                // address or text the relay sent, so neither goes on to a log or the screen.
+                throw ReachException(ReachError.UNREACHABLE, e.javaClass.simpleName)
             }
             return action(ws)
         } catch (e: Exception) {

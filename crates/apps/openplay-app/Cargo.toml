@@ -20,6 +20,8 @@ captions-whisper = ["openplay-receiver/captions-whisper"]
 openplay-common = { workspace = true }
 openplay-crypto = { workspace = true }
 openplay-discovery = { workspace = true }
+# Quick Send for helper programs on this computer.
+openplay-local-send = { workspace = true }
 openplay-ui = { workspace = true }
 openplay-capture = { workspace = true }
 openplay-pipeline = { workspace = true }
@@ -38,3 +40,6 @@ ksni = { workspace = true }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 tray-icon = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

@@ -15,9 +15,9 @@ class QuestionSlotTest {
     private val slot = QuestionSlot { now }
     private val connection: ConnectionId = 1L
 
-    private fun prompt(id: Long) = GateStatus.PendingConsent("Laptop", connection, PromptId(id))
+    private fun prompt(id: Long) = GateStatus.PendingConsent("Laptop", connection, PromptId(id), viaRelay = false)
 
-    private fun code(id: Long) = GateStatus.ShowingCode("Laptop", "123456", connection, PromptId(id))
+    private fun code(id: Long) = GateStatus.ShowingCode("Laptop", "123456", connection, PromptId(id), viaRelay = false)
 
     @Test
     fun `a new prompt's buttons wait 800 ms`() {

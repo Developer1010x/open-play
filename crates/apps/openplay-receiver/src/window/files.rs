@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use egui::{RichText, Vec2};
 use openplay_ui as theme;
+use openplay_ui::bytes_text;
 
 use super::page::{answer_size, sized};
 use super::question::Question;
@@ -264,32 +265,4 @@ pub(super) fn two_buttons(ui: &mut egui::Ui, yes: &str, no: &str, enabled: bool)
                 .clicked();
     });
     clicked
-}
-
-/// A size for a person: "512 bytes", "3.4 MB", "1.20 GB".
-pub(super) fn bytes_text(bytes: u64) -> String {
-    const KB: u64 = 1024;
-    const MB: u64 = 1024 * KB;
-    const GB: u64 = 1024 * MB;
-    match bytes {
-        0..KB => format!("{bytes} bytes"),
-        KB..MB => format!("{:.0} KB", bytes as f64 / KB as f64),
-        MB..GB => format!("{:.1} MB", bytes as f64 / MB as f64),
-        _ => format!("{:.2} GB", bytes as f64 / GB as f64),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::bytes_text;
-
-    #[test]
-    fn sizes_read_naturally() {
-        assert_eq!(bytes_text(0), "0 bytes");
-        assert_eq!(bytes_text(1023), "1023 bytes");
-        assert_eq!(bytes_text(1024), "1 KB");
-        assert_eq!(bytes_text(3 * 1024 * 1024 + 400 * 1024), "3.4 MB");
-        assert_eq!(bytes_text(2 * 1024 * 1024 * 1024), "2.00 GB");
-        assert_eq!(bytes_text(u64::MAX), "17179869184.00 GB");
-    }
 }

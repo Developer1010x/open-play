@@ -40,6 +40,7 @@ pub fn run(
         native_options,
         Box::new(|cc| {
             let host = openplay_ui::Host::Receiver;
+            openplay_ui::use_system_clipboard(&cc.egui_ctx);
             let shell = openplay_ui::Shell::new(&cc.egui_ctx, host, &config, config_path)
                 .with_locked(locked);
             let window = ReceiverWindow::new(&cc.egui_ctx, config, net, fullscreen)
