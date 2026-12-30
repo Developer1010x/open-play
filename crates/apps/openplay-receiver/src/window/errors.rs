@@ -4,6 +4,9 @@
 
 use crate::net::{no_way_found, BIND_FAILED, NOT_LISTED, NO_DIRECT, SERVER_STOPPED};
 
+/// The reason when the window cannot read the state of the network side.
+pub(super) const STATUS_UNAVAILABLE: &str = "Status unavailable";
+
 /// A fault as a person meets it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Problem {
@@ -21,6 +24,8 @@ pub(super) enum Problem {
     ConnectionLost,
     /// Any other fault of one cast. This screen goes on receiving.
     CastFailed,
+    /// The state of the network side cannot be read.
+    Unknown,
     /// Receiving from Apple devices did not start, or stopped.
     AppleOff,
 }
@@ -38,6 +43,7 @@ impl Problem {
         match reason {
             NOT_LISTED => Self::NotListed,
             NO_DIRECT => Self::NoWay,
+            STATUS_UNAVAILABLE | "" => Self::Unknown,
             r if r.starts_with(SERVER_STOPPED) => Self::Stopped,
             r if no_way_found(r) => Self::ConnectionLost,
             _ => Self::CastFailed,
@@ -46,7 +52,10 @@ impl Problem {
 
     /// Whether other devices can still reach this one.
     pub(super) fn still_receiving(self) -> bool {
-        !matches!(self, Self::PlaceTaken | Self::DidNotStart | Self::Stopped)
+        !matches!(
+            self,
+            Self::PlaceTaken | Self::DidNotStart | Self::Stopped | Self::Unknown
+        )
     }
 
     pub(super) fn what(self) -> &'static str {
@@ -58,6 +67,7 @@ impl Problem {
             Self::NoWay => "The two devices could not reach each other over the internet.",
             Self::ConnectionLost => "The connection to the other device was lost.",
             Self::CastFailed => "The connection to the other device did not work.",
+            Self::Unknown => "Something went wrong, and OpenPlay does not know if it can receive.",
             Self::AppleOff => {
                 "Receiving from iPhone, iPad and Mac is off, because something went wrong."
             }
@@ -74,7 +84,7 @@ impl Problem {
                 "OpenPlay may already be open on this computer. Close the other one, then \
                  open this one again."
             }
-            Self::DidNotStart | Self::Stopped => {
+            Self::DidNotStart | Self::Stopped | Self::Unknown => {
                 "Close OpenPlay and open it again. If that does not help, restart this computer."
             }
             Self::NoWay => {
@@ -100,7 +110,7 @@ impl Problem {
 pub(super) mod tests {
     use super::*;
 
-    const ALL: [Problem; 8] = [
+    const ALL: [Problem; 9] = [
         Problem::NotListed,
         Problem::PlaceTaken,
         Problem::DidNotStart,
@@ -108,6 +118,7 @@ pub(super) mod tests {
         Problem::NoWay,
         Problem::ConnectionLost,
         Problem::CastFailed,
+        Problem::Unknown,
         Problem::AppleOff,
     ];
 
@@ -171,6 +182,16 @@ pub(super) mod tests {
         assert_eq!(technical_words("Add 1.2.3.4, port 7290"), ["port"]);
     }
 
+    /// "This screen is ready" is said only where the network side goes on.
+    #[test]
+    fn readiness_is_claimed_only_where_it_is_true() {
+        for p in ALL {
+            let claims = format!("{} {}", p.what(), p.next()).contains("is ready");
+            assert!(!claims || p.still_receiving(), "{p:?}");
+        }
+        assert!(!Problem::Unknown.still_receiving());
+    }
+
     #[test]
     fn each_reason_of_the_network_side_has_its_text() {
         let stopped = format!("{SERVER_STOPPED}: broken pipe");
@@ -191,7 +212,9 @@ pub(super) mod tests {
                 true,
                 Problem::CastFailed,
             ),
-            ("", true, Problem::CastFailed),
+            // Nothing is known then, so nothing is promised.
+            (STATUS_UNAVAILABLE, true, Problem::Unknown),
+            ("", true, Problem::Unknown),
             (bind.as_str(), false, Problem::PlaceTaken),
             ("Failed to build the runtime", false, Problem::DidNotStart),
         ] {

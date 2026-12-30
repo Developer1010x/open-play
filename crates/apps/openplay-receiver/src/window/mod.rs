@@ -218,7 +218,7 @@ impl ReceiverWindow {
                 .lock()
                 .map(|s| s.clone())
                 .unwrap_or_else(|_| Status::Failed {
-                    reason: "Status unavailable".to_string(),
+                    reason: errors::STATUS_UNAVAILABLE.to_string(),
                 }),
             None => Status::Failed {
                 reason: self.start_error.clone().unwrap_or_default(),
