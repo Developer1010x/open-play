@@ -152,6 +152,10 @@ class ReachPlace(
                 val started = now()
                 try {
                     val pipe = waitForSender()
+                    if (stopped.get()) {
+                        pipe.abort()
+                        return
+                    }
                     show(ReachView.Used)
                     val before = casts()
                     val gone = CountDownLatch(1)
@@ -193,7 +197,11 @@ class ReachPlace(
         val place = client.park()
         parked = place
         try {
-            if (stopped.get()) throw ReachException(ReachError.CLOSED)
+            // close() came while we were parking and saw no place to give up.
+            if (stopped.get()) {
+                place.close()
+                throw ReachException(ReachError.CLOSED)
+            }
             show(ReachView.Ready(place.id, now() + place.ttlSecs * 1000))
             // The relay ends it at the TTL. Do not show a dead ID if it forgets to.
             val late = AtomicBoolean(false)

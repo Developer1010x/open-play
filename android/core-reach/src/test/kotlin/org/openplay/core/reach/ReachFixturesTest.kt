@@ -104,7 +104,7 @@ class ReachFixturesTest {
         for (case in cases) {
             val typed = case["typed"]!!.str
             val got = try {
-                Result.success(RelayAddress.parse(typed).toString())
+                Result.success(RelayAddress.parse(typed).toText())
             } catch (e: ReachException) {
                 assertEquals(ReachError.BAD_ADDRESS, e.error)
                 Result.failure(e)

@@ -115,7 +115,7 @@ class ReachClientTest {
             assertThrows(IllegalArgumentException::class.java) { ReachTarget.typed("ws://192.168.1.2:1", "01AB-01CD-01H") }.message,
         )
         FakeRelay { read(); text("""{"paired":true}"""); read() }.use { relay ->
-            val target = ReachTarget.typed(relay.address.toString(), "01ab 01cd 01h")
+            val target = ReachTarget.typed(relay.address.toText(), "01ab 01cd 01h")
             assertFalse(target.toString().contains("01AB-01CD"))
             target.connect().close()
             val again = assertThrows(ReachException::class.java) { target.connect() }
