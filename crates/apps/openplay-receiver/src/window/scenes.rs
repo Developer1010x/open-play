@@ -107,13 +107,14 @@ fn tile(id: u64, name: &str) -> Tile {
             }
         })
         .collect();
-    let mut slot = crate::net::FrameSlot::default();
-    slot.frame = Some(openplay_pipeline::VideoFrame {
-        width,
-        height,
-        rgba,
-    });
-    slot.sequence = 1;
+    let slot = crate::net::FrameSlot {
+        frame: Some(openplay_pipeline::VideoFrame {
+            width,
+            height,
+            rgba,
+        }),
+        sequence: 1,
+    };
     Tile {
         id: ConnectionId::for_test(id),
         sender_name: name.to_string(),

@@ -267,7 +267,7 @@ normal user profile limits to the user, SYSTEM and Administrators (see
 | `paired-apple-devices.json` | Receiver | Remembered Apple devices (owner only, 0600) |
 | `airplay-receiver-key.json` | Receiver | The AirPlay receiver's own key (owner only, 0600) |
 
-To forget remembered devices, use **Forget remembered devices** on the receiver,
+To forget remembered devices, use **More**, **Forget remembered devices** on the receiver,
 or delete the paired file. The next cast will ask for a code again.
 
 If you delete the certificate, the receiver makes a new one with a new
