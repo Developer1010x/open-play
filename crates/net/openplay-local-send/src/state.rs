@@ -944,9 +944,14 @@ mod tests {
     fn a_question_gone_before_it_could_be_answered_counts_as_a_refusal() {
         let mut rig = rig();
         for expected in [0, 5, 10, 20] {
-            rig.wait(expected * 1000);
-            let (side, peer) = rig.looking();
-            assert!(rig.ask(&side, 1, &peer));
+            let (mut side, peer) = rig.looking();
+            if expected > 0 {
+                rig.wait(expected * 1000 - 1);
+                assert!(rig.ask(&side, 1, &peer));
+                assert_eq!(side.ended(), (SendState::Failed, Some(Reason::Wait)));
+                rig.wait(1);
+            }
+            assert!(rig.ask(&side, 2, &peer));
             assert!(rig.state.question().is_some(), "after {expected} s");
             rig.wait(799);
             rig.state.leave(side.client, rig.now);
