@@ -22,6 +22,7 @@ members = [
     "crates/apps/openplay-receiver",
     "crates/apps/openplay-app",
     "crates/abilities/openplay-abilities",
+    "tools/openplay-nekodrop-plugin",
     "tools/openplay-relay",
     "tools/uxplay-ref",
 ]

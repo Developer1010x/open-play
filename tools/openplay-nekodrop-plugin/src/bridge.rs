@@ -1,0 +1,451 @@
+//! The bridge itself: one thread that hears NekoDrop and OpenPlay, and turns
+//! what one says into what the other understands.
+
+use std::io::Write;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use openplay_abilities::quick_send::Limits;
+use openplay_local_send::client::{self, ClientReader, ClientWriter, ConnectError};
+use openplay_local_send::{
+    ClientMessage, FileItem, Reason, SendState, ServerMessage, Token, DEFAULT_LOCAL_SEND_PORT,
+    MAX_CONTROL_LINE,
+};
+use serde_json::{Map, Value};
+
+use crate::files::{self, Outgoing, Pumped, Refused};
+use crate::host::{Events, HostLine, SendId};
+use crate::log;
+
+/// The wait before the first new try to reach OpenPlay, and the longest one.
+const FIRST_RETRY: Duration = Duration::from_secs(1);
+const LONGEST_RETRY: Duration = Duration::from_secs(30);
+
+// What the user of NekoDrop is told when a send fails. No name, no address.
+const NO_TOKEN: &str =
+    "Put the token from OpenPlay in this plugin's settings (OpenPlay: Settings, Quick Send from other programs, Copy)";
+const NOT_RUNNING: &str =
+    "OpenPlay does not answer. Start OpenPlay on this PC and switch on \"Quick Send from other programs\" in its settings";
+const WRONG_TOKEN: &str = "The token in this plugin's settings is not the one OpenPlay shows now";
+const CLOSED: &str = "OpenPlay closed the connection";
+const BAD_REQUEST: &str = "The request for this send could not be read";
+const NOT_A_FILE: &str = "Only files can be sent, no folders and no links";
+const UNREADABLE: &str = "A file could not be read";
+const BAD_NAME: &str = "OpenPlay does not take a file with such a name";
+const TOO_MANY: &str = "Too many files for one send (100 at most)";
+const TOO_BIG: &str = "The files are too big for one send (2 GB at most together)";
+
+/// What the bridge thread waits for.
+pub enum Event {
+    Host(HostLine),
+    /// NekoDrop closed the plugin's stdin.
+    HostGone,
+    /// From the connection with this number.
+    Server(u64, ServerMessage),
+    Closed(u64),
+    /// A file of this send (OpenPlay's id) could not be read to its end.
+    FileFailed(u64, u64),
+}
+
+/// A send NekoDrop asked for and OpenPlay has not ended.
+struct Open {
+    host: SendId,
+    /// The id it has on the connection with OpenPlay.
+    id: u64,
+    /// Open until OpenPlay's user pressed Send; then the pump has them.
+    files: Option<Vec<Outgoing>>,
+    /// Tells the pump to stop.
+    stop: Arc<AtomicBool>,
+}
+
+struct Connection {
+    writer: Arc<ClientWriter>,
+    number: u64,
+    /// The id of the next send. OpenPlay wants each higher than the last.
+    next_id: u64,
+}
+
+pub struct Bridge<W> {
+    events: Events<W>,
+    /// For the threads this one starts.
+    back: Sender<Event>,
+    token: Option<Token>,
+    port: u16,
+    look: bool,
+    connection: Option<Connection>,
+    /// Counts the connections, so that news of an old one is not taken for
+    /// news of this one.
+    connections: u64,
+    /// The receivers NekoDrop was told about, by OpenPlay's id.
+    peers: Vec<String>,
+    sends: Vec<Open>,
+    retry_at: Instant,
+    retry_after: Duration,
+}
+
+impl<W: Write> Bridge<W> {
+    pub fn new(out: W, back: Sender<Event>) -> Self {
+        Self {
+            events: Events::new(out),
+            back,
+            token: None,
+            port: DEFAULT_LOCAL_SEND_PORT,
+            look: false,
+            connection: None,
+            connections: 0,
+            peers: Vec::new(),
+            sends: Vec::new(),
+            retry_at: Instant::now(),
+            retry_after: FIRST_RETRY,
+        }
+    }
+
+    /// Runs until NekoDrop says `quit` or goes away.
+    pub fn run(mut self, inbox: &Receiver<Event>) {
+        while !self.events.closed {
+            let event = if self.look && self.connection.is_none() {
+                let wait = self.retry_at.saturating_duration_since(Instant::now());
+                match inbox.recv_timeout(wait) {
+                    Ok(event) => event,
+                    Err(RecvTimeoutError::Timeout) => {
+                        self.reach();
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+            } else {
+                match inbox.recv() {
+                    Ok(event) => event,
+                    Err(_) => break,
+                }
+            };
+            match event {
+                Event::Host(HostLine::Quit) | Event::HostGone => break,
+                Event::Host(line) => self.host(line),
+                Event::Server(number, message) if self.is_current(number) => self.server(message),
+                Event::Closed(number) if self.is_current(number) => self.lost(),
+                Event::FileFailed(number, id) if self.is_current(number) => self.file_failed(id),
+                // News of a connection that is over.
+                Event::Server(..) | Event::Closed(_) | Event::FileFailed(..) => {}
+            }
+        }
+        // Closing the connection takes back whatever was open.
+        self.hang_up();
+    }
+
+    fn is_current(&self, number: u64) -> bool {
+        matches!(&self.connection, Some(c) if c.number == number)
+    }
+
+    fn host(&mut self, line: HostLine) {
+        match line {
+            HostLine::Config { values } => self.config(&values),
+            HostLine::Look { on } if on != self.look => {
+                self.look = on;
+                if self.connection.is_none() {
+                    if on {
+                        self.reach();
+                    }
+                } else {
+                    self.say(|writer| writer.look(on));
+                }
+            }
+            HostLine::Send { id, peer, files } => self.send(id, &peer, &files),
+            HostLine::Cancel { id } => {
+                if let Some(open) = self.sends.iter().find(|open| open.host == id) {
+                    // OpenPlay answers with `cancelled`, which ends it here.
+                    open.stop.store(true, Ordering::Relaxed);
+                    let id = open.id;
+                    self.say(|writer| writer.cancel(id));
+                }
+            }
+            HostLine::Look { .. } | HostLine::Quit | HostLine::Other => {}
+        }
+    }
+
+    /// The settings. NekoDrop sends them first, and restarts the plugin when
+    /// they change; should they come again, the connection is made anew.
+    fn config(&mut self, values: &Map<String, Value>) {
+        let token = values
+            .get("token")
+            .and_then(Value::as_str)
+            .and_then(|text| Token::parse(text.trim()));
+        if token.is_none() {
+            log("No token in the settings, or not one of OpenPlay's");
+        }
+        let port = values.get("port").and_then(|port| match port.as_u64() {
+            Some(port) => u16::try_from(port).ok(),
+            // A settings page may write a whole number as 7295.0.
+            None => port
+                .as_f64()
+                .filter(|port| port.fract() == 0.0 && (1.0..=65535.0).contains(port))
+                .map(|port| port as u16),
+        });
+        let port = port.filter(|&port| port != 0);
+        if port.is_none() && values.contains_key("port") {
+            log("The port in the settings is not a port; the usual one is used");
+        }
+        self.token = token;
+        self.port = port.unwrap_or(DEFAULT_LOCAL_SEND_PORT);
+        if self.connection.is_some() {
+            self.lost();
+        }
+        self.retry_after = FIRST_RETRY;
+        self.retry_at = Instant::now();
+    }
+
+    /// Tries to connect to OpenPlay, and says when to try next if it fails.
+    fn reach(&mut self) -> Option<&'static str> {
+        let refused = match self.connect() {
+            Ok(()) => {
+                self.retry_after = FIRST_RETRY;
+                return None;
+            }
+            Err(refused) => refused,
+        };
+        self.retry_at = Instant::now() + self.retry_after;
+        self.retry_after = (self.retry_after * 2).min(LONGEST_RETRY);
+        Some(refused)
+    }
+
+    fn connect(&mut self) -> Result<(), &'static str> {
+        let token = self.token.as_ref().ok_or(NO_TOKEN)?;
+        // To 127.0.0.1 and nowhere else: the client has no other address.
+        let (writer, reader) = client::connect(self.port, token).map_err(|e| match e {
+            ConnectError::NoAnswer(_) => NOT_RUNNING,
+            ConnectError::NotProven => WRONG_TOKEN,
+        })?;
+        self.connections += 1;
+        let (number, back) = (self.connections, self.back.clone());
+        let started = thread::Builder::new().spawn(move || listen(reader, number, &back));
+        if started.is_err() {
+            writer.disconnect();
+            return Err(NOT_RUNNING);
+        }
+        log("Connected to OpenPlay");
+        self.connection = Some(Connection {
+            writer: Arc::new(writer),
+            number,
+            next_id: 1,
+        });
+        if self.look {
+            self.say(|writer| writer.look(true));
+        }
+        Ok(())
+    }
+
+    /// Writes to OpenPlay. If that fails the connection is over.
+    fn say(&mut self, write: impl FnOnce(&ClientWriter) -> std::io::Result<()>) {
+        let Some(connection) = &self.connection else {
+            return;
+        };
+        if write(&connection.writer).is_err() {
+            self.lost();
+        }
+    }
+
+    fn hang_up(&mut self) {
+        if let Some(connection) = self.connection.take() {
+            connection.writer.disconnect();
+        }
+        for open in &self.sends {
+            open.stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// The connection is over: its receivers and its sends go with it.
+    fn lost(&mut self) {
+        log("The connection to OpenPlay is over");
+        self.hang_up();
+        for peer in std::mem::take(&mut self.peers) {
+            self.events.peer_gone(&peer);
+        }
+        for open in std::mem::take(&mut self.sends) {
+            self.events
+                .send(&open.host, SendState::Failed, 0, 0, CLOSED);
+        }
+        self.retry_after = FIRST_RETRY;
+        self.retry_at = Instant::now() + self.retry_after;
+    }
+
+    fn fail(&mut self, id: &SendId, reason: &str) {
+        self.events.send(id, SendState::Failed, 0, 0, reason);
+    }
+
+    /// NekoDrop asks to send the files at these paths to a receiver.
+    fn send(&mut self, host: SendId, peer: &Value, paths: &Value) {
+        if self.sends.iter().any(|open| open.host == host) {
+            log("A send with an id that is in use was ignored");
+            return;
+        }
+        let (Some(peer), Some(paths)) = (peer.as_str(), paths.as_array()) else {
+            return self.fail(&host, BAD_REQUEST);
+        };
+        let limits = Limits::default();
+        if paths.len() > limits.max_files {
+            return self.fail(&host, TOO_MANY);
+        }
+        let mut items = Vec::with_capacity(paths.len());
+        let mut files = Vec::with_capacity(paths.len());
+        let mut total: u64 = 0;
+        for path in paths {
+            let Some(path) = path.as_str() else {
+                return self.fail(&host, BAD_REQUEST);
+            };
+            let (item, outgoing): (FileItem, Outgoing) = match files::open(Path::new(path)) {
+                Ok(opened) => opened,
+                Err(Refused::NotAFile) => return self.fail(&host, NOT_A_FILE),
+                Err(Refused::Unreadable) => return self.fail(&host, UNREADABLE),
+                Err(Refused::Name) => return self.fail(&host, BAD_NAME),
+            };
+            total = total.saturating_add(item.size);
+            if total > limits.max_total_bytes {
+                return self.fail(&host, TOO_BIG);
+            }
+            items.push(item);
+            files.push(outgoing);
+        }
+        if self.connection.is_none() {
+            if let Some(refused) = self.reach() {
+                return self.fail(&host, refused);
+            }
+        }
+        let Some(connection) = &mut self.connection else {
+            return self.fail(&host, NOT_RUNNING);
+        };
+        let id = connection.next_id;
+        let ask = ClientMessage::Send {
+            id,
+            peer: peer.to_string(),
+            files: items,
+        };
+        // A longer line would make OpenPlay hang up on everything.
+        let fits = serde_json::to_vec(&ask).is_ok_and(|line| line.len() <= MAX_CONTROL_LINE);
+        let ClientMessage::Send {
+            peer, files: items, ..
+        } = ask
+        else {
+            return;
+        };
+        if !fits {
+            return self.fail(&host, BAD_NAME);
+        }
+        connection.next_id += 1;
+        self.sends.push(Open {
+            host: host.clone(),
+            id,
+            files: Some(files),
+            stop: Arc::new(AtomicBool::new(false)),
+        });
+        // Until OpenPlay's user has answered there is nothing more to tell.
+        self.events.send(&host, SendState::Sending, 0, total, "");
+        // If this fails, `lost` ends the send like every other.
+        self.say(|writer| writer.send(id, &peer, items));
+    }
+
+    fn server(&mut self, message: ServerMessage) {
+        match message {
+            ServerMessage::Peer { id, name } => {
+                self.events.peer(&id, &name);
+                if !self.peers.contains(&id) {
+                    self.peers.push(id);
+                }
+            }
+            ServerMessage::PeerGone { id } => {
+                self.peers.retain(|peer| *peer != id);
+                self.events.peer_gone(&id);
+            }
+            ServerMessage::Ready { id } => self.hand_over(id),
+            ServerMessage::Send {
+                id,
+                state,
+                done,
+                total,
+                reason,
+            } => {
+                let Some(place) = self.sends.iter().position(|open| open.id == id) else {
+                    return;
+                };
+                let reason = match (state, reason) {
+                    (SendState::Failed, reason) => words(reason.unwrap_or(Reason::Other)),
+                    _ => "",
+                };
+                self.events
+                    .send(&self.sends[place].host, state, done, total, reason);
+                if state != SendState::Sending {
+                    let over = self.sends.swap_remove(place);
+                    over.stop.store(true, Ordering::Relaxed);
+                }
+            }
+        }
+    }
+
+    /// OpenPlay's user pressed Send: the bytes may go, on a thread of their
+    /// own so that a cancel is still heard.
+    fn hand_over(&mut self, id: u64) {
+        let Some(connection) = &self.connection else {
+            return;
+        };
+        let Some(open) = self.sends.iter_mut().find(|open| open.id == id) else {
+            return;
+        };
+        let Some(files) = open.files.take() else {
+            return;
+        };
+        let (writer, stop) = (Arc::clone(&connection.writer), Arc::clone(&open.stop));
+        let (number, back) = (connection.number, self.back.clone());
+        let started = thread::Builder::new().spawn(move || {
+            if files::pump(&writer, id, files, &stop) == Pumped::FileFailed {
+                // Nobody hears it if the plugin is going away, which is fine.
+                let _ = back.send(Event::FileFailed(number, id));
+            }
+        });
+        if started.is_err() {
+            self.file_failed(id);
+        }
+    }
+
+    /// The bytes of a send cannot be had: it is taken back from OpenPlay.
+    fn file_failed(&mut self, id: u64) {
+        let Some(place) = self.sends.iter().position(|open| open.id == id) else {
+            return;
+        };
+        let over = self.sends.swap_remove(place);
+        over.stop.store(true, Ordering::Relaxed);
+        self.events
+            .send(&over.host, SendState::Failed, 0, 0, UNREADABLE);
+        self.say(|writer| writer.cancel(id));
+    }
+}
+
+/// Reads what OpenPlay says until the connection is over.
+fn listen(mut reader: ClientReader, number: u64, back: &Sender<Event>) {
+    while let Ok(Some(message)) = reader.next() {
+        if back.send(Event::Server(number, message)).is_err() {
+            return;
+        }
+    }
+    let _ = back.send(Event::Closed(number));
+}
+
+/// OpenPlay's reason for a failed send, for the user of NekoDrop.
+fn words(reason: Reason) -> &'static str {
+    match reason {
+        Reason::Busy => "OpenPlay is busy with another send",
+        Reason::Wait => "A send was refused in OpenPlay a moment ago. Try again later",
+        Reason::NoPeer => "That receiver is no longer there",
+        Reason::NoFiles => "There is no file to send",
+        Reason::TooManyFiles => TOO_MANY,
+        Reason::TooBig => TOO_BIG,
+        Reason::BadName => BAD_NAME,
+        Reason::Stalled => "The files did not reach OpenPlay in time",
+        Reason::Disk => "OpenPlay could not keep the files, the disk may be full",
+        Reason::CannotStart => "OpenPlay could not reach that receiver",
+        Reason::NotSent => "The files were not sent. The OpenPlay window says why",
+        Reason::Other => "OpenPlay could not send the files",
+    }
+}

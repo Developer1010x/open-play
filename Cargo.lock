@@ -3555,6 +3555,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "openplay-nekodrop-plugin"
+version = "0.3.0-beta"
+dependencies = [
+ "openplay-abilities",
+ "openplay-local-send",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "openplay-pipeline"
 version = "0.3.0-beta"
 dependencies = [
