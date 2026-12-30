@@ -26,6 +26,10 @@ impl SessionLoop {
                 ours = PROTOCOL_VERSION,
                 "Rejecting session: protocol version mismatch"
             );
+            // For the window's note. A poisoned lock only loses the note.
+            if let Ok(mut at) = self.version_refused.lock() {
+                *at = Some(std::time::Instant::now());
+            }
             reply.send(SignalingMessage::SessionReject {
                 reason: RejectReason::VersionMismatch,
             });

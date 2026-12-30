@@ -9,6 +9,10 @@ use super::{
     centred_column, centred_column_width, is_fullscreen, toggle_fullscreen, ReceiverWindow,
 };
 
+/// Shown for a minute after a sender with another version was refused.
+const VERSION_NOTE_TEXT: &str = "A device with a different OpenPlay version tried to connect. \
+     Update OpenPlay on both devices.";
+
 impl ReceiverWindow {
     /// Page shown when no sender is connected. In room mode everything is
     /// large enough to read from the back of a meeting room.
@@ -70,6 +74,15 @@ impl ReceiverWindow {
                             }
                         });
                     });
+                    // #229: the sender's window says why, but the person at
+                    // this one sees nothing. Fixed text, nothing from the sender.
+                    if self
+                        .net
+                        .as_ref()
+                        .is_some_and(|net| net.refused_other_version())
+                    {
+                        ui.label(big(RichText::new(VERSION_NOTE_TEXT), 24.0).color(theme::WARNING));
+                    }
                     if let Some(why) = self.room_refused {
                         ui.label(RichText::new(why).color(theme::WARNING));
                     }

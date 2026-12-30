@@ -75,6 +75,14 @@ pub enum Status {
 /// Status shared between the async tasks (writers) and the egui window (reader).
 pub type SharedStatus = Arc<Mutex<Status>>;
 
+/// When a sender was last refused for speaking another protocol version, for
+/// the window's note (#229). Only the time is kept: the request is refused
+/// before Allow, so nothing the sender chose is shown.
+pub type VersionRefused = Arc<Mutex<Option<std::time::Instant>>>;
+
+/// How long the window's note about another version stays up.
+pub const VERSION_NOTE: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Latest decoded frame. The counter tells the window whether it has already
 /// uploaded this frame.
 #[derive(Default)]
@@ -189,6 +197,7 @@ pub struct NetHandle {
     phone: SharedPhoneView,
     apple: crate::airplay_rx::AppleScreen,
     has_pending: Arc<std::sync::atomic::AtomicBool>,
+    version_refused: VersionRefused,
 }
 
 #[cfg(test)]
@@ -218,6 +227,7 @@ impl NetHandle {
             phone: SharedPhoneView::default(),
             apple: Default::default(),
             has_pending: Default::default(),
+            version_refused: Default::default(),
         };
         let next = move || match sent.try_recv() {
             Ok(Command::ClipboardSend(connection, text)) => Some((connection, text.0)),
@@ -237,6 +247,17 @@ impl NetHandle {
     /// Status cell which the window reads every frame.
     pub fn status(&self) -> SharedStatus {
         Arc::clone(&self.status)
+    }
+
+    /// A sender with another OpenPlay version was refused in the last
+    /// [`VERSION_NOTE`]: the window says so, since the sender's window is not
+    /// in front of the person at this one.
+    pub fn refused_other_version(&self) -> bool {
+        self.version_refused
+            .lock()
+            .ok()
+            .and_then(|at| *at)
+            .is_some_and(|at| at.elapsed() < VERSION_NOTE)
     }
 
     /// Senders on screen now.
@@ -583,10 +604,13 @@ fn start_inner(
     let loop_apple = apple.clone();
     let has_pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let loop_has_pending = Arc::clone(&has_pending);
+    let version_refused = VersionRefused::default();
+    let loop_version_refused = Arc::clone(&version_refused);
     runtime.spawn(async move {
         let mut session = SessionLoop::new(loop_config, loop_status, undiscoverable, security);
         session.apple = loop_apple;
         session.has_pending = loop_has_pending;
+        session.version_refused = loop_version_refused;
         session.tiles = loop_tiles;
         session.files.view = loop_files;
         session.reach = loop_reach;
@@ -611,6 +635,7 @@ fn start_inner(
         phone,
         apple,
         has_pending,
+        version_refused,
     })
 }
 
@@ -734,6 +759,8 @@ struct SessionLoop {
     apple: crate::airplay_rx::AppleScreen,
     /// `pending` is not empty, for the Apple side (`sync_pending`).
     has_pending: Arc<std::sync::atomic::AtomicBool>,
+    /// When a sender with another protocol version was last refused. See `gate.rs`.
+    version_refused: VersionRefused,
 }
 
 /// A source which was turned down by the user or failed the code. Its requests

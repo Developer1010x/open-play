@@ -615,6 +615,7 @@ fn reach_off_through_the_net_handle_refuses_a_sender_at_the_code() {
         phone: SharedPhoneView::default(),
         apple: Default::default(),
         has_pending: Default::default(),
+        version_refused: Default::default(),
     };
 
     net.reach_off();

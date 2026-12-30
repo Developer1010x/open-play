@@ -476,10 +476,31 @@ fn a_version_mismatch_is_rejected_without_a_prompt() {
     {
         *protocol_version = PROTOCOL_VERSION + 1;
     }
+    assert!(session.version_refused.lock().unwrap().is_none());
     let (_reply, mut rx) = request_from(&mut session, 1, message);
     assert!(is_reject(&mut rx, RejectReason::VersionMismatch));
     assert!(session.pending.is_empty());
     assert_eq!(status_of(&session), Status::Waiting);
+    // The window is told, so it can say why nothing came up (#229).
+    assert!(session.version_refused.lock().unwrap().is_some());
+}
+
+/// The window's note about another version (#229) lasts [`VERSION_NOTE`] and
+/// then goes away by itself.
+#[test]
+fn the_note_about_another_version_expires() {
+    let (net, _sent) = NetHandle::for_test(SharedClipboardView::default());
+    assert!(!net.refused_other_version());
+
+    let now = std::time::Instant::now();
+    *net.version_refused.lock().unwrap() = Some(now);
+    assert!(net.refused_other_version());
+
+    // A fresh machine's clock may be younger than the note; then skip the rest.
+    if let Some(long_ago) = now.checked_sub(VERSION_NOTE) {
+        *net.version_refused.lock().unwrap() = Some(long_ago);
+        assert!(!net.refused_other_version());
+    }
 }
 
 #[test]
@@ -914,10 +935,13 @@ fn a_protocol_2_sender_is_refused_by_version_without_a_prompt() {
     message.validate().expect("still valid");
 
     let mut session = loop_under_test();
+    assert!(session.version_refused.lock().unwrap().is_none());
     let (_reply, mut rx) = request_from(&mut session, 1, message);
     assert!(is_reject(&mut rx, RejectReason::VersionMismatch));
     assert!(session.pending.is_empty());
     assert_eq!(status_of(&session), Status::Waiting);
+    // The window is told, so it can say why nothing came up (#229).
+    assert!(session.version_refused.lock().unwrap().is_some());
 }
 
 /// Captions hang off a tile, and a tile exists only after Allow and the code.
