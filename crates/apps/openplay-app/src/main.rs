@@ -245,6 +245,12 @@ impl App {
         {
             self.page = Page::Receive;
         }
+        if self.page != Page::Share
+            && self.sender.link_waits()
+            && ui.button("A link is waiting — show").clicked()
+        {
+            self.page = Page::Share;
+        }
         if self.page == Page::Receive && self.sender.is_casting() {
             ui.label(
                 egui::RichText::new("You are sharing your screen also")

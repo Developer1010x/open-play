@@ -106,7 +106,8 @@ impl App {
             .receiver
             .as_ref()
             .is_some_and(ReceiverWindow::wants_attention);
-        self.shell.show(ctx, asked || self.sender.wants_code());
+        let here = self.sender.wants_code() || self.sender.link_waits();
+        self.shell.show(ctx, asked || here);
     }
 }
 

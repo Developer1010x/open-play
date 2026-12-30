@@ -16,6 +16,7 @@ mod file_dialog;
 #[cfg(target_os = "macos")]
 mod file_dialog_macos;
 mod files;
+mod link;
 mod list;
 mod media;
 mod options;
@@ -65,6 +66,8 @@ pub struct SenderApp {
     status: String,
     /// Text from a receiver was put on the clipboard; shown above the status.
     clipboard_arrived: Option<theme::Notice>,
+    /// Pick Up: which receiver's link is in view, and since when.
+    link_card: link::LinkCard,
     /// Set when we paused the Wi-Fi Direct Find scan, so that we resume only a
     /// scan which we paused. Linux only, same as `wifi_direct`, which controls
     /// wpa_supplicant over D-Bus.
@@ -238,6 +241,7 @@ impl SenderApp {
             selected_key: None,
             status: "Searching for receivers...".to_string(),
             clipboard_arrived: None,
+            link_card: Default::default(),
             casts: Vec::new(),
             #[cfg(target_os = "linux")]
             p2p_discovery_paused: false,
@@ -332,6 +336,7 @@ impl eframe::App for SenderApp {
 
         egui::CentralPanel::default().show(ctx, |ui| {
             ScrollArea::vertical().show(ui, |ui| {
+                self.link_card(ui);
                 let waiting: Vec<usize> = (0..self.casts.len())
                     .filter(|&i| self.casts[i].control.wants_code())
                     .collect();
