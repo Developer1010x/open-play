@@ -12,15 +12,19 @@ import org.junit.jupiter.api.Test
 class AvailabilityTest {
     @Test
     fun `only API 33 or newer with on-device recognition and sound`() {
-        assertNull(captionsUnavailable(33, onDeviceRecognitionAvailable = true, castHasSound = true))
-        assertNull(captionsUnavailable(36, onDeviceRecognitionAvailable = true, castHasSound = true))
+        fun why(sdk: Int, recogniser: Boolean = true, sound: Boolean = true, microphone: Boolean = false) =
+            captionsUnavailable(sdk, recogniser, sound, microphone)
+        assertNull(why(33))
+        assertNull(why(36))
         // 31 and 32 have the on-device recogniser but cannot feed it the cast:
         // it would listen to the microphone. No fallback.
-        assertEquals(Notice.NEEDS_NEWER_ANDROID, captionsUnavailable(32, true, true))
-        assertEquals(Notice.NEEDS_NEWER_ANDROID, captionsUnavailable(26, true, true))
+        assertEquals(Notice.NEEDS_NEWER_ANDROID, why(32))
+        assertEquals(Notice.NEEDS_NEWER_ANDROID, why(26))
         // No on-device recogniser: never the network one, whatever EXTRA_PREFER_OFFLINE says.
-        assertEquals(Notice.NO_ON_DEVICE_RECOGNITION, captionsUnavailable(34, false, true))
-        assertEquals(Notice.NO_SOUND, captionsUnavailable(34, true, false))
+        assertEquals(Notice.NO_ON_DEVICE_RECOGNITION, why(34, recogniser = false))
+        assertEquals(Notice.NO_SOUND, why(34, sound = false))
+        // With the permission a recogniser that ignores the fed audio could hear the room.
+        assertEquals(Notice.MICROPHONE_ALLOWED, why(34, microphone = true))
     }
 
     @Test
@@ -34,9 +38,10 @@ class AvailabilityTest {
 
     @Test
     fun `notices avoid the words of a finished cast and hold nothing said`() {
-        for (n in Notice.entries) {
+        val texts = Notice.entries.map { it.text } + CaptionsView.HEADER_ON + CaptionsView.HEADER_STARTING
+        for (text in texts) {
             for (w in listOf("ended", "failed", "stopped", "error")) {
-                assertFalse(n.text.lowercase().contains(w), "${n.name}: $w")
+                assertFalse(text.lowercase().contains(w), "$text: $w")
             }
         }
     }

@@ -10,6 +10,7 @@ The OpenPlay receiver inside the app, used by both flavours: the receiver itself
 | `CastSessions.kt` | The media of every sender on screen, and when it is made and freed. Media is made only for a sender the gate let in; this class can end a session and cannot let anyone in. |
 | `CastStatus.kt` | The phases of a cast (connecting, live, interrupted), the status line for each, how long an interrupted cast waits, and the Second Screen size to pick on the computer for a screen. |
 | `NsdReceiverAdvertiser.kt` | mDNS advertisement over `NsdManager`: `_openplay._tcp` with the receiver's TXT record, holding a Wi-Fi multicast lock while registered. |
+| `captions/` | Live captions of the cast on screen: see [captions](captions/README.md). |
 | `links/` | Quick Send, Shared Clipboard and Pick Up for senders the gate let in: see [links](links/README.md). |
 
 Status and usage: [android/app/src/main](../../../../../README.md), and the whole app in [android/README.md](../../../../../../../../README.md).
