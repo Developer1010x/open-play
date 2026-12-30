@@ -6,6 +6,7 @@
 //! window calls, for a click.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -39,9 +40,12 @@ pub const ANSWER_AFTER: Duration = Duration::from_millis(800);
 /// to a connection.
 const TOKEN_HOLDER: &str = "local-send";
 
-/// Names one send. Never used twice, so an answer or a report meant for one
+/// Names one send. Never used twice, also not after off and on, so an answer or a report meant for one
 /// send cannot reach another.
 pub type Ticket = u64;
+
+/// Counts the tickets of every endpoint this process ever had.
+static TICKETS: AtomicU64 = AtomicU64::new(1);
 
 /// A receiver a client may be told about.
 #[derive(Clone)]
@@ -158,7 +162,8 @@ pub(crate) struct State<P> {
     /// No new question before this: the last one was taken back.
     quiet_until: Option<Instant>,
     started: Instant,
-    next: u64,
+    /// The last client's id.
+    next: ClientId,
 }
 
 impl<P: Clone> State<P> {
@@ -175,11 +180,6 @@ impl<P: Clone> State<P> {
             started: now,
             next: 0,
         }
-    }
-
-    fn mint(&mut self) -> u64 {
-        self.next += 1;
-        self.next
     }
 
     fn millis(&self, now: Instant) -> Millis {
@@ -215,7 +215,8 @@ impl<P: Clone> State<P> {
         if epoch != self.epoch || self.clients.len() >= MAX_CLIENTS {
             return None;
         }
-        let id = self.mint();
+        self.next += 1;
+        let id = self.next;
         self.clients.insert(
             id,
             Client {
@@ -377,7 +378,7 @@ impl<P: Clone> State<P> {
         let total = files.iter().fold(0u64, |t, f| t.saturating_add(f.size));
         match self.may_ask(client, peer, &files, total, now) {
             Ok(target) => {
-                let ticket = self.mint();
+                let ticket = TICKETS.fetch_add(1, Ordering::Relaxed);
                 info!(
                     files = files.len(),
                     bytes = total,
@@ -967,6 +968,20 @@ mod tests {
             let ticket = rig.state.question().expect("one honest cancel").ticket;
             rig.state.answer(ticket, true, rig.now);
             rig.state.leave(side.client, rig.now);
+        }
+    }
+
+    /// Off and on again is another state. The window tells questions apart by
+    /// their ticket, and must not take a new one for one it has seen.
+    #[test]
+    fn two_endpoints_never_share_a_ticket() {
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..3 {
+            let mut rig = rig();
+            let (side, peer) = rig.looking();
+            assert!(rig.ask(&side, 1, &peer));
+            let ticket = rig.state.question().unwrap().ticket;
+            assert!(seen.insert(ticket), "{ticket} was used before");
         }
     }
 
