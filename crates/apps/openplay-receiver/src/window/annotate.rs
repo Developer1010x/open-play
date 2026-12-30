@@ -279,6 +279,7 @@ mod tests {
             counters: None,
             audio_only: false,
             audio: None,
+            files_only: false,
         }
     }
 

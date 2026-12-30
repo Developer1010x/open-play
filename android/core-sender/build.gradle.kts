@@ -18,6 +18,9 @@ dependencies {
     // Every message is core-protocol's; `Pairing` (JNI) is core-crypto's.
     api(project(":core-protocol"))
     implementation(project(":core-crypto"))
+    // A share through a relay: ReachTarget, the pipe and its wording. It brings
+    // core-net, whose FedStream the connection runs over.
+    api(project(":core-reach"))
     // The ability data channels (#191, #198, #199) are core-links' DataChannel.
     api(project(":core-links"))
 

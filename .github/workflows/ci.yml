@@ -224,6 +224,15 @@ jobs:
       - name: Run tests
         run: cargo test --locked --all --no-fail-fast
 
+      # The plugin only ever runs on Windows, so its package is made here, to
+      # see that it can be. The tests above built the program. Nothing is
+      # published and nothing is kept.
+      - name: Pack the NekoDrop plugin
+        run: |
+          cargo build --locked -p openplay-nekodrop-plugin
+          if ($LASTEXITCODE -ne 0) { throw "cargo build failed with exit code $LASTEXITCODE" }
+          ./packaging/windows/pack-nekodrop-plugin.ps1 -Exe target\debug\openplay-nekodrop-plugin.exe
+
   # `cargo check` on the oldest toolchain this workspace can actually be built
   # with, so a construct that needs a newer compiler cannot land unnoticed. Same
   # crate selection as cross-platform-check, which keeps this to a bare

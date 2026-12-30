@@ -15,6 +15,33 @@ class ReachClientTest {
     private val id = ReachId.of("01AB-01CD-01H")
 
     @Test
+    fun `abort closes the TCP socket, never the TLS socket over it`() {
+        class Spy : java.net.Socket() {
+            var closes = 0
+
+            override fun close() {
+                closes++
+            }
+        }
+        FakeRelay { while (input.read() >= 0) Unit }.use { relay ->
+            java.net.Socket("127.0.0.1", relay.address.port).use { real ->
+                val tls = Spy()
+                val tcp = Spy()
+                val ws = ClientWebSocket.open(tls, real.getInputStream(), real.getOutputStream(), "relay", "/", 1024, raw = tcp)
+                ws.abort()
+                assertEquals(1, tcp.closes)
+                assertEquals(0, tls.closes, "closing it can wait for a stuck writer")
+            }
+        }
+    }
+
+    @Test
+    fun `a relay message never prints its ID`() {
+        val printed = RelayMessage.Parked("01AB-01CD-01H", 900u).toString()
+        assertEquals("Parked(id=<hidden>, ttlSecs=900)", printed)
+    }
+
+    @Test
     fun `parking gives the ID, and the pipe carries bytes both ways after pings`() {
         val done = CountDownLatch(1)
         FakeRelay {
@@ -115,7 +142,7 @@ class ReachClientTest {
             assertThrows(IllegalArgumentException::class.java) { ReachTarget.typed("ws://192.168.1.2:1", "01AB-01CD-01H") }.message,
         )
         FakeRelay { read(); text("""{"paired":true}"""); read() }.use { relay ->
-            val target = ReachTarget.typed(relay.address.toString(), "01ab 01cd 01h")
+            val target = ReachTarget.typed(relay.address.toText(), "01ab 01cd 01h")
             assertFalse(target.toString().contains("01AB-01CD"))
             target.connect().close()
             val again = assertThrows(ReachException::class.java) { target.connect() }

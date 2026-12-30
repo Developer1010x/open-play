@@ -179,6 +179,8 @@ class SignalingServer private constructor(
     /** The raw TCP socket of each live connection, and its threads, so [close] can end them. */
     private val sockets = ConcurrentHashMap<ConnectionId, Socket>()
     private val threads = ConcurrentHashMap.newKeySet<Thread>()
+    /** The connections in [sockets] that came in through [feed]. */
+    private val fed = ConcurrentHashMap.newKeySet<ConnectionId>()
     // Cancelled alarms are dropped at once (every message and write sets one), not
     // kept until their delay ends.
     private val timers = ScheduledThreadPoolExecutor(1) { r -> Thread(r, "openplay-signaling-timers").apply { isDaemon = true } }
@@ -264,7 +266,9 @@ class SignalingServer private constructor(
      * Serves [stream] as one more connection (Rust's `StreamFeed::offer`).
      * False if the server has stopped (the stream is then aborted). True means
      * handed over, not served: like a TCP connection, it is closed without a
-     * word when the server is at its limits. Never blocks.
+     * word when the server is at its limits. Making the loopback socket
+     * ([bridge]) is done on this thread: well under a millisecond as a rule,
+     * and about 2 s at the worst, so not one for the gate or the UI.
      */
     fun feed(stream: FedStream): Boolean {
         if (stopped.get()) {
@@ -273,20 +277,39 @@ class SignalingServer private constructor(
         }
         val id = nextId.getAndIncrement()
         val ip = fedAddress(id)
-        val raw = FedSocket(stream, ip)
         if (!connectionSlots.tryAcquire()) {
             log("Connection limit reached, refusing a relayed connection")
-            kill(raw)
+            abortQuietly(stream)
             return true
         }
         if (!fedSlots.tryAcquire()) {
             connectionSlots.release()
             log("Too many relayed connections, refusing")
-            kill(raw)
+            abortQuietly(stream)
+            return true
+        }
+        val raw = try {
+            bridge(stream)
+        } catch (e: IOException) {
+            log("No local socket for a relayed connection: ${e.javaClass.simpleName}")
+            connectionSlots.release()
+            fedSlots.release()
             return true
         }
         serve(raw, ip, id, viaFeed = true) { fedSlots.release() }
         return true
+    }
+
+    /**
+     * Ends every fed connection that [keep] does not name (Reach turned off):
+     * one past its upgrade as [ConnectionHandle.close] does, so that a refusal
+     * already queued still goes out, one still in its handshake at once.
+     */
+    fun closeFed(keep: (ConnectionId) -> Boolean) {
+        for (id in fed) {
+            if (keep(id)) continue
+            handles[id]?.close() ?: sockets[id]?.let(::kill)
+        }
     }
 
     /** Stops accepting and drops every connection, including readers waiting on a full [events] queue. */
@@ -341,7 +364,9 @@ class SignalingServer private constructor(
             return
         }
         sockets[id] = raw
+        if (viaFeed) fed += id
         val release = {
+            fed -= id
             sockets.remove(id)
             giveIpSlot(ip)
             connectionSlots.release()
@@ -674,56 +699,4 @@ internal fun inFedBlock(ip: InetAddress): Boolean {
     if (ip !is Inet6Address) return false
     val b = ip.address
     return b[0] == 0x01.toByte() && (1 until 8).all { b[it] == 0.toByte() }
-}
-
-private fun abortQuietly(stream: FedStream) {
-    try {
-        stream.abort()
-    } catch (_: Exception) {
-    }
-}
-
-/**
- * A [FedStream] dressed as a connected [Socket], so the server's TLS layering
- * (`createSocket(raw, ...)`), deadlines and clean-up treat it as a TCP
- * connection. Closing it, gently ([end]) or not ([kill]), aborts the stream:
- * that never blocks, and what was written before still goes out first.
- */
-private class FedSocket(private val stream: FedStream, private val address: InetAddress) : Socket() {
-    @Volatile
-    private var closed = false
-
-    override fun getInputStream(): InputStream = stream.inputStream
-
-    override fun getOutputStream(): OutputStream = stream.outputStream
-
-    override fun isConnected() = true
-
-    override fun isBound() = true
-
-    override fun isClosed() = closed
-
-    override fun isInputShutdown() = closed
-
-    override fun isOutputShutdown() = closed
-
-    override fun getInetAddress(): InetAddress = address
-
-    override fun getPort() = 0
-
-    override fun setSoLinger(on: Boolean, linger: Int) = Unit
-
-    override fun setSoTimeout(timeout: Int) = Unit
-
-    override fun getSoTimeout() = 0
-
-    override fun shutdownInput() = close()
-
-    override fun shutdownOutput() = close()
-
-    override fun close() {
-        if (closed) return
-        closed = true
-        abortQuietly(stream)
-    }
 }

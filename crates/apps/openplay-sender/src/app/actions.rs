@@ -75,10 +75,12 @@ impl SenderApp {
         }
     }
 
-    /// The running casts as `(key, name)`, for the tray.
+    /// The running casts as `(key, name)`, for the tray. A session for
+    /// files only is not one: nothing of the screen is shared in it.
     pub fn running_casts(&self) -> Vec<(String, String)> {
         self.casts
             .iter()
+            .filter(|c| !c.files_only)
             .map(|c| (c.key.clone(), c.name.clone()))
             .collect()
     }
@@ -150,7 +152,7 @@ impl SenderApp {
 
     /// The settings page and the opening animation, over everything else.
     pub(super) fn show_shell(&mut self, ctx: &egui::Context) {
-        let waiting = self.wants_code();
+        let waiting = self.wants_code() || self.link_waits();
         if let Some(shell) = &mut self.shell {
             shell.show(ctx, waiting);
         }

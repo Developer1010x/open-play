@@ -1,20 +1,19 @@
 //! Which question is on screen.
 //!
 //! The cast prompt, the code, "send you files?", "accept these files?" and
-//! "share clipboards?" and the touch control, camera and notices questions all sit in the middle of the screen with buttons in the same place. So there is
+//! "share clipboards?", the touch control, camera, notices and links questions, and a
+//! link that waits for Open all sit in the middle of the screen with buttons in the same place. So there is
 //! one slot for all of them: a question which is visible is never replaced by
 //! another one, and the buttons of a new question wait a moment, so that a tap
 //! meant for the last one does not answer it.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use openplay_abilities::PromptId;
+use openplay_abilities::{LinkPromptId, PromptId};
 use openplay_signaling::ConnectionId;
+use openplay_ui::ARM_AFTER;
 
 use crate::net::{ClipboardView, FilesView, PhoneView, Status, TransferStage};
-
-/// How long a new question's buttons stay off.
-const ARM_AFTER: Duration = Duration::from_millis(800);
 
 /// Names one question. Two different questions never compare equal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,8 +23,10 @@ pub(super) enum Question {
     FilesAsk(ConnectionId, PromptId),
     Offer(ConnectionId, u64),
     ClipboardAsk(ConnectionId, PromptId),
-    /// Touch control, Camera Link or Notice Sync.
+    /// Touch control, Camera Link, Notice Sync or Pick Up.
     PhoneAsk(ConnectionId, PromptId),
+    /// A link that waits for Open or Dismiss (Pick Up).
+    LinkOpen(ConnectionId, LinkPromptId),
     /// An Apple device's Allow prompt and code, by their ids on this screen.
     AppleCast(u64),
     AppleCode(u64),
@@ -72,6 +73,9 @@ pub(super) fn pending(
         if let Some(ask) = &phone.ask {
             waiting.push(Question::PhoneAsk(ask.connection, ask.prompt));
         }
+        if let Some(link) = &phone.link {
+            waiting.push(Question::LinkOpen(link.connection, link.offer.id));
+        }
     }
     waiting
 }
@@ -79,6 +83,8 @@ pub(super) fn pending(
 #[derive(Debug, Default)]
 pub(super) struct QuestionSlot {
     shown: Option<(Question, Instant)>,
+    /// Counts the questions shown so far.
+    number: u64,
 }
 
 impl QuestionSlot {
@@ -87,10 +93,30 @@ impl QuestionSlot {
     pub(super) fn show(&mut self, waiting: &[Question], now: Instant) -> Option<Question> {
         let kept = self.shown.filter(|(q, _)| waiting.contains(q));
         self.shown = kept.or_else(|| waiting.first().map(|q| (*q, now)));
+        if kept.is_none() && self.shown.is_some() {
+            self.number += 1;
+        }
         self.shown.map(|(q, _)| q)
     }
 
-    /// Whether the shown question has been up long enough to be answered.
+    /// Another number for every question put on screen, so that each starts
+    /// at its top (`page::set_question_number`).
+    pub(super) fn number(&self) -> u64 {
+        self.number
+    }
+
+    /// As if the question had been on screen long enough to be answered.
+    #[cfg(any(test, feature = "probe"))]
+    pub(super) fn arm_for_test(&mut self) {
+        if let Some((_, since)) = &mut self.shown {
+            *since = Instant::now()
+                .checked_sub(ARM_AFTER)
+                .expect("a running clock");
+        }
+    }
+
+    /// Whether the shown question has been up long enough to be answered. Time
+    /// while the PC app shows another page counts too.
     pub(super) fn armed(&self, now: Instant) -> bool {
         self.shown
             .is_some_and(|(_, since)| now.duration_since(since) >= ARM_AFTER)

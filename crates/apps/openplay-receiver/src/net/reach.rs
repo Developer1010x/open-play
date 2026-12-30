@@ -31,14 +31,14 @@ use tokio::time::{sleep, timeout};
 pub(super) const DIRECT_LIMIT: Duration = Duration::from_secs(40);
 
 /// Shown when the video found no direct way. The relay does not carry it.
-pub(super) const NO_DIRECT: &str =
+pub(crate) const NO_DIRECT: &str =
     "Could not connect directly to the other computer, and the relay does not carry video. \
      Put both computers on the same VPN (such as Tailscale) and cast to this one by its \
      VPN address.";
 
 /// Whether a failure is about the connection, as `WebRtcPeer` words it. The same event
 /// also reports a broken encoder or decoder, where advice about a VPN is wrong.
-pub(super) fn no_way_found(reason: &str) -> bool {
+pub(crate) fn no_way_found(reason: &str) -> bool {
     reason.starts_with("Peer connection")
 }
 
@@ -241,6 +241,14 @@ impl ReachControl {
             let view = running.view.lock().unwrap_or_else(|e| e.into_inner());
             view.clone()
         })
+    }
+
+    /// Shows `view` with nothing behind it.
+    #[cfg(any(test, feature = "probe"))]
+    pub(super) fn show_for_test(&self, runtime: &tokio::runtime::Handle, view: ReachView) {
+        let task = runtime.spawn(async {});
+        let view = SharedView::new(Mutex::new(view));
+        *self.running() = Some(Running { task, view });
     }
 
     pub(super) fn has_cast(&self) -> bool {

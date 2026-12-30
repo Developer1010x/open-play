@@ -1,0 +1,25 @@
+[package]
+name = "openplay-nekodrop-plugin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "A plugin for the Windows app NekoDrop: passes files on to an OpenPlay receiver through the OpenPlay app of the same PC"
+
+[dependencies]
+# The client of the OpenPlay app's local endpoint, its messages and the token.
+openplay-local-send = { workspace = true }
+# The limits of a Quick Send: how many files, and how big together.
+openplay-abilities = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# O_NOFOLLOW and O_NONBLOCK for the files of a send (files.rs).
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[dev-dependencies]
+# The endpoint of the tests lives on a runtime, as it does in the app.
+tokio = { workspace = true }
+tempfile = { workspace = true }

@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 use openplay_ui as theme;
 
+use crate::pick_up::PickUp;
+
 /// Live figures of a running cast.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CastStats {
@@ -63,6 +65,9 @@ impl FileSend {
 struct Files {
     /// Files and folders the user chose, until the cast takes them.
     request: Option<Vec<PathBuf>>,
+    /// Files and folders chosen before there was a session (Quick Send
+    /// without a cast), until its link is up.
+    queued: Option<Vec<PathBuf>>,
     cancel: bool,
     status: FileSend,
     /// The cast is live and both ends carry data channels.
@@ -122,6 +127,7 @@ impl std::fmt::Debug for Clip {
 #[derive(Debug, Default)]
 struct Live {
     clip: Clip,
+    pick_up: PickUp,
     files: Files,
     code: Code,
     stats: Option<CastStats>,
@@ -129,6 +135,22 @@ struct Live {
     deadline: Option<Instant>,
     /// The cast goes through a relay, so what it carries crosses the internet.
     via_internet: bool,
+}
+
+/// [`CastControl::pick_up`]'s view into the lock.
+struct PickUpGuard<'a>(MutexGuard<'a, Live>);
+
+impl std::ops::Deref for PickUpGuard<'_> {
+    type Target = PickUp;
+    fn deref(&self) -> &PickUp {
+        &self.0.pick_up
+    }
+}
+
+impl std::ops::DerefMut for PickUpGuard<'_> {
+    fn deref_mut(&mut self) -> &mut PickUp {
+        &mut self.0.pick_up
+    }
 }
 
 /// Handle of one cast. All clones point to the same cast.
@@ -150,6 +172,17 @@ impl CastControl {
 
     fn live(&self) -> MutexGuard<'_, Live> {
         self.live.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Pick Up of this cast. Holds the lock of the whole handle: let go of it
+    /// before calling another method.
+    pub(crate) fn pick_up(&self) -> impl std::ops::DerefMut<Target = PickUp> + '_ {
+        PickUpGuard(self.live())
+    }
+
+    /// Whether `other` is a handle of the same cast.
+    pub fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.live, &other.live)
     }
 
     /// Asks the cast to stop.
@@ -251,6 +284,36 @@ impl CastControl {
         live.files.request = Some(paths);
     }
 
+    /// Keeps files and folders chosen before there is a session, for Quick
+    /// Send without a cast, till [`Self::release_queued_files`].
+    pub fn queue_files(&self, paths: Vec<PathBuf>) {
+        let mut live = self.live();
+        live.files.status = FileSend::Preparing;
+        live.files.cancel = false;
+        live.files.queued = Some(paths);
+    }
+
+    /// Set by the session when its link is up: the files chosen before it
+    /// are now a request like one made during a cast. Dropped if a Cancel
+    /// got there first, or if the session cannot carry files.
+    pub fn release_queued_files(&self) {
+        let mut live = self.live();
+        let queued = live.files.queued.take();
+        if live.files.possible && live.files.status == FileSend::Preparing {
+            live.files.request = queued;
+        }
+    }
+
+    /// The files chosen before the session, while they wait for its link.
+    pub(crate) fn queued_files(&self) -> Option<Vec<PathBuf>> {
+        self.live().files.queued.clone()
+    }
+
+    /// Files chosen before the session are still waiting for its link.
+    pub fn files_queued(&self) -> bool {
+        self.live().files.queued.is_some()
+    }
+
     /// Gives the chosen files to the cast, only once.
     pub fn take_file_request(&self) -> Option<Vec<PathBuf>> {
         self.live().files.request.take()
@@ -293,6 +356,7 @@ impl CastControl {
         live.files.possible = possible;
         if !possible {
             live.files.request = None;
+            live.files.queued = None;
         }
     }
 
@@ -530,6 +594,43 @@ mod tests {
         control.set_file_send(FileSend::Idle);
         control.send_files(files());
         control.set_files_possible(false);
+        assert_eq!(control.take_file_request(), None);
+    }
+
+    /// Quick Send without a cast: the files are chosen first, so they wait
+    /// for a session that does not exist yet.
+    #[test]
+    fn files_chosen_before_the_session_wait_for_it() {
+        let control = CastControl::new(None);
+        let files = || vec![PathBuf::from("/tmp/a.txt")];
+        control.queue_files(files());
+        assert!(!control.files_possible());
+        assert!(control.file_send().is_active());
+        // The receiver let us in, but the link is not up: not taken yet.
+        control.set_files_possible(true);
+        assert_eq!(control.take_file_request(), None);
+        // The link is up: the session takes them, once.
+        control.release_queued_files();
+        assert_eq!(control.take_file_request(), Some(files()));
+        control.release_queued_files();
+        assert_eq!(control.take_file_request(), None);
+
+        // A session that cannot carry files drops them.
+        let control = CastControl::new(None);
+        control.queue_files(files());
+        control.set_files_possible(false);
+        control.set_files_possible(true);
+        control.release_queued_files();
+        assert_eq!(control.take_file_request(), None);
+
+        // Cancel before the link was up: they are not sent after all.
+        let control = CastControl::new(None);
+        control.queue_files(files());
+        control.set_files_possible(true);
+        control.cancel_files();
+        assert!(control.take_files_cancel());
+        control.set_file_send(FileSend::NotSent("Cancelled.".into()));
+        control.release_queued_files();
         assert_eq!(control.take_file_request(), None);
     }
 

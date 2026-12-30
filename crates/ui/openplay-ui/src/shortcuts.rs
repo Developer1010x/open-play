@@ -743,6 +743,7 @@ mod tests {
                 reduce_motion: None,
                 icon_colour: None,
                 shortcuts: shortcuts.to_config(Action::ALL),
+                ..Default::default()
             },
         )
         .unwrap();

@@ -1,7 +1,8 @@
 # Architecture
 
-OpenPlay is a flat Cargo workspace of twenty-three crates. Four are programs (one of
-them, `openplay-relay` in `tools/`, is a relay you host yourself) and each
+OpenPlay is a flat Cargo workspace of twenty-five crates. Five are programs (two of
+them are in `tools/`: `openplay-relay`, a relay you host yourself, and
+`openplay-nekodrop-plugin`, which the Windows app NekoDrop runs) and each
 library is used by at least one of them, except `openplay-crypto-jni` and
 `openplay-airplay-rx-jni`, which are for the Android app, and
 `uxplay-ref` in `tools/`, which only tests compile. `openplay-app` (binary `openplay`, the PC
@@ -46,7 +47,7 @@ The two sides are not the same. Only the sender depends on `openplay-capture`,
 
 | Crate | Owns |
 |---|---|
-| `openplay-app` | Program `openplay`. The PC app: Share and Receive pages in one window |
+| `openplay-app` | Program `openplay`. The PC app: Share and Receive pages in one window. Also the switch and the question for `openplay-local-send` |
 | `openplay-sender` | Program and library. egui UI, receiver list, `casting/` for all three protocols (one file each; `openplay/` split by concern), `control.rs` (stop, time limit, code, live numbers) |
 | `openplay-receiver` | Program and library. egui window (waiting, prompt, code, video) plus `net/` — advertisement, signalling server, session loop |
 | `openplay-ui` | Theme and widgets of the windows, shortcuts, settings page, opening animation and app icon. egui and `openplay-common` |
@@ -61,6 +62,8 @@ The two sides are not the same. Only the sender depends on `openplay-capture`,
 | `openplay-pipeline` | GStreamer pipeline construction, encoder probing, and `webrtc.rs` — SDP and trickle ICE over `webrtcbin` |
 | `openplay-signaling` | TLS WebSocket signalling client and server |
 | `openplay-reach` | Reach (EXPERIMENTAL): pairing with a receiver on another network through a relay. Reach ID, relay messages, `ReachClient` |
+| `openplay-local-send` | Quick Send for helper programs on the same computer: the endpoint on 127.0.0.1, its rules, and the client. Used by `openplay-app`; never tried with a real helper program. See [local-send.md](local-send.md) |
+| `openplay-nekodrop-plugin` | In `tools/`: a plugin for the Windows app NekoDrop. A bridge between NekoDrop's plugin lines and the client of `openplay-local-send`; never run under NekoDrop. See its [README](../tools/openplay-nekodrop-plugin/README.md) |
 | `openplay-relay` | In `tools/`: the self-hosted Reach relay. Pairs by ID and copies bytes it cannot read. See `docs/relay-design.md` |
 | `openplay-discovery` | mDNS advertisement and browsing |
 | `openplay-protocol` | `SignalingMessage` wire format and connection state machines. The messages are used; **the state machines still have no callers** |

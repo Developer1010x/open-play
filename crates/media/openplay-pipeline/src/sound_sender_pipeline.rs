@@ -9,6 +9,7 @@ use tracing::{debug, error, info};
 
 use crate::sender_pipeline::attach_audio;
 use crate::stats::StreamCounters;
+use crate::webrtc::stop_pipeline;
 use crate::PipelineError;
 
 /// OpenPlay sender pipeline for "Sound Only": an audio source, Opus, then
@@ -71,8 +72,7 @@ impl SoundSenderPipeline {
 
     /// Sets the pipeline to Null, which stops it.
     pub fn stop(&self) -> Result<()> {
-        self.pipeline
-            .set_state(gst::State::Null)
+        stop_pipeline(&self.pipeline, &self.webrtcbin)
             .map_err(|e| PipelineError::StateChange(format!("Failed to stop pipeline: {e}")))?;
         info!("Sound sender pipeline stopped");
         Ok(())
@@ -92,7 +92,7 @@ impl SoundSenderPipeline {
 
 impl Drop for SoundSenderPipeline {
     fn drop(&mut self) {
-        if let Err(e) = self.pipeline.set_state(gst::State::Null) {
+        if let Err(e) = stop_pipeline(&self.pipeline, &self.webrtcbin) {
             error!("Failed to stop pipeline on drop: {e}");
         }
     }

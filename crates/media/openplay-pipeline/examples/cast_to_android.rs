@@ -22,8 +22,7 @@
 //! real `openplay-abilities` code over it: `quick_send::Sender` for the file,
 //! `ClipboardLink` for the text (then it waits for text sent back, and says only
 //! whether it matches `--expect-clip`), and `validate_link` before the link is
-//! sent on a `link` channel as one UTF-8 message. Pick Up has no transport in the
-//! desktop apps yet; that framing is the Android app's (`LinksHub`).
+//! sent on a `link` channel as one UTF-8 message, as the desktop apps send it.
 //! `--hostile-link` first sends `javascript:alert(1)` unchecked, which the
 //! receiver must refuse before any prompt.
 //!
@@ -192,6 +191,7 @@ async fn main() -> ExitCode {
             supports_cursor: true,
         },
         paired: false,
+        files_only: false,
     };
     if outgoing.send(request).await.is_err() {
         println!("CLOSED before the request was sent");

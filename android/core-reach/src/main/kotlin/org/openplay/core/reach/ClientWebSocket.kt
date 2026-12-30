@@ -29,6 +29,8 @@ internal class ClientWebSocket private constructor(
     private val output: OutputStream,
     private val maxMessageBytes: Int,
     private val random: SecureRandom,
+    /** The TCP socket under [socket] (under TLS); what [abort] closes. */
+    private val raw: Socket? = socket,
 ) : Closeable {
     private val input = if (input is BufferedInputStream) input else BufferedInputStream(input)
     private val writeLock = Any()
@@ -76,6 +78,7 @@ internal class ClientWebSocket private constructor(
             path: String,
             maxMessageBytes: Int,
             random: SecureRandom = SecureRandom(),
+            raw: Socket? = socket,
         ): ClientWebSocket {
             val key = Base64.getEncoder().encodeToString(ByteArray(16).also(random::nextBytes))
             output.write(
@@ -105,7 +108,7 @@ internal class ClientWebSocket private constructor(
                 headers["sec-websocket-accept"] == expected &&
                 headers["sec-websocket-extensions"] == null
             if (!ok) throw IOException("the WebSocket answer is not valid")
-            return ClientWebSocket(socket, buffered, output, maxMessageBytes, random)
+            return ClientWebSocket(socket, buffered, output, maxMessageBytes, random, raw)
         }
 
         private fun tokens(value: String?): List<String> = value.orEmpty().split(',').map { it.trim().lowercase() }
@@ -227,10 +230,14 @@ internal class ClientWebSocket private constructor(
         socket?.close() ?: output.close()
     }
 
-    /** Closes the socket at once, with no goodbye. For deadlines: never waits on the write lock. */
+    /**
+     * Closes the TCP socket at once, with no goodbye. For deadlines: never waits
+     * on a write lock, neither this class's nor TLS's, which closing the
+     * `SSLSocket` takes and a writer stuck on a silent peer holds.
+     */
     fun abort() {
         try {
-            socket?.close() ?: output.close()
+            raw?.close() ?: output.close()
         } catch (_: IOException) {
         }
     }

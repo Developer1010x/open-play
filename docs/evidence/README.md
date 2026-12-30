@@ -11,5 +11,6 @@ Records kept from real test runs: logs, screenshots and the scripts that drove t
 | [`android-phone-abilities/`](android-phone-abilities/README.md) | Notice Sync, touch control and Camera Link from the phone build on an emulator to a Rust receiver probe. |
 | [`android-share/`](android-share/README.md) | The Android app sharing its screen and sound to a Rust receiver probe. |
 | [`android-video/`](android-video/README.md) | A Rust sender casting video to the Android receiver app. |
+| [`quick-send-files-only/`](quick-send-files-only/README.md) | Quick Send without a cast between running apps: one Mac, and a Mac and a Linux laptop. |
 
 See [../README.md](../README.md) for the documentation index, and [`../testing.md`](../testing.md) for the test tiers.

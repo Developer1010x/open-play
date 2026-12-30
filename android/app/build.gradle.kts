@@ -101,6 +101,9 @@ dependencies {
     // the Gate) and core-crypto (the JNI pairing and paired-senders.json).
     implementation(project(":core-net"))
     implementation(project(":core-crypto"))
+    // Reach (#200): the receiver's controller holds its switch in both flavours, but
+    // only the phone has a page that turns it on (org.openplay.app.reach).
+    implementation(project(":core-reach"))
     // "Receive from Apple devices": the Rust AirPlay receiver's Kotlin face.
     implementation(project(":core-airplay"))
     // Receiving a cast's media (#188): libwebrtc, the answerer and the video sink.
@@ -109,6 +112,9 @@ dependencies {
     // Quick Send, Shared Clipboard and Pick Up (#195-#197): grants and the ability prompt.
     // core-links comes with core-media (its data channels implement core-links' DataChannel).
     implementation(project(":core-abilities"))
+    // Live captions of a cast's sound (#194): the rules and the recogniser's
+    // controller. Both flavours; neither needs a permission for it.
+    implementation(project(":core-captions"))
     // Notice Sync (#198) is phone only: the board never reads notifications.
     "phoneImplementation"(project(":core-notices"))
     // Share screen (#190, #192) is phone only: the sender's handshake and libwebrtc
@@ -194,7 +200,7 @@ abstract class VerifyBoardNoCapture : DefaultTask() {
                     problems.joinToString("\n  "),
             )
         }
-        out.writeText("board build: no capture permission, foreground service, MediaProjection, camera, Share, Camera Link or Notice Sync code\n")
+        out.writeText("board build: no capture permission, foreground service, MediaProjection, camera, Share, Camera Link, Notice Sync or Reach page code\n")
     }
 
     private fun indexOf(haystack: ByteArray, needle: ByteArray): Int {
@@ -234,6 +240,9 @@ abstract class VerifyBoardNoCapture : DefaultTask() {
             "Landroid/hardware/Camera\$",
             "Lorg/openplay/app/webcam/",
             "Lorg/openplay/core/camera/",
+            // Not a capture: the board does not offer receiving through a relay
+            // (#200), so it must not hold the page that turns Reach on.
+            "Lorg/openplay/app/reach/",
         )
 
         // Classes found only by name from native code, so R8 cannot see they are

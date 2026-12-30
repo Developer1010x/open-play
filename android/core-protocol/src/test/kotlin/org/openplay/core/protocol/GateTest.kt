@@ -78,6 +78,24 @@ class GateTest {
     }
 
     @Test
+    fun `a files-only request is refused before any prompt, even if it names h264`() {
+        val g = gate()
+        val named = request().copy(filesOnly = true)
+        val unnamed = named.copy(capabilities = named.capabilities.copy(videoCodecs = emptyList()))
+        listOf(named, unnamed, named.copy(paired = true)).forEachIndexed { i, r ->
+            val connection = i + 1L
+            g.onMessage(connection, alice, r, viaRelay = false)
+            assertEquals(GateStatus.Waiting, g.status, "nobody is asked")
+            assertEquals(listOf(reject(RejectReason.NO_COMPATIBLE_CODECS)), transport.to(connection))
+        }
+        assertClean(g)
+
+        // It spends no prompt and starts no cool-down: a cast can still be asked for.
+        g.onMessage(1, alice, request(), viaRelay = false)
+        assertEquals(1L, consent(g).connection)
+    }
+
+    @Test
     fun `the right code after Allow lets the sender in, confirm before accept`() {
         val g = gate()
         g.onMessage(1, alice, request(audio = true), viaRelay = false)

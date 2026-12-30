@@ -124,7 +124,7 @@ class LinksHub(
         var refusedInARow = 0
     }
 
-    private class Peer(val connection: ConnectionId, var name: String) {
+    private class Peer(val connection: ConnectionId, var name: String, val viaRelay: Boolean) {
         val key: String = connection.toString()
         val denied = HashSet<Ability>()
         val withdrawn = HashMap<Ability, Int>()
@@ -150,7 +150,7 @@ class LinksHub(
         val now = admitted.associateBy { it.connection }
         for (gone in peers.keys.filter { it !in now }) endSession(gone)
         for (a in admitted) {
-            val peer = peers.getOrPut(a.connection) { Peer(a.connection, a.displayName) }
+            val peer = peers.getOrPut(a.connection) { Peer(a.connection, a.displayName, a.viaRelay) }
             peer.name = a.displayName
             flags.putIfAbsent(a.connection, Flags())
         }
@@ -383,7 +383,7 @@ class LinksHub(
                     } else {
                         TransferStage.Saved(exported.files, exported.where)
                     }
-                    view = view.copy(transfer = TransferView(peer.connection, peer.name, stage))
+                    view = view.copy(transfer = TransferView(peer.connection, peer.name, stage, peer.viaRelay))
                     publish()
                 }
             }
@@ -395,7 +395,7 @@ class LinksHub(
         // Never over another sender's transfer that waits for an answer or runs.
         val taken = shown != null && shown.connection != peer.connection &&
             (shown.stage is TransferStage.Offered || shown.stage is TransferStage.Receiving)
-        if (!taken) view = view.copy(transfer = TransferView(peer.connection, peer.name, stage))
+        if (!taken) view = view.copy(transfer = TransferView(peer.connection, peer.name, stage, peer.viaRelay))
     }
 
     private fun clearOffer(peer: Peer) {
@@ -501,7 +501,7 @@ class LinksHub(
             result is LinkOfferResult.Prompted -> {
                 run.refusedInARow = 0
                 val o = result.offer
-                view = view.copy(link = LinkView(peer.connection, o.id, o.text, o.url, o.lookAlikeWarning, o.localNetworkWarning))
+                view = view.copy(link = LinkView(peer.connection, o.id, o.text, o.url, o.lookAlikeWarning, o.localNetworkWarning, peer.viaRelay))
             }
             // Another link waits; it is never replaced. Busy is not the sender's fault.
             result is LinkOfferResult.Refused && result.error == LinkOfferError.Busy -> {}
@@ -643,7 +643,7 @@ class LinksHub(
         val prompt = abilities.prompt
         val question = prompt?.let { p ->
             val peer = peers.values.firstOrNull { it.key == p.deviceId } ?: return@let null
-            AbilityQuestion(peer.connection, p.id, p.ability, p.text)
+            AbilityQuestion(peer.connection, p.id, p.ability, p.text, peer.viaRelay)
         }
         val grantViews = peers.values.flatMap { peer ->
             SUPPORTED.filter { abilities.isGranted(peer.key, it) }.map {

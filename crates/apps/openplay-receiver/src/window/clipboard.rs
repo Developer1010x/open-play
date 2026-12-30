@@ -3,8 +3,8 @@
 //! clipboard.
 //!
 //! The clipboard is read only in the moment after "Send clipboard" is
-//! pressed, never in the background. The window asks the system for the
-//! clipboard's text (the same request as Ctrl+V) and sends what comes back.
+//! pressed, never in the background: at once on macOS and Windows, and on
+//! Linux with the same request as Ctrl+V, whose text comes some frames later.
 //! That gives the text only: a mark a password manager may have put on a
 //! copy is not visible here.
 
@@ -14,7 +14,8 @@ use egui::{RichText, Vec2};
 use openplay_signaling::ConnectionId;
 use openplay_ui as theme;
 
-use super::files::{question_window, two_buttons};
+use super::files::two_buttons;
+use super::page::{answers, device_name, question_window, sized};
 use super::question::Question;
 use super::ReceiverWindow;
 use crate::net::{ClipboardAsk, ClipboardPeer, ClipboardView};
@@ -22,6 +23,8 @@ use crate::net::{ClipboardAsk, ClipboardPeer, ClipboardView};
 /// How long the window waits for the system to hand over the clipboard after
 /// "Send clipboard" was pressed.
 const PASTE_WAIT: Duration = Duration::from_secs(2);
+
+const NOT_READ: &str = "The clipboard could not be read, or has no text.";
 
 /// How long the other sentences stay on screen.
 const TOAST_TIME: Duration = Duration::from_secs(6);
@@ -121,10 +124,7 @@ impl ReceiverWindow {
                 }
             } else {
                 self.clipboard.waiting = None;
-                self.clipboard.toast = Some((
-                    "The clipboard could not be read, or has no text.".to_string(),
-                    Instant::now(),
-                ));
+                self.clipboard.toast = Some((NOT_READ.to_string(), Instant::now()));
             }
         }
 
@@ -144,7 +144,8 @@ impl ReceiverWindow {
         self.clipboard.arrived.take_if(|notice| notice.is_over(now));
 
         if let (Some(Question::ClipboardAsk(..)), Some(ask)) = (question, &view.ask) {
-            question_window(ctx, "clipboard-ask", |ui| self.clipboard_ask(ui, ask));
+            let room = self.room.is_some();
+            question_window(ctx, "clipboard-ask", room, |ui| self.clipboard_ask(ui, ask));
         }
         if view.shared.is_empty()
             && self.clipboard.toast.is_none()
@@ -174,17 +175,12 @@ impl ReceiverWindow {
     fn clipboard_ask(&mut self, ui: &mut egui::Ui, ask: &ClipboardAsk) {
         ui.label(
             RichText::new("Share clipboards with this device?")
-                .size(22.0)
+                .size(sized(ui, 22.0))
                 .strong(),
         );
         theme::card(ui, |ui| {
             ui.vertical_centered(|ui| {
-                ui.label(
-                    RichText::new(&ask.sender_name)
-                        .size(24.0)
-                        .strong()
-                        .color(theme::ACCENT),
-                );
+                device_name(ui, &ask.sender_name, 24.0);
                 ui.label(
                     RichText::new(
                         "For this cast only, text only. Text it sends is put on this \
@@ -206,8 +202,8 @@ impl ReceiverWindow {
                 }
             });
         });
-        ui.add_space(4.0);
-        let (allow, deny) = two_buttons(ui, "Allow", "Deny", self.questions.armed(Instant::now()));
+        let armed = self.questions.armed(Instant::now());
+        let (allow, deny) = answers(ui, |ui| two_buttons(ui, "Allow", "Deny", armed));
         if let Some(net) = &self.net {
             if allow {
                 net.decide_clipboard(ask.connection, ask.prompt, true);
@@ -247,10 +243,19 @@ impl ReceiverWindow {
                 .add_enabled(!waiting && !controlled, egui::Button::new("Send clipboard"))
                 .clicked()
             {
-                // The same request as Ctrl+V: the text comes back as a paste
-                // event on a later frame.
-                self.clipboard.waiting = Some((peer.connection, Instant::now()));
-                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                match theme::request_copied_text(ctx) {
+                    theme::CopiedText::Text(text) => {
+                        if let Some(net) = &self.net {
+                            net.send_clipboard(peer.connection, text);
+                        }
+                    }
+                    theme::CopiedText::Nothing => {
+                        self.clipboard.toast = Some((NOT_READ.to_string(), Instant::now()));
+                    }
+                    theme::CopiedText::Later => {
+                        self.clipboard.waiting = Some((peer.connection, Instant::now()));
+                    }
+                }
             }
             if ui.button("Stop").clicked() {
                 if let Some(net) = &self.net {
@@ -419,11 +424,14 @@ mod tests {
     /// by clicking "Send clipboard" itself: the button does nothing then.
     #[test]
     fn send_clipboard_is_locked_while_a_device_controls() {
-        fn click_send(controlled: bool) -> bool {
+        fn click_send(controlled: bool, at_once: bool) -> (bool, Option<String>) {
             let ctx = egui::Context::default();
+            if at_once {
+                theme::set_clipboard_reader(&ctx, || Some("copied".into()));
+            }
             let view = SharedClipboardView::default();
             view.lock().unwrap().shared = vec![peer()];
-            let (net, _sent) = NetHandle::for_test(view);
+            let (net, mut sent) = NetHandle::for_test(view);
             let mut window = ReceiverWindow::new(&ctx, AppConfig::default(), Some(net), false);
             let screen = Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -461,13 +469,15 @@ mod tests {
                 vec![egui::Event::PointerMoved(at), button(true)],
             );
             run(&mut window, vec![button(false)]);
-            window.clipboard.waiting.is_some()
+            let sent = sent().map(|(_, text)| text);
+            (window.clipboard.waiting.is_some(), sent)
         }
-        assert!(
-            click_send(false),
-            "without control the click asks for the clipboard"
-        );
-        assert!(!click_send(true), "with control the click does nothing");
+        assert_eq!(click_send(false, false), (true, None), "asks for it");
+        assert_eq!(click_send(false, true), (false, Some("copied".into())));
+        for at_once in [false, true] {
+            let did = click_send(true, at_once);
+            assert_eq!(did, (false, None), "with control the click does nothing");
+        }
     }
 
     /// Allow was pressed but the channel is not open: Stop is there, and

@@ -447,6 +447,7 @@ fn cast(rt: &tokio::runtime::Runtime, config: &AppConfig, args: CastArgs) -> any
         second_screen: false,
         second_screen_size: None,
         sound_only: false,
+        files_only: false,
     };
     let limit = args.minutes.map(|m| Duration::from_secs(u64::from(m) * 60));
     let control = CastControl::new(limit);

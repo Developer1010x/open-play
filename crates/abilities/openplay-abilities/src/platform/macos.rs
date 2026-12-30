@@ -1,5 +1,6 @@
 //! macOS: desktop notifications for Notice Sync, through `/usr/bin/osascript`,
-//! and the keyboard and mouse events of touch control, through CoreGraphics.
+//! the keyboard and mouse events of touch control, through CoreGraphics, and
+//! links for Pick Up, through `/usr/bin/open`.
 //!
 //! **Notices.** The texts come from another device. They are handed to
 //! `osascript` as separate arguments after `--` and read by a fixed script
@@ -21,6 +22,7 @@
 //! tried.
 
 use std::collections::BTreeSet;
+use std::future::Future;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
@@ -35,11 +37,12 @@ use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use core_graphics::geometry::CGPoint;
 use tokio::process::Command;
 use tokio::sync::Semaphore;
+use url::Url;
 
 use super::input_map::{
     button, click_count, mac_chord_blocked, mac_key, Button, Click, Mods, Rest, Screen,
 };
-use super::{InputEvent, InputInjector, ServiceError};
+use super::{check_link_url, InputEvent, InputInjector, ServiceError, UrlOpener};
 use crate::input::{MAX_MOTION_PER_TICK, MAX_SCROLL_PER_EVENT};
 
 const OSASCRIPT: &str = "/usr/bin/osascript";
@@ -145,6 +148,48 @@ impl DesktopNotifications {
     /// that is shown cannot be taken down from here.
     pub async fn close(&self, _id: u32) -> Result<(), ServiceError> {
         Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pick Up: links through `/usr/bin/open`.
+
+const OPEN: &str = "/usr/bin/open";
+
+/// `open` with the link as its one argument, and no shell. A checked link
+/// starts with `http`, so it is never read as an option.
+fn open_command(url: &Url) -> Command {
+    let mut command = Command::new(OPEN);
+    command
+        .arg(url.as_str())
+        .current_dir("/")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        // `open` names the link when it cannot open it.
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    command
+}
+
+/// Opens `http`/`https` links in the person's default browser.
+///
+/// Not run on a Mac yet: a test checks the command that would be started.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SystemUrlOpener;
+
+impl UrlOpener for SystemUrlOpener {
+    fn open_url(&self, url: &Url) -> impl Future<Output = Result<(), ServiceError>> + Send {
+        let url = url.clone();
+        async move {
+            check_link_url(&url)?;
+            let failed = || ServiceError::Failed("macOS did not open it".to_string());
+            let mut child = open_command(&url).spawn().map_err(|_| failed())?;
+            match tokio::time::timeout(HELPER_TIMEOUT, child.wait()).await {
+                Ok(Ok(status)) if status.success() => Ok(()),
+                Ok(_) => Err(failed()),
+                Err(_) => Err(ServiceError::TimedOut),
+            }
+        }
     }
 }
 
@@ -486,6 +531,30 @@ impl InputInjector for SystemInputInjector {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One program, one argument, no shell. The command is not run: it would
+    /// open a browser.
+    #[test]
+    fn a_link_is_one_argument_of_open_and_no_option() {
+        let raw = "https://example.org/$(id)`id`;id?a=\"-a\"&b='x'";
+        let link = crate::validate_link(raw).unwrap();
+        let command = open_command(link.url());
+        assert_eq!(command.as_std().get_program(), OPEN);
+        let args: Vec<_> = command.as_std().get_args().collect();
+        assert_eq!(args, [link.url().as_str()]);
+        assert!(link.url().as_str().starts_with("http"));
+    }
+
+    #[tokio::test]
+    async fn a_link_that_was_not_checked_starts_nothing() {
+        for raw in ["file:///etc/passwd", "https://good.com@evil.com/"] {
+            let result = SystemUrlOpener.open_url(&Url::parse(raw).unwrap()).await;
+            assert!(
+                matches!(result, Err(ServiceError::NotAllowed(_))),
+                "{result:?}"
+            );
+        }
+    }
 
     /// The same command as a real notice, with a script that only gives its
     /// `argv` back: nothing is shown.

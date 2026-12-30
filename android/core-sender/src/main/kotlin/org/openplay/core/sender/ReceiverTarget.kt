@@ -1,17 +1,35 @@
 package org.openplay.core.sender
 
+import org.openplay.core.reach.ReachTarget
 import java.security.MessageDigest
 
 /**
- * Where a share goes. Two types, never one type with a flag
+ * Where a share goes. Types of their own, never one type with a flag
  * (docs/android-receiver-design.md, 9a; `ManualOpenPlay` in
  * `crates/apps/openplay-sender/src/receiver_list.rs`): nothing that arrives from
- * the network can build a [Manual], so nothing from the network can turn the pin
- * off.
+ * the network can build a [Manual] or a [Reach], so nothing from the network can
+ * turn the pin off.
  */
 sealed interface ReceiverTarget {
     val name: String
     val addresses: List<HostPort>
+
+    /**
+     * The ICE servers for the share's video. None, except for a [Reach] target for
+     * which the user typed a STUN server: one would learn that a cast is going on.
+     */
+    val iceServers: List<String> get() = emptyList()
+
+    /**
+     * A receiver on another network, reached once through a relay with a typed
+     * Reach ID. Unpinned: the code, asked every time, is the check, and nothing is
+     * remembered. Only [ReachTarget.typed] makes the [reach] inside.
+     */
+    class Reach(val reach: ReachTarget) : ReceiverTarget {
+        override val name: String get() = "the Reach receiver"
+        override val addresses: List<HostPort> get() = emptyList()
+        override val iceServers: List<String> get() = listOfNotNull(reach.stun)
+    }
 
     /**
      * Found by browsing `_openplay._tcp`. TLS is pinned to [fingerprint], with no

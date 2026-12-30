@@ -6,6 +6,7 @@ mod awake;
 mod casting;
 mod control;
 mod dnd;
+mod pick_up;
 mod receiver_list;
 mod remembered;
 
@@ -16,5 +17,5 @@ pub use casting::{
     start_airplay_cast, start_miracast_cast, start_openplay_cast, CastRoute, CastSettings,
     OpenPlayTarget, ReachTarget,
 };
-pub use control::CastControl;
+pub use control::{CastControl, FileSend};
 pub use receiver_list::{clean_name, DiscoveredReceiver, MiracastMode, MiracastReceiver, Protocol};
