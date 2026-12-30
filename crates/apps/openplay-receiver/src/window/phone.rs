@@ -90,6 +90,10 @@ impl ReceiverWindow {
                 });
         }
 
+        // Before the way out below: a link typed before a Stop must not be
+        // there when Pick Up is allowed again.
+        self.link_drafts
+            .retain(|id, _| view.links.iter().any(|p| p.connection == *id));
         if view.notices.is_empty() && view.links.is_empty() && self.phone_note.is_none() {
             return;
         }

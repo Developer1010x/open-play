@@ -78,7 +78,6 @@ pub(super) fn link_rows(
     drafts: &mut Drafts,
     controlled: bool,
 ) {
-    drafts.retain(|id, _| peers.iter().any(|p| p.connection == *id));
     for peer in peers {
         ui.push_id(("pick-up", peer.connection), |ui| {
             if peer.connected {
@@ -218,6 +217,19 @@ mod tests {
             let answer = std::iter::from_fn(&mut sent).map(|(_, a)| a).next();
             assert_eq!(answer.as_deref(), expected, "{text} after {up_for:?}");
         }
+    }
+
+    /// Pick Up stopped, then allowed again in the same cast: the box is empty.
+    #[test]
+    fn a_typed_link_does_not_come_back_after_a_stop() {
+        let ctx = egui::Context::default();
+        let (net, _sent) = NetHandle::for_test(Default::default());
+        let mut w = ReceiverWindow::new(&ctx, AppConfig::default(), Some(net), false);
+        w.link_drafts
+            .insert(ConnectionId::for_test(1), "https://example.org/".into());
+        let stopped = PhoneView::default();
+        frame(&ctx, vec![], |ctx| w.phone_overlay(ctx, &stopped, None));
+        assert!(w.link_drafts.is_empty());
     }
 
     #[test]
