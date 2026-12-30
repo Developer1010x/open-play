@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io;
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -29,13 +29,14 @@ use tracing::{info, warn};
 
 use crate::advertise::Advertiser;
 use crate::attr::{op, status, tag, Message};
-use crate::gate::{Format, Gate, Held, JobError, JobId, JobState, Refused, State};
+use crate::gate::{Format, Gate, Held, JobError, JobId, JobState, Origin, Refused, State};
 use crate::http::{Body, Conn, HttpError, RawHead};
 use crate::name::file_name;
 use crate::printer::{requested, BadName, Printer, JPEG, PATH, PDF};
 use crate::spool::{half_file_name, new_private_file, remove_stale_half_files, Spool};
 
-/// Most connections at once, and most from one address.
+/// Most connections at once, and most from one [`Origin`] (an IPv4 address
+/// or an IPv6 /64 network).
 pub const MAX_CONNECTIONS: usize = 16;
 pub const MAX_CONNECTIONS_PER_ADDRESS: usize = 4;
 /// A document that has not arrived in full after this long is given up, so
@@ -95,7 +96,7 @@ struct Shared {
     /// replaces the value and never queues anything.
     state: watch::Sender<State>,
     started: Instant,
-    per_address: Mutex<HashMap<IpAddr, usize>>,
+    per_address: Mutex<HashMap<Origin, usize>>,
 }
 
 /// A running Print Inbox. Dropping it stops the listener, ends every
@@ -288,11 +289,11 @@ impl Drop for GateGuard<'_> {
 /// One connection's place in the per-address count.
 struct Counted {
     shared: Arc<Shared>,
-    ip: IpAddr,
+    ip: Origin,
 }
 
 impl Counted {
-    fn take(shared: &Arc<Shared>, ip: IpAddr) -> Option<Self> {
+    fn take(shared: &Arc<Shared>, ip: Origin) -> Option<Self> {
         let mut counts = shared.per_address.lock().unwrap_or_else(|e| e.into_inner());
         let count = counts.entry(ip).or_insert(0);
         if *count >= MAX_CONNECTIONS_PER_ADDRESS {
@@ -336,8 +337,7 @@ async fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
                         continue;
                     }
                 };
-                // An IPv4 device on a dual-stack socket is its IPv4 address.
-                let ip = peer.ip().to_canonical();
+                let ip = Origin::of(peer);
                 if connections.len() >= MAX_CONNECTIONS {
                     continue;
                 }
@@ -356,7 +356,7 @@ async fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
 }
 
 /// Serves requests on one connection until it ends or one is refused.
-async fn serve<S: AsyncRead + AsyncWrite + Unpin>(shared: &Shared, ip: IpAddr, stream: S) {
+async fn serve<S: AsyncRead + AsyncWrite + Unpin>(shared: &Shared, ip: Origin, stream: S) {
     let mut conn = Conn::new(stream);
     loop {
         match request(shared, ip, &mut conn).await {
@@ -385,7 +385,7 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(shared: &Shared, ip: IpAddr, s
 /// One request and its response. `Ok(true)`: the connection can go on.
 async fn request<S: AsyncRead + AsyncWrite + Unpin>(
     shared: &Shared,
-    ip: IpAddr,
+    ip: Origin,
     conn: &mut Conn<S>,
 ) -> Result<bool, HttpError> {
     let head = conn.read_head().await?;
@@ -456,7 +456,7 @@ fn declared_format(request: &Message) -> Result<Option<Format>, u16> {
 /// Does what the request asks, fills `response`, and returns its status.
 async fn operation<S: AsyncRead + AsyncWrite + Unpin>(
     shared: &Shared,
-    ip: IpAddr,
+    ip: Origin,
     request: &Message,
     first: Vec<u8>,
     conn: &mut Conn<S>,
@@ -542,7 +542,7 @@ async fn operation<S: AsyncRead + AsyncWrite + Unpin>(
                     if let Some(path) = canceled.held {
                         shared.spool.remove(&path);
                     }
-                    info!(address = %ip, "print job cancelled by its sender");
+                    info!(address = %ip.address, "print job cancelled by its sender");
                     status::OK
                 }
                 Err(why) => job_error_status(why),
@@ -582,7 +582,7 @@ async fn operation<S: AsyncRead + AsyncWrite + Unpin>(
 #[allow(clippy::too_many_arguments)]
 async fn receive<S: AsyncRead + AsyncWrite + Unpin>(
     shared: &Shared,
-    ip: IpAddr,
+    ip: Origin,
     id: JobId,
     request: &Message,
     declared: Option<Format>,
@@ -602,7 +602,7 @@ async fn receive<S: AsyncRead + AsyncWrite + Unpin>(
         Ok(spooled) => spooled,
         Err(code) => {
             shared.gate().abort(id);
-            info!(address = %ip, "print job not taken");
+            info!(address = %ip.address, "print job not taken");
             return code;
         }
     };
@@ -624,7 +624,7 @@ async fn receive<S: AsyncRead + AsyncWrite + Unpin>(
     let question = shared.gate().hold(id, held, Instant::now());
     match question {
         Some(_) => {
-            info!(address = %ip, size, "print job received, waiting for an answer");
+            info!(address = %ip.address, size, "print job received, waiting for an answer");
             status::OK
         }
         // Cancelled by its sender while it arrived.

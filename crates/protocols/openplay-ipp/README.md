@@ -53,7 +53,10 @@ Not wired into the receiver or the app yet: no OpenPlay program starts a
 
 - PDF and JPEG only, told from the first bytes; the document is never opened
   or parsed. No Apple raster (`image/urf`), no PWG raster.
-- One job received or asked at a time. 16 connections, 4 from one address.
+- One job received or asked at a time. 16 connections, 4 from one sender.
+- "One sender", for the connection limit and the cooldown, is an IPv4
+  address or the /64 network of an IPv6 address (with the interface, for a
+  link-local one): a device picks the rest of an IPv6 address as it likes.
 - Request head 8 KiB, IPP attributes 64 KiB and 256 values, body 64 MiB,
   10 s for a head, 30 s for the IPP attributes, 30 s without a byte,
   10 minutes for a whole document.

@@ -4,13 +4,14 @@
 //!
 //! No timer accepts, and no timer answers at all: a job nobody answers stays
 //! asked, and while it is, every other job is turned away as busy. A refusal
-//! starts a cooldown for the address it came from (the pattern of the
+//! starts a cooldown for the [`Origin`] it came from (the pattern of the
 //! receiver's `net/gate.rs`), and so does a sender that cancels a job it was
 //! asked about. Whoever they come from, two questions are never closer than
 //! [`MIN_QUESTION_GAP`], so that a person is not flooded with them.
 
 use std::collections::{HashMap, VecDeque};
-use std::net::IpAddr;
+use std::hash::{Hash, Hasher};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -24,6 +25,58 @@ pub const MIN_QUESTION_GAP: Duration = Duration::from_secs(5);
 
 /// How many finished jobs are remembered, to answer Get-Job-Attributes.
 const HISTORY: usize = 32;
+
+/// Who a limit counts against: an IPv4 address, or the /64 network of an
+/// IPv6 address (a device chooses the other 64 bits as it likes, so one
+/// device has as many IPv6 addresses as it wants). For a link-local IPv6
+/// address the network interface it came in on is part of it. Two origins
+/// are equal when a limit should treat them as one sender.
+#[derive(Debug, Clone, Copy)]
+pub struct Origin {
+    /// The exact address, to show and to log.
+    pub address: IpAddr,
+    network: IpAddr,
+    scope: u32,
+}
+
+impl Origin {
+    pub fn of(peer: SocketAddr) -> Self {
+        // An IPv4 device on a dual-stack socket is its IPv4 address.
+        let address = peer.ip().to_canonical();
+        let (network, scope) = match address {
+            IpAddr::V4(_) => (address, 0),
+            IpAddr::V6(v6) => {
+                let network = Ipv6Addr::from(u128::from(v6) & (!0u128 << 64));
+                // fe80::/10 means something on one interface only.
+                let link_local = v6.segments()[0] & 0xffc0 == 0xfe80;
+                let scope = match peer {
+                    SocketAddr::V6(peer) if link_local => peer.scope_id(),
+                    _ => 0,
+                };
+                (IpAddr::V6(network), scope)
+            }
+        };
+        Self {
+            address,
+            network,
+            scope,
+        }
+    }
+}
+
+impl PartialEq for Origin {
+    fn eq(&self, other: &Self) -> bool {
+        (self.network, self.scope) == (other.network, other.scope)
+    }
+}
+
+impl Eq for Origin {}
+
+impl Hash for Origin {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        (self.network, self.scope).hash(state);
+    }
+}
 
 /// The number the printer gives a job. Counts from 1 in every run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -185,7 +238,7 @@ enum Phase {
 #[derive(Debug)]
 struct Slot {
     id: JobId,
-    address: IpAddr,
+    address: Origin,
     phase: Phase,
 }
 
@@ -202,8 +255,8 @@ pub struct Gate {
     last_question: Option<Instant>,
     questions: u64,
     last_id: i32,
-    history: VecDeque<(JobId, IpAddr, JobState)>,
-    cooldowns: HashMap<IpAddr, Cooldown>,
+    history: VecDeque<(JobId, Origin, JobState)>,
+    cooldowns: HashMap<Origin, Cooldown>,
 }
 
 impl Gate {
@@ -229,7 +282,7 @@ impl Gate {
                 phase: Phase::Asked(held),
             }) => State::Asked(Question {
                 id: *id,
-                address: *address,
+                address: address.address,
                 format: held.format,
                 size: held.size,
                 name: held.name.clone(),
@@ -249,7 +302,7 @@ impl Gate {
     }
 
     /// Whether a new job from `ip` would be taken now.
-    pub fn would_take(&self, ip: IpAddr, now: Instant) -> Result<(), Refused> {
+    pub fn would_take(&self, ip: Origin, now: Instant) -> Result<(), Refused> {
         if self.in_cooldown(ip, now) {
             return Err(Refused::Cooldown);
         }
@@ -272,7 +325,7 @@ impl Gate {
     /// (Create-Job) and has [`CREATE_WAIT`] to start sending.
     pub fn reserve(
         &mut self,
-        ip: IpAddr,
+        ip: Origin,
         now: Instant,
         with_document: bool,
     ) -> Result<JobId, Refused> {
@@ -301,7 +354,7 @@ impl Gate {
     }
 
     /// The document of a job made with Create-Job starts to arrive.
-    pub fn start_document(&mut self, id: JobId, ip: IpAddr) -> Result<(), JobError> {
+    pub fn start_document(&mut self, id: JobId, ip: Origin) -> Result<(), JobError> {
         if let Some(slot) = self.slot.as_mut().filter(|s| s.id == id && s.address == ip) {
             return match slot.phase {
                 Phase::Created { .. } => {
@@ -327,7 +380,7 @@ impl Gate {
         }
         let question = Question {
             id,
-            address: slot.address,
+            address: slot.address.address,
             format: held.format,
             size: held.size,
             name: held.name.clone(),
@@ -351,7 +404,7 @@ impl Gate {
     /// Cancel-Job from `ip`. Only the address a job came from can cancel it.
     /// Taking back a job a person was already asked about starts the same
     /// cooldown as a refusal.
-    pub fn cancel(&mut self, id: JobId, ip: IpAddr, now: Instant) -> Result<Canceled, JobError> {
+    pub fn cancel(&mut self, id: JobId, ip: Origin, now: Instant) -> Result<Canceled, JobError> {
         match self.slot.take_if(|s| s.id == id && s.address == ip) {
             Some(slot) => {
                 self.remember(slot.id, slot.address, JobState::Canceled);
@@ -397,7 +450,7 @@ impl Gate {
     }
 
     /// The state of job `id`, for the address it came from only.
-    pub fn state(&self, id: JobId, ip: IpAddr) -> Option<JobState> {
+    pub fn state(&self, id: JobId, ip: Origin) -> Option<JobState> {
         self.jobs(ip)
             .into_iter()
             .find(|(i, _)| *i == id)
@@ -405,7 +458,7 @@ impl Gate {
     }
 
     /// The jobs that came from `ip`, oldest first.
-    pub fn jobs(&self, ip: IpAddr) -> Vec<(JobId, JobState)> {
+    pub fn jobs(&self, ip: Origin) -> Vec<(JobId, JobState)> {
         let mut jobs: Vec<_> = self
             .history
             .iter()
@@ -430,18 +483,18 @@ impl Gate {
         }
     }
 
-    fn past(&self, id: JobId, ip: IpAddr) -> Option<JobState> {
+    fn past(&self, id: JobId, ip: Origin) -> Option<JobState> {
         self.state(id, ip).filter(|s| s.is_over())
     }
 
-    fn remember(&mut self, id: JobId, address: IpAddr, state: JobState) {
+    fn remember(&mut self, id: JobId, address: Origin, state: JobState) {
         if self.history.len() >= HISTORY {
             self.history.pop_front();
         }
         self.history.push_back((id, address, state));
     }
 
-    pub fn in_cooldown(&self, ip: IpAddr, now: Instant) -> bool {
+    pub fn in_cooldown(&self, ip: Origin, now: Instant) -> bool {
         self.cooldowns.get(&ip).is_some_and(|c| now < c.until)
     }
 
@@ -449,7 +502,7 @@ impl Gate {
     /// is forgotten after 10 minutes without a refusal. The table is capped,
     /// and a full table drops the entry which expires first (that only lifts
     /// a refusal).
-    fn start_cooldown(&mut self, ip: IpAddr, now: Instant) {
+    fn start_cooldown(&mut self, ip: Origin, now: Instant) {
         const FIRST: Duration = Duration::from_secs(10);
         const MAX: Duration = Duration::from_secs(120);
         const FORGET_AFTER: Duration = Duration::from_secs(600);
@@ -486,8 +539,15 @@ impl Gate {
 mod tests {
     use super::*;
 
-    fn ip(last: u8) -> IpAddr {
-        IpAddr::from([192, 168, 1, last])
+    fn ip(last: u8) -> Origin {
+        Origin::of(SocketAddr::from(([192, 168, 1, last], 50_000)))
+    }
+
+    fn v6(address: &str, scope: u32) -> Origin {
+        let address: Ipv6Addr = address.parse().unwrap();
+        Origin::of(SocketAddr::V6(std::net::SocketAddrV6::new(
+            address, 50_000, 0, scope,
+        )))
     }
 
     fn held() -> Held {
@@ -672,6 +732,47 @@ mod tests {
         assert_eq!(gate.view(), State::Asked(question));
         gate.answer(id, false, now).unwrap();
         assert_eq!(gate.view(), State::Free);
+    }
+
+    #[test]
+    fn a_refusal_covers_the_whole_ipv6_network_of_the_sender() {
+        let now = Instant::now();
+        let mut gate = Gate::new(Duration::ZERO);
+        let first = v6("2001:db8:1:2::1", 0);
+        let id = gate.reserve(first, now, true).unwrap();
+        let question = gate.hold(id, held(), now).unwrap();
+        // The question shows the exact address.
+        assert_eq!(
+            question.address,
+            "2001:db8:1:2::1".parse::<IpAddr>().unwrap()
+        );
+        gate.answer(id, false, now).unwrap();
+        assert!(gate.in_cooldown(v6("2001:db8:1:2:aaaa:bbbb:cccc:dddd", 0), now));
+        assert!(gate.in_cooldown(v6("2001:db8:1:2::1", 7), now));
+        assert!(!gate.in_cooldown(v6("2001:db8:1:3::1", 0), now));
+        assert!(!gate.in_cooldown(v6("2001:db8:1::1", 0), now));
+    }
+
+    #[test]
+    fn origins_are_an_ipv4_address_or_an_ipv6_network() {
+        assert_eq!(ip(1), ip(1));
+        assert_ne!(ip(1), ip(2));
+        // IPv4 seen through a dual-stack socket is the IPv4 address.
+        assert_eq!(v6("::ffff:192.168.1.1", 0), ip(1));
+        assert_eq!(v6("::ffff:192.168.1.1", 0).address, ip(1).address);
+        assert_ne!(v6("::ffff:192.168.1.2", 0), ip(1));
+        // Link-local: the same network on another interface is someone else.
+        assert_eq!(v6("fe80::1", 4), v6("fe80::aaaa:bbbb", 4));
+        assert_ne!(v6("fe80::1", 4), v6("fe80::1", 5));
+        assert_eq!(v6("febf::1", 4), v6("febf::2", 4));
+        assert_ne!(v6("febf::1", 4), v6("febf::1", 5));
+        // Not link-local: the scope is not looked at.
+        assert_eq!(v6("fec0::1", 4), v6("fec0::2", 5));
+        // Equal origins are one key.
+        let mut counts = HashMap::new();
+        *counts.entry(v6("2001:db8::1", 0)).or_insert(0) += 1;
+        *counts.entry(v6("2001:db8::2", 0)).or_insert(0) += 1;
+        assert_eq!(counts.len(), 1);
     }
 
     #[test]
