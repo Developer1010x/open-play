@@ -13,7 +13,7 @@ use openplay_abilities::Ability;
 use openplay_ui as theme;
 
 use super::files::two_buttons;
-use super::page::{panel_width, question_window, sized};
+use super::page::{answers, device_name, is_low, panel_width, question_window, sized};
 use super::question::Question;
 use super::ReceiverWindow;
 use crate::net::{PhoneAsk, PhoneView};
@@ -68,16 +68,32 @@ impl ReceiverWindow {
                         .show(ui, |ui| {
                             ui.set_max_width(panel_width(ctx, 560.0));
                             if let Some(input) = &view.input {
-                                ui.label(RichText::new(&input.text).strong().color(theme::WARNING));
-                                if input.paused {
+                                let says = |ui: &mut egui::Ui| {
                                     ui.label(
-                                        RichText::new("Paused while a question is on screen.")
-                                            .small()
-                                            .color(theme::MUTED),
+                                        RichText::new(&input.text).strong().color(theme::WARNING),
                                     );
-                                }
-                                ui.label(RichText::new(input.hint).small().color(theme::MUTED));
-                                if stop_button(ui, "Stop control") {
+                                    if input.paused {
+                                        ui.label(
+                                            RichText::new("Paused while a question is on screen.")
+                                                .small()
+                                                .color(theme::MUTED),
+                                        );
+                                    }
+                                    ui.label(RichText::new(input.hint).small().color(theme::MUTED));
+                                };
+                                let stop = if input.paused && is_low(ctx) {
+                                    // Side by side: the question below needs the room.
+                                    ui.horizontal_top(|ui| {
+                                        let stop = stop_button(ui, "Stop control");
+                                        ui.vertical(says);
+                                        stop
+                                    })
+                                    .inner
+                                } else {
+                                    says(ui);
+                                    stop_button(ui, "Stop control")
+                                };
+                                if stop {
                                     net.stop_phone(input.connection, Ability::Input);
                                 }
                                 if !input.drawn {
@@ -138,12 +154,7 @@ impl ReceiverWindow {
         ui.label(RichText::new(ask.question()).size(sized(ui, 22.0)).strong());
         theme::card(ui, |ui| {
             ui.vertical_centered(|ui| {
-                ui.label(
-                    RichText::new(&ask.sender_name)
-                        .size(sized(ui, 24.0))
-                        .strong()
-                        .color(theme::ACCENT),
-                );
+                device_name(ui, &ask.sender_name, 24.0);
                 ui.label(
                     RichText::new(explanation(ask.ability))
                         .small()
@@ -161,8 +172,8 @@ impl ReceiverWindow {
                 }
             });
         });
-        ui.add_space(4.0);
-        let (allow, deny) = two_buttons(ui, "Allow", "Deny", self.questions.armed(Instant::now()));
+        let armed = self.questions.armed(Instant::now());
+        let (allow, deny) = answers(ui, |ui| two_buttons(ui, "Allow", "Deny", armed));
         if let Some(net) = &self.net {
             if allow {
                 net.decide_phone(ask, true);

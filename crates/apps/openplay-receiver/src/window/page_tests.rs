@@ -193,11 +193,12 @@ impl Screen {
         self.frame(vec![button(false)]);
     }
 
-    /// Turns the wheel over the text `on`, down to the end.
-    fn scroll_down(&mut self, on: &str) -> Page {
+    /// Turns the wheel over what comes after the text `last`, down to the end:
+    /// the answers of a question begin below its last warning.
+    fn scroll_below(&mut self, last: &str) -> Page {
         let page = self.frame(vec![]);
-        let text = page.text(on);
-        self.scroll_at(text.rect.intersect(text.clip).center())
+        let at = page.text(last).rect.center_bottom() + vec2(0.0, 26.0);
+        self.scroll_at(at)
     }
 
     fn scroll_at(&mut self, at: egui::Pos2) -> Page {
@@ -406,6 +407,17 @@ const ASKED: &[Asked] = &[
         no: "Deny",
     },
     Asked {
+        scene: "camera-ask-controlled",
+        warnings: &[
+            "webcam?",
+            "virtual camera",
+            "any app using that camera",
+            "through a relay",
+        ],
+        yes: "Allow",
+        no: "Deny",
+    },
+    Asked {
         scene: "notices-ask",
         warnings: &[
             "notifications here?",
@@ -417,8 +429,11 @@ const ASKED: &[Asked] = &[
     },
 ];
 
-/// A question's warnings stand above its buttons, its first line is in sight
-/// when it comes up, and scrolling reaches both answers.
+/// The names a question may show, the one of the picture under it last.
+const NAMES_SHOWN: [&str; 4] = ["WWWW", "Conference laptop", "An iPhone", "Anna's laptop"];
+
+/// A question's warnings stand above its buttons, the name and the warnings
+/// never leave the screen, and scrolling reaches both answers.
 #[test]
 fn a_warning_comes_before_the_answers_and_both_can_be_reached() {
     for asked in ASKED {
@@ -437,14 +452,27 @@ fn a_warning_comes_before_the_answers_and_both_can_be_reached() {
                 }
                 last = rect.top();
             }
-            let first = page.text(asked.warnings[0]);
-            if !first.clip.expand(1.0).contains_rect(first.rect) {
-                fault(format!("the question is out of sight at first: {first:?}"));
+            let end = screen.scroll_below(asked.warnings[asked.warnings.len() - 1]);
+            // The name and every warning are in sight at first, and still are
+            // once the answers are scrolled to.
+            let window = Rect::from_min_size(egui::Pos2::ZERO, screen.size);
+            let mut fault = |text: String| faults.push(format!("{}: {text}", screen.what));
+            for (when, page) in [("at first", page), ("at the answers", &end)] {
+                let mut wanted = asked.warnings.to_vec();
+                wanted.extend(NAMES_SHOWN.iter().find(|n| page.all_text().contains(*n)));
+                for part in wanted {
+                    let t = page.text(part);
+                    if !t.clip.intersect(window).expand(1.0).contains_rect(t.rect) {
+                        fault(format!("{part:?} is out of sight {when}: {t:?}"));
+                    }
+                }
             }
-            let end = screen.scroll_down(asked.warnings[0]);
             for answer in [asked.yes, asked.no] {
                 let c = end.control(answer);
-                if !c.shown.expand(1.0).contains_rect(c.rect) {
+                // "Stop control" and three warnings in the smallest window leave a strip
+                // of the buttons, wide enough for a finger's centre.
+                let strip = asked.scene == "camera-ask-controlled" && c.shown.height() >= 24.0;
+                if !strip && !c.shown.expand(1.0).contains_rect(c.rect) {
                     faults.push(format!("{}: {answer} is not in sight: {c:?}", screen.what));
                 }
             }
@@ -461,7 +489,7 @@ fn both_answers_can_be_pressed() {
         for size in [SIZES[0], SIZES[1], SIZES[3]] {
             for (answer, yes) in [(asked.yes, true), (asked.no, false)] {
                 let mut screen = Screen::new(asked.scene, size, 1.0, true);
-                let page = screen.scroll_down(asked.warnings[0]);
+                let page = screen.scroll_below(asked.warnings[asked.warnings.len() - 1]);
                 let at = page.control(answer).rect.center();
                 screen.click(at);
                 let what = format!("{} {answer} at {size:?}", asked.scene);
@@ -488,6 +516,20 @@ fn both_answers_can_be_pressed() {
     }
 }
 
+/// In a window lower than any may be, the answers scroll and the warnings stay:
+/// Allow never stands there without them.
+#[test]
+fn the_warnings_stay_when_the_answers_scroll() {
+    let mut screen = Screen::new("consent-relay", (480.0, 224.0), 1.0, true);
+    let end = screen.scroll_below("Allow it only if you gave");
+    let c = end.control("Allow");
+    assert!(c.shown.height() > 20.0, "{c:?}");
+    for part in ["Conference laptop", NAME_WARNING, RELAY_WARNING] {
+        let t = end.text(part);
+        assert!(t.clip.expand(1.0).contains_rect(t.rect), "{t:?}");
+    }
+}
+
 /// The code is in sight at once, and Cancel can be reached.
 #[test]
 fn a_code_is_in_sight_and_can_be_cancelled() {
@@ -504,7 +546,7 @@ fn a_code_is_in_sight_and_can_be_cancelled() {
             if !shown.clip.contains_rect(shown.rect) {
                 faults.push(format!("{}: the code is cut off: {shown:?}", screen.what));
             }
-            let end = screen.scroll_down("Type this code");
+            let end = screen.scroll_below(code);
             let cancel = end.control("Cancel");
             if !cancel.shown.expand(1.0).contains_rect(cancel.rect) {
                 faults.push(format!("{}: Cancel is not in sight", screen.what));
@@ -514,25 +556,28 @@ fn a_code_is_in_sight_and_can_be_cancelled() {
     }
 }
 
-/// The next question must not start where the last one was scrolled to: its
-/// warning would be out of sight above.
+/// The next question must not start where the last one was scrolled to: "Allow"
+/// would come before "Remember this device".
 #[test]
 fn a_new_question_starts_at_its_top() {
-    // Lower than any window may be, so that it has to scroll.
-    let mut screen = Screen::new("consent-relay", (480.0, 240.0), 1.0, true);
-    let end = screen.scroll_down("Allow this device to cast?");
-    assert!(
-        !end.all_text().contains("Allow this device to cast?"),
-        "this test needs a question that scrolls"
-    );
+    // Lower than the window may be, so that it has to scroll.
+    let mut screen = Screen::new("consent-long", (480.0, 260.0), 1.0, true);
+    let remember = "Remember this device (no code next time)";
+    let in_sight = |page: &Page| {
+        let c = page.control(remember);
+        c.shown.expand(1.0).contains_rect(c.rect)
+    };
+    let first = screen.frame(vec![]);
+    assert!(in_sight(&first), "{:?}", first.control(remember));
+    let end = screen.scroll_below(NAME_WARNING);
+    assert!(!in_sight(&end), "this test needs a question that scrolls");
     let status = screen.scene.window().status.clone().unwrap();
     if let crate::net::Status::PendingConsent { connection, .. } = &mut *status.lock().unwrap() {
         *connection = openplay_signaling::ConnectionId::for_test(77);
     }
     screen.frame(vec![]);
     let page = screen.frame(vec![]);
-    let heading = page.text("Allow this device to cast?");
-    assert!(heading.clip.contains_rect(heading.rect), "{heading:?}");
+    assert!(in_sight(&page), "{:?}", page.control(remember));
 }
 
 /// What a person must see on opening the page is there without scrolling, in

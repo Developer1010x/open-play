@@ -15,7 +15,7 @@ use openplay_signaling::ConnectionId;
 use openplay_ui as theme;
 
 use super::files::two_buttons;
-use super::page::{question_window, sized};
+use super::page::{answers, device_name, question_window, sized};
 use super::question::Question;
 use super::ReceiverWindow;
 use crate::net::{ClipboardAsk, ClipboardPeer, ClipboardView};
@@ -180,12 +180,7 @@ impl ReceiverWindow {
         );
         theme::card(ui, |ui| {
             ui.vertical_centered(|ui| {
-                ui.label(
-                    RichText::new(&ask.sender_name)
-                        .size(sized(ui, 24.0))
-                        .strong()
-                        .color(theme::ACCENT),
-                );
+                device_name(ui, &ask.sender_name, 24.0);
                 ui.label(
                     RichText::new(
                         "For this cast only, text only. Text it sends is put on this \
@@ -207,8 +202,8 @@ impl ReceiverWindow {
                 }
             });
         });
-        ui.add_space(4.0);
-        let (allow, deny) = two_buttons(ui, "Allow", "Deny", self.questions.armed(Instant::now()));
+        let armed = self.questions.armed(Instant::now());
+        let (allow, deny) = answers(ui, |ui| two_buttons(ui, "Allow", "Deny", armed));
         if let Some(net) = &self.net {
             if allow {
                 net.decide_clipboard(ask.connection, ask.prompt, true);

@@ -4,7 +4,6 @@
 //!
 //! Nothing here answers a question or decides which one is shown.
 
-use egui::scroll_area::ScrollBarVisibility;
 use egui::{Align, Id, Layout, RichText, Sense, TextStyle, Ui, Vec2};
 use openplay_ui as theme;
 
@@ -18,6 +17,8 @@ const COLUMN: f32 = 640.0;
 const QUESTION: f32 = 460.0;
 /// Space kept free at each side of a page or a question.
 const EDGE: f32 = 16.0;
+/// Space above and below a question that has the window to itself.
+const GAP: f32 = 8.0;
 /// A window lower than this has no room for wide gaps.
 const LOW: f32 = 480.0;
 
@@ -125,9 +126,8 @@ fn question_key(ctx: &egui::Context) -> Id {
     Id::new(("question", serial))
 }
 
-/// Notes which question is on screen, by its number. Each starts scrolled to
-/// its top: the warnings of a new one are never out of sight because the last
-/// one was scrolled down.
+/// Notes which question is on screen, by its number. The answers of each start
+/// at their top, not where the last ones were scrolled to.
 pub(super) fn set_question_number(ctx: &egui::Context, number: u64) {
     ctx.data_mut(|d| d.insert_temp(Id::new("question-serial"), number));
 }
@@ -135,16 +135,6 @@ pub(super) fn set_question_number(ctx: &egui::Context, number: u64) {
 /// A page: one column in the middle of the window, which scrolls when the
 /// window is too low for it.
 pub(super) fn page(ui: &mut Ui, id: &str, room: bool, contents: impl FnOnce(&mut Ui)) {
-    column(ui, Id::new(id), room, contents);
-}
-
-/// [`page`] for the question that has the window to itself.
-pub(super) fn question_page(ui: &mut Ui, room: bool, contents: impl FnOnce(&mut Ui)) {
-    let id = question_key(ui.ctx());
-    column(ui, id, room, contents);
-}
-
-fn column(ui: &mut Ui, id: Id, room: bool, contents: impl FnOnce(&mut Ui)) {
     let window = ui.available_size();
     let scale = scale(window, room);
     ui.spacing_mut().scroll = egui::style::ScrollStyle::thin();
@@ -154,7 +144,7 @@ fn column(ui: &mut Ui, id: Id, room: bool, contents: impl FnOnce(&mut Ui)) {
         .show(ui, |ui| {
             let width = (ui.available_width() - 2.0 * EDGE).min(COLUMN * scale);
             ui.vertical_centered(|ui| {
-                ui.add_space(8.0 + (window.y - LOW).max(0.0) * 0.12);
+                ui.add_space(8.0);
                 ui.allocate_ui_with_layout(
                     Vec2::new(width, 0.0),
                     Layout::top_down(Align::Center),
@@ -168,6 +158,62 @@ fn column(ui: &mut Ui, id: Id, room: bool, contents: impl FnOnce(&mut Ui)) {
         });
 }
 
+/// [`page`] for the question that has the window to itself. It does not
+/// scroll: only its [`answers`] do.
+pub(super) fn question_page(ui: &mut Ui, room: bool, contents: impl FnOnce(&mut Ui)) {
+    let window = ui.available_size();
+    let scale = scale(window, room);
+    let size = Vec2::new(
+        (window.x - 2.0 * EDGE).min(COLUMN * scale),
+        window.y - 2.0 * GAP,
+    );
+    ui.vertical_centered(|ui| {
+        ui.add_space(GAP);
+        ui.allocate_ui_with_layout(size, Layout::top_down(Align::Center), |ui| {
+            apply_scale(ui, scale, window.y);
+            contents(ui);
+        });
+    });
+}
+
+/// The part of a question below its warnings: the buttons, and what may go out
+/// of sight. When the window is too low for all of it this part scrolls, so
+/// that a yes never stands on the screen without the warnings.
+pub(super) fn answers<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
+    // In a window lower than any may be, a strip is left to scroll in.
+    let left = ui.available_height().max(24.0);
+    let key = question_key(ui.ctx());
+    egui::ScrollArea::vertical()
+        .id_salt(key)
+        .auto_shrink([false, true])
+        .max_height(left)
+        .min_scrolled_height(left)
+        .show(ui, |ui| ui.vertical_centered(contents).inner)
+        .inner
+}
+
+/// The name a device gave, on the card of a question. In a low window a long
+/// one is cut short, so that the warnings below it stay in sight.
+pub(super) fn device_name(ui: &mut Ui, name: &str, points: f32) {
+    let room = ui.ctx().screen_rect().height() - below_the_bar(ui.ctx());
+    let rows = match room {
+        r if r < 260.0 => 1,
+        r if r < LOW => 2,
+        _ => 4,
+    };
+    let text = RichText::new(name)
+        .size(sized(ui, points))
+        .strong()
+        .color(theme::ACCENT);
+    let mut job = egui::WidgetText::from(text).into_layout_job(
+        ui.style(),
+        TextStyle::Body.into(),
+        Align::Min,
+    );
+    job.wrap.max_rows = rows;
+    ui.label(job);
+}
+
 /// How much of the window's top the bar with "Stop control" takes. It stays
 /// in sight, so questions and the PIN pad start below it.
 pub(super) fn below_the_bar(ctx: &egui::Context) -> f32 {
@@ -179,8 +225,8 @@ pub(super) fn below_the_bar(ctx: &egui::Context) -> f32 {
     shown.map_or(0.0, |r| r.bottom() - ctx.screen_rect().top())
 }
 
-/// A question in the middle of the screen, over whatever is shown. It scrolls
-/// when the window is too low for it.
+/// A question in the middle of the screen, over whatever is shown. Only its
+/// [`answers`] scroll when the window is too low for it.
 pub(super) fn question_window(
     ctx: &egui::Context,
     id: &str,
@@ -191,7 +237,7 @@ pub(super) fn question_window(
     let top = below_the_bar(ctx);
     let scale = scale(screen.size(), room);
     let width = (QUESTION * scale).min(screen.width() - 2.5 * EDGE);
-    let height = (screen.height() - top - 2.5 * EDGE).max(120.0);
+    let height = screen.height() - top - 2.0 * EDGE;
     let shown = egui::Window::new(id)
         .title_bar(false)
         .resizable(false)
@@ -201,16 +247,8 @@ pub(super) fn question_window(
         .show(ctx, |ui| {
             apply_scale(ui, scale, screen.height());
             ui.set_width(width);
-            let key = question_key(ui.ctx());
-            egui::ScrollArea::vertical()
-                .id_salt(key)
-                .max_height(height)
-                .min_scrolled_height(height)
-                .scroll_bar_visibility(ScrollBarVisibility::VisibleWhenNeeded)
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.vertical_centered(contents);
-                });
+            let size = Vec2::new(width, height);
+            ui.allocate_ui_with_layout(size, Layout::top_down(Align::Center), contents);
         });
     // The panels in the corners are as wide as a small window: they stay below.
     if let Some(shown) = shown {
@@ -261,6 +299,11 @@ pub(super) fn section(ui: &mut Ui, label: &str, open: &mut bool) {
 /// A note in the smaller text.
 pub(super) fn note(ui: &mut Ui, text: impl Into<String>) {
     ui.label(RichText::new(text).small().color(theme::MUTED));
+}
+
+/// Whether the window has no room to spare from top to bottom.
+pub(super) fn is_low(ctx: &egui::Context) -> bool {
+    ctx.screen_rect().height() < LOW
 }
 
 /// The width of a panel over the picture: `wanted`, or what the window has.

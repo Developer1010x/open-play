@@ -11,7 +11,7 @@ use egui::RichText;
 use openplay_ui::{self as theme, Mark};
 use tracing::{info, warn};
 
-use super::page::{answer_size, panel_width, sized};
+use super::page::{answer_size, answers, device_name, panel_width, sized};
 use super::ReceiverWindow;
 use crate::airplay_rx::{
     remembered_store, AppleAsk, AppleReceiver, AppleScreen, AppleView, OpenPlaySide, Options,
@@ -216,12 +216,7 @@ impl ReceiverWindow {
         theme::card(ui, |ui| {
             ui.vertical_centered(|ui| {
                 let name = ask.remembered_name.as_deref().unwrap_or(NEW_DEVICE);
-                ui.label(
-                    RichText::new(name)
-                        .size(sized(ui, 26.0))
-                        .strong()
-                        .color(theme::ACCENT),
-                );
+                device_name(ui, name, 26.0);
                 let note = if ask.remembered_name.is_some() {
                     "Remembered from an earlier code. The name was chosen by the device."
                 } else {
@@ -236,19 +231,22 @@ impl ReceiverWindow {
             });
         });
         let armed = self.questions.armed(Instant::now());
-        ui.horizontal(|ui| {
-            let button = answer_size(ui);
-            ui.add_space(((ui.available_width() - 2.0 * button.x - 16.0) / 2.0).max(0.0));
-            if theme::marked_button(ui, Mark::Check, "Allow", theme::SUCCESS, button, armed)
-                .clicked()
-            {
-                self.apple_rx.screen.decide(ask.id, true);
-            }
-            ui.add_space(8.0);
-            if theme::marked_button(ui, Mark::Cross, "Deny", theme::DANGER, button, armed).clicked()
-            {
-                self.apple_rx.screen.decide(ask.id, false);
-            }
+        answers(ui, |ui| {
+            ui.horizontal(|ui| {
+                let button = answer_size(ui);
+                ui.add_space(((ui.available_width() - 2.0 * button.x - 16.0) / 2.0).max(0.0));
+                if theme::marked_button(ui, Mark::Check, "Allow", theme::SUCCESS, button, armed)
+                    .clicked()
+                {
+                    self.apple_rx.screen.decide(ask.id, true);
+                }
+                ui.add_space(8.0);
+                if theme::marked_button(ui, Mark::Cross, "Deny", theme::DANGER, button, armed)
+                    .clicked()
+                {
+                    self.apple_rx.screen.decide(ask.id, false);
+                }
+            })
         });
     }
 
@@ -260,7 +258,9 @@ impl ReceiverWindow {
                 ui.label(RichText::new(code).monospace().size(size).strong());
             });
         });
-        let cancel = ui.add_sized(answer_size(ui), egui::Button::new("Cancel"));
+        let cancel = answers(ui, |ui| {
+            ui.add_sized(answer_size(ui), egui::Button::new("Cancel"))
+        });
         theme::refusal(&cancel);
         if cancel.clicked() {
             self.refuse_apple(id);

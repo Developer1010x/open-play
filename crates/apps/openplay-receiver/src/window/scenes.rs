@@ -63,6 +63,7 @@ pub const NAMES: &[&str] = &[
     "notices-ask",
     "files-ask-controlled",
     "files-ask-controlled-room",
+    "camera-ask-controlled",
     "consent-over-video",
     "consent-over-video-room",
     "code-over-video",
@@ -156,6 +157,17 @@ fn phone_ask(ability: Ability) -> PhoneView {
         }),
         ..Default::default()
     }
+}
+
+/// A device controls this computer, and waits while a question is up.
+fn controls() -> Option<InputShown> {
+    Some(InputShown {
+        connection: ConnectionId::for_test(1),
+        text: format!("{LONG_NAME} controls this computer"),
+        paused: true,
+        hint: "Move the mouse here to take control back.",
+        drawn: true,
+    })
 }
 
 fn consent(name: &str, via_relay: bool, files_only: bool) -> Status {
@@ -296,14 +308,16 @@ pub fn scene(ctx: &egui::Context, name: &str) -> Option<Scene> {
             one(),
             files_ask(),
             PhoneView {
-                input: Some(InputShown {
-                    connection: ConnectionId::for_test(1),
-                    text: format!("{LONG_NAME} controls this computer"),
-                    paused: true,
-                    hint: "Move the mouse here to take control back.",
-                    drawn: true,
-                }),
+                input: controls(),
                 ..Default::default()
+            },
+        ),
+        "camera-ask-controlled" => cast(
+            one(),
+            FilesView::default(),
+            PhoneView {
+                input: controls(),
+                ..phone_ask(Ability::Camera)
             },
         ),
         "files-offer" => cast(

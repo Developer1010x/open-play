@@ -10,7 +10,7 @@ use egui::{RichText, Vec2};
 use openplay_ui as theme;
 use openplay_ui::bytes_text;
 
-use super::page::{answer_size, question_window, sized};
+use super::page::{answer_size, answers, device_name, question_window, sized};
 use super::question::Question;
 use super::ReceiverWindow;
 use crate::net::{FilesAsk, FilesView, TransferStage, TransferView};
@@ -73,12 +73,7 @@ impl ReceiverWindow {
         );
         theme::card(ui, |ui| {
             ui.vertical_centered(|ui| {
-                ui.label(
-                    RichText::new(&ask.sender_name)
-                        .size(sized(ui, 24.0))
-                        .strong()
-                        .color(theme::ACCENT),
-                );
+                device_name(ui, &ask.sender_name, 24.0);
                 ui.label(
                     RichText::new(
                         "For this connection only. You are asked again for each set of files, \
@@ -89,8 +84,8 @@ impl ReceiverWindow {
                 );
             });
         });
-        ui.add_space(4.0);
-        let (allow, deny) = two_buttons(ui, "Allow", "Deny", self.questions.armed(Instant::now()));
+        let armed = self.questions.armed(Instant::now());
+        let (allow, deny) = answers(ui, |ui| two_buttons(ui, "Allow", "Deny", armed));
         if let Some(net) = &self.net {
             if allow {
                 net.decide_files(ask.connection, ask.prompt, true);
@@ -127,26 +122,6 @@ impl ReceiverWindow {
             ))
             .color(theme::MUTED),
         );
-        theme::card(ui, |ui| {
-            for (name, size) in names {
-                ui.horizontal(|ui| {
-                    // The size is drawn first, on the right, so a very long
-                    // name is cut short instead of pushing the buttons away.
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new(bytes_text(*size)).color(theme::MUTED));
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            // Cut short, it shows the whole name on hover.
-                            ui.add(egui::Label::new(RichText::new(name).monospace()).truncate());
-                        });
-                    });
-                });
-            }
-            if count > names.len() {
-                ui.label(
-                    RichText::new(format!("and {} more", count - names.len())).color(theme::MUTED),
-                );
-            }
-        });
         ui.label(
             RichText::new(
                 "Saved in your Downloads folder. Nothing is opened, and no file you \
@@ -155,14 +130,45 @@ impl ReceiverWindow {
             .small()
             .color(theme::MUTED),
         );
-        ui.add_space(4.0);
         let armed = self.questions.armed(Instant::now());
-        let (accept, decline) = two_buttons(ui, "Accept", "Decline", armed);
-        let stop = ui
-            .add_enabled(armed, egui::Button::new("Stop files from this device"))
-            .on_hover_text("Declines these files and ends the permission. The cast carries on.");
-        theme::refusal(&stop);
-        let stop = stop.clicked();
+        let (accept, decline, stop) = answers(ui, |ui| {
+            theme::card(ui, |ui| {
+                for (name, size) in names {
+                    ui.horizontal(|ui| {
+                        // The size is drawn first, on the right, so a very long
+                        // name is cut short instead of pushing the buttons away.
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(RichText::new(bytes_text(*size)).color(theme::MUTED));
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    // Cut short, it shows the whole name on hover.
+                                    ui.add(
+                                        egui::Label::new(RichText::new(name).monospace())
+                                            .truncate(),
+                                    );
+                                },
+                            );
+                        });
+                    });
+                }
+                if count > names.len() {
+                    ui.label(
+                        RichText::new(format!("and {} more", count - names.len()))
+                            .color(theme::MUTED),
+                    );
+                }
+            });
+            ui.add_space(4.0);
+            let (accept, decline) = two_buttons(ui, "Accept", "Decline", armed);
+            let stop = ui
+                .add_enabled(armed, egui::Button::new("Stop files from this device"))
+                .on_hover_text(
+                    "Declines these files and ends the permission. The cast carries on.",
+                );
+            theme::refusal(&stop);
+            (accept, decline, stop.clicked())
+        });
         if let Some(net) = &self.net {
             if accept {
                 net.decide_transfer(transfer.connection, offer, true);

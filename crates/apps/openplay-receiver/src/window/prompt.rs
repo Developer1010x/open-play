@@ -9,7 +9,7 @@ use egui::RichText;
 use openplay_signaling::ConnectionId;
 use openplay_ui::{self as theme, Mark};
 
-use super::page::{answer_size, question_window, sized};
+use super::page::{answer_size, answers, device_name, question_window, sized};
 use super::ReceiverWindow;
 use crate::net::Status;
 
@@ -53,12 +53,7 @@ impl ReceiverWindow {
         }
         theme::card(ui, |ui| {
             ui.vertical_centered(|ui| {
-                ui.label(
-                    RichText::new(sender_name)
-                        .size(sized(ui, 26.0))
-                        .strong()
-                        .color(theme::ACCENT),
-                );
+                device_name(ui, sender_name, 26.0);
                 // Read from across a meeting room in room mode: `page` makes
                 // it larger there.
                 let warning = RichText::new(
@@ -74,27 +69,31 @@ impl ReceiverWindow {
             // A sender over Reach never keeps a secret, so there is nothing to
             // remember it by: it needs the code each time.
             self.remember = false;
-        } else {
-            ui.checkbox(
-                &mut self.remember,
-                "Remember this device (no code next time)",
-            );
         }
-        ui.add_space(4.0);
-        let armed = self.questions.armed(Instant::now());
-        ui.horizontal(|ui| {
-            let button = answer_size(ui);
-            ui.add_space(((ui.available_width() - 2.0 * button.x - 16.0) / 2.0).max(0.0));
-            if theme::marked_button(ui, Mark::Check, "Allow", theme::SUCCESS, button, armed)
-                .clicked()
-            {
-                self.decide(connection, true);
+        answers(ui, |ui| {
+            if !via_relay {
+                ui.checkbox(
+                    &mut self.remember,
+                    "Remember this device (no code next time)",
+                );
             }
-            ui.add_space(8.0);
-            if theme::marked_button(ui, Mark::Cross, "Deny", theme::DANGER, button, armed).clicked()
-            {
-                self.decide(connection, false);
-            }
+            ui.add_space(4.0);
+            let armed = self.questions.armed(Instant::now());
+            ui.horizontal(|ui| {
+                let button = answer_size(ui);
+                ui.add_space(((ui.available_width() - 2.0 * button.x - 16.0) / 2.0).max(0.0));
+                if theme::marked_button(ui, Mark::Check, "Allow", theme::SUCCESS, button, armed)
+                    .clicked()
+                {
+                    self.decide(connection, true);
+                }
+                ui.add_space(8.0);
+                if theme::marked_button(ui, Mark::Cross, "Deny", theme::DANGER, button, armed)
+                    .clicked()
+                {
+                    self.decide(connection, false);
+                }
+            });
         });
     }
 
@@ -124,7 +123,9 @@ impl ReceiverWindow {
                 );
             });
         });
-        let cancel = ui.add_sized(answer_size(ui), egui::Button::new("Cancel"));
+        let cancel = answers(ui, |ui| {
+            ui.add_sized(answer_size(ui), egui::Button::new("Cancel"))
+        });
         // Saying no works from the keyboard too.
         theme::refusal(&cancel);
         if cancel.clicked() {
