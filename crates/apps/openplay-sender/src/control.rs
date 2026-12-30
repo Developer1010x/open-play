@@ -274,6 +274,11 @@ impl CastControl {
         }
     }
 
+    /// The files chosen before the session, while they wait for its link.
+    pub(crate) fn queued_files(&self) -> Option<Vec<PathBuf>> {
+        self.live().files.queued.clone()
+    }
+
     /// Files chosen before the session are still waiting for its link.
     pub fn files_queued(&self) -> bool {
         self.live().files.queued.is_some()

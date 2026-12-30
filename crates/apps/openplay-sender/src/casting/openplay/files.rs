@@ -534,6 +534,31 @@ impl FileSender {
     }
 }
 
+/// Whether the files queued for a files-only session can be sent at all, as
+/// far as their listing tells, or a sentence saying why not. Asked before the
+/// receiver is: nobody should press Allow for files that will not come.
+pub(super) async fn check_queued(control: &CastControl) -> Result<(), String> {
+    let Some(paths) = control.queued_files() else {
+        return Err(plan_error_text(&PlanError::Empty).to_string());
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    // A large folder on a slow disk can take a while; Stop ends the listing.
+    let listing = Arc::clone(&stop);
+    let _stop = StopOnDrop(stop);
+    let mut task =
+        tokio::task::spawn_blocking(move || SendPlan::check(&paths, &Limits::default(), &listing));
+    loop {
+        match tokio::time::timeout(IDLE_RETRY, &mut task).await {
+            Ok(Ok(checked)) => return checked.map_err(|e| plan_error_text(&e).to_string()),
+            Ok(Err(_)) => return Err("The files could not be read.".to_string()),
+            Err(_) if control.is_stopped() => {
+                return Err(plan_error_text(&PlanError::Cancelled).to_string())
+            }
+            Err(_) => {}
+        }
+    }
+}
+
 fn plan_error_text(error: &PlanError) -> &'static str {
     match error {
         PlanError::Empty => "There is no file to send in what was chosen.",

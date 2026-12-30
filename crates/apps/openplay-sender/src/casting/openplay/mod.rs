@@ -182,6 +182,19 @@ pub async fn start_openplay_cast(
         return;
     }
 
+    // Files that cannot be sent are refused before the receiver asks anyone.
+    if settings.files_only {
+        if let Err(why) = files::check_queued(&control).await {
+            info!(%why, "Quick Send did not start");
+            status_callback(&if control.is_stopped() {
+                "Quick Send stopped".to_string()
+            } else {
+                format!("Quick Send failed: {why}")
+            });
+            return;
+        }
+    }
+
     // Sound Only has no screen, so no screen-sharing dialog and no capture.
     // The same for a files-only session.
     let mut capture = if settings.sound_only || settings.files_only {
@@ -216,12 +229,14 @@ pub async fn start_openplay_cast(
         capture_config.crop = settings.crop;
         capture_config.max_height = settings.max_height;
         capture_config.virtual_size = settings.virtual_size();
-        info!(
-            width = capture_config.width,
-            height = capture_config.height,
-            virtual_size = ?capture_config.virtual_size,
-            "Capture session started"
-        );
+        if capture.is_some() {
+            info!(
+                width = capture_config.width,
+                height = capture_config.height,
+                virtual_size = ?capture_config.virtual_size,
+                "Capture session started"
+            );
+        }
 
         // `status_callback` is not `Send`, so the task sends status through this.
         let (status_tx, mut status_rx) = mpsc::unbounded_channel::<&'static str>();
@@ -373,6 +388,56 @@ mod tests {
         ));
         let stopped = only_once(true, Err(anyhow::anyhow!("Casting stopped by user")));
         assert_eq!(stopped.unwrap_err().to_string(), "Casting stopped by user");
+    }
+
+    /// A person at the receiver must not press Allow and read out a code for
+    /// files that are then refused here.
+    #[tokio::test]
+    async fn files_that_cannot_be_sent_never_reach_the_receiver() {
+        let dir = tempfile::tempdir().unwrap();
+        let deep = (0..40).fold(dir.path().join("top"), |path, _| path.join("d"));
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("file.txt"), b"x").unwrap();
+        let receiver = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        for (chosen, why) in [
+            (vec![dir.path().join("top")], "too many folders"),
+            (vec![dir.path().join("gone.txt")], "could not be read"),
+        ] {
+            let control = CastControl::new(None);
+            control.queue_files(chosen);
+            let settings = CastSettings {
+                bitrate_kbps: 6_000,
+                framerate: 30,
+                force_sw_encode: false,
+                display_name: "Laptop".to_string(),
+                share_audio: false,
+                crop: openplay_pipeline::Crop::default(),
+                max_height: None,
+                second_screen: false,
+                second_screen_size: None,
+                sound_only: false,
+                files_only: true,
+            };
+            let (said, lines) = std::sync::mpsc::channel();
+            start_openplay_cast(
+                OpenPlayTarget {
+                    addrs: vec![receiver.local_addr().unwrap()],
+                    fingerprint: None,
+                },
+                settings,
+                tokio::runtime::Handle::current(),
+                control,
+                move |line| said.send(line.to_string()).unwrap(),
+            )
+            .await;
+            let lines: Vec<String> = lines.iter().collect();
+            assert_eq!(lines.len(), 1, "{lines:?}");
+            assert!(lines[0].starts_with("Quick Send failed: "), "{lines:?}");
+            assert!(lines[0].contains(why), "{lines:?}");
+        }
+        let knock =
+            tokio::time::timeout(std::time::Duration::from_millis(200), receiver.accept()).await;
+        assert!(knock.is_err(), "the receiver was contacted");
     }
 
     /// The UI takes the session as over only on one of its end words, and a

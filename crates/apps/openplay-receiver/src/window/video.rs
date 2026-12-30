@@ -379,7 +379,9 @@ impl ReceiverWindow {
                             self.focused = Some(id);
                         }
                     }
-                    if ui.selectable_label(self.board.drawing, "Draw").clicked() {
+                    // Nothing to draw on or to extend when only files are sent.
+                    let picture = tiles.iter().any(|tile| !tile.files_only);
+                    if picture && ui.selectable_label(self.board.drawing, "Draw").clicked() {
                         self.board.set_drawing(!self.board.drawing);
                     }
                     if self.board.drawing {
@@ -400,7 +402,9 @@ impl ReceiverWindow {
                         }
                     }
                     ui.separator();
-                    self.second_screen_button(ui, tiles);
+                    if picture {
+                        self.second_screen_button(ui, tiles);
+                    }
                     let fullscreen = theme::with_key(ui.ctx(), "Fullscreen", Action::Fullscreen);
                     if ui.button(fullscreen).clicked() {
                         toggle_fullscreen(ui.ctx());
