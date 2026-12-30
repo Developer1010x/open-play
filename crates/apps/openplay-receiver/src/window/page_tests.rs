@@ -620,6 +620,25 @@ fn what_is_on_is_seen_without_opening_more() {
     assert_eq!(text.matches("Reach ID").count(), 1, "{text}");
 }
 
+/// Every question is as large in room mode as the one for a cast.
+#[test]
+fn every_question_is_larger_in_room_mode() {
+    for (scene, heading) in [
+        ("consent", "Allow this device to cast?"),
+        ("files-ask", "send you files?"),
+        ("files-offer", "Accept 12 files?"),
+        ("clipboard-ask", "Share clipboards"),
+        ("camera-ask", "webcam?"),
+    ] {
+        let points = |name: &str| {
+            let mut screen = Screen::new(name, (1280.0, 720.0), 1.0, true);
+            screen.frame(vec![]).text(heading).points
+        };
+        let (usual, room) = (points(scene), points(&format!("{scene}-room")));
+        assert!(room > 1.5 * usual, "{scene}: {usual} and {room}");
+    }
+}
+
 /// Room mode keeps what it hid: Reach, and everything of the admin.
 #[test]
 fn a_locked_room_offers_no_more_than_before() {

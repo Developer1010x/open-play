@@ -10,7 +10,7 @@ use egui::{RichText, Vec2};
 use openplay_ui as theme;
 use openplay_ui::bytes_text;
 
-use super::page::{answer_size, sized};
+use super::page::{answer_size, question_window, sized};
 use super::question::Question;
 use super::ReceiverWindow;
 use crate::net::{FilesAsk, FilesView, TransferStage, TransferView};
@@ -30,7 +30,8 @@ impl ReceiverWindow {
         question: Option<Question>,
     ) {
         if let (Some(Question::FilesAsk(..)), Some(ask)) = (question, &view.ask) {
-            question_window(ctx, "files-ask", |ui| self.files_ask(ui, ask));
+            let room = self.room.is_some();
+            question_window(ctx, "files-ask", room, |ui| self.files_ask(ui, ask));
         }
         let Some(transfer) = &view.transfer else {
             return;
@@ -43,7 +44,8 @@ impl ReceiverWindow {
                 total,
             } => {
                 if matches!(question, Some(Question::Offer(..))) {
-                    question_window(ctx, "files-offer", |ui| {
+                    let room = self.room.is_some();
+                    question_window(ctx, "files-offer", room, |ui| {
                         self.files_offer(ui, transfer, *offer, names, *count, *total);
                     });
                 }
@@ -243,11 +245,6 @@ impl ReceiverWindow {
             }
         }
     }
-}
-
-/// A question in the middle of the screen, over whatever is shown.
-pub(super) fn question_window(ctx: &egui::Context, id: &str, contents: impl FnOnce(&mut egui::Ui)) {
-    super::page::question_window(ctx, id, false, contents);
 }
 
 /// A green and a red button, centred. Returns which was clicked.

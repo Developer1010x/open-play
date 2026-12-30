@@ -12,8 +12,8 @@ use egui::{RichText, Vec2};
 use openplay_abilities::Ability;
 use openplay_ui as theme;
 
-use super::files::{question_window, two_buttons};
-use super::page::{panel_width, sized};
+use super::files::two_buttons;
+use super::page::{panel_width, question_window, sized};
 use super::question::Question;
 use super::ReceiverWindow;
 use crate::net::{PhoneAsk, PhoneView};
@@ -43,7 +43,8 @@ impl ReceiverWindow {
         }
         if let (Some(Question::PhoneAsk(..)), Some(ask)) = (question, &view.ask) {
             let ask = ask.clone();
-            question_window(ctx, "phone-ask", |ui| self.phone_ask(ui, &ask));
+            let room = self.room.is_some();
+            question_window(ctx, "phone-ask", room, |ui| self.phone_ask(ui, &ask));
         }
         let Some(net) = &self.net else {
             return;

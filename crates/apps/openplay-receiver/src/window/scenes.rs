@@ -50,10 +50,14 @@ pub const NAMES: &[&str] = &[
     "apple-consent",
     "apple-code",
     "files-ask",
+    "files-ask-room",
     "files-offer",
+    "files-offer-room",
     "clipboard-ask",
+    "clipboard-ask-room",
     "input-ask",
     "camera-ask",
+    "camera-ask-room",
     "notices-ask",
     "files-ask-controlled",
     "consent-over-video",
@@ -248,7 +252,8 @@ pub fn scene(ctx: &egui::Context, name: &str) -> Option<Scene> {
         }),
         transfer: None,
     };
-    match name {
+    // The same question on a board in room mode, but for its size.
+    match name.strip_suffix("-room").unwrap_or(name) {
         "waiting-not-listed" => w.open.not_listed = true,
         "waiting-on" | "waiting-on-more" => {
             if let Some(net) = net {
@@ -270,11 +275,11 @@ pub fn scene(ctx: &egui::Context, name: &str) -> Option<Scene> {
             failed("Could not start video: no element \"avdec_h264\"");
             w.open.details = true;
         }
-        "consent" | "consent-room" => show(consent(NAME, false, false)),
+        "consent" => show(consent(NAME, false, false)),
         "consent-files" => show(consent(NAME, false, true)),
         "consent-relay" => show(consent(LONG_NAME, true, false)),
         "consent-long" => show(consent(&"W".repeat(64), false, false)),
-        "code" | "code-room" => show(code(false)),
+        "code" => show(code(false)),
         "code-relay" => show(code(true)),
         "apple-consent" => {
             // The answer goes nowhere.

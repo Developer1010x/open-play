@@ -14,8 +14,8 @@ use egui::{RichText, Vec2};
 use openplay_signaling::ConnectionId;
 use openplay_ui as theme;
 
-use super::files::{question_window, two_buttons};
-use super::page::sized;
+use super::files::two_buttons;
+use super::page::{question_window, sized};
 use super::question::Question;
 use super::ReceiverWindow;
 use crate::net::{ClipboardAsk, ClipboardPeer, ClipboardView};
@@ -144,7 +144,8 @@ impl ReceiverWindow {
         self.clipboard.arrived.take_if(|notice| notice.is_over(now));
 
         if let (Some(Question::ClipboardAsk(..)), Some(ask)) = (question, &view.ask) {
-            question_window(ctx, "clipboard-ask", |ui| self.clipboard_ask(ui, ask));
+            let room = self.room.is_some();
+            question_window(ctx, "clipboard-ask", room, |ui| self.clipboard_ask(ui, ask));
         }
         if view.shared.is_empty()
             && self.clipboard.toast.is_none()
