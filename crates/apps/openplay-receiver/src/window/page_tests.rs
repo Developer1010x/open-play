@@ -580,6 +580,43 @@ fn a_new_question_starts_at_its_top() {
     assert!(in_sight(&page), "{:?}", page.control(remember));
 }
 
+/// A page or question shorter than the window stands in its middle, and does so
+/// from its first frame: a button never moves away from under a finger.
+#[test]
+fn what_fits_stands_in_the_middle_from_the_first_frame() {
+    // The top and bottom of all that is drawn.
+    let span = |page: &Page| {
+        let texts = page.texts.iter().map(|t| t.rect);
+        let all = texts.chain(page.controls.iter().map(|c| c.rect));
+        let all = all.fold(Rect::NOTHING, Rect::union);
+        (all.top(), all.bottom())
+    };
+    for name in ["waiting", "failed-lost", "consent", "code", "apple-consent"] {
+        for size in [SIZES[1], SIZES[3], SIZES[4], SIZES[5]] {
+            let mut screen = Screen::new(name, size, 1.0, true);
+            let (top, bottom) = span(&screen.frame(vec![]));
+            let off = (top - (size.1 - bottom)).abs();
+            assert!(
+                off <= 0.05 * size.1,
+                "{name} at {size:?}: {top} to {bottom}"
+            );
+        }
+    }
+    let mut screen = Screen::new("waiting", (1280.0, 720.0), 1.0, true);
+    let status = screen.scene.window().status.clone().unwrap();
+    *status.lock().unwrap() = crate::net::Status::PendingConsent {
+        sender_name: "Guest".into(),
+        connection: openplay_signaling::ConnectionId::for_test(77),
+        via_relay: false,
+        files_only: false,
+    };
+    let first = screen.frame(vec![]).control("Allow").rect;
+    for _ in 0..5 {
+        screen.frame(vec![]);
+    }
+    assert_eq!(first, screen.frame(vec![]).control("Allow").rect);
+}
+
 /// What a person must see on opening the page is there without scrolling, in
 /// the smallest window too.
 #[test]

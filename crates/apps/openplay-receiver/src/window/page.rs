@@ -144,8 +144,10 @@ pub(super) fn page(ui: &mut Ui, id: &str, room: bool, contents: impl FnOnce(&mut
         .show(ui, |ui| {
             let width = (ui.available_width() - 2.0 * EDGE).min(COLUMN * scale);
             ui.vertical_centered(|ui| {
-                ui.add_space(8.0);
-                ui.allocate_ui_with_layout(
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let id = Id::new(id);
+                ui.add_space(space_above(ui, id, window.y));
+                let column = ui.allocate_ui_with_layout(
                     Vec2::new(width, 0.0),
                     Layout::top_down(Align::Center),
                     |ui| {
@@ -153,7 +155,8 @@ pub(super) fn page(ui: &mut Ui, id: &str, room: bool, contents: impl FnOnce(&mut
                         contents(ui);
                     },
                 );
-                ui.add_space(8.0);
+                note_height(ui, id, column.response.rect.height());
+                ui.add_space(GAP);
             });
         });
 }
@@ -163,17 +166,39 @@ pub(super) fn page(ui: &mut Ui, id: &str, room: bool, contents: impl FnOnce(&mut
 pub(super) fn question_page(ui: &mut Ui, room: bool, contents: impl FnOnce(&mut Ui)) {
     let window = ui.available_size();
     let scale = scale(window, room);
-    let size = Vec2::new(
-        (window.x - 2.0 * EDGE).min(COLUMN * scale),
-        window.y - 2.0 * GAP,
-    );
+    let width = (window.x - 2.0 * EDGE).min(COLUMN * scale);
     ui.vertical_centered(|ui| {
-        ui.add_space(GAP);
-        ui.allocate_ui_with_layout(size, Layout::top_down(Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let id = question_key(ui.ctx());
+        let above = space_above(ui, id, window.y);
+        ui.add_space(above);
+        let size = Vec2::new(width, window.y - above - GAP);
+        let column = ui.allocate_ui_with_layout(size, Layout::top_down(Align::Center), |ui| {
             apply_scale(ui, scale, window.y);
             contents(ui);
         });
+        let hidden = ui.data(|d| d.get_temp::<f32>(id.with("hidden")));
+        let height = column.response.rect.height() + hidden.unwrap_or(0.0);
+        note_height(ui, id, height);
     });
+}
+
+/// The space above a column that brings it to the middle of the window, or to
+/// its top when the column does not fit.
+fn space_above(ui: &Ui, id: Id, window: f32) -> f32 {
+    let height = ui.data(|d| d.get_temp::<f32>(id.with("height")));
+    height.map_or(GAP, |height| ((window - height) / 2.0).max(GAP))
+}
+
+/// Notes how high the column was. When that is new, the frame is drawn once
+/// more before it is shown, so that nothing jumps under a finger.
+fn note_height(ui: &Ui, id: Id, height: f32) {
+    let id = id.with("height");
+    let before = ui.data(|d| d.get_temp::<f32>(id));
+    if before.is_none_or(|before| (before - height).abs() > 0.5) {
+        ui.data_mut(|d| d.insert_temp(id, height));
+        ui.ctx().request_discard("the height of a page is new");
+    }
 }
 
 /// The part of a question below its warnings: the buttons, and what may go out
@@ -183,13 +208,15 @@ pub(super) fn answers<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R 
     // In a window lower than any may be, a strip is left to scroll in.
     let left = ui.available_height().max(24.0);
     let key = question_key(ui.ctx());
-    egui::ScrollArea::vertical()
+    let area = egui::ScrollArea::vertical()
         .id_salt(key)
         .auto_shrink([false, true])
         .max_height(left)
         .min_scrolled_height(left)
-        .show(ui, |ui| ui.vertical_centered(contents).inner)
-        .inner
+        .show(ui, |ui| ui.vertical_centered(contents).inner);
+    let hidden = (area.content_size.y - area.inner_rect.height()).max(0.0);
+    ui.data_mut(|d| d.insert_temp(key.with("hidden"), hidden));
+    area.inner
 }
 
 /// The name a device gave, on the card of a question. In a low window a long

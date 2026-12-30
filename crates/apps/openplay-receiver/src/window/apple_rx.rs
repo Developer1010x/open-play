@@ -145,7 +145,9 @@ impl AppleRxPanel {
             ui.label(small("Turn the UxPlay receiver off to use this one."));
         }
         if self.is_on() {
-            let port = self.running.as_ref().map_or(0, |r| r.addr.port());
+            // Without one only where nothing listens, in tests and pictures.
+            let running = self.running.as_ref();
+            let port = running.map_or(crate::airplay_rx::PORT, |r| r.addr.port());
             ui.label(small(&format!(
                 "On the iPhone: Control Centre, Screen Mirroring, \"{name}\". You press Allow \
                  here, then type the 4-digit code shown here on the device. Never tried with \
