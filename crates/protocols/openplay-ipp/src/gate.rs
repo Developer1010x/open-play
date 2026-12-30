@@ -5,7 +5,9 @@
 //! No timer accepts, and no timer answers at all: a job nobody answers stays
 //! asked, and while it is, every other job is turned away as busy. A refusal
 //! starts a cooldown for the address it came from (the pattern of the
-//! receiver's `net/gate.rs`).
+//! receiver's `net/gate.rs`), and so does a sender that cancels a job it was
+//! asked about. Whoever they come from, two questions are never closer than
+//! [`MIN_QUESTION_GAP`], so that a person is not flooded with them.
 
 use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
@@ -15,6 +17,10 @@ use std::time::{Duration, Instant};
 /// How long a job made with Create-Job may hold the one place without its
 /// document starting to arrive. After that the next job takes the place.
 pub const CREATE_WAIT: Duration = Duration::from_secs(30);
+
+/// The shortest time between one question and the next job being taken,
+/// whichever addresses they come from.
+pub const MIN_QUESTION_GAP: Duration = Duration::from_secs(5);
 
 /// How many finished jobs are remembered, to answer Get-Job-Attributes.
 const HISTORY: usize = 32;
@@ -139,6 +145,17 @@ pub enum Refused {
     Busy,
     /// A job from this address was refused a moment ago.
     Cooldown,
+    /// A question was raised a moment ago; see [`MIN_QUESTION_GAP`].
+    TooSoon,
+}
+
+/// What the Print Inbox is doing: the one thing the caller has to show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum State {
+    /// No job waits.
+    Free,
+    /// A job waits for a person's answer.
+    Asked(Question),
 }
 
 /// Why a request about a job is turned away.
@@ -179,15 +196,53 @@ struct Cooldown {
 }
 
 /// The state of the one place and of the cooldowns.
-#[derive(Default)]
 pub struct Gate {
     slot: Option<Slot>,
+    question_gap: Duration,
+    last_question: Option<Instant>,
+    questions: u64,
     last_id: i32,
     history: VecDeque<(JobId, IpAddr, JobState)>,
     cooldowns: HashMap<IpAddr, Cooldown>,
 }
 
 impl Gate {
+    /// `question_gap` is [`MIN_QUESTION_GAP`], or less in a test.
+    pub fn new(question_gap: Duration) -> Self {
+        Self {
+            slot: None,
+            question_gap,
+            last_question: None,
+            questions: 0,
+            last_id: 0,
+            history: VecDeque::new(),
+            cooldowns: HashMap::new(),
+        }
+    }
+
+    /// What the caller shows now.
+    pub fn view(&self) -> State {
+        match &self.slot {
+            Some(Slot {
+                id,
+                address,
+                phase: Phase::Asked(held),
+            }) => State::Asked(Question {
+                id: *id,
+                address: *address,
+                format: held.format,
+                size: held.size,
+                name: held.name.clone(),
+            }),
+            _ => State::Free,
+        }
+    }
+
+    /// How many questions were raised since the start.
+    pub fn questions(&self) -> u64 {
+        self.questions
+    }
+
     /// True while a job holds the place.
     pub fn is_busy(&self) -> bool {
         self.slot.is_some()
@@ -202,9 +257,13 @@ impl Gate {
             Some(Slot {
                 phase: Phase::Created { since },
                 ..
-            }) if now.duration_since(*since) >= CREATE_WAIT => Ok(()),
-            Some(_) => Err(Refused::Busy),
-            None => Ok(()),
+            }) if now.duration_since(*since) >= CREATE_WAIT => {}
+            Some(_) => return Err(Refused::Busy),
+            None => {}
+        }
+        match self.last_question {
+            Some(at) if now.duration_since(at) < self.question_gap => Err(Refused::TooSoon),
+            _ => Ok(()),
         }
     }
 
@@ -261,7 +320,7 @@ impl Gate {
     /// The document is in the spool: the job now waits for its answer.
     /// `None`: the job was cancelled meanwhile, and the caller deletes the
     /// file.
-    pub fn hold(&mut self, id: JobId, held: Held) -> Option<Question> {
+    pub fn hold(&mut self, id: JobId, held: Held, now: Instant) -> Option<Question> {
         let slot = self.slot.as_mut().filter(|s| s.id == id)?;
         if !matches!(slot.phase, Phase::Spooling) {
             return None;
@@ -274,6 +333,8 @@ impl Gate {
             name: held.name.clone(),
         };
         slot.phase = Phase::Asked(held);
+        self.last_question = Some(now);
+        self.questions += 1;
         Some(question)
     }
 
@@ -288,16 +349,20 @@ impl Gate {
     }
 
     /// Cancel-Job from `ip`. Only the address a job came from can cancel it.
-    pub fn cancel(&mut self, id: JobId, ip: IpAddr) -> Result<Canceled, JobError> {
+    /// Taking back a job a person was already asked about starts the same
+    /// cooldown as a refusal.
+    pub fn cancel(&mut self, id: JobId, ip: IpAddr, now: Instant) -> Result<Canceled, JobError> {
         match self.slot.take_if(|s| s.id == id && s.address == ip) {
             Some(slot) => {
                 self.remember(slot.id, slot.address, JobState::Canceled);
-                Ok(Canceled {
-                    held: match slot.phase {
-                        Phase::Asked(held) => Some(held.path),
-                        _ => None,
-                    },
-                })
+                let held = match slot.phase {
+                    Phase::Asked(held) => {
+                        self.start_cooldown(slot.address, now);
+                        Some(held.path)
+                    }
+                    _ => None,
+                };
+                Ok(Canceled { held })
             }
             None if self.past(id, ip).is_some() => Err(JobError::NotPossible),
             None => Err(JobError::NotFound),
@@ -487,11 +552,11 @@ mod tests {
     #[test]
     fn one_job_at_a_time() {
         let now = Instant::now();
-        let mut gate = Gate::default();
+        let mut gate = Gate::new(Duration::ZERO);
         let first = gate.reserve(ip(1), now, true).unwrap();
         assert_eq!(gate.reserve(ip(2), now, true), Err(Refused::Busy));
         assert_eq!(gate.reserve(ip(1), now, false), Err(Refused::Busy));
-        assert!(gate.hold(first, held()).is_some());
+        assert!(gate.hold(first, held(), now).is_some());
         assert_eq!(gate.reserve(ip(2), now, true), Err(Refused::Busy));
         assert!(gate.answer(first, true, now).is_some());
         let second = gate.reserve(ip(2), now, true).unwrap();
@@ -501,9 +566,9 @@ mod tests {
     #[test]
     fn a_job_nobody_answers_stays_asked_however_long() {
         let now = Instant::now();
-        let mut gate = Gate::default();
+        let mut gate = Gate::new(Duration::ZERO);
         let id = gate.reserve(ip(1), now, true).unwrap();
-        gate.hold(id, held()).unwrap();
+        gate.hold(id, held(), now).unwrap();
         let much_later = now + Duration::from_secs(10 * 365 * 24 * 3600);
         assert_eq!(gate.reserve(ip(2), much_later, true), Err(Refused::Busy));
         assert_eq!(gate.reserve(ip(2), much_later, false), Err(Refused::Busy));
@@ -515,12 +580,12 @@ mod tests {
     #[test]
     fn only_an_asked_job_can_be_answered_and_only_once() {
         let now = Instant::now();
-        let mut gate = Gate::default();
+        let mut gate = Gate::new(Duration::ZERO);
         assert_eq!(gate.answer(JobId(1), true, now), None);
         let id = gate.reserve(ip(1), now, true).unwrap();
         // Still arriving: there is nothing to accept yet.
         assert_eq!(gate.answer(id, true, now), None);
-        gate.hold(id, held()).unwrap();
+        gate.hold(id, held(), now).unwrap();
         assert_eq!(gate.answer(JobId(id.0 + 1), true, now), None);
         assert_eq!(gate.answer(id, true, now), Some(held()));
         assert_eq!(gate.answer(id, true, now), None);
@@ -533,9 +598,9 @@ mod tests {
     #[test]
     fn a_refusal_starts_a_cooldown_for_that_address_only() {
         let now = Instant::now();
-        let mut gate = Gate::default();
+        let mut gate = Gate::new(Duration::ZERO);
         let id = gate.reserve(ip(1), now, true).unwrap();
-        gate.hold(id, held()).unwrap();
+        gate.hold(id, held(), now).unwrap();
         assert!(gate.answer(id, false, now).is_some());
         assert_eq!(gate.state(id, ip(1)), Some(JobState::Refused));
         assert_eq!(
@@ -554,10 +619,10 @@ mod tests {
     #[test]
     fn the_cooldown_doubles_up_to_two_minutes() {
         let mut now = Instant::now();
-        let mut gate = Gate::default();
+        let mut gate = Gate::new(Duration::ZERO);
         for expected in [10, 20, 40, 80, 120, 120] {
             let id = gate.reserve(ip(1), now, true).unwrap();
-            gate.hold(id, held()).unwrap();
+            gate.hold(id, held(), now).unwrap();
             gate.answer(id, false, now).unwrap();
             assert!(
                 gate.in_cooldown(ip(1), now + (expected - 1) * SECOND),
@@ -572,11 +637,49 @@ mod tests {
     }
 
     #[test]
+    fn questions_keep_a_gap_whoever_they_come_from() {
+        let now = Instant::now();
+        let mut gate = Gate::new(MIN_QUESTION_GAP);
+        let id = gate.reserve(ip(1), now, true).unwrap();
+        // The gap counts from the question, not from the job's start.
+        let asked = now + 60 * SECOND;
+        gate.hold(id, held(), asked).unwrap();
+        assert_eq!(gate.questions(), 1);
+        gate.answer(id, true, asked).unwrap();
+        let just_before = asked + MIN_QUESTION_GAP - SECOND;
+        for with_document in [true, false] {
+            assert_eq!(
+                gate.reserve(ip(2), just_before, with_document),
+                Err(Refused::TooSoon)
+            );
+            assert_eq!(
+                gate.reserve(ip(1), just_before, with_document),
+                Err(Refused::TooSoon)
+            );
+        }
+        assert_eq!(gate.would_take(ip(2), just_before), Err(Refused::TooSoon));
+        assert!(gate.reserve(ip(2), asked + MIN_QUESTION_GAP, true).is_ok());
+    }
+
+    #[test]
+    fn the_view_is_the_question_while_one_waits() {
+        let now = Instant::now();
+        let mut gate = Gate::new(Duration::ZERO);
+        assert_eq!(gate.view(), State::Free);
+        let id = gate.reserve(ip(1), now, true).unwrap();
+        assert_eq!(gate.view(), State::Free);
+        let question = gate.hold(id, held(), now).unwrap();
+        assert_eq!(gate.view(), State::Asked(question));
+        gate.answer(id, false, now).unwrap();
+        assert_eq!(gate.view(), State::Free);
+    }
+
+    #[test]
     fn accepting_starts_no_cooldown() {
         let now = Instant::now();
-        let mut gate = Gate::default();
+        let mut gate = Gate::new(Duration::ZERO);
         let id = gate.reserve(ip(1), now, true).unwrap();
-        gate.hold(id, held()).unwrap();
+        gate.hold(id, held(), now).unwrap();
         gate.answer(id, true, now).unwrap();
         assert!(gate.reserve(ip(1), now, true).is_ok());
     }
@@ -584,7 +687,7 @@ mod tests {
     #[test]
     fn a_made_job_with_no_document_gives_the_place_up_after_a_while() {
         let now = Instant::now();
-        let mut gate = Gate::default();
+        let mut gate = Gate::new(Duration::ZERO);
         let made = gate.reserve(ip(1), now, false).unwrap();
         assert_eq!(gate.state(made, ip(1)), Some(JobState::Incoming));
         assert_eq!(
@@ -605,7 +708,7 @@ mod tests {
     #[test]
     fn a_document_goes_only_to_a_made_job_of_the_same_address() {
         let now = Instant::now();
-        let mut gate = Gate::default();
+        let mut gate = Gate::new(Duration::ZERO);
         assert_eq!(
             gate.start_document(JobId(1), ip(1)),
             Err(JobError::NotFound)
@@ -614,43 +717,44 @@ mod tests {
         assert_eq!(gate.start_document(made, ip(2)), Err(JobError::NotFound));
         assert_eq!(gate.start_document(made, ip(1)), Ok(()));
         assert_eq!(gate.start_document(made, ip(1)), Err(JobError::NotPossible));
-        gate.hold(made, held()).unwrap();
+        gate.hold(made, held(), now).unwrap();
         assert_eq!(gate.start_document(made, ip(1)), Err(JobError::NotPossible));
     }
 
     #[test]
     fn only_the_sender_can_cancel_and_a_cancelled_job_cannot_be_accepted() {
         let now = Instant::now();
-        let mut gate = Gate::default();
+        let mut gate = Gate::new(Duration::ZERO);
         let id = gate.reserve(ip(1), now, true).unwrap();
-        gate.hold(id, held()).unwrap();
-        assert_eq!(gate.cancel(id, ip(2)), Err(JobError::NotFound));
+        gate.hold(id, held(), now).unwrap();
+        assert_eq!(gate.cancel(id, ip(2), now), Err(JobError::NotFound));
         assert_eq!(gate.state(id, ip(2)), None);
         assert!(gate.jobs(ip(2)).is_empty());
         assert_eq!(
-            gate.cancel(id, ip(1)),
+            gate.cancel(id, ip(1), now),
             Ok(Canceled {
                 held: Some(held().path)
             })
         );
         assert_eq!(gate.answer(id, true, now), None);
         assert_eq!(gate.state(id, ip(1)), Some(JobState::Canceled));
-        assert_eq!(gate.cancel(id, ip(1)), Err(JobError::NotPossible));
+        assert_eq!(gate.cancel(id, ip(1), now), Err(JobError::NotPossible));
         assert!(!gate.is_busy());
-        // Cancelling is not a refusal: no cooldown.
-        assert!(!gate.in_cooldown(ip(1), now));
+        // A sender that takes its question back is slowed down like one that
+        // was refused: asking and cancelling is a way to flood a person.
+        assert!(gate.in_cooldown(ip(1), now));
     }
 
     #[test]
     fn a_job_cancelled_while_it_arrives_is_never_asked() {
         let now = Instant::now();
-        let mut gate = Gate::default();
+        let mut gate = Gate::new(Duration::ZERO);
         let id = gate.reserve(ip(1), now, true).unwrap();
-        assert_eq!(gate.cancel(id, ip(1)), Ok(Canceled { held: None }));
-        assert_eq!(gate.hold(id, held()), None);
+        assert_eq!(gate.cancel(id, ip(1), now), Ok(Canceled { held: None }));
+        assert_eq!(gate.hold(id, held(), now), None);
         // Nor does its late end disturb the job that took the place.
         let next = gate.reserve(ip(2), now, true).unwrap();
-        assert_eq!(gate.hold(id, held()), None);
+        assert_eq!(gate.hold(id, held(), now), None);
         gate.abort(id);
         assert_eq!(gate.state(next, ip(2)), Some(JobState::Incoming));
     }
@@ -658,9 +762,9 @@ mod tests {
     #[test]
     fn abort_leaves_an_asked_job_alone() {
         let now = Instant::now();
-        let mut gate = Gate::default();
+        let mut gate = Gate::new(Duration::ZERO);
         let id = gate.reserve(ip(1), now, true).unwrap();
-        gate.hold(id, held()).unwrap();
+        gate.hold(id, held(), now).unwrap();
         gate.abort(id);
         assert_eq!(gate.state(id, ip(1)), Some(JobState::Held));
     }
@@ -668,7 +772,7 @@ mod tests {
     #[test]
     fn the_memory_of_finished_jobs_is_bounded() {
         let now = Instant::now();
-        let mut gate = Gate::default();
+        let mut gate = Gate::new(Duration::ZERO);
         for _ in 0..HISTORY + 10 {
             let id = gate.reserve(ip(1), now, true).unwrap();
             gate.abort(id);

@@ -1,8 +1,8 @@
 //! The Print Inbox itself: the listener, the eight IPP operations, and the
 //! hand-over to the caller.
 //!
-//! A job is written to the private spool, then the caller gets
-//! [`Event::Question`] and nothing more happens until it calls
+//! A job is written to the private spool, then the caller sees
+//! [`State::Asked`] and nothing more happens until it calls
 //! [`PrintInbox::accept`] or [`PrintInbox::refuse`] for that job. Only
 //! `accept` writes into the folder where files are saved, and only with Quick
 //! Send's rules: a sanitised name, a new file, never over another. The
@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io;
 use std::net::{IpAddr, SocketAddr};
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
@@ -22,13 +23,13 @@ use openplay_abilities::quick_send::{install, DestError, STALE_TEMP_AGE};
 use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 use tracing::{info, warn};
 
 use crate::advertise::Advertiser;
 use crate::attr::{op, status, tag, Message};
-use crate::gate::{Format, Gate, Held, JobError, JobId, JobState, Question, Refused};
+use crate::gate::{Format, Gate, Held, JobError, JobId, JobState, Refused, State};
 use crate::http::{Body, Conn, HttpError, RawHead};
 use crate::name::file_name;
 use crate::printer::{requested, BadName, Printer, JPEG, PATH, PDF};
@@ -57,6 +58,10 @@ pub struct Config {
     /// Announce the printer over mDNS. Without it only a device that is given
     /// the address can print.
     pub advertise: bool,
+    /// The shortest time between two questions:
+    /// [`MIN_QUESTION_GAP`](crate::gate::MIN_QUESTION_GAP). Less only in a
+    /// test.
+    pub question_gap: Duration,
 }
 
 /// Why the Print Inbox did not start.
@@ -68,16 +73,6 @@ pub enum StartError {
     Bind(io::Error),
     #[error("cannot use the spool folder: {0}")]
     Spool(io::Error),
-}
-
-/// What the caller is told. Events are few: one job is asked at a time.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Event {
-    /// A job waits. Show it to a person and call [`PrintInbox::accept`] or
-    /// [`PrintInbox::refuse`] with their answer. Never answer for them.
-    Question(Question),
-    /// The sender cancelled the job that was asked: take the question away.
-    Withdrawn(JobId),
 }
 
 /// Why an answer did nothing, or did not save.
@@ -96,7 +91,9 @@ struct Shared {
     spool: Spool,
     save_dir: PathBuf,
     printer: Printer,
-    events: UnboundedSender<Event>,
+    /// What the caller shows. Always the gate's latest view: a flood of jobs
+    /// replaces the value and never queues anything.
+    state: watch::Sender<State>,
     started: Instant,
     per_address: Mutex<HashMap<IpAddr, usize>>,
 }
@@ -114,7 +111,14 @@ pub struct PrintInbox {
 impl PrintInbox {
     /// Starts listening and, if asked, announcing. A failed announcement is
     /// logged and is not an error: see [`PrintInbox::is_advertised`].
-    pub async fn start(config: Config) -> Result<(Self, UnboundedReceiver<Event>), StartError> {
+    ///
+    /// The receiver always holds what to show now. While it is
+    /// [`State::Asked`], show the question to a person and call
+    /// [`PrintInbox::accept`] or [`PrintInbox::refuse`] with their answer;
+    /// never answer for them. When it leaves that state without an answer,
+    /// the sender took the job back: take the question away. If every
+    /// receiver is dropped, nobody can be asked and every job is turned away.
+    pub async fn start(config: Config) -> Result<(Self, watch::Receiver<State>), StartError> {
         // The port first: a second Print Inbox on the same port stops here,
         // before it could sweep the spool of the first.
         let listener = TcpListener::bind(config.bind)
@@ -131,13 +135,13 @@ impl PrintInbox {
         } else {
             None
         };
-        let (events, receiver) = unbounded_channel();
+        let (state, receiver) = watch::channel(State::Free);
         let shared = Arc::new(Shared {
-            gate: Mutex::new(Gate::default()),
+            gate: Mutex::new(Gate::new(config.question_gap)),
             spool,
             save_dir: config.save_dir,
             printer,
-            events,
+            state,
             started: Instant::now(),
             per_address: Mutex::new(HashMap::new()),
         });
@@ -160,6 +164,11 @@ impl PrintInbox {
     /// The printer as announced: its name, host name and port.
     pub fn printer(&self) -> &Printer {
         &self.shared.printer
+    }
+
+    /// How many questions were raised since the start.
+    pub fn questions_asked(&self) -> u64 {
+        self.shared.gate().questions()
     }
 
     /// False if the announcement was not asked for or failed.
@@ -233,10 +242,46 @@ fn save(held: &Held, save_dir: &Path, id: JobId) -> Result<PathBuf, AnswerError>
 }
 
 impl Shared {
-    fn gate(&self) -> MutexGuard<'_, Gate> {
-        // The gate is left consistent between calls, so a panic elsewhere
-        // while it was held does not make it unusable.
-        self.gate.lock().unwrap_or_else(|e| e.into_inner())
+    fn gate(&self) -> GateGuard<'_> {
+        GateGuard {
+            // The gate is left consistent between calls, so a panic elsewhere
+            // while it was held does not make it unusable.
+            gate: self.gate.lock().unwrap_or_else(|e| e.into_inner()),
+            state: &self.state,
+        }
+    }
+}
+
+/// The gate, locked. When it is let go, what the caller shows is brought up
+/// to date, still under the lock, so the shown state is never an older one.
+struct GateGuard<'a> {
+    gate: MutexGuard<'a, Gate>,
+    state: &'a watch::Sender<State>,
+}
+
+impl Deref for GateGuard<'_> {
+    type Target = Gate;
+    fn deref(&self) -> &Gate {
+        &self.gate
+    }
+}
+
+impl DerefMut for GateGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Gate {
+        &mut self.gate
+    }
+}
+
+impl Drop for GateGuard<'_> {
+    fn drop(&mut self) {
+        let view = self.gate.view();
+        self.state.send_if_modified(|shown| {
+            let changed = *shown != view;
+            if changed {
+                *shown = view;
+            }
+            changed
+        });
     }
 }
 
@@ -372,7 +417,7 @@ async fn request<S: AsyncRead + AsyncWrite + Unpin>(
 
 fn refused_status(why: Refused) -> u16 {
     match why {
-        Refused::Busy => status::BUSY,
+        Refused::Busy | Refused::TooSoon => status::BUSY,
         Refused::Cooldown => status::NOT_ACCEPTING_JOBS,
     }
 }
@@ -491,12 +536,11 @@ async fn operation<S: AsyncRead + AsyncWrite + Unpin>(
             let Some(id) = job_id(request) else {
                 return status::BAD_REQUEST;
             };
-            let canceled = shared.gate().cancel(id, ip);
+            let canceled = shared.gate().cancel(id, ip, now);
             match canceled {
                 Ok(canceled) => {
                     if let Some(path) = canceled.held {
                         shared.spool.remove(&path);
-                        let _ = shared.events.send(Event::Withdrawn(id));
                     }
                     info!(address = %ip, "print job cancelled by its sender");
                     status::OK
@@ -571,15 +615,15 @@ async fn receive<S: AsyncRead + AsyncWrite + Unpin>(
         size,
         name: file_name(job_name, format, SystemTime::now()),
     };
-    let question = shared.gate().hold(id, held);
+    if shared.state.is_closed() {
+        // Nobody is there to be asked, so nobody can accept it.
+        shared.gate().abort(id);
+        shared.spool.remove(&path);
+        return status::INTERNAL_ERROR;
+    }
+    let question = shared.gate().hold(id, held, Instant::now());
     match question {
-        Some(question) => {
-            if shared.events.send(Event::Question(question)).is_err() {
-                // Nobody is there to be asked, so nobody can accept it.
-                let _ = shared.gate().cancel(id, ip);
-                shared.spool.remove(&path);
-                return status::INTERNAL_ERROR;
-            }
+        Some(_) => {
             info!(address = %ip, size, "print job received, waiting for an answer");
             status::OK
         }

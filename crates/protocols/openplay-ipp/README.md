@@ -27,8 +27,8 @@ Validate-Job, Create-Job, Send-Document, Cancel-Job, Get-Job-Attributes,
 Get-Jobs and Get-Printer-Attributes. Anything else is
 `server-error-operation-not-supported`.
 
-A job is written to a private spool folder. Then the caller gets
-`Event::Question` with the sender's address, the kind (PDF or JPEG), the size
+A job is written to a private spool folder. Then the caller sees the state
+`State::Asked` with the sender's address, the kind (PDF or JPEG), the size
 and the file name, and nothing more happens until the caller answers with
 `accept` or `refuse` for that job. **Nothing in the crate accepts a job and no
 timer does**: a job nobody answers waits, and every other job is told
@@ -38,6 +38,13 @@ another one (`Scan.pdf`, then `Scan (1).pdf`). A job name that is not a safe
 file name becomes `Printed 2026-12-30.pdf` (the date is UTC). `refuse` deletes
 the job and turns jobs from the same address away for 10 seconds, doubling to
 2 minutes when it happens again.
+
+The state is one value that is replaced, not a queue of events: however many
+jobs are thrown at the printer, the caller has one thing to show. A sender
+that cancels a job a person was already asked about gets the same cooldown as
+a refused one, and no job is taken in the 5 seconds after a question was
+raised, whichever address it comes from. So a person is asked at most once
+in 5 seconds, and far less often by one address.
 
 Not wired into the receiver or the app yet: no OpenPlay program starts a
 `PrintInbox`. The caller has to keep it off until a person turns it on.

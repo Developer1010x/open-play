@@ -8,16 +8,15 @@ use std::time::Duration;
 
 use openplay_ipp::attr::{op, status, tag, Attr, Message, Value};
 use openplay_ipp::server::MAX_CONNECTIONS_PER_ADDRESS;
-use openplay_ipp::{AnswerError, Config, Event, Format, JobId, PrintInbox};
+use openplay_ipp::{AnswerError, Config, Format, JobId, PrintInbox, State, MIN_QUESTION_GAP};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::sync::mpsc::error::TryRecvError;
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::watch;
 
 struct Fixture {
     inbox: PrintInbox,
-    events: UnboundedReceiver<Event>,
+    state: watch::Receiver<State>,
     dirs: TempDir,
 }
 
@@ -25,10 +24,18 @@ impl Fixture {
     async fn start() -> Self {
         let dirs = tempfile::tempdir().unwrap();
         fs::create_dir(dirs.path().join("Downloads")).unwrap();
-        Self::start_in(dirs).await
+        Self::start_in(dirs, Duration::ZERO).await
     }
 
-    async fn start_in(dirs: TempDir) -> Self {
+    /// With the real gap between two questions; the other tests have none,
+    /// to print one job after another.
+    async fn start_with_gap() -> Self {
+        let dirs = tempfile::tempdir().unwrap();
+        fs::create_dir(dirs.path().join("Downloads")).unwrap();
+        Self::start_in(dirs, MIN_QUESTION_GAP).await
+    }
+
+    async fn start_in(dirs: TempDir, question_gap: Duration) -> Self {
         let config = Config {
             name: "OpenPlay on Test".into(),
             uuid: [7; 16],
@@ -37,14 +44,11 @@ impl Fixture {
             save_dir: dirs.path().join("Downloads"),
             // No mDNS in a test: nothing is announced on the real network.
             advertise: false,
+            question_gap,
         };
-        let (inbox, events) = PrintInbox::start(config).await.unwrap();
+        let (inbox, state) = PrintInbox::start(config).await.unwrap();
         assert!(!inbox.is_advertised());
-        Self {
-            inbox,
-            events,
-            dirs,
-        }
+        Self { inbox, state, dirs }
     }
 
     fn port(&self) -> u16 {
@@ -59,14 +63,25 @@ impl Fixture {
         names(&self.dirs.path().join("spool"))
     }
 
-    fn no_question(&mut self) {
-        assert_eq!(self.events.try_recv(), Err(TryRecvError::Empty));
+    /// The job a person is asked about now.
+    fn asked(&self) -> Option<JobId> {
+        match &*self.state.borrow() {
+            State::Asked(question) => Some(question.id),
+            State::Free => None,
+        }
+    }
+
+    /// Nothing is asked now, and `raised` questions were raised in all.
+    fn no_question(&self, raised: u64) {
+        assert_eq!(self.asked(), None);
+        assert_eq!(self.inbox.questions_asked(), raised);
     }
 
     async fn question(&mut self) -> openplay_ipp::Question {
-        match self.events.recv().await {
-            Some(Event::Question(question)) => question,
-            other => panic!("not a question: {other:?}"),
+        let state = self.state.wait_for(|s| matches!(s, State::Asked(_))).await;
+        match &*state.unwrap() {
+            State::Asked(question) => question.clone(),
+            State::Free => unreachable!(),
         }
     }
 
@@ -229,7 +244,7 @@ async fn an_accepted_job_is_saved_with_its_exact_bytes() {
         fx.inbox.accept(JobId(id)),
         Err(AnswerError::NoSuchQuestion)
     ));
-    fx.no_question();
+    fx.no_question(1);
 }
 
 #[tokio::test]
@@ -299,7 +314,7 @@ async fn create_job_then_a_chunked_document_after_100_continue() {
     let id = job_id(&created);
     // 3: pending. Nothing is asked for a job with no document.
     assert_eq!(fx.job_state(id).await, Some(3));
-    fx.no_question();
+    fx.no_question(0);
 
     let mut request = ipp(op::SEND_DOCUMENT);
     request.push(Attr::new("job-id", Value::integer(id)));
@@ -344,7 +359,7 @@ async fn create_job_then_a_chunked_document_after_100_continue() {
     // The job has its document: a second one is not possible.
     let again = fx.send(&request, &document).await;
     assert_eq!(again.code, status::NOT_POSSIBLE);
-    fx.no_question();
+    fx.no_question(1);
 }
 
 #[tokio::test]
@@ -382,7 +397,7 @@ async fn a_refused_job_leaves_nothing_and_starts_a_cooldown() {
             request.code
         );
     }
-    fx.no_question();
+    fx.no_question(1);
     assert!(fx.saved().is_empty());
     assert!(fx.spooled().is_empty());
     // It can still ask what the printer is.
@@ -406,7 +421,8 @@ async fn while_one_job_waits_every_other_is_told_busy() {
         assert_eq!(response.code, status::BUSY, "0x{:04x}", request.code);
         assert!(response.get(tag::JOB, "job-id").is_none());
     }
-    fx.no_question();
+    assert_eq!(fx.asked(), Some(JobId(id)));
+    assert_eq!(fx.inbox.questions_asked(), 1);
     assert_eq!(fx.spooled(), [format!("job-{id}.spool")]);
 
     // The printer says so itself.
@@ -446,7 +462,8 @@ async fn a_job_cancelled_by_its_sender_is_deleted_and_cannot_be_accepted() {
     cancel.push(Attr::new("job-id", Value::integer(id)));
     assert_eq!(fx.send(&cancel, b"").await.code, status::OK);
 
-    assert_eq!(fx.events.recv().await, Some(Event::Withdrawn(JobId(id))));
+    // The question is taken away.
+    fx.state.wait_for(|s| *s == State::Free).await.unwrap();
     assert!(fx.spooled().is_empty());
     assert!(matches!(
         fx.inbox.accept(JobId(id)),
@@ -456,17 +473,56 @@ async fn a_job_cancelled_by_its_sender_is_deleted_and_cannot_be_accepted() {
     assert_eq!(fx.job_state(id).await, Some(7));
     assert_eq!(fx.send(&cancel, b"").await.code, status::NOT_POSSIBLE);
 
-    // Cancelling is not a refusal: the sender can print again at once.
     let mut by_uri = ipp(op::CANCEL_JOB);
     by_uri.push(Attr::new(
         "job-uri",
         Value::uri("ipp://127.0.0.1/ipp/print/999"),
     ));
     assert_eq!(fx.send(&by_uri, b"").await.code, status::NOT_FOUND);
-    assert_eq!(
-        fx.send(&print_job("Again"), &pdf(10)).await.code,
-        status::OK
-    );
+    // Taking a question back slows the sender down like a refusal.
+    let again = fx.send(&print_job("Again"), &pdf(10)).await;
+    assert_eq!(again.code, status::NOT_ACCEPTING_JOBS);
+    fx.no_question(1);
+}
+
+#[tokio::test]
+async fn asking_and_cancelling_over_and_over_raises_one_question() {
+    let fx = Fixture::start().await;
+    let mut taken = 0;
+    for _ in 0..20 {
+        let response = fx.send(&print_job("Flood"), &pdf(100)).await;
+        if response.code != status::OK {
+            assert_eq!(response.code, status::NOT_ACCEPTING_JOBS);
+            continue;
+        }
+        taken += 1;
+        let mut cancel = ipp(op::CANCEL_JOB);
+        cancel.push(Attr::new("job-id", Value::integer(job_id(&response))));
+        assert_eq!(fx.send(&cancel, b"").await.code, status::OK);
+    }
+    assert_eq!(taken, 1);
+    fx.no_question(1);
+    assert!(fx.spooled().is_empty());
+}
+
+#[tokio::test]
+async fn a_second_question_does_not_follow_the_first_at_once() {
+    let mut fx = Fixture::start_with_gap().await;
+    fx.send(&print_job("First"), &pdf(100)).await;
+    let first = fx.question().await;
+    fx.inbox.accept(first.id).unwrap();
+    // Accepted, so no cooldown: it is the gap between questions that holds.
+    for request in [
+        print_job("Second"),
+        ipp(op::CREATE_JOB),
+        ipp(op::VALIDATE_JOB),
+    ] {
+        let response = fx.send(&request, &pdf(100)).await;
+        assert_eq!(response.code, status::BUSY, "0x{:04x}", request.code);
+    }
+    fx.no_question(1);
+    assert!(fx.spooled().is_empty());
+    assert_eq!(fx.saved(), ["First.pdf"]);
 }
 
 #[tokio::test]
@@ -557,14 +613,14 @@ async fn hostile_http_requests_get_no_answer_from_the_printer_and_raise_no_quest
     let question = fx.question().await;
     fx.inbox.accept(question.id).unwrap();
 
-    fx.no_question();
+    fx.no_question(1);
     assert_eq!(fx.saved(), ["x.pdf"]);
     assert!(fx.spooled().is_empty());
 }
 
 #[tokio::test]
 async fn hostile_ipp_requests_raise_no_question() {
-    let mut fx = Fixture::start().await;
+    let fx = Fixture::start().await;
     let port = fx.port();
     let with_format = |format: &str| {
         let mut request = print_job("x");
@@ -666,7 +722,7 @@ async fn hostile_ipp_requests_raise_no_question() {
     }
     assert_eq!(exchange(port, &framed(port, &endless, &[])).await.0, 400);
 
-    fx.no_question();
+    fx.no_question(0);
     assert!(fx.saved().is_empty());
     assert!(fx.spooled().is_empty());
     // And none of it took the place or started a cooldown.
@@ -675,7 +731,7 @@ async fn hostile_ipp_requests_raise_no_question() {
 
 #[tokio::test]
 async fn a_document_cut_off_on_the_way_is_deleted_and_never_asked() {
-    let mut fx = Fixture::start().await;
+    let fx = Fixture::start().await;
     let mut body = print_job("cut").encode();
     body.extend_from_slice(&pdf(40_000));
     let request = framed(fx.port(), &body, &[]);
@@ -702,7 +758,7 @@ async fn a_document_cut_off_on_the_way_is_deleted_and_never_asked() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert_eq!(code, status::OK);
-    fx.no_question();
+    fx.no_question(0);
     assert!(fx.spooled().is_empty());
     assert!(fx.saved().is_empty());
 }
@@ -797,12 +853,16 @@ async fn several_requests_go_over_one_connection() {
 
 #[tokio::test]
 async fn with_nobody_to_ask_a_job_is_deleted() {
-    let mut fx = Fixture::start().await;
-    fx.events.close();
-    let response = fx.send(&print_job("Nobody"), &pdf(1_000)).await;
-    assert_eq!(response.code, status::INTERNAL_ERROR);
-    assert!(fx.spooled().is_empty());
-    assert!(fx.saved().is_empty());
+    let Fixture { inbox, state, dirs } = Fixture::start().await;
+    drop(state);
+    let port = inbox.local_addr().port();
+    let mut body = print_job("Nobody").encode();
+    body.extend_from_slice(&pdf(1_000));
+    let (_, response) = exchange(port, &framed(port, &body, &[])).await;
+    assert_eq!(response.unwrap().code, status::INTERNAL_ERROR);
+    assert_eq!(inbox.questions_asked(), 0);
+    assert!(names(&dirs.path().join("spool")).is_empty());
+    assert!(names(&dirs.path().join("Downloads")).is_empty());
 }
 
 #[tokio::test]
@@ -854,6 +914,6 @@ async fn stopping_deletes_a_waiting_job_and_a_start_sweeps_the_spool() {
         b"left behind",
     )
     .unwrap();
-    let fx = Fixture::start_in(dirs).await;
+    let fx = Fixture::start_in(dirs, Duration::ZERO).await;
     assert!(fx.spooled().is_empty());
 }

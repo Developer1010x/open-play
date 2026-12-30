@@ -5,8 +5,9 @@
 //! list a printer is written from memory. The connection is plain HTTP on the
 //! local network: it is not encrypted. See the crate README.
 //!
-//! Start a [`PrintInbox`], show each [`Event::Question`] to a person, and
-//! answer it with [`PrintInbox::accept`] or [`PrintInbox::refuse`]. Nothing
+//! Start a [`PrintInbox`], show a person the question while its state is
+//! [`State::Asked`], and answer it with [`PrintInbox::accept`] or
+//! [`PrintInbox::refuse`]. Nothing
 //! in this crate answers for the person, and no timer does.
 //!
 //! - [`attr`]: IPP messages, encode and decode.
@@ -27,5 +28,5 @@ pub mod printer;
 pub mod server;
 pub mod spool;
 
-pub use gate::{Format, JobId, Question};
-pub use server::{AnswerError, Config, Event, PrintInbox, StartError};
+pub use gate::{Format, JobId, Question, State, MIN_QUESTION_GAP};
+pub use server::{AnswerError, Config, PrintInbox, StartError};
