@@ -841,7 +841,9 @@ Issue #194; design in [`docs/live-captions-design.md`](../docs/live-captions-des
   "Captions on: automatic captions by this device's speech recognition, may be
   wrong" above at most two lines.
   While a question covers the picture they pause, and come back with it.
-  Leaving the screen turns them off.
+  Leaving the screen turns them off. A cast that came through Reach (phone
+  build) is captioned like any other; its sound is recognised on this device
+  and its questions, which say it comes over the internet, pause captions too.
 - The sound is the cast's, tapped from libwebrtc's decoded track
   (`ReceiverMedia.setAudioSink`) on its way to the speaker: copied into a 10 s
   queue that drops the oldest, so playback never waits.

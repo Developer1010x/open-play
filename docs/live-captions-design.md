@@ -763,6 +763,9 @@ notice, lines)` to draw; `SpeechBackend.start/stop` for the adapter;
   phone sound", so captions are greyed out there until it is taken away.
 - No language is named in the request, so the recogniser uses its default.
 
+**With Reach (phone build):** a relayed cast is captioned like any other, and
+its questions pause captions like any other question. Never tried together.
+
 **Privacy, as built:**
 - The line over the words says they are made by this device's speech
   recognition. It does not say "offline": what that service does with the sound
