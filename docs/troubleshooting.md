@@ -157,7 +157,8 @@ the device and OpenPlay does not, that is a bug worth reporting.
 ### An OpenPlay receiver does not appear
 
 Check the receiver's own window first. If mDNS registration failed it says
-**"Not discoverable on this network — senders must be pointed here by address"**
+**"Other devices cannot find this screen by its name."** (under **Details**: "Not
+discoverable on this network — senders must be pointed here by address")
 and keeps listening anyway, which is a different problem from a receiver that
 never started.
 
@@ -172,7 +173,7 @@ a discovered receiver. This is on purpose.
 
 If discovery does not work on your network (VPN, access point isolation, another
 subnet with a route), add the receiver by IP with **Not listed?**. The
-receiver's waiting page shows the address and port. The approval code checks that
+receiver's waiting page shows the address and port under **Not listed there?**. The approval code checks that
 it is the right machine.
 
 ## OpenPlay (WebRTC)
@@ -206,7 +207,7 @@ discovery and the firewall.
 ### The code is not accepted
 
 Each press of Allow gives one try. Cast again and type the new code. To clear
-remembered devices, use **Forget remembered devices** on the receiver. Then both
+remembered devices, use **More**, **Forget remembered devices** on the receiver. Then both
 ends will go through the code again.
 
 ### The cast drops and says "Connection lost — reconnecting..."
@@ -235,7 +236,7 @@ The receiver answers `Busy` and does not say which cause it was:
   not match). The receiver makes that address wait 10 seconds, doubling on each
   repeat up to 2 minutes. Wait, then cast again.
 - **The screen is full**, with as many senders as `max_screens` allows (4 by
-  default, 5 at most). Disconnect one.
+  default, 5 at most). Stop one.
 - **Another prompt or code is waiting for an answer**, or an Apple device has the
   screen. Answer it, or wait for the receiver's 2-second liveness check to notice a
   sender which vanished.

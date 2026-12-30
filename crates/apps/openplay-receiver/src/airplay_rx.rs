@@ -176,7 +176,7 @@ impl AppleScreen {
     }
 
     /// Raise a prompt as the crate would, for window tests.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "probe"))]
     pub(crate) fn ask_for_test(&self, id: u64) -> oneshot::Receiver<bool> {
         let (tx, rx) = oneshot::channel();
         self.lock().ask = Some((
@@ -191,8 +191,14 @@ impl AppleScreen {
         rx
     }
 
+    /// Shows a made-up code, for window tests.
+    #[cfg(any(test, feature = "probe"))]
+    pub(crate) fn show_code_for_test(&self, id: u64, code: &str) {
+        self.lock().code = Some((id, id, code.to_string()));
+    }
+
     /// An Apple device casting, for tests of the OpenPlay side.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "probe"))]
     pub(crate) fn set_casting_for_test(&self, name: Option<&str>) {
         self.lock().casting = name.map(|n| (1, n.to_string()));
     }

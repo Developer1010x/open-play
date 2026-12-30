@@ -118,6 +118,13 @@ pub struct Tile {
 /// All the senders on screen now, in the order they joined.
 pub type SharedTiles = Arc<Mutex<Vec<Tile>>>;
 
+/// Why the window's page of a fault is up, where it tells them apart
+/// (`window/errors.rs`).
+pub(crate) const NOT_LISTED: &str =
+    "Not discoverable on this network — senders must be pointed here by address";
+pub(crate) const SERVER_STOPPED: &str = "Signaling server stopped";
+pub(crate) const BIND_FAILED: &str = "Failed to bind the signaling port";
+
 /// File in the data directory which holds the remembered senders.
 const PAIRED_FILE: &str = "paired-senders.json";
 
@@ -214,10 +221,10 @@ pub struct NetHandle {
     version_refused: VersionRefused,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "probe"))]
 impl NetHandle {
-    /// A handle with nothing behind it, for window tests. The second value
-    /// gives the clipboard text the window asked to send, one per call.
+    /// A handle with nothing behind it, for window tests and the picture
+    /// example. The second value gives what the window asked for, one per call.
     pub(crate) fn for_test(
         clipboard: SharedClipboardView,
     ) -> (Self, impl FnMut() -> Option<(ConnectionId, String)>) {
@@ -251,6 +258,15 @@ impl NetHandle {
             Ok(Command::NoticesShow(connection, show)) => {
                 Some((connection, format!("notices {show}")))
             }
+            Ok(Command::FilesDecide {
+                connection, allow, ..
+            }) => Some((connection, format!("files {allow}"))),
+            Ok(Command::Transfer(connection, files::TransferCommand::Decide { allow, .. })) => {
+                Some((connection, format!("offer {allow}")))
+            }
+            Ok(Command::PhoneDecide {
+                connection, allow, ..
+            }) => Some((connection, format!("phone {allow}"))),
             Ok(Command::LinkAnswer {
                 connection, open, ..
             }) => Some((connection, format!("open {open}"))),
@@ -258,6 +274,29 @@ impl NetHandle {
             _ => None,
         };
         (net, next)
+    }
+
+    /// Puts made-up casts and questions on the window.
+    pub(crate) fn show_for_test(&self, tiles: Vec<Tile>, files: FilesView, phone: PhoneView) {
+        *self.tiles.lock().expect("tiles") = tiles;
+        *self.files.lock().expect("files") = files;
+        *self.phone.lock().expect("phone") = phone;
+    }
+
+    /// Shows Reach at `view`, with no relay behind it.
+    pub(crate) fn reach_for_test(&self, view: ReachView) {
+        self.reach.show_for_test(self._runtime.handle(), view);
+    }
+
+    /// Reads the remembered devices from `path` instead of nowhere.
+    #[cfg(test)]
+    pub(crate) fn paired_for_test(&mut self, path: std::path::PathBuf) {
+        self.paired = PairedStore::new(path);
+    }
+
+    /// As if a sender with another version had just been refused.
+    pub(crate) fn refuse_version_for_test(&self) {
+        *self.version_refused.lock().expect("version") = Some(std::time::Instant::now());
     }
 }
 
@@ -559,9 +598,7 @@ fn start_inner(
     // If advertising fails, the receiver still works for a sender which has the
     // address. So tell the user that, instead of showing a hard error while the
     // server is about to start listening.
-    let undiscoverable = advertiser.is_none().then(|| {
-        "Not discoverable on this network — senders must be pointed here by address".to_string()
-    });
+    let undiscoverable = advertiser.is_none().then(|| NOT_LISTED.to_string());
     if let Some(reason) = &undiscoverable {
         set_status(
             &status,
@@ -594,7 +631,7 @@ fn start_inner(
                 }
             }
         })
-        .context("Failed to bind the signaling port")?;
+        .context(BIND_FAILED)?;
 
     if let Some(addr) = server.local_addr() {
         info!(%addr, "Signaling socket bound");
@@ -607,11 +644,11 @@ fn start_inner(
     let server_status = Arc::clone(&status);
     runtime.spawn(async move {
         if let Err(e) = server.run(incoming_tx).await {
-            error!("Signaling server stopped: {e}");
+            error!("{SERVER_STOPPED}: {e}");
             set_status(
                 &server_status,
                 Status::Failed {
-                    reason: format!("Signaling server stopped: {e}"),
+                    reason: format!("{SERVER_STOPPED}: {e}"),
                 },
             );
         }
@@ -870,6 +907,7 @@ pub use abilities::{
 pub use clipboard::{ArrivedText, ClipboardAsk, ClipboardPeer, ClipboardView, SharedClipboardView};
 pub use files::{FilesAsk, FilesView, SharedFiles, TransferStage, TransferView};
 use openplay_pipeline::OpenedChannel;
+pub(crate) use reach::{no_way_found, NO_DIRECT};
 pub use reach::{ReachSettings, ReachView};
 #[cfg(test)]
 mod tests;

@@ -105,7 +105,7 @@ VPN), and the code is what authenticates the receiver.
    Same commit on both: `git pull --ff-only && cargo build --release`.
 2. **Receiver** (Bhavana): `scripts/two-machine-test --tailscale` for the machine
    block, then start the receiver with the log kept (see [Run it](#run-it)). Its
-   waiting page shows *"From another network: add 100.x.y.z, port 7290"*.
+   waiting page shows, under **Not listed there?**, *"From another network: add 100.x.y.z, port 7290"*.
 3. **Sender** (Prajwall): `scripts/two-machine-test --peer 100.x.y.z:7290 --tailscale`.
    It prints `Path to the peer: DIRECT` or `RELAYED (via DERP)`. Write that word
    down; the card asks for it. Then **Not listed?**, type the `100.x`

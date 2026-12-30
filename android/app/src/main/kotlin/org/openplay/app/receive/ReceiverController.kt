@@ -60,6 +60,7 @@ import org.openplay.core.protocol.SignalingMessage
 import org.openplay.core.protocol.ValidationException
 import org.openplay.core.protocol.checkName
 import org.openplay.core.protocol.maxKbps
+import org.webrtc.AudioTrackSink
 import org.webrtc.EglBase
 import org.webrtc.VideoFrame
 import org.webrtc.VideoSink
@@ -113,6 +114,8 @@ object ReceiverController {
             val egl: EglBase? = null,
             /** Quick Send, Shared Clipboard and Pick Up. */
             val links: LinksView = LinksView(),
+            /** The casts that have a sound track. */
+            val sounding: Set<ConnectionId> = emptySet(),
             /** Reach: off, or its one-shot ID, or why there is none now. */
             val reach: ReachView = ReachView.Off,
             /** What Reach last has to say: that it is off, or that a cast found no direct way. */
@@ -238,10 +241,11 @@ object ReceiverController {
             var reachSwitch: ReachReceiver? = null
             fun running(status: GateStatus, admitted: List<Admitted>) {
                 val engine = cs.currentEngine
+                val sounding = medias.filterValues { it.hasSound }.keys.toSet()
                 publish(
                     State.Running(
                         name, port, identity.fingerprint, status, admitted, cs.casts, engine?.eglBase, linksView,
-                        reachSwitch?.view ?: ReachView.Off, reachNote,
+                        sounding, reachSwitch?.view ?: ReachView.Off, reachNote,
                     ),
                 )
             }
@@ -411,6 +415,10 @@ object ReceiverController {
 
                 override fun onDisconnected() = events.onDisconnected()
 
+                override fun onSoundTrack() {
+                    refresh()
+                }
+
                 override fun onDataChannel(channel: WebRtcDataChannel) = onLinks {
                     channel.setOnClosed { step { hub.channelClosed(connection, channel) } }
                     hub.onChannel(connection, channel)
@@ -527,6 +535,11 @@ object ReceiverController {
             }
             if (medias.isNotEmpty()) main.postDelayed(this, STATS_MS)
         }
+    }
+
+    /** Hands [connection]'s decoded sound to [sink] (live captions), or to nobody when `null`. */
+    fun setAudioSink(connection: ConnectionId, sink: AudioTrackSink?) {
+        medias[connection]?.setAudioSink(sink)
     }
 
     /** Turns Reach on with what the person typed and agreed to. */

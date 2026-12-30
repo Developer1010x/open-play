@@ -160,16 +160,17 @@ class LiveCaptions(
     }
 
     /**
-     * The recogniser went away. With [problem] captions go off with a notice; without
-     * it (the end of one listening session) the backend starts the next one itself.
+     * The recogniser went away. With [problem] captions go off with the notice [why];
+     * without it (the end of one listening session) the backend starts the next one
+     * itself.
      */
-    fun onRecognizerGone(problem: Boolean) {
+    fun onRecognizerGone(problem: Boolean, why: Notice = Notice.RECOGNITION_PROBLEM) {
         if (!problem) return
         val wasOn = lock.withLock {
             if (phase == Phase.OFF) return
             clearLocked()
             phase = Phase.OFF
-            notice = Notice.RECOGNITION_PROBLEM
+            notice = why
             audio.signalAll()
             true
         }

@@ -26,7 +26,7 @@ OpenPlay casts a screen from a computer to a TV, a smart board or another comput
   </tr>
   <tr>
     <td align="center"><img src="docs/images/receive-page.png" alt="The Receive page of the PC app" width="320"><br><sub><b>Receive</b>: off until you press Start receiving</sub></td>
-    <td align="center"><img src="docs/images/receiver-waiting.png" alt="A receiver waiting for a cast" width="420"><br><sub><b>Receiver</b>: for a smart board or TV, with fullscreen and stats</sub></td>
+    <td align="center"><img src="docs/images/receiver-waiting.png" alt="A receiver waiting for a cast" width="420"><br><sub><b>Receiver</b>: for a smart board or TV, with its name and what to do in three steps</sub></td>
   </tr>
 </table>
 
@@ -413,7 +413,7 @@ On Linux, `scripts/check` builds a Debian package (`dist/openplay_<version>_amd6
 
 ## Repository layout
 
-A Cargo workspace of 24 crates (22 under `crates/`, grouped by layer, and 2 in `tools/`). The programs are `openplay`, `openplay-sender` and `openplay-receiver`; the rest are libraries.
+A Cargo workspace of 25 crates (22 under `crates/`, grouped by layer, and 3 in `tools/`). The programs are `openplay`, `openplay-sender` and `openplay-receiver`; the rest are libraries, but for two programs in `tools/`.
 
 ```
 open-play/
@@ -440,7 +440,8 @@ open-play/
     apps/        openplay-app          Program: PC app, share and receive, tray, command line
                  openplay-sender       Program: sender window, receiver list, casting
                  openplay-receiver     Program: receiver window, Allow and code gate, video
-  tools/         openplay-relay (the self-hosted Reach relay), uxplay-ref (test-only)
+  tools/         openplay-relay (the self-hosted Reach relay), openplay-nekodrop-plugin
+                 (a plugin for the Windows app NekoDrop, never run under it), uxplay-ref (test-only)
   android/       The Android app (Kotlin; see android/README.md)
   data/          Desktop entries, icon, AppStream metainfo, autostart entry, D-Bus policy file
   docs/          Documentation (and docs/images for the pictures above)

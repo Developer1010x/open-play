@@ -38,7 +38,7 @@ issues #184 A1, #185 A2, #186 A3, #187 A4).
 | `core-airplay` | Pure Kotlin/JVM, no library beyond the JDK. `AirPlayNative`: the native methods of `crates/protocols/openplay-airplay-rx-jni` (OpenPlay's Rust AirPlay receiver; no AirPlay, pairing or FairPlay code is written in Kotlin), and `AirPlayEvent`, the lines it reports. The app's `airplay/` package (both builds) is the "Receive from Apple devices" page: `AirPlayReceiver` (Allow, the code, remembered devices only when ticked, files 0600), `AirPlayDecoder` (`MediaCodec` hardware H.264 onto a surface, low-latency options tried from most to least, each frame released at the time Rust gives) and `AirPlayActivity`. Runs only while the page is open. One real Apple device mirrored to a Lenovo TB-X304L (Android 8.1) on 25 Dec 2026 (`docs/evidence/android-airplay/`); no sound. `./gradlew :core-airplay:test -Popenplay.airplayJniLib=<path>` calls the real Rust library. |
 | `core-media` | Android library (needs the SDK, built only where one is found, like `app`), issue #183/#188. The one WebRTC dependency, `io.github.webrtc-sdk:android` (libwebrtc m150, BSD-3; checks in the design note, section 17). `ReceiverMedia` answers the sender's offer for one admitted sender, held to H.264 and Opus (and the answer checked by core-protocol's `SdpCodecs`), trickle ICE both ways as `SignalingMessage`s, video to a `VideoSink`, and `stats()`. Instrumented tests only (`am instrument`, JUnit 3, no AndroidX); `InteropTest` answers the real Rust sender pipeline (`openplay-pipeline` example `offer_to_android`) and decoded 1280x720 H.264 at 30 fps on the emulator. Used by `app` in both flavours (#188); the board build is shrunk by R8 so libwebrtc's `ScreenCapturerAndroid` is not in it (see "The board cannot capture"). Never run on a phone. |
 | `core-sender` | Pure Kotlin/JVM (issues #190, #192). The phone as a **sender**: `ReceiverTarget` with two types, `Discovered` (from `_openplay._tcp`, TLS pinned to its `fp`, no fallback) and `Manual` (typed address, unpinned, the code binds the certificate this connection saw); the TLS pin; a WebSocket client; and `SenderHandshake`, the port of `handshake.rs`: a `session_accept` before the receiver proved the code or the remembered secret is refused, no timeout that accepts, Stop checked every 200 ms. `ShareSender` connects, sends `SessionRequest` (H.264, Opus only with sound on, the name sanitised) and runs the handshake; pairing is `JniSenderPairing` over core-crypto's JNI. See "Share screen (core-sender and the phone app)" below. |
-| `core-captions` | Pure Kotlin/JVM: live captions logic, replaying `fixtures/captions/`. Not used by `app`. |
+| `core-captions` | Pure Kotlin/JVM, depends on `core-protocol` (issue #194): live captions logic, replaying `fixtures/captions/`. Used by `app` in both flavours. Section "Live captions" below. |
 
 The Rust originals: `crates/core/openplay-protocol/src/message.rs` (wire format and
 limits) and `crates/apps/openplay-receiver/src/net/gate.rs` (the gate).
@@ -829,6 +829,50 @@ board is the receiver of a computer's cast; the Rust originals are the receiver'
 
 Tested: `LinksHubTest`, `ReceivedFilesTest`, `StagingSinkTest` (JVM), and on the
 emulator with the real Rust sender (`docs/evidence/android-links/`).
+
+## Live captions
+
+Issue #194; design in [`docs/live-captions-design.md`](../docs/live-captions-design.md),
+"Android (#194)". **Built, never run with a speech recogniser.** Both flavours.
+
+- A "Turn captions on" button in the cast's top bar. Off at every start and for every
+  new cast; nothing is remembered. While on, a band over the picture says
+  "Captions on: automatic captions by this device's speech recognition, may be
+  wrong" above at most two lines.
+  While a question covers the picture they pause, and come back with it.
+  Leaving the screen turns them off. A cast that came through Reach (phone
+  build) is captioned like any other; its sound is recognised on this device
+  and its questions, which say it comes over the internet, pause captions too.
+- The sound is the cast's, tapped from libwebrtc's decoded track
+  (`ReceiverMedia.setAudioSink`) on its way to the speaker: copied into a 10 s
+  queue that drops the oldest, so playback never waits.
+- Only `createOnDeviceSpeechRecognizer`, fed through `EXTRA_AUDIO_SOURCE`. The
+  button is greyed out, with the reason under it, when the cast has no sound,
+  before **Android 13**, without on-device recognition, or while OpenPlay holds
+  `RECORD_AUDIO`.
+- **Captions ask for no permission.** A recogniser that does not take the fed
+  sound may open the microphone instead; without `RECORD_AUDIO` Android should
+  refuse that for this app. The board build never declares it. The phone build
+  does, for "Share phone sound" (#192): once that was granted, captions stay off
+  until it is taken away in Android's settings.
+- **Not known** (needs a device with Android 13 or newer): whether a
+  recogniser service accepts the fed sound without `RECORD_AUDIO` (if it asks
+  for it, captions turn off saying so; asking for the permission is an owner
+  decision, not taken), whether it takes `EXTRA_AUDIO_SOURCE` at all, which
+  language it uses (the request names none), its delay, speed and battery use,
+  and whether it takes audio focus or makes sounds.
+- Text and sound are not logged, stored, sent or put in saved state by OpenPlay,
+  and the recents picture of the app is turned off once captions were on. An
+  accessibility service or assistant the person has enabled can read the words
+  on screen.
+  What the device's own recognition service does with them is not OpenPlay's to
+  say.
+
+Tested: `core-captions` and `CaptionsAdapterTest` on a JVM; the sound tap on an
+API 27 emulator (`LoopbackTest.testSoundSinkIsFedOnlyWhileSet`), where a cast
+with sound from the Rust sender example also showed the button greyed out with
+"Captions need Android 13 or newer". Never run: any recogniser, the band on a
+screen, real speech, a real phone.
 
 ## What is missing
 

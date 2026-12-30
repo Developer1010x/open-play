@@ -36,6 +36,10 @@ use crate::token::Token;
 /// How long connecting and the handshake may take together.
 const CONNECT_LIMIT: Duration = Duration::from_secs(5);
 
+/// How long one write may wait for OpenPlay to read. OpenPlay itself gives a
+/// send up after 60 seconds without a byte.
+const WRITE_LIMIT: Duration = Duration::from_secs(30);
+
 /// Why there is no connection.
 #[derive(Debug, Error)]
 pub enum ConnectError {
@@ -51,6 +55,14 @@ pub enum ConnectError {
 
 /// Connects to the OpenPlay app of this computer: 127.0.0.1, nowhere else.
 pub fn connect(port: u16, token: &Token) -> Result<(ClientWriter, ClientReader), ConnectError> {
+    connect_with(port, token, WRITE_LIMIT)
+}
+
+pub(crate) fn connect_with(
+    port: u16,
+    token: &Token,
+    write_limit: Duration,
+) -> Result<(ClientWriter, ClientReader), ConnectError> {
     let deadline = Instant::now() + CONNECT_LIMIT;
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let mut stream =
@@ -64,10 +76,12 @@ pub fn connect(port: u16, token: &Token) -> Result<(ClientWriter, ClientReader),
         stream.write_all(&proof)?;
         stream.set_read_timeout(None)?;
         stream.set_nodelay(true)?;
+        stream.set_write_timeout(Some(write_limit))?;
         let reader = ClientReader {
             stream: BufReader::new(stream.try_clone()?),
         };
         let writer = ClientWriter {
+            closer: stream.try_clone()?,
             stream: Mutex::new(stream),
         };
         Ok((writer, reader))
@@ -102,8 +116,15 @@ fn greet(stream: &mut TcpStream, deadline: Instant) -> io::Result<(Greeting, Vec
 
 /// Sends messages. Can be shared between threads: each message goes out whole.
 /// Dropping both halves closes the connection, which cancels an open send.
+///
+/// A write waits at most 30 seconds for OpenPlay to read. After an error the
+/// connection is of no more use, since part of a message may have gone:
+/// [`disconnect`](Self::disconnect) and connect again.
 pub struct ClientWriter {
     stream: Mutex<TcpStream>,
+    /// The same socket, outside the lock: hanging up must not wait for a
+    /// write that is stuck.
+    closer: TcpStream,
 }
 
 impl ClientWriter {
@@ -145,11 +166,11 @@ impl ClientWriter {
         Ok(())
     }
 
-    /// Closes the connection now. A [`ClientReader::next`] that waits ends.
+    /// Closes the connection now. A [`ClientReader::next`] that waits ends,
+    /// and so does a write that waits.
     pub fn disconnect(&self) {
-        let stream = self.stream.lock().unwrap_or_else(PoisonError::into_inner);
         // An error says that it is closed already.
-        let _ = stream.shutdown(Shutdown::Both);
+        let _ = self.closer.shutdown(Shutdown::Both);
     }
 }
 

@@ -8,6 +8,10 @@ every time, in its own window.
 (`cargo test -p openplay-local-send -p openplay-app`), never with a real helper
 program. Never run on Windows.
 
+The first helper program is in this repository: a plugin for the Windows app
+NekoDrop, [`tools/openplay-nekodrop-plugin`](../tools/openplay-nekodrop-plugin/README.md).
+It was never run under NekoDrop.
+
 ## Using it
 
 1. In the app: **Settings**, "Quick Send from other programs", switch on "Let

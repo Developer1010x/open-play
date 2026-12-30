@@ -281,7 +281,7 @@ normal user profile limits to the user, SYSTEM and Administrators (see
 The last two are in the folder that stays on this computer. It is the same one
 on Linux and macOS; on Windows it is `%LOCALAPPDATA%\openplay\OpenPlay\data\`.
 
-To forget remembered devices, use **Forget remembered devices** on the receiver,
+To forget remembered devices, use **More**, **Forget remembered devices** on the receiver,
 or delete the paired file. The next cast will ask for a code again.
 
 If you delete the certificate, the receiver makes a new one with a new
