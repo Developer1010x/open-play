@@ -53,6 +53,8 @@ enum class TextStyle(val sp: Float, val color: Int, val bold: Boolean = false, v
     WARNING(16f, Palette.WARNING, bold = true),
     MONO(14f, Palette.TEXT, mono = true),
     CODE(60f, Palette.TEXT, bold = true, mono = true, centre = true),
+    /** A Reach ID: 13 characters in one line on a small phone. */
+    REACH_ID(28f, Palette.TEXT, bold = true, mono = true, centre = true),
 }
 
 /** A button's look: the main action (filled with the accent), an ordinary one, or one in the danger colour. */

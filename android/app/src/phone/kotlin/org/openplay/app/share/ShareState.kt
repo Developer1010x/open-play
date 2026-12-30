@@ -2,6 +2,7 @@ package org.openplay.app.share
 
 import android.os.Handler
 import android.os.Looper
+import org.openplay.core.sender.ReceiverTarget
 import org.openplay.core.sender.ShareControl
 
 /**
@@ -39,6 +40,19 @@ object ShareState {
 
     @Volatile
     private var stopped = false
+
+    /**
+     * The Reach target on its way from the page to the service. Held here and not
+     * in the Intent, which Android keeps and can show: it holds the typed ID.
+     */
+    private var reach: ReceiverTarget.Reach? = null
+
+    internal fun handOver(target: ReceiverTarget.Reach) {
+        reach = target
+    }
+
+    /** The target handed over, once. Main thread, as [handOver]. */
+    internal fun takeReach(): ReceiverTarget.Reach? = reach.also { reach = null }
 
     /** Main thread. */
     fun observe(listener: (View) -> Unit) {

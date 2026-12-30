@@ -425,6 +425,7 @@ fn main() -> anyhow::Result<()> {
         Box::new(|cc| {
             let sender = SenderApp::new(cc, config.clone());
             theme::apply_touch_sizes(&cc.egui_ctx);
+            theme::use_system_clipboard(&cc.egui_ctx);
             let local_send = local_send::LocalSend::new(
                 &cc.egui_ctx,
                 sender.runtime(),

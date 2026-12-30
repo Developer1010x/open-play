@@ -7,7 +7,9 @@ import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -21,12 +23,15 @@ import org.openplay.app.receive.ReceiverController
 import org.openplay.app.ui.ButtonStyle
 import org.openplay.app.ui.Kit
 import org.openplay.app.ui.TextStyle
+import org.openplay.core.reach.ReachTarget
+import org.openplay.core.reach.ReachWording
 import org.openplay.core.sender.ReceiverTarget
 
 /**
  * "Share screen" (#190, #192), phone build only: pick a receiver found on the
  * network, or type an address (then the code is the only check, and the page
- * says so); "Share phone sound" (off by default, Android 10+), "Stop after";
+ * says so), or "Reach ID..." for a receiver on another network (EXPERIMENTAL:
+ * the ID, the relay, an optional STUN server, one cast); "Share phone sound" (off by default, Android 10+), "Stop after";
  * then Android's own screen-capture dialog, every time (no stored token). While
  * the receiver shows a code, a field takes it; Stop ends the share.
  */
@@ -150,11 +155,59 @@ class ShareActivity : Activity() {
         })
         kit.put(typed, kit.label(TextStyle.MUTED, "A receiver added by address is not checked by its certificate: the code shown on it is the check."))
         kit.put(choose, typed, 16)
+        kit.put(choose, reachCard(), 16)
         kit.put(column, choose, 16)
 
         setContentView(kit.page(column))
         browser = NsdBrowser(this, ::showReceivers)
         if (BuildConfig.DEBUG) TestTone.fromIntent(intent)?.let { tone = it.also(TestTone::start) }
+    }
+
+    /** "Reach ID...": closed till asked for. Nothing is filled in by the app, and nothing typed is saved. */
+    private fun reachCard(): LinearLayout {
+        val card = kit.card()
+        val form = kit.stack().apply { visibility = View.GONE }
+        kit.put(card, kit.button("Reach ID...") { form.visibility = if (form.visibility == View.VISIBLE) View.GONE else View.VISIBLE }, 0)
+        kit.put(card, form)
+        form.addView(kit.label(TextStyle.SECTION, "Cast with a Reach ID (EXPERIMENTAL)"))
+        kit.put(form, kit.label(TextStyle.MUTED, ReachWording.SENDER_NOTICE))
+        fun field(hint: String, type: Int) = kit.field(hint).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or type
+            // Out of the saved state and of autofill; the ID is for one cast.
+            isSaveEnabled = false
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        }.also { kit.put(form, it) }
+        // A "password" keyboard learns nothing and suggests nothing, and the text stays readable.
+        val id = field("Reach ID, XXXX-XXXX-XXX", InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)
+        val relay = field("Relay address", InputType.TYPE_TEXT_VARIATION_URI)
+        val stun = field("STUN server, none if empty", InputType.TYPE_TEXT_VARIATION_URI)
+        val problem = kit.label(TextStyle.WARNING).apply { visibility = View.GONE }
+        kit.put(form, problem)
+        fun tell(text: String?) {
+            problem.text = text.orEmpty()
+            problem.visibility = if (text == null) View.GONE else View.VISIBLE
+        }
+        id.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) = Unit
+
+            override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) = Unit
+
+            override fun afterTextChanged(s: Editable) = tell(ReachWording.MISTYPED.takeIf { ReachWording.mistyped(s.toString()) })
+        })
+        kit.put(
+            form,
+            kit.button("Cast once", ButtonStyle.PRIMARY) {
+                val target = try {
+                    ReachTarget.typed(relay.text.toString(), id.text.toString(), stun.text.toString())
+                } catch (e: IllegalArgumentException) {
+                    tell(e.message)
+                    return@button
+                }
+                id.text.clear()
+                share(ReceiverTarget.Reach(target))
+            },
+        )
+        return card
     }
 
     override fun onStart() {

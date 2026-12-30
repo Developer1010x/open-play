@@ -6,6 +6,7 @@ import android.os.Bundle
 import org.openplay.app.airplay.AirPlayActivity
 import org.openplay.app.receive.ReceiverActivityHelper
 import org.openplay.app.notices.NoticeMenu
+import org.openplay.app.reach.ReachActivity
 import org.openplay.app.share.ShareActivity
 import org.openplay.R
 
@@ -23,6 +24,8 @@ class MainActivity : Activity() {
             R.string.share_title to { startActivity(Intent(this, ShareActivity::class.java)) },
             R.string.notices_title to { NoticeMenu.open(this) },
         ),
+        // Receiving through a relay (#200) is the phone's only; the board has no page for it.
+        openReach = { startActivity(Intent(this, ReachActivity::class.java)) },
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
