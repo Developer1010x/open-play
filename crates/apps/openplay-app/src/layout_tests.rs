@@ -545,6 +545,41 @@ fn allow_stays_where_it_is_whatever_else_happens() {
     }
 }
 
+/// The code is typed on the Share page, so every other page leads there.
+#[test]
+fn a_code_to_type_is_said_on_every_other_page() {
+    const SAYS: &str = "The other screen shows a code";
+    for page in [Page::Welcome, Page::Receive, Page::RemoteView] {
+        let mut drawn = Drawn::new(Scene::Code, SIZES[0], 1.0, true, TextSize::Normal);
+        drawn.app.page = page;
+        drawn.frame(Vec::new());
+        drawn.frame(Vec::new());
+        assert!(place(&drawn, SAYS).is_some(), "{page:?}");
+        drawn.app.page = Page::Share;
+        drawn.frame(Vec::new());
+        assert!(place(&drawn, SAYS).is_none());
+    }
+    // Over a video that fills the screen there are no tabs, but it is said too.
+    for (scene, asks, said) in [
+        (Scene::Code, false, true),
+        (Scene::Code, true, false),
+        (Scene::TwoCasts, false, false),
+    ] {
+        let mut drawn = Drawn::new(scene, SIZES[0], 1.0, true, TextSize::Normal);
+        drawn.app.page = Page::Receive;
+        drawn.app.device_asks = asks;
+        for _ in 0..2 {
+            let app = &mut drawn.app;
+            let full = drawn.ctx.run(Default::default(), |ctx| app.over_video(ctx));
+            drawn.texts.clear();
+            for shape in full.shapes {
+                take_texts(&shape.shape, shape.clip_rect, &mut drawn.texts);
+            }
+        }
+        assert_eq!(place(&drawn, SAYS).is_some(), said, "{scene:?} {asks}");
+    }
+}
+
 /// Tab goes to every control that can be used, and each says its name to a screen
 /// reader when it is reached.
 #[test]

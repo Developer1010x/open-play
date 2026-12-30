@@ -332,6 +332,12 @@ impl App {
         {
             self.page = Page::Share;
         }
+        if self.page != Page::Share
+            && self.sender.wants_code()
+            && ui.button("The other screen shows a code — show").clicked()
+        {
+            self.page = Page::Share;
+        }
         let to = program_waits_behind(
             self.page,
             self.local_send.has_question(),
@@ -347,6 +353,23 @@ impl App {
                 self.page = page;
             }
         }
+    }
+
+    /// The same buttons over a video that fills the screen, where there are no tabs.
+    /// Not while the receiver asks something: nothing may lie over that.
+    fn over_video(&mut self, ctx: &egui::Context) {
+        let waits = self.sender.wants_code() || self.sender.link_waits();
+        if !waits || self.device_asks {
+            return;
+        }
+        // On the left: in the middle and on the right the receiver says who
+        // controls this computer.
+        egui::Area::new(egui::Id::new("waits-over-video"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::LEFT_TOP, egui::vec2(16.0, 16.0))
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| self.waiting_device(ui));
+            });
     }
 
     /// The very first page: which of the two things OpenPlay is for.
@@ -491,6 +514,9 @@ impl App {
                 Some(receiver) => receive(receiver, ctx),
                 None => self.start_page(ctx),
             },
+        }
+        if fullscreen_video {
+            self.over_video(ctx);
         }
         // Whoever opened it: the welcome page, a tab, the status icon or a key.
         if let Some(page) = self.page.id() {
