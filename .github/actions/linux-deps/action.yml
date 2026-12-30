@@ -141,11 +141,13 @@ runs:
         # package".
         #
         # The install bound is 600s, not the 420s it was before opencv came
-        # back. Worst case here is 3*180 + 3*600 = 39 minutes, which is why the
-        # jobs that call this action allow at least 45; if a job's
-        # timeout-minutes drops below that, a genuine apt failure gets reported
-        # as a job timeout instead of as the ::error:: at the bottom of this
-        # script.
+        # back. Worst case here is 3*180 + 3*600 s of apt, 2*180 s of
+        # `dpkg --configure -a` if install attempts were cut off, 120 s of
+        # sleeps and up to 300 s of the lock wait above: about 52 minutes.
+        # That is more than the 45 minutes of the shortest jobs that call
+        # this action, so when everything fails as slowly as it can, the job
+        # timeout reports it and not the ::error:: at the bottom of this
+        # script. An ordinary apt failure is far quicker and gets the ::error::.
         updated=
         for attempt in 1 2 3; do
           if sudo -E timeout 180 apt-get update -o Acquire::Retries=3; then
@@ -160,12 +162,31 @@ runs:
         fi
 
         for attempt in 1 2 3; do
-          if sudo -E timeout 600 apt-get install -y --no-install-recommends \
+          # `-k 10`: a maintainer script that ignores the first signal would
+          # keep dpkg, and its lock, alive past the bound. `--fix-broken` and
+          # the lock wait are for the attempt after a cut-off one: packages may
+          # be unpacked with their dependencies missing, and the cut-off dpkg
+          # may need a moment to let go of the lock.
+          if sudo -E timeout -k 10 600 apt-get install -y --no-install-recommends \
+              --fix-broken \
               -o Acquire::Retries=3 \
+              -o DPkg::Lock::Timeout=60 \
               "${packages[@]}"; then
             exit 0
           fi
           echo "apt-get install failed (attempt $attempt/3), retrying..."
+          # An install that was cut off (by the `timeout` above, or by the
+          # runner) leaves packages unpacked and not configured. Every later
+          # apt-get then stops at once with "dpkg was interrupted, you must
+          # manually run 'sudo dpkg --configure -a'", so the retries could
+          # never succeed: on 29 Dec 2026 a job failed all three attempts that
+          # way. Finish the configuring first. Its own failure is not fatal;
+          # the next install attempt is what decides.
+          # Not after the last attempt: nothing would use the result.
+          if [ "$attempt" -lt 3 ]; then
+            sudo -E timeout -k 10 180 dpkg --configure -a \
+              || echo "::warning::dpkg --configure -a did not finish cleanly."
+          fi
           sleep $((attempt * 10))
         done
 
