@@ -52,13 +52,15 @@ impl LinkCard {
         receiver: &str,
         offer: &LinkOffer,
         via_internet: bool,
+        controlled: bool,
     ) -> Option<bool> {
         let (pass, now) = (ui.ctx().cumulative_pass_nr(), Instant::now());
         let armed = self.armed(key, offer.id, pass, now);
         if !armed {
             ui.ctx().request_repaint_after(theme::ARM_AFTER);
         }
-        let drawn = ui.scope(|ui| link_question(ui, receiver, offer, via_internet, armed));
+        let drawn =
+            ui.scope(|ui| link_question(ui, receiver, offer, via_internet, armed, controlled));
         let in_view = in_view(drawn.response.rect, ui.clip_rect());
         self.drawn(key, offer.id, pass, in_view, now);
         drawn.inner
@@ -101,7 +103,7 @@ impl SenderApp {
         let via_internet = cast.control.via_internet();
         let answer = self
             .link_card
-            .draw(ui, key, &cast.name, offer, via_internet);
+            .draw(ui, key, &cast.name, offer, via_internet, self.controlled);
         if let Some(open) = answer {
             cast.control.pick_up().answer(offer.id, open);
         }
@@ -117,13 +119,24 @@ fn in_view(card: egui::Rect, clip: egui::Rect) -> bool {
     end && (clip.y_range().contains(card.top()) || card.height() > clip.height())
 }
 
-/// Draws one waiting link. Gives the answer when a button is pressed.
+/// Says why Open and "Send link" are dead.
+fn locked_note(ui: &mut egui::Ui) {
+    ui.label(
+        RichText::new("Locked while another device controls this computer.")
+            .small()
+            .color(theme::MUTED),
+    );
+}
+
+/// Draws one waiting link. Gives the answer when a button is pressed. While
+/// this computer is `controlled` by another device, only Dismiss works.
 fn link_question(
     ui: &mut egui::Ui,
     receiver: &str,
     offer: &LinkOffer,
     via_internet: bool,
     armed: bool,
+    controlled: bool,
 ) -> Option<bool> {
     let mut answer = None;
     let height = ui.clip_rect().height();
@@ -149,11 +162,15 @@ fn link_question(
                     (theme::Mark::Check, "Open", theme::SUCCESS, true),
                     (theme::Mark::Cross, "Dismiss", theme::DANGER, false),
                 ] {
-                    if theme::marked_button(ui, mark, text, fill, size, armed).clicked() {
+                    let alive = armed && !(open && controlled);
+                    if theme::marked_button(ui, mark, text, fill, size, alive).clicked() {
                         answer = Some(open);
                     }
                 }
             });
+            if controlled {
+                locked_note(ui);
+            }
         });
     });
     answer
@@ -161,7 +178,7 @@ fn link_question(
 
 /// The Pick Up line of one cast card. Never drawn for a session for files
 /// only.
-pub(super) fn link_row(ui: &mut egui::Ui, control: &CastControl) {
+pub(super) fn link_row(ui: &mut egui::Ui, control: &CastControl, controlled: bool) {
     let possible = control.files_possible();
     let status = control.pick_up().status().clone();
     if !possible && status == LinkShare::Off {
@@ -207,7 +224,10 @@ pub(super) fn link_row(ui: &mut egui::Ui, control: &CastControl) {
             let mut draft = control.pick_up().take_draft();
             let checked = validate_link(draft.trim());
             let refusal = checked.as_ref().err().map(|e| e.reason());
-            let send = theme::link_entry(ui, &mut draft, MAX_LINK_CHARS, refusal, false);
+            let send = theme::link_entry(ui, &mut draft, MAX_LINK_CHARS, refusal, controlled);
+            if controlled {
+                locked_note(ui);
+            }
             // Checked again: this frame's typing is in `draft` now.
             match validate_link(draft.trim()) {
                 Ok(link) if send => control.pick_up().send(link),
@@ -281,16 +301,10 @@ mod tests {
         texts.collect()
     }
 
-    /// Clicks the button `text` and gives what the question answered.
-    fn click(offer: &LinkOffer, text: &str, armed: bool) -> Option<bool> {
+    /// Clicks the button `text` in what `draw` draws.
+    fn click_in(text: &str, mut draw: impl FnMut(&mut egui::Ui)) {
         let ctx = egui::Context::default();
-        let mut answer = None;
-        let mut draw = |events| {
-            frame(&ctx, events, |ui| {
-                answer = link_question(ui, "Board", offer, false, armed).or(answer)
-            })
-        };
-        let texts = draw(vec![]);
+        let texts = frame(&ctx, vec![], &mut draw);
         let at = texts.iter().find(|(t, _)| t == text).unwrap().1 + egui::vec2(4.0, 4.0);
         let button = |pressed| egui::Event::PointerButton {
             pos: at,
@@ -298,26 +312,51 @@ mod tests {
             pressed,
             modifiers: egui::Modifiers::NONE,
         };
-        draw(vec![egui::Event::PointerMoved(at)]);
-        draw(vec![button(true)]);
-        draw(vec![button(false)]);
+        for event in [egui::Event::PointerMoved(at), button(true), button(false)] {
+            frame(&ctx, vec![event], &mut draw);
+        }
+    }
+
+    /// Clicks the button `text` and gives what the question answered.
+    fn click(offer: &LinkOffer, text: &str, armed: bool, controlled: bool) -> Option<bool> {
+        let mut answer = None;
+        click_in(text, |ui| {
+            answer = link_question(ui, "Board", offer, false, armed, controlled).or(answer)
+        });
         answer
     }
 
     #[test]
     fn the_buttons_are_dead_until_armed_and_the_host_is_shown() {
         let offer = &offers(&["https://xn--pple-43d.com/login"])[0];
-        assert_eq!(click(offer, "Open", false), None);
-        assert_eq!(click(offer, "Dismiss", false), None);
-        assert_eq!(click(offer, "Open", true), Some(true));
-        assert_eq!(click(offer, "Dismiss", true), Some(false));
+        assert_eq!(click(offer, "Open", false, false), None);
+        assert_eq!(click(offer, "Dismiss", false, false), None);
+        assert_eq!(click(offer, "Open", true, false), Some(true));
+        assert_eq!(click(offer, "Dismiss", true, false), Some(false));
 
         let texts = frame(&egui::Context::default(), vec![], |ui| {
-            link_question(ui, "Board", offer, false, false);
+            link_question(ui, "Board", offer, false, false, false);
         });
         let has = |words: &str| texts.iter().any(|(t, _)| t.contains(words));
         assert!(texts.iter().any(|(t, _)| t == "xn--pple-43d.com"));
         assert!(has("https://xn--pple-43d.com/login") && has("may imitate"));
+    }
+
+    /// A device that controls this computer could press them itself.
+    #[test]
+    fn open_and_send_are_locked_while_another_device_controls() {
+        let offer = &offers(&["https://example.org/"])[0];
+        assert_eq!(click(offer, "Open", true, true), None);
+        assert_eq!(click(offer, "Dismiss", true, true), Some(false));
+
+        for controlled in [false, true] {
+            let control = CastControl::new(None);
+            control.set_files_possible(true);
+            control.pick_up().set_status(LinkShare::On);
+            control.pick_up().keep_draft("https://example.org/".into());
+            click_in("Send link", |ui| link_row(ui, &control, controlled));
+            assert_eq!(control.pick_up().take_to_send().is_none(), controlled);
+        }
     }
 
     #[test]
@@ -325,7 +364,7 @@ mod tests {
         let offer = &offers(&["https://example.org/"])[0];
         for via_internet in [false, true] {
             let texts = frame(&egui::Context::default(), vec![], |ui| {
-                link_question(ui, "Board", offer, via_internet, false);
+                link_question(ui, "Board", offer, via_internet, false, false);
             });
             let said = texts.iter().any(|(t, _)| t.contains("through a relay"));
             assert_eq!(said, via_internet);
@@ -367,7 +406,7 @@ mod tests {
                     egui::ScrollArea::vertical()
                         .vertical_scroll_offset(offset)
                         .show(ui, |ui| {
-                            card.draw(ui, "a", "Board", offer, false);
+                            card.draw(ui, "a", "Board", offer, false, false);
                             ui.add_space(3000.0);
                         });
                 });
@@ -401,7 +440,7 @@ mod tests {
         control.pick_up().set_status(LinkShare::On);
         control.pick_up().keep_draft("javascript:alert(1)".into());
         let ctx = egui::Context::default();
-        let texts = frame(&ctx, vec![], |ui| link_row(ui, &control));
+        let texts = frame(&ctx, vec![], |ui| link_row(ui, &control, false));
         assert!(texts
             .iter()
             .any(|(t, _)| t.starts_with("This cannot be sent")));
@@ -410,7 +449,7 @@ mod tests {
 
         // Over a relay the card says that links cross the internet.
         control.set_via_internet(true);
-        let texts = frame(&ctx, vec![], |ui| link_row(ui, &control));
+        let texts = frame(&ctx, vec![], |ui| link_row(ui, &control, false));
         assert!(texts.iter().any(|(t, _)| t.contains("cross the internet")));
     }
 }

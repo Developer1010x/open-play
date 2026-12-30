@@ -266,6 +266,12 @@ impl ReceiverWindow {
             || question::apple(&self.apple_rx.view()).is_some()
     }
 
+    /// Whether another device controls this computer now: what the "being
+    /// controlled" indicator shows.
+    pub fn is_controlled(&self) -> bool {
+        self.phone_view().input.is_some()
+    }
+
     /// Work which may not wait for a page to be drawn: the iPhone and Mac
     /// receiver counts wrong codes and changes its code here. Called by
     /// [`eframe::App::update`] on every frame, and by the PC app on every

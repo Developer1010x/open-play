@@ -315,6 +315,9 @@ impl eframe::App for App {
         if let Some(receiver) = &mut self.receiver {
             receiver.poll_background(ctx);
         }
+        let receiver = self.receiver.as_ref();
+        self.sender
+            .set_controlled(receiver.is_some_and(ReceiverWindow::is_controlled));
         self.handle_shortcuts(ctx);
 
         let fullscreen_video = self.page == Page::Receive

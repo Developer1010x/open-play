@@ -80,7 +80,7 @@ impl SenderApp {
                     super::files::files_row(ui, &cast.control, self.tokio_rt.handle());
                     super::clipboard::clipboard_row(ui, &cast.control, reading);
                     ui.push_id(("pick-up", &cast.key), |ui| {
-                        super::link::link_row(ui, &cast.control);
+                        super::link::link_row(ui, &cast.control, self.controlled);
                     });
                 } else if cast.control.files_possible() && !cast.control.files_queued() {
                     // Till the receiver has let us in, the line above says

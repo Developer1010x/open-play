@@ -68,6 +68,8 @@ pub struct SenderApp {
     clipboard_arrived: Option<theme::Notice>,
     /// Pick Up: which receiver's link is in view, and since when.
     link_card: link::LinkCard,
+    /// Another device moves this computer's pointer now (`set_controlled`).
+    controlled: bool,
     /// Set when we paused the Wi-Fi Direct Find scan, so that we resume only a
     /// scan which we paused. Linux only, same as `wifi_direct`, which controls
     /// wpa_supplicant over D-Bus.
@@ -242,6 +244,7 @@ impl SenderApp {
             status: "Searching for receivers...".to_string(),
             clipboard_arrived: None,
             link_card: Default::default(),
+            controlled: false,
             casts: Vec::new(),
             #[cfg(target_os = "linux")]
             p2p_discovery_paused: false,
@@ -277,6 +280,13 @@ impl SenderApp {
         self.poll_status();
         self.poll_quick_send();
         self.media.poll();
+    }
+
+    /// Says whether another device controls this computer now, as the
+    /// receiver of the combined app knows. While it does, no link is opened
+    /// or sent from this page: the click may be that device's.
+    pub fn set_controlled(&mut self, controlled: bool) {
+        self.controlled = controlled;
     }
 
     /// Tells if anything is being shared now. Sending files without a cast
