@@ -104,6 +104,9 @@ printer stays in other computers' lists until its records run out.
 - The spool folder is owner-only on Linux and macOS. On Windows it has the
   permissions of the place the caller chose for it.
 - A saved file is owner-only (0600) on Linux and macOS, like a Quick Send file.
+- A file is closed before it is deleted or given its name, because Windows
+  may refuse either on a file that is open. That has never run on Windows,
+  and there is no test for it.
 - Saving uses a hard link, as Quick Send does, so a Downloads folder on a disk
   with no hard links (FAT, exFAT) cannot be saved to: `accept` fails and the
   job is gone.
