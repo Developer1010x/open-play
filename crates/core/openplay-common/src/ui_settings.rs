@@ -18,6 +18,7 @@ pub struct UiSettings<'a> {
     /// `None`: not changed in this session, so the file keeps its value.
     pub reduce_motion: Option<bool>,
     pub icon_colour: Option<&'a str>,
+    pub local_send_enabled: Option<bool>,
     /// Only the actions changed in this session: their name, and their keys,
     /// or `None` to go back to the default. Every other entry stays as it is,
     /// so two programs running at once do not undo each other.
@@ -72,6 +73,9 @@ pub fn save_ui_settings(path: &Path, settings: &UiSettings) -> Result<(), OpenPl
     }
     if let Some(colour) = settings.icon_colour {
         set(doc.as_table_mut(), "icon_colour", colour);
+    }
+    if let Some(on) = settings.local_send_enabled {
+        set(doc.as_table_mut(), "local_send_enabled", on);
     }
 
     if !settings.shortcuts.is_empty() {
