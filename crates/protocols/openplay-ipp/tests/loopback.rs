@@ -67,7 +67,7 @@ impl Fixture {
     fn asked(&self) -> Option<JobId> {
         match &*self.state.borrow() {
             State::Asked(question) => Some(question.id),
-            State::Free => None,
+            _ => None,
         }
     }
 
@@ -81,7 +81,7 @@ impl Fixture {
         let state = self.state.wait_for(|s| matches!(s, State::Asked(_))).await;
         match &*state.unwrap() {
             State::Asked(question) => question.clone(),
-            State::Free => unreachable!(),
+            _ => unreachable!(),
         }
     }
 
@@ -694,6 +694,9 @@ async fn hostile_ipp_requests_raise_no_question() {
         ),
     ];
     for (expected, request, document) in cases {
+        // Each on a printer of its own: a job that took the place and was
+        // given up slows its sender down, which would hide the next case.
+        let fx = Fixture::start().await;
         let response = fx.send(&request, &document).await;
         assert_eq!(
             response.code,
@@ -703,6 +706,9 @@ async fn hostile_ipp_requests_raise_no_question() {
             &document[..document.len().min(8)]
         );
         assert!(response.get(tag::JOB, "job-id").is_none());
+        fx.no_question(0);
+        assert!(fx.saved().is_empty());
+        assert!(fx.spooled().is_empty());
     }
     // Not IPP at all, under the right Content-Type.
     for garbage in [
@@ -725,7 +731,7 @@ async fn hostile_ipp_requests_raise_no_question() {
     fx.no_question(0);
     assert!(fx.saved().is_empty());
     assert!(fx.spooled().is_empty());
-    // And none of it took the place or started a cooldown.
+    // What was not even a job took no place and started no cooldown.
     assert_eq!(fx.send(&print_job("fine"), &pdf(10)).await.code, status::OK);
 }
 
@@ -748,16 +754,17 @@ async fn a_document_cut_off_on_the_way_is_deleted_and_never_asked() {
     let _ = stream.read_to_end(&mut response).await;
     drop(stream);
 
-    // The place is free once the server has seen the end.
+    // The place is free once the server has seen the end, and the sender
+    // that held it for nothing is slowed down.
     let mut code = status::BUSY;
     for _ in 0..200 {
-        code = fx.send(&ipp(op::VALIDATE_JOB), b"").await.code;
-        if code == status::OK {
+        code = fx.send(&print_job("next"), &pdf(10)).await.code;
+        if code != status::BUSY {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    assert_eq!(code, status::OK);
+    assert_eq!(code, status::NOT_ACCEPTING_JOBS);
     fx.no_question(0);
     assert!(fx.spooled().is_empty());
     assert!(fx.saved().is_empty());

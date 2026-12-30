@@ -46,6 +46,15 @@ a refused one, and no job is taken in the 5 seconds after a question was
 raised, whichever address it comes from. So a person is asked at most once
 in 5 seconds, and far less often by one address.
 
+While a job is on its way the state is `State::Receiving` with the sender's
+address, and `State::Free` when the place is free again, so the caller can
+show that the printer is taken and by whom. A job that is given up (a
+document that is not PDF or JPEG, a connection that went away, a document not
+complete in 5 minutes, a Create-Job with no document after 30 seconds) gives
+its sender the same cooldown as a refusal. What is left: one device that
+sends a real document slowly can hold the one place for up to 5 minutes, then
+waits out a cooldown of at most 2 minutes, and can do it again.
+
 Not wired into the receiver or the app yet: no OpenPlay program starts a
 `PrintInbox`. The caller has to keep it off until a person turns it on.
 
@@ -59,7 +68,9 @@ Not wired into the receiver or the app yet: no OpenPlay program starts a
   link-local one): a device picks the rest of an IPv6 address as it likes.
 - Request head 8 KiB, IPP attributes 64 KiB and 256 values, body 64 MiB,
   10 s for a head, 30 s for the IPP attributes, 30 s without a byte,
-  10 minutes for a whole document.
+  5 minutes for a whole document (64 MiB at 2 Mbit/s takes 4 minutes 28
+  seconds; a slower sender with a document that large is cut off), 30 s
+  between Create-Job and the start of its document.
 - Refused before any IPP is read: every method but POST, every Content-Type
   but `application/ipp`, a request with `Origin`, `Referer`, `Cookie` or a
   `Sec-Fetch-*` header, a `Host` that is neither an IP address nor the

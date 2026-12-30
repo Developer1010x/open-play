@@ -29,7 +29,9 @@ use tracing::{info, warn};
 
 use crate::advertise::Advertiser;
 use crate::attr::{op, status, tag, Message};
-use crate::gate::{Format, Gate, Held, JobError, JobId, JobState, Origin, Refused, State};
+use crate::gate::{
+    Format, Gate, Held, JobError, JobId, JobState, Origin, Refused, State, CREATE_WAIT,
+};
 use crate::http::{Body, Conn, HttpError, RawHead};
 use crate::name::file_name;
 use crate::printer::{requested, BadName, Printer, JPEG, PATH, PDF};
@@ -41,7 +43,9 @@ pub const MAX_CONNECTIONS: usize = 16;
 pub const MAX_CONNECTIONS_PER_ADDRESS: usize = 4;
 /// A document that has not arrived in full after this long is given up, so
 /// that a sender who sends a byte now and then cannot hold the one place.
-pub const DOCUMENT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// The largest document, 64 MiB, takes 4 minutes 28 seconds at 2 Mbit/s;
+/// a sender slower than that with a document that large is cut off.
+pub const DOCUMENT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 /// What the caller decides.
 #[derive(Debug, Clone)]
@@ -114,7 +118,8 @@ impl PrintInbox {
     /// logged and is not an error: see [`PrintInbox::is_advertised`].
     ///
     /// The receiver always holds what to show now. While it is
-    /// [`State::Asked`], show the question to a person and call
+    /// [`State::Receiving`], a job is on its way and holds the one place;
+    /// there is nothing to answer. While it is [`State::Asked`], show the question to a person and call
     /// [`PrintInbox::accept`] or [`PrintInbox::refuse`] with their answer;
     /// never answer for them. When it leaves that state without an answer,
     /// the sender took the job back: take the question away. If every
@@ -356,7 +361,7 @@ async fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
 }
 
 /// Serves requests on one connection until it ends or one is refused.
-async fn serve<S: AsyncRead + AsyncWrite + Unpin>(shared: &Shared, ip: Origin, stream: S) {
+async fn serve<S: AsyncRead + AsyncWrite + Unpin>(shared: &Arc<Shared>, ip: Origin, stream: S) {
     let mut conn = Conn::new(stream);
     loop {
         match request(shared, ip, &mut conn).await {
@@ -384,7 +389,7 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(shared: &Shared, ip: Origin, s
 
 /// One request and its response. `Ok(true)`: the connection can go on.
 async fn request<S: AsyncRead + AsyncWrite + Unpin>(
-    shared: &Shared,
+    shared: &Arc<Shared>,
     ip: Origin,
     conn: &mut Conn<S>,
 ) -> Result<bool, HttpError> {
@@ -455,7 +460,7 @@ fn declared_format(request: &Message) -> Result<Option<Format>, u16> {
 
 /// Does what the request asks, fills `response`, and returns its status.
 async fn operation<S: AsyncRead + AsyncWrite + Unpin>(
-    shared: &Shared,
+    shared: &Arc<Shared>,
     ip: Origin,
     request: &Message,
     first: Vec<u8>,
@@ -505,6 +510,12 @@ async fn operation<S: AsyncRead + AsyncWrite + Unpin>(
             let reserved = shared.gate().reserve(ip, now, false);
             match reserved {
                 Ok(id) => {
+                    // The place is given back if no document follows.
+                    let waiting = shared.clone();
+                    tokio::spawn(async move {
+                        tokio::time::sleep(CREATE_WAIT).await;
+                        waiting.gate().expire_created(id, Instant::now());
+                    });
                     job_group(response, id, JobState::Incoming);
                     status::OK
                 }
@@ -522,7 +533,7 @@ async fn operation<S: AsyncRead + AsyncWrite + Unpin>(
             let declared = match declared_format(request) {
                 Ok(declared) => declared,
                 Err(code) => {
-                    shared.gate().abort(id);
+                    shared.gate().abort(id, Instant::now());
                     return code;
                 }
             };
@@ -581,7 +592,7 @@ async fn operation<S: AsyncRead + AsyncWrite + Unpin>(
 /// Receives the document of job `id` into the spool and raises the question.
 #[allow(clippy::too_many_arguments)]
 async fn receive<S: AsyncRead + AsyncWrite + Unpin>(
-    shared: &Shared,
+    shared: &Arc<Shared>,
     ip: Origin,
     id: JobId,
     request: &Message,
@@ -601,7 +612,7 @@ async fn receive<S: AsyncRead + AsyncWrite + Unpin>(
     let (path, format, size) = match spooled {
         Ok(spooled) => spooled,
         Err(code) => {
-            shared.gate().abort(id);
+            shared.gate().abort(id, Instant::now());
             info!(address = %ip.address, "print job not taken");
             return code;
         }
@@ -616,8 +627,9 @@ async fn receive<S: AsyncRead + AsyncWrite + Unpin>(
         name: file_name(job_name, format, SystemTime::now()),
     };
     if shared.state.is_closed() {
-        // Nobody is there to be asked, so nobody can accept it.
-        shared.gate().abort(id);
+        // Nobody is there to be asked, so nobody can accept it. Not the
+        // sender's doing: no cooldown.
+        let _ = shared.gate().cancel(id, ip, Instant::now());
         shared.spool.remove(&path);
         return status::INTERNAL_ERROR;
     }
@@ -638,7 +650,7 @@ async fn receive<S: AsyncRead + AsyncWrite + Unpin>(
 /// Writes the document to a new spool file. The kind is told from the first
 /// bytes before anything is written; the rest is copied and never looked at.
 async fn spool_document<S: AsyncRead + AsyncWrite + Unpin>(
-    shared: &Shared,
+    shared: &Arc<Shared>,
     id: JobId,
     declared: Option<Format>,
     first: Vec<u8>,
@@ -690,5 +702,110 @@ async fn spool_document<S: AsyncRead + AsyncWrite + Unpin>(
             shared.spool.remove(&path);
             Err(code)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::attr::{Attr, Value};
+    use tokio::io::{duplex, AsyncReadExt, DuplexStream};
+
+    /// The inside of a Print Inbox with no listener: the tests hand `serve`
+    /// one end of an in-memory connection, under a clock they control.
+    fn shared(dirs: &Path) -> (Arc<Shared>, watch::Receiver<State>) {
+        fs::create_dir(dirs.join("save")).unwrap();
+        let (state, receiver) = watch::channel(State::Free);
+        let shared = Shared {
+            gate: Mutex::new(Gate::new(Duration::ZERO)),
+            spool: Spool::open(&dirs.join("spool")).unwrap(),
+            save_dir: dirs.join("save"),
+            printer: Printer::new("Test", [7; 16], 631, &[PDF, JPEG]).unwrap(),
+            state,
+            started: Instant::now(),
+            per_address: Mutex::new(HashMap::new()),
+        };
+        (Arc::new(shared), receiver)
+    }
+
+    fn sender() -> Origin {
+        Origin::of(SocketAddr::from(([192, 168, 1, 9], 50_000)))
+    }
+
+    fn connect(shared: &Arc<Shared>) -> (DuplexStream, JoinHandle<()>) {
+        let (client, server) = duplex(64 * 1024);
+        let shared = shared.clone();
+        let serving = tokio::spawn(async move { serve(&shared, sender(), server).await });
+        (client, serving)
+    }
+
+    /// The head of a request whose body is `length` bytes.
+    fn head(length: usize) -> Vec<u8> {
+        format!(
+            "POST /ipp/print HTTP/1.1\r\nHost: 192.168.1.20\r\n\
+             Content-Type: application/ipp\r\nContent-Length: {length}\r\n\r\n"
+        )
+        .into_bytes()
+    }
+
+    fn spooled(dirs: &Path) -> usize {
+        fs::read_dir(dirs.join("spool")).unwrap().count()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_made_job_with_no_document_gives_the_place_back_by_itself() {
+        let dirs = tempfile::tempdir().unwrap();
+        let (shared, state) = shared(dirs.path());
+        let (mut client, _serving) = connect(&shared);
+        let body = Message::new([2, 0], op::CREATE_JOB, 1).encode();
+        client.write_all(&head(body.len())).await.unwrap();
+        client.write_all(&body).await.unwrap();
+        let mut answer = [0u8; 1024];
+        assert!(client.read(&mut answer).await.unwrap() > 0);
+
+        let receiving = State::Receiving {
+            address: sender().address,
+        };
+        assert_eq!(*state.borrow(), receiving);
+        tokio::time::sleep(CREATE_WAIT - Duration::from_secs(1)).await;
+        assert_eq!(*state.borrow(), receiving);
+        // No other request comes: the place is given back all the same.
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(*state.borrow(), State::Free);
+        assert!(shared.gate().in_cooldown(sender(), Instant::now()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_document_that_drips_in_is_given_up_at_the_deadline() {
+        let dirs = tempfile::tempdir().unwrap();
+        let (shared, mut state) = shared(dirs.path());
+        let (mut client, _serving) = connect(&shared);
+        let mut request = Message::new([2, 0], op::PRINT_JOB, 1);
+        request.push(Attr::new("job-name", Value::name("slow")));
+        let attributes = request.encode();
+        client
+            .write_all(&head(attributes.len() + 10_000_000))
+            .await
+            .unwrap();
+        client.write_all(&attributes).await.unwrap();
+        client.write_all(b"%PDF-1.7\n").await.unwrap();
+        let started = tokio::time::Instant::now();
+        let _drip = tokio::spawn(async move {
+            // A byte every 10 s: never idle for long, never finished.
+            loop {
+                tokio::time::sleep(Duration::from_secs(10)).await;
+                if client.write_all(b"x").await.is_err() {
+                    return;
+                }
+            }
+        });
+        let receiving = |s: &State| matches!(s, State::Receiving { .. });
+        state.wait_for(receiving).await.unwrap();
+        assert_eq!(spooled(dirs.path()), 1);
+        state.wait_for(|s| *s == State::Free).await.unwrap();
+        assert_eq!(started.elapsed(), DOCUMENT_TIMEOUT);
+        assert_eq!(shared.gate().questions(), 0);
+        assert_eq!(spooled(dirs.path()), 0);
+        assert!(shared.gate().in_cooldown(sender(), Instant::now()));
     }
 }

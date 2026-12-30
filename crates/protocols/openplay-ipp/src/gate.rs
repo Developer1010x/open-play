@@ -205,8 +205,11 @@ pub enum Refused {
 /// What the Print Inbox is doing: the one thing the caller has to show.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum State {
-    /// No job waits.
+    /// The one place is free.
     Free,
+    /// A job from `address` holds the place and is not here in full yet.
+    /// Other jobs are turned away meanwhile. Nothing to answer.
+    Receiving { address: IpAddr },
     /// A job waits for a person's answer.
     Asked(Question),
 }
@@ -287,7 +290,10 @@ impl Gate {
                 size: held.size,
                 name: held.name.clone(),
             }),
-            _ => State::Free,
+            Some(slot) => State::Receiving {
+                address: slot.address.address,
+            },
+            None => State::Free,
         }
     }
 
@@ -332,7 +338,7 @@ impl Gate {
         self.would_take(ip, now)?;
         // Only a job that was made and then left alone can still be here.
         if let Some(stale) = self.slot.take() {
-            self.remember(stale.id, stale.address, JobState::Aborted);
+            self.give_up(stale, now);
         }
         self.last_id = if self.last_id == i32::MAX {
             1
@@ -392,13 +398,34 @@ impl Gate {
     }
 
     /// Receiving the job failed. Does nothing to a job that is already asked.
-    pub fn abort(&mut self, id: JobId) {
+    ///
+    /// The sender held the one place for nothing, so it gets the same
+    /// cooldown as a refused one: without it, a device could keep the place
+    /// by sending one bad or unfinished job after another.
+    pub fn abort(&mut self, id: JobId, now: Instant) {
         if let Some(slot) = self
             .slot
             .take_if(|s| s.id == id && !matches!(s.phase, Phase::Asked(_)))
         {
-            self.remember(slot.id, slot.address, JobState::Aborted);
+            self.give_up(slot, now);
         }
+    }
+
+    /// [`CREATE_WAIT`] is over for job `id`: if it was made and its document
+    /// has still not started to arrive, it gives the place up, with a
+    /// cooldown for its sender.
+    pub fn expire_created(&mut self, id: JobId, now: Instant) {
+        if let Some(slot) = self
+            .slot
+            .take_if(|s| s.id == id && matches!(s.phase, Phase::Created { .. }))
+        {
+            self.give_up(slot, now);
+        }
+    }
+
+    fn give_up(&mut self, slot: Slot, now: Instant) {
+        self.remember(slot.id, slot.address, JobState::Aborted);
+        self.start_cooldown(slot.address, now);
     }
 
     /// Cancel-Job from `ip`. Only the address a job came from can cancel it.
@@ -498,7 +525,8 @@ impl Gate {
         self.cooldowns.get(&ip).is_some_and(|c| now < c.until)
     }
 
-    /// 10 s after a refusal, doubling on each repeat up to 2 minutes. An entry
+    /// 10 s after a refusal, a cancelled question or a job given up, doubling
+    /// on each repeat up to 2 minutes. An entry
     /// is forgotten after 10 minutes without a refusal. The table is capped,
     /// and a full table drops the entry which expires first (that only lifts
     /// a refusal).
@@ -672,7 +700,7 @@ mod tests {
             Err(Refused::Cooldown)
         );
         let other = gate.reserve(ip(2), now + 9 * SECOND, true).unwrap();
-        gate.abort(other);
+        gate.abort(other, now);
         assert!(gate.reserve(ip(1), now + 10 * SECOND, true).is_ok());
     }
 
@@ -726,8 +754,15 @@ mod tests {
         let now = Instant::now();
         let mut gate = Gate::new(Duration::ZERO);
         assert_eq!(gate.view(), State::Free);
-        let id = gate.reserve(ip(1), now, true).unwrap();
+        let made = gate.reserve(ip(1), now, false).unwrap();
+        let receiving = State::Receiving {
+            address: ip(1).address,
+        };
+        assert_eq!(gate.view(), receiving);
+        gate.cancel(made, ip(1), now).unwrap();
         assert_eq!(gate.view(), State::Free);
+        let id = gate.reserve(ip(1), now, true).unwrap();
+        assert_eq!(gate.view(), receiving);
         let question = gate.hold(id, held(), now).unwrap();
         assert_eq!(gate.view(), State::Asked(question));
         gate.answer(id, false, now).unwrap();
@@ -773,6 +808,56 @@ mod tests {
         *counts.entry(v6("2001:db8::1", 0)).or_insert(0) += 1;
         *counts.entry(v6("2001:db8::2", 0)).or_insert(0) += 1;
         assert_eq!(counts.len(), 1);
+    }
+
+    #[test]
+    fn a_job_given_up_slows_its_sender_down() {
+        let now = Instant::now();
+        let mut gate = Gate::new(Duration::ZERO);
+        let id = gate.reserve(ip(1), now, true).unwrap();
+        gate.abort(id, now);
+        assert!(gate.in_cooldown(ip(1), now));
+    }
+
+    #[test]
+    fn a_made_job_left_alone_slows_its_sender_down() {
+        let now = Instant::now();
+        let mut gate = Gate::new(Duration::ZERO);
+        gate.reserve(ip(1), now, false).unwrap();
+        gate.reserve(ip(2), now + CREATE_WAIT, true).unwrap();
+        assert!(gate.in_cooldown(ip(1), now + CREATE_WAIT));
+    }
+
+    #[test]
+    fn the_wait_for_a_document_ends_only_a_job_that_is_still_waiting() {
+        let now = Instant::now();
+        let mut gate = Gate::new(Duration::ZERO);
+        let made = gate.reserve(ip(1), now, false).unwrap();
+        gate.expire_created(JobId(made.0 + 1), now);
+        assert!(gate.is_busy());
+        gate.expire_created(made, now);
+        assert!(!gate.is_busy());
+        assert_eq!(gate.state(made, ip(1)), Some(JobState::Aborted));
+        assert!(gate.in_cooldown(ip(1), now));
+
+        // A job whose document came in time is left alone.
+        let made = gate.reserve(ip(2), now, false).unwrap();
+        gate.start_document(made, ip(2)).unwrap();
+        gate.expire_created(made, now);
+        assert_eq!(gate.state(made, ip(2)), Some(JobState::Incoming));
+        gate.hold(made, held(), now).unwrap();
+        gate.expire_created(made, now);
+        assert_eq!(gate.state(made, ip(2)), Some(JobState::Held));
+        assert!(!gate.in_cooldown(ip(2), now));
+    }
+
+    #[test]
+    fn a_job_cancelled_before_anyone_was_asked_starts_no_cooldown() {
+        let now = Instant::now();
+        let mut gate = Gate::new(Duration::ZERO);
+        let id = gate.reserve(ip(1), now, true).unwrap();
+        gate.cancel(id, ip(1), now).unwrap();
+        assert!(!gate.in_cooldown(ip(1), now));
     }
 
     #[test]
@@ -856,7 +941,7 @@ mod tests {
         // Nor does its late end disturb the job that took the place.
         let next = gate.reserve(ip(2), now, true).unwrap();
         assert_eq!(gate.hold(id, held(), now), None);
-        gate.abort(id);
+        gate.abort(id, now);
         assert_eq!(gate.state(next, ip(2)), Some(JobState::Incoming));
     }
 
@@ -866,7 +951,7 @@ mod tests {
         let mut gate = Gate::new(Duration::ZERO);
         let id = gate.reserve(ip(1), now, true).unwrap();
         gate.hold(id, held(), now).unwrap();
-        gate.abort(id);
+        gate.abort(id, now);
         assert_eq!(gate.state(id, ip(1)), Some(JobState::Held));
     }
 
@@ -876,7 +961,7 @@ mod tests {
         let mut gate = Gate::new(Duration::ZERO);
         for _ in 0..HISTORY + 10 {
             let id = gate.reserve(ip(1), now, true).unwrap();
-            gate.abort(id);
+            gate.cancel(id, ip(1), now).unwrap();
         }
         assert_eq!(gate.jobs(ip(1)).len(), HISTORY);
         assert_eq!(gate.state(JobId(1), ip(1)), None);
