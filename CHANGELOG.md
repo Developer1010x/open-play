@@ -62,6 +62,15 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
   banners). The Windows part has never been run on Windows by a person.
 
 ### Fixed
+
+- **"Send clipboard" pressed while the window is hidden (macOS)** (#240): the
+  text was asked for in a way that needs two more drawn frames, and macOS draws
+  a hidden window only every few seconds, so OpenPlay gave up first. A press
+  through a screen reader or switch control often meets this. On macOS and
+  Windows the clipboard is now read at the moment of the press. Found with a
+  small test program on one Mac (the text came after 4.9 s, the limit is 2 s);
+  the fix has unit tests and was not tried on Windows.
+
 - **The receiver now says when it turned a sender away for having a different OpenPlay version** (#229; unit tested, the note itself has not been looked at on a screen). Until now only the sender's window said why, and the receiver stayed on "Ready to cast". For one minute its waiting page now shows "A device with a different OpenPlay version tried to connect. Update OpenPlay on both devices." The text is fixed: nothing the sender chose is shown, since this happens before Allow.
 
 - **macOS: the "choose files" window of Quick Send no longer opens behind OpenPlay.** "Send files..." and "Send a folder..." showed it through a helper program, which is not the app in front: on one Mac on 29 December 2026 it did not come forward and could be hidden by the OpenPlay window. OpenPlay now shows the window itself (`NSOpenPanel`), so it is in front when OpenPlay is. Tried on one Mac on 29 December 2026: "Send files..." opened the window in front of OpenPlay, and a file chosen in it was offered to an Android tablet. "Send a folder..." was not tried. Linux and Windows are unchanged.
