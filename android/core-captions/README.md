@@ -1,6 +1,6 @@
 # android/core-captions
 
-Live captions on the Android receiver: the caption rules of `crates/media/openplay-captions` (text cleaning, the overlap rule, the bounded audio queue, the silence gate) and the parts the app's speech recogniser adapter needs (audio conversion, the availability rule, the controller). The adapter itself needs the Android SDK and is in the app.
+Live captions on the Android receiver: the caption rules of `crates/media/openplay-captions` (text cleaning, the overlap rule, the bounded audio queue, the silence gate) and the parts the app's speech recogniser adapter needs (audio conversion, the availability rule, the controller, the switch, the restart rule and the pipe's writer). The adapter itself needs the Android SDK and is in the app (`app/.../receive/captions`).
 
 - Kind: pure Kotlin/JVM (the `kotlin.jvm` Gradle plugin; no Android classes).
 - Depends on: `core-protocol`.
