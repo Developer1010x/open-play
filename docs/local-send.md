@@ -47,8 +47,9 @@ cargo run -p openplay-local-send --example send_files -- "Board" a.txt
 - After "Do not send" the next question must wait: 5 seconds, then twice as
   long after each refusal, up to an hour. The wait belongs to the token, so a
   new connection does not end it. It is forgotten when you make a new token,
-  switch this off, or close OpenPlay. After a question that the program took
-  back, 5 seconds.
+  switch this off, or close OpenPlay. A question that the program takes back
+  counts like a refusal if it went within 800 ms, or if it is not the first one
+  taken back since you last pressed Send. Otherwise the wait is 5 seconds.
 - The question keeps the receiver it was asked with (address and certificate),
   whatever the network announces meanwhile.
 - It is not drawn while the receiver page has a question of its own, or a code

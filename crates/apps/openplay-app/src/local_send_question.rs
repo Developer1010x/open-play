@@ -6,14 +6,9 @@
 use std::time::{Duration, Instant};
 
 use egui::{RichText, Vec2};
-use openplay_local_send::{Question, Ticket};
+use openplay_local_send::{Question, Ticket, ANSWER_AFTER};
 use openplay_sender::DiscoveredReceiver;
 use openplay_ui as theme;
-
-/// How long a question must be seen before a button works, so that a click
-/// meant for what was there before does not answer it. The same time as on
-/// the receiver (`openplay-receiver/src/window/question.rs`).
-const ARM_AFTER: Duration = Duration::from_millis(800);
 
 /// The question on screen, and what the person has seen of it.
 #[derive(Default)]
@@ -36,7 +31,7 @@ impl QuestionWindow {
 
     fn armed(&self, now: Instant) -> bool {
         self.since
-            .is_some_and(|since| now.saturating_duration_since(since) >= ARM_AFTER)
+            .is_some_and(|since| now.saturating_duration_since(since) >= ANSWER_AFTER)
     }
 
     /// Draws `question`. `Some(true)` when Send was clicked, `Some(false)` for

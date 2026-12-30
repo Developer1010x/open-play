@@ -30,6 +30,11 @@ pub(crate) const OUT_QUEUE: usize = 256;
 /// How often progress is told, at most.
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 
+/// How long a question must be seen before its buttons work. The window keeps
+/// this time (the receiver's window has the same), so that a click meant for
+/// what was there before does not answer. Here it tells a question that nobody can have answered.
+pub const ANSWER_AFTER: Duration = Duration::from_millis(800);
+
 /// The one name the refusals are counted under: they belong to the token, not
 /// to a connection.
 const TOKEN_HOLDER: &str = "local-send";
@@ -116,7 +121,9 @@ struct Client {
 }
 
 enum Phase {
-    Asked,
+    Asked {
+        since: Instant,
+    },
     Incoming {
         done: u64,
     },
@@ -146,6 +153,8 @@ pub(crate) struct State<P> {
     clients: BTreeMap<ClientId, Client>,
     active: Option<Active<P>>,
     refused: Cooldowns,
+    /// Questions the clients took back since a person last pressed Send.
+    taken_back: u32,
     /// No new question before this: the last one was taken back.
     quiet_until: Option<Instant>,
     started: Instant,
@@ -161,6 +170,7 @@ impl<P: Clone> State<P> {
             clients: BTreeMap::new(),
             active: None,
             refused: Cooldowns::default(),
+            taken_back: 0,
             quiet_until: None,
             started: now,
             next: 0,
@@ -190,6 +200,7 @@ impl<P: Clone> State<P> {
         self.token = token;
         // The refusals were the old token's.
         self.refused = Cooldowns::default();
+        self.taken_back = 0;
         self.quiet_until = None;
     }
 
@@ -236,10 +247,17 @@ impl<P: Clone> State<P> {
         let Some(active) = self.active.take() else {
             return;
         };
-        if matches!(active.phase, Phase::Asked) {
+        if let Phase::Asked { since } = active.phase {
             // Otherwise a program could make a question come and go under the
-            // pointer as fast as it can connect.
-            self.quiet_until = Some(now + Duration::from_millis(COOLDOWN_BASE_MS));
+            // pointer for ever, without once being refused. One that a person
+            // had time to see, and once, is an honest change of mind.
+            self.taken_back = self.taken_back.saturating_add(1);
+            if self.taken_back > 1 || now.saturating_duration_since(since) < ANSWER_AFTER {
+                let millis = self.millis(now);
+                self.refused.record(TOKEN_HOLDER, Ability::Files, millis);
+            } else {
+                self.quiet_until = Some(now + Duration::from_millis(COOLDOWN_BASE_MS));
+            }
         }
         if let Some(client) = self.clients.get(&active.client) {
             // Full means it is about to be dropped, with its bytes.
@@ -372,7 +390,7 @@ impl<P: Clone> State<P> {
                     target,
                     files: files.into(),
                     total,
-                    phase: Phase::Asked,
+                    phase: Phase::Asked { since: now },
                 });
             }
             Err(reason) => {
@@ -492,7 +510,7 @@ impl<P: Clone> State<P> {
 
     pub(crate) fn question(&self) -> Option<Question<P>> {
         let active = self.active.as_ref()?;
-        matches!(active.phase, Phase::Asked).then(|| Question {
+        matches!(active.phase, Phase::Asked { .. }).then(|| Question {
             ticket: active.ticket,
             target: active.target.clone(),
             files: active.files.clone(),
@@ -505,7 +523,7 @@ impl<P: Clone> State<P> {
         let Some(active) = self.active_mut(ticket) else {
             return;
         };
-        if !matches!(active.phase, Phase::Asked) {
+        if !matches!(active.phase, Phase::Asked { .. }) {
             return;
         }
         // Answered: this question was not taken back.
@@ -524,6 +542,7 @@ impl<P: Clone> State<P> {
             },
         );
         info!("A person allowed a local send");
+        self.taken_back = 0;
         let told = self
             .clients
             .get(&client)
@@ -888,6 +907,67 @@ mod tests {
         rig.wait(COOLDOWN_BASE_MS);
         assert!(rig.ask(&side, 2, &peer));
         assert!(rig.state.question().is_some());
+    }
+
+    /// The time until a new connection is asked about again.
+    fn waited(rig: &mut Rig) -> u64 {
+        let mut ms = 0;
+        loop {
+            let (mut side, peer) = rig.looking();
+            assert!(rig.ask(&side, 1, &peer));
+            if rig.state.question().is_some() {
+                // The one that got through is taken back by the caller.
+                rig.wait(1000);
+                rig.state.leave(side.client, rig.now);
+                return ms;
+            }
+            assert_eq!(side.ended(), (SendState::Failed, Some(Reason::Wait)));
+            rig.state.leave(side.client, rig.now);
+            rig.wait(1000);
+            ms += 1000;
+        }
+    }
+
+    #[test]
+    fn taking_questions_back_again_and_again_makes_the_wait_longer() {
+        // One cancel after a look at it costs five seconds, and the second
+        // begins the row that doubles.
+        let mut rig = rig();
+        assert_eq!(waited(&mut rig), 0);
+        for expected in [5, 5, 10, 20, 40, 80] {
+            assert_eq!(waited(&mut rig), expected * 1000);
+        }
+    }
+
+    #[test]
+    fn a_question_gone_before_it_could_be_answered_counts_as_a_refusal() {
+        let mut rig = rig();
+        for expected in [0, 5, 10, 20] {
+            rig.wait(expected * 1000);
+            let (side, peer) = rig.looking();
+            assert!(rig.ask(&side, 1, &peer));
+            assert!(rig.state.question().is_some(), "after {expected} s");
+            rig.wait(799);
+            rig.state.leave(side.client, rig.now);
+        }
+    }
+
+    #[test]
+    fn a_send_that_was_allowed_ends_the_row_of_questions_taken_back() {
+        let mut rig = rig();
+        for _ in 0..4 {
+            rig.wait(COOLDOWN_BASE_MS);
+            let (mut side, peer) = rig.looking();
+            assert!(rig.ask(&side, 1, &peer));
+            rig.wait(1000);
+            rig.state.cancel(side.client, 1, rig.now);
+            assert_eq!(side.ended(), (SendState::Cancelled, None));
+            rig.wait(COOLDOWN_BASE_MS);
+            assert!(rig.ask(&side, 2, &peer));
+            let ticket = rig.state.question().expect("one honest cancel").ticket;
+            rig.state.answer(ticket, true, rig.now);
+            rig.state.leave(side.client, rig.now);
+        }
     }
 
     #[test]

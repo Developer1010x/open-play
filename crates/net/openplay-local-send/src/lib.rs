@@ -37,5 +37,5 @@ pub use message::{
 pub use openplay_common::DEFAULT_LOCAL_SEND_PORT;
 pub use server::Endpoint;
 pub use spool::{sweep, SpooledFiles};
-pub use state::{Arrived, Incoming, Peer, Question, Report, Ticket};
+pub use state::{Arrived, Incoming, Peer, Question, Report, Ticket, ANSWER_AFTER};
 pub use token::{Token, TokenError};
