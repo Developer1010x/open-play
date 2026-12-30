@@ -141,7 +141,8 @@ runs:
         # package".
         #
         # The install bound is 600s, not the 420s it was before opencv came
-        # back. Worst case here is 3*180 + 3*600 = 39 minutes, which is why the
+        # back. Worst case here is 3*180 + 3*600 = 39 minutes (plus up to 3*300 s
+        # of `dpkg --configure -a` if every install attempt was cut off), which is why the
         # jobs that call this action allow at least 45; if a job's
         # timeout-minutes drops below that, a genuine apt failure gets reported
         # as a job timeout instead of as the ::error:: at the bottom of this
@@ -166,6 +167,15 @@ runs:
             exit 0
           fi
           echo "apt-get install failed (attempt $attempt/3), retrying..."
+          # An install that was cut off (by the `timeout` above, or by the
+          # runner) leaves packages unpacked and not configured. Every later
+          # apt-get then stops at once with "dpkg was interrupted, you must
+          # manually run 'sudo dpkg --configure -a'", so the retries could
+          # never succeed: on 29 Dec 2026 a job failed all three attempts that
+          # way. Finish the configuring first. Its own failure is not fatal;
+          # the next install attempt is what decides.
+          sudo -E timeout 300 dpkg --configure -a \
+            || echo "::warning::dpkg --configure -a did not finish cleanly."
           sleep $((attempt * 10))
         done
 
