@@ -45,6 +45,10 @@ object ReachWording {
 
     const val ID_IS_USED = "A Reach ID works only once. To cast again, ask for a new one"
 
+    /** `Ok(Ended)` apart, every end of a cast through a relay says this too: its ID is used up. */
+    fun lastWord(reason: String): String =
+        if (reason == ID_IS_USED) reason else "${reason.trimEnd('.')}. $ID_IS_USED"
+
     const val MISTYPED = "This ID has a typing mistake"
 
     /** How long each side looks for a direct way once the sender is let in. */

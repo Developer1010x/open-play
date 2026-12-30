@@ -101,6 +101,8 @@ dependencies {
     // the Gate) and core-crypto (the JNI pairing and paired-senders.json).
     implementation(project(":core-net"))
     implementation(project(":core-crypto"))
+    // Reach (#200): receiving through a relay the user names, in both flavours.
+    implementation(project(":core-reach"))
     // "Receive from Apple devices": the Rust AirPlay receiver's Kotlin face.
     implementation(project(":core-airplay"))
     // Receiving a cast's media (#188): libwebrtc, the answerer and the video sink.
