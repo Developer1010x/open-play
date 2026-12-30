@@ -2,6 +2,11 @@
 //! command line instead (`cli.rs`), and no window opens.
 
 mod cli;
+pub(crate) mod errors;
+#[cfg(test)]
+mod layout_tests;
+#[cfg(test)]
+mod made_up;
 mod remote_view;
 mod remote_view_model;
 mod shortcut_actions;
@@ -41,37 +46,80 @@ struct Args {
     pick_screen: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Page {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Page {
+    /// "What do you want to do?", till one of the others was opened once.
+    Welcome,
     Share,
     Receive,
     RemoteView,
 }
 
-struct App {
-    config: AppConfig,
+/// The page last open, among what the window remembers by itself.
+const PAGE: &str = "page";
+
+impl Page {
+    /// The word a page is remembered by. The welcome page is not.
+    fn id(self) -> Option<&'static str> {
+        match self {
+            Page::Welcome => None,
+            Page::Share => Some("share"),
+            Page::Receive => Some("receive"),
+            Page::RemoteView => Some("remote_view"),
+        }
+    }
+
+    /// The page to open on. Anything not known is taken as a first start.
+    fn from_remembered(word: Option<&str>) -> Self {
+        [Page::Share, Page::Receive, Page::RemoteView]
+            .into_iter()
+            .find(|page| word.is_some() && page.id() == word)
+            .unwrap_or(Page::Welcome)
+    }
+}
+
+pub(crate) struct App {
+    pub(crate) config: AppConfig,
     /// Shortcuts, settings page and opening animation, around all pages.
-    shell: theme::Shell,
-    page: Page,
-    sender: SenderApp,
+    pub(crate) shell: theme::Shell,
+    pub(crate) page: Page,
+    pub(crate) sender: SenderApp,
     /// `None` till the user starts receiving.
-    receiver: Option<ReceiverWindow>,
+    pub(crate) receiver: Option<ReceiverWindow>,
     /// Why receiving could not be started.
-    receive_error: Option<String>,
-    remote: remote_view::RemoteView,
+    pub(crate) receive_error: Option<theme::Problem>,
+    pub(crate) remote: remote_view::RemoteView,
     /// The app's end of the status icon: Linux tray, macOS menu bar or Windows
     /// task bar. `None` on any other system.
-    tray: Option<TrayLink>,
+    pub(crate) tray: Option<TrayLink>,
     /// The macOS or Windows icon itself, which must stay on this thread.
     #[cfg(any(target_os = "macos", target_os = "windows"))]
-    native_tray: Option<tray_native::NativeTray>,
+    pub(crate) native_tray: Option<tray_native::NativeTray>,
     /// Whether this window system can hide the window and show it again.
-    can_hide: bool,
+    pub(crate) can_hide: bool,
     /// Set by the tray's Quit, so the close that follows is not cancelled.
-    quitting: bool,
+    pub(crate) quitting: bool,
 }
 
 impl App {
+    /// The window on the page it was last on, with no status icon.
+    pub(crate) fn new(config: AppConfig, shell: theme::Shell, sender: SenderApp) -> Self {
+        App {
+            page: Page::from_remembered(shell.remembered(PAGE)),
+            config,
+            shell,
+            sender,
+            receiver: None,
+            receive_error: None,
+            remote: remote_view::RemoteView::new(None, false),
+            tray: None,
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            native_tray: None,
+            can_hide: false,
+            quitting: false,
+        }
+    }
+
     fn start_receiving(&mut self, ctx: &egui::Context) {
         match openplay_receiver::start(&self.config) {
             Ok(net) => {
@@ -84,7 +132,7 @@ impl App {
             }
             Err(e) => {
                 error!("Could not start receiving: {e:#}");
-                self.receive_error = Some(format!("Could not start receiving: {e:#}"));
+                self.receive_error = Some(errors::receiving(&format!("{e:#}")));
             }
         }
     }
@@ -197,7 +245,8 @@ impl App {
                 .unwrap_or_default(),
             muted: self.receiver.as_ref().and_then(ReceiverWindow::muted),
             quality: self.sender.quality_choices(),
-            share_sound: self.sender.shares_sound(),
+            share_sound: openplay_pipeline::system_audio_supported()
+                .then(|| self.sender.shares_sound()),
             pause_notifications: self.sender.pauses_notifications(),
             icon: self.shell.icon(),
         };
@@ -214,12 +263,17 @@ impl App {
 
     fn tabs(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.page, Page::Share, "Share my screen");
-            ui.selectable_value(&mut self.page, Page::Receive, "Receive");
-            ui.selectable_value(&mut self.page, Page::RemoteView, "Remote view");
-            if ui.button("Settings").clicked() {
-                self.shell.open_settings();
+            for (page, label) in [(Page::Share, "Share"), (Page::Receive, "Receive")] {
+                let label = egui::RichText::new(label).size(18.0);
+                ui.selectable_value(&mut self.page, page, label);
             }
+            ui.menu_button(egui::RichText::new("More").size(18.0), |ui| {
+                if ui.button("Remote view").clicked() {
+                    self.page = Page::RemoteView;
+                    ui.close_menu();
+                }
+                self.shell.menu_items(ui);
+            });
             if self.page == Page::Receive
                 && self.receiver.is_some()
                 && ui.button("Stop receiving").clicked()
@@ -227,10 +281,19 @@ impl App {
                 // Dropping it ends all sessions and removes the mDNS entry.
                 self.receiver = None;
             }
-            if self.page == Page::Share && self.receiver.is_some() {
-                theme::badge(ui, "Receiving is on", theme::SUCCESS);
-            }
         });
+        self.waiting_device(ui);
+        if self.page != Page::Receive && self.receiver.is_some() {
+            ui.label(egui::RichText::new("Receiving is on").color(theme::SUCCESS));
+        }
+        if self.page != Page::Share && self.sender.is_casting() {
+            ui.label(egui::RichText::new("You are sharing your screen now").color(theme::WARNING));
+        }
+    }
+
+    /// The button that leads to an open question, on every page but the one it is
+    /// on.
+    fn waiting_device(&mut self, ui: &mut egui::Ui) {
         // The page is never changed for the user. A prompt which appears under a
         // finger could be approved by mistake.
         let asking = self
@@ -238,53 +301,134 @@ impl App {
             .as_ref()
             .is_some_and(ReceiverWindow::wants_attention);
         if asking
-            && self.page == Page::Share
+            && self.page != Page::Receive
             && ui
                 .button("A device is waiting for an answer — show")
                 .clicked()
         {
             self.page = Page::Receive;
         }
-        if self.page == Page::Receive && self.sender.is_casting() {
-            ui.label(
-                egui::RichText::new("You are sharing your screen also")
-                    .small()
-                    .color(theme::WARNING),
-            );
-        }
+    }
+
+    /// The very first page: which of the two things OpenPlay is for.
+    fn welcome_page(&mut self, ctx: &egui::Context) {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                theme::follow_focus(ui);
+                theme::column(ui, |ui| {
+                    self.waiting_device(ui);
+                    ui.add_space((ctx.screen_rect().height() * 0.12).min(120.0));
+                    ui.vertical_centered(|ui| {
+                        theme::icon::picture(ui, 64.0);
+                        ui.label(
+                            egui::RichText::new("What do you want to do?")
+                                .size(24.0)
+                                .strong(),
+                        );
+                    });
+                    ui.add_space(12.0);
+                    for (page, title, about) in [
+                        (
+                            Page::Share,
+                            "Share this screen",
+                            "Others see it on their screen.",
+                        ),
+                        (
+                            Page::Receive,
+                            "Show another screen here",
+                            "This computer shows what somebody else shares.",
+                        ),
+                    ] {
+                        if theme::choice_button(ui, title, about).clicked() {
+                            self.page = page;
+                        }
+                        ui.add_space(4.0);
+                    }
+                });
+            });
+        });
     }
 
     fn start_page(&mut self, ctx: &egui::Context) {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.vertical_centered(|ui| {
-                ui.add_space(ui.available_height() * 0.25);
-                ui.label("Show other people's screens on this computer.");
-                ui.label(
-                    egui::RichText::new(
-                        "Others on this network can see this computer only while receiving is on.",
-                    )
-                    .small()
-                    .color(theme::MUTED),
-                );
-                ui.add_space(12.0);
-                let size = egui::vec2(220.0, theme::TOUCH_TARGET);
-                if theme::marked_button(
-                    ui,
-                    theme::Mark::Play,
-                    "Start receiving",
-                    theme::SUCCESS,
-                    size,
-                    true,
-                )
-                .clicked()
+        // In a bar of its own, so that it is in sight at every window size.
+        egui::TopBottomPanel::bottom("start").show(ctx, |ui| {
+            ui.add_space(8.0);
+            theme::column(ui, |ui| {
+                let size = egui::vec2(ui.available_width(), 56.0);
+                let text = "Start receiving";
+                if theme::marked_button(ui, theme::Mark::Play, text, theme::SUCCESS, size, true)
+                    .clicked()
                 {
                     self.start_receiving(ctx);
                 }
-                if let Some(error) = &self.receive_error {
-                    ui.label(egui::RichText::new(error).color(theme::DANGER));
-                }
+            });
+            ui.add_space(8.0);
+        });
+        egui::CentralPanel::default().show(ctx, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                theme::follow_focus(ui);
+                theme::column(ui, |ui| {
+                    if self.receive_error.as_ref().is_some_and(|e| e.show(ui)) {
+                        self.receive_error = None;
+                    }
+                    ui.add_space((ctx.screen_rect().height() * 0.15).min(160.0));
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            egui::RichText::new("Show another screen here")
+                                .size(22.0)
+                                .strong(),
+                        );
+                        ui.label("Press Start receiving. Then share from the other device.");
+                        ui.label("Others can find this computer only while receiving is on.");
+                    });
+                });
             });
         });
+    }
+
+    /// Everything in the window. `receive` draws the receiving half, which needs
+    /// the window's own frame.
+    pub(crate) fn show(
+        &mut self,
+        ctx: &egui::Context,
+        receive: &mut dyn FnMut(&mut ReceiverWindow, &egui::Context),
+    ) {
+        let fullscreen_video = self.page == Page::Receive
+            && ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))
+            && self
+                .receiver
+                .as_ref()
+                .is_some_and(ReceiverWindow::is_showing_video);
+        if !fullscreen_video {
+            // The first page asks one question and has nothing else on it.
+            if self.page != Page::Welcome {
+                egui::TopBottomPanel::top("pages").show(ctx, |ui| {
+                    ui.add_space(6.0);
+                    self.tabs(ui);
+                    ui.add_space(6.0);
+                });
+            }
+            self.remote.banner(ctx);
+        }
+
+        match self.page {
+            Page::Welcome => self.welcome_page(ctx),
+            Page::RemoteView => self.remote.page(ctx),
+            Page::Share => {
+                self.sender.show(ctx);
+                // A sender may ask at any time, so keep looking.
+                ctx.request_repaint_after(std::time::Duration::from_millis(250));
+            }
+            Page::Receive => match &mut self.receiver {
+                Some(receiver) => receive(receiver, ctx),
+                None => self.start_page(ctx),
+            },
+        }
+        // Whoever opened it: the welcome page, a tab, the status icon or a key.
+        if let Some(page) = self.page.id() {
+            self.shell.remember(PAGE, page);
+        }
+        self.show_shell(ctx);
     }
 }
 
@@ -310,38 +454,7 @@ impl eframe::App for App {
             receiver.poll_background(ctx);
         }
         self.handle_shortcuts(ctx);
-
-        let fullscreen_video = self.page == Page::Receive
-            && ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))
-            && self
-                .receiver
-                .as_ref()
-                .is_some_and(ReceiverWindow::is_showing_video);
-        if !fullscreen_video {
-            egui::TopBottomPanel::top("pages").show(ctx, |ui| {
-                ui.add_space(6.0);
-                self.tabs(ui);
-                ui.add_space(6.0);
-            });
-        }
-
-        if !fullscreen_video {
-            self.remote.banner(ctx);
-        }
-
-        match self.page {
-            Page::RemoteView => self.remote.page(ctx),
-            Page::Share => {
-                self.sender.update(ctx, frame);
-                // A sender may ask at any time, so keep looking.
-                ctx.request_repaint_after(std::time::Duration::from_millis(250));
-            }
-            Page::Receive => match &mut self.receiver {
-                Some(receiver) => receiver.update(ctx, frame),
-                None => self.start_page(ctx),
-            },
-        }
-        self.show_shell(ctx);
+        self.show(ctx, &mut |receiver, ctx| receiver.update(ctx, frame));
         self.publish_tray_state(ctx);
     }
 }
@@ -385,7 +498,7 @@ fn main() -> anyhow::Result<()> {
             .with_title("OpenPlay")
             .with_icon(theme::window_icon(&config))
             .with_inner_size([560.0, 800.0])
-            .with_min_inner_size([460.0, 560.0]),
+            .with_min_inner_size([420.0, 560.0]),
         ..Default::default()
     };
     eframe::run_native(
@@ -415,18 +528,11 @@ fn main() -> anyhow::Result<()> {
                 );
             }
             Ok(Box::new(App {
-                config,
-                shell,
-                page: Page::Share,
-                sender,
-                receiver: None,
-                remote: remote_view::RemoteView::new(None, false),
-                receive_error: None,
                 tray,
                 #[cfg(any(target_os = "macos", target_os = "windows"))]
                 native_tray,
                 can_hide,
-                quitting: false,
+                ..App::new(config, shell, sender)
             }))
         }),
     )
@@ -512,6 +618,16 @@ mod tests {
         std::fs::write(&path, "this is not toml = = =").unwrap();
         assert!(AppConfig::load_or_create_at(&path).is_err());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn the_last_page_is_opened_again_and_anything_odd_is_a_first_start() {
+        for page in [Page::Share, Page::Receive, Page::RemoteView] {
+            assert_eq!(Page::from_remembered(page.id()), page);
+        }
+        for odd in [None, Some(""), Some("shared"), Some("welcome")] {
+            assert_eq!(Page::from_remembered(odd), Page::Welcome, "{odd:?}");
+        }
     }
 
     #[test]

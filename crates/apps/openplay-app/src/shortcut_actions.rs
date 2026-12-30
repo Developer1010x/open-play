@@ -6,11 +6,12 @@
 use openplay_receiver::ReceiverWindow;
 use openplay_ui::Action;
 
-use crate::{App, Page};
+use super::{App, Page};
 
 /// The page after `page`, in the order of the tabs.
 fn next_page(page: Page) -> Page {
     match page {
+        Page::Welcome => Page::Share,
         Page::Share => Page::Receive,
         Page::Receive => Page::RemoteView,
         Page::RemoteView => Page::Share,

@@ -21,7 +21,7 @@ pub struct TrayState {
     /// Somebody is waiting for this computer's answer: to a cast, or to a
     /// files or clipboard question over a cast.
     pub cast_request: bool,
-    /// Screens found on the network, as `(key, label)`, for the "Cast to" list.
+    /// Screens found on the network, as `(key, label)`, for the "Share to" list.
     pub screens: Vec<(String, String)>,
     /// The senders shown on this computer.
     pub senders: Vec<(ConnectionId, String)>,
@@ -29,7 +29,8 @@ pub struct TrayState {
     pub muted: Option<bool>,
     /// The quality presets, and which one the next cast uses.
     pub quality: Vec<(&'static str, bool)>,
-    pub share_sound: bool,
+    /// Whether the next cast shares the sound; `None` where it cannot.
+    pub share_sound: Option<bool>,
     pub pause_notifications: bool,
     pub icon: IconColour,
 }
@@ -219,14 +220,17 @@ pub fn menu(state: &TrayState) -> Vec<MenuEntry> {
     if !cast_to.is_empty() {
         cast_to.push(MenuEntry::Separator);
     }
-    cast_to.push(action("Open OpenPlay to cast", TrayCommand::OpenToCast));
+    cast_to.push(action(
+        "Choose a screen in OpenPlay",
+        TrayCommand::OpenToCast,
+    ));
     entries.push(MenuEntry::Submenu {
-        label: "Cast to".to_string(),
+        label: "Share to".to_string(),
         entries: cast_to,
     });
     for (key, name) in &state.casts {
         entries.push(action(
-            &format!("Stop casting to {}", quoted(name)),
+            &format!("Stop sharing to {}", quoted(name)),
             TrayCommand::StopCast(key.clone()),
         ));
     }
@@ -253,7 +257,7 @@ pub fn menu(state: &TrayState) -> Vec<MenuEntry> {
     let next = if state.casts.is_empty() {
         ""
     } else {
-        " (for the next cast)"
+        " (the next time)"
     };
     entries.push(MenuEntry::Submenu {
         label: format!("Quality{next}"),
@@ -268,13 +272,12 @@ pub fn menu(state: &TrayState) -> Vec<MenuEntry> {
             })
             .collect(),
     });
+    if let Some(on) = state.share_sound {
+        let label = format!("Share sound too{next}");
+        entries.push(toggle(&label, on, TrayCommand::SetShareSound));
+    }
     entries.push(toggle(
-        &format!("Share computer sound{next}"),
-        state.share_sound,
-        TrayCommand::SetShareSound,
-    ));
-    entries.push(toggle(
-        "Pause notifications while casting",
+        "Pause notifications while sharing",
         state.pause_notifications,
         TrayCommand::SetPauseNotifications,
     ));
@@ -669,9 +672,9 @@ mod tests {
     fn cast_to_lists_screens_then_a_separator_then_the_window_entry() {
         let entries = menu(&with_screens(2));
         let MenuEntry::Submenu { label, entries } = &entries[0] else {
-            panic!("the first entry is the Cast to submenu");
+            panic!("the first entry is the Share to submenu");
         };
-        assert_eq!(label, "Cast to");
+        assert_eq!(label, "Share to");
         assert_eq!(entries.len(), 4);
         assert!(matches!(entries[2], MenuEntry::Separator));
         assert!(matches!(
@@ -687,7 +690,7 @@ mod tests {
     fn without_screens_cast_to_has_no_separator() {
         let entries = menu(&TrayState::default());
         let MenuEntry::Submenu { entries, .. } = &entries[0] else {
-            panic!("the first entry is the Cast to submenu");
+            panic!("the first entry is the Share to submenu");
         };
         assert_eq!(entries.len(), 1);
     }
@@ -731,7 +734,7 @@ mod tests {
             casts: vec![("a".into(), "Hall".into())],
             ..Default::default()
         };
-        assert!(labels(&state).contains(&"Stop casting to \u{201c}Hall\u{201d}".to_string()));
+        assert!(labels(&state).contains(&"Stop sharing to \u{201c}Hall\u{201d}".to_string()));
         assert!(!commands(&state).contains(&TrayCommand::StopAllCasts));
         state.casts.push(("b".into(), "Hall".into()));
         let cmds = commands(&state);
@@ -776,7 +779,8 @@ mod tests {
     #[test]
     fn quality_shows_the_chosen_one_and_when_it_applies() {
         let mut state = TrayState {
-            quality: vec![("Light", false), ("Sharp", true)],
+            quality: vec![("Save data", false), ("Sharp", true)],
+            share_sound: Some(false),
             ..Default::default()
         };
         let entries = |state: &TrayState| {
@@ -797,17 +801,20 @@ mod tests {
             checked,
             command: TrayCommand::SetQuality(index),
         };
-        assert_eq!(choices, [item("Light", false, 0), item("Sharp", true, 1)]);
+        assert_eq!(
+            choices,
+            [item("Save data", false, 0), item("Sharp", true, 1)]
+        );
         state.casts.push(("a".into(), "TV".into()));
-        assert_eq!(entries(&state).0, "Quality (for the next cast)");
-        assert!(labels(&state).contains(&"Share computer sound (for the next cast)".to_string()));
+        assert_eq!(entries(&state).0, "Quality (the next time)");
+        assert!(labels(&state).contains(&"Share sound too (the next time)".to_string()));
     }
 
     #[test]
     fn sound_and_notifications_flip_the_current_state() {
         for on in [false, true] {
             let cmds = commands(&TrayState {
-                share_sound: on,
+                share_sound: Some(on),
                 pause_notifications: on,
                 ..Default::default()
             });

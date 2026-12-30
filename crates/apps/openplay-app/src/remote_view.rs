@@ -25,7 +25,8 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::Notify;
 use tracing::{info, warn};
 
-use crate::remote_view_model::{
+use super::errors;
+use super::remote_view_model::{
     auth_for, banner_text, check_security, frame_to_image, parse_target, state_text, step,
     AuthChoice, AuthError, Ending, Input, Phase, PublishGate, Target, MAX_TEXTURE_SIDE,
     MIN_PUBLISH_INTERVAL,
@@ -380,15 +381,9 @@ impl RemoteView {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(banner_text(&target))
-                            .strong()
-                            .size(16.0)
-                            .color(Color32::BLACK),
-                    );
-                    ui.label(RichText::new(state_text(&self.phase)).color(Color32::BLACK));
+                    // The button first, so that a long address cannot push it out.
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let size = theme::touch_size(ui, egui::vec2(130.0, theme::TOUCH_TARGET));
+                        let size = theme::touch_size(ui, egui::vec2(140.0, theme::TOUCH_TARGET));
                         if theme::marked_button(
                             ui,
                             theme::Mark::Stop,
@@ -401,6 +396,16 @@ impl RemoteView {
                         {
                             self.disconnect();
                         }
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new(banner_text(&target))
+                                    .strong()
+                                    .size(16.0)
+                                    .color(Color32::BLACK),
+                            );
+                            let state = state_text(&self.phase);
+                            ui.label(RichText::new(state).color(Color32::BLACK));
+                        });
                     });
                 });
             });
@@ -408,9 +413,19 @@ impl RemoteView {
 
     /// The Remote View page: the form, or the screen.
     pub fn page(&mut self, ctx: &egui::Context) {
+        if !self.phase.is_active() {
+            self.connect_bar(ctx);
+        }
         egui::CentralPanel::default().show(ctx, |ui| match &self.phase {
             Phase::Viewing | Phase::Connecting => self.screen(ui),
-            Phase::Form | Phase::Ended(_) => self.form(ui, ctx),
+            Phase::Form | Phase::Ended(_) => {
+                egui::ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .show(ui, |ui| {
+                        theme::follow_focus(ui);
+                        theme::column(ui, |ui| self.form(ui));
+                    });
+            }
         });
     }
 
@@ -441,7 +456,29 @@ impl RemoteView {
         }
     }
 
-    fn form(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    /// The main button, in a bar of its own so that it is always in sight.
+    fn connect_bar(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::bottom("remote-view-connect").show(ctx, |ui| {
+            ui.add_space(8.0);
+            theme::column(ui, |ui| {
+                if let Some(error) = &self.form_error {
+                    ui.label(RichText::new(error).color(theme::DANGER));
+                }
+                let size = egui::vec2(ui.available_width(), theme::TOUCH_TARGET);
+                if theme::primary_button(ui, "Connect", theme::ACCENT, size, true).clicked() {
+                    self.connect(ctx);
+                }
+            });
+            ui.add_space(8.0);
+        });
+    }
+
+    fn form(&mut self, ui: &mut egui::Ui) {
+        if let Phase::Ended(Ending::Failed(why)) = &self.phase {
+            if errors::viewing(why).show(ui) {
+                self.phase = Phase::Form;
+            }
+        }
         ui.heading("Remote view");
         ui.label("Look at another computer's screen. You can see it; you cannot control it.");
         ui.label(
@@ -463,7 +500,7 @@ impl RemoteView {
             &mut self.use_password,
             "Use a VNC password (weak: it is not encrypted)",
         );
-        ui.add_enabled_ui(self.use_password, |ui| {
+        if self.use_password {
             ui.add(
                 egui::TextEdit::singleline(&mut self.password)
                     .id(password_id())
@@ -472,7 +509,7 @@ impl RemoteView {
                     .desired_width(f32::INFINITY)
                     .min_size(egui::vec2(0.0, theme::TOUCH_TARGET)),
             );
-        });
+        }
         if !self.use_password && !self.password.is_empty() {
             self.password.clear();
         }
@@ -480,16 +517,8 @@ impl RemoteView {
             &mut self.allow_no_password,
             "Allow a computer with no password",
         );
-        ui.add_space(8.0);
-        let size = theme::touch_size(ui, egui::vec2(220.0, theme::TOUCH_TARGET));
-        if theme::primary_button(ui, "Connect", theme::ACCENT, size, true).clicked() {
-            self.connect(ctx);
-        }
-        if let Some(error) = &self.form_error {
-            ui.label(RichText::new(error).color(theme::DANGER));
-        }
         let status = state_text(&self.phase);
-        if !status.is_empty() {
+        if !status.is_empty() && !matches!(self.phase, Phase::Ended(Ending::Failed(_))) {
             ui.label(RichText::new(status).color(theme::MUTED));
         }
     }
@@ -514,7 +543,7 @@ pub fn run_window(address: Option<String>, allow_no_password: bool) -> anyhow::R
         viewport: egui::ViewportBuilder::default()
             .with_title("OpenPlay Remote View")
             .with_inner_size([1000.0, 700.0])
-            .with_min_inner_size([460.0, 420.0]),
+            .with_min_inner_size([420.0, 420.0]),
         ..Default::default()
     };
     eframe::run_native(
