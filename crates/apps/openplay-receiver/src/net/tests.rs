@@ -514,6 +514,8 @@ fn a_sender_without_h264_is_rejected_without_a_prompt() {
     assert!(is_reject(&mut rx, RejectReason::NoCompatibleCodecs));
     assert!(session.pending.is_empty());
     assert_eq!(status_of(&session), Status::Waiting);
+    // Not a version refusal: the window's note about versions stays off.
+    assert!(session.version_refused.lock().unwrap().is_none());
 }
 
 /// Deny ends the request, closes the connection, and the same address gets no new
