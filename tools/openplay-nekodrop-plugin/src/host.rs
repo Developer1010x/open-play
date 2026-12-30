@@ -56,8 +56,8 @@ pub enum HostLine {
     Look {
         on: bool,
     },
-    /// Send the files at these paths to the device `peer`. `peer` and `files`
-    /// are checked later, so that a send with an id always gets an answer.
+    /// NekoDrop's user picked files for one of the receivers this plugin
+    /// listed. `peer` and `files` are checked later, so that a send with an id always gets an answer.
     Send {
         id: SendId,
         #[serde(default)]

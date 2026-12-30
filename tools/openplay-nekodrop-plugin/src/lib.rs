@@ -15,7 +15,7 @@
 //! user after that; nothing here can answer either.
 //!
 //! No code of NekoDrop is used. Never run under NekoDrop, and never run on
-//! Windows: see the README.
+//! Windows by a person: see the README.
 
 #![forbid(unsafe_code)]
 
