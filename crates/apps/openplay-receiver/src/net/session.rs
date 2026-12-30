@@ -151,6 +151,7 @@ impl SessionLoop {
                 capabilities,
                 sender_id,
                 paired,
+                files_only,
             } => self.handle_session_request(
                 connection,
                 peer,
@@ -161,6 +162,7 @@ impl SessionLoop {
                 capabilities,
                 sender_id,
                 paired,
+                files_only,
             ),
 
             SignalingMessage::PairingResponse {
@@ -262,6 +264,24 @@ impl SessionLoop {
             return;
         }
 
+        // The person was asked about files, so files is all this session may
+        // carry. A picture or sound in its offer ends it; it cannot become a
+        // cast without a new request and a new Allow.
+        let files_only = active.files_only;
+        if files_only && (offer_has_media(sdp) || !offer_has_data(sdp)) {
+            error!(%connection, "A files-only session offered something other than data channels");
+            self.fail(
+                connection,
+                "This connection was approved for sending files only",
+            );
+            return;
+        }
+        let could_not_start = if files_only {
+            "Could not start the connection"
+        } else {
+            "Could not start video"
+        };
+
         let frame_slot = Arc::clone(&active.frame);
         let pipeline = match ReceiverPipeline::with_frame_handler(Arc::new(move |frame| {
             store_frame(&frame_slot, frame);
@@ -269,7 +289,7 @@ impl SessionLoop {
             Ok(p) => p,
             Err(e) => {
                 error!("Failed to build the receiver pipeline: {e:#}");
-                self.fail(connection, &format!("Could not start video: {e}"));
+                self.fail(connection, &format!("{could_not_start}: {e}"));
                 return;
             }
         };
@@ -329,7 +349,7 @@ impl SessionLoop {
         // no clock and gives no ICE candidates.
         if let Err(e) = pipeline.start() {
             error!("Failed to start the receiver pipeline: {e:#}");
-            self.fail(connection, &format!("Could not start video: {e}"));
+            self.fail(connection, &format!("{could_not_start}: {e}"));
             return;
         }
 
@@ -582,7 +602,11 @@ impl SessionLoop {
                 frame: Arc::clone(&a.frame),
                 counters: a.media.as_ref().map(|m| m.pipeline.counters()),
                 audio_only: a.media.as_ref().is_some_and(|m| m.audio_only),
-                audio: a.media.as_ref().map(|m| m.pipeline.audio_control()),
+                // A files-only session has no sound to turn down.
+                audio: (!a.files_only)
+                    .then(|| a.media.as_ref().map(|m| m.pipeline.audio_control()))
+                    .flatten(),
+                files_only: a.files_only,
             })
             .collect();
         if let Ok(mut shared) = self.tiles.lock() {
@@ -634,6 +658,16 @@ pub(super) fn offer_has_data(sdp: &str) -> bool {
         }
     }
     false
+}
+
+/// The offer has a live audio or video section (`m=audio` or `m=video` with
+/// a port other than 0).
+pub(super) fn offer_has_media(sdp: &str) -> bool {
+    sdp.lines().map(str::trim).any(|line| {
+        let mut parts = line.split_whitespace();
+        matches!(parts.next(), Some("m=audio" | "m=video"))
+            && parts.next().is_some_and(|port| port != "0")
+    })
 }
 
 /// Whether an SDP offer has a video media line. A Sound Only sender offers

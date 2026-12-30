@@ -60,6 +60,7 @@ pub(super) async fn run_openplay_pipeline(
                 supports_cursor: true,
             },
             paired: secret.is_some(),
+            files_only: false,
         })
         .await;
     if request_sent.is_err() {

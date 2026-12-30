@@ -222,6 +222,7 @@ async fn main() -> ExitCode {
             supports_cursor: true,
         },
         paired,
+        files_only: false,
     };
     if outgoing.send(request).await.is_err() {
         println!("CLOSED before the request was sent");

@@ -33,12 +33,23 @@ impl ReceiverWindow {
         sender_name: &str,
         connection: ConnectionId,
         via_relay: bool,
+        files_only: bool,
     ) {
-        ui.label(
-            RichText::new("Allow this device to cast?")
-                .size(24.0)
-                .strong(),
-        );
+        // The sender says which of the two it asks for, and the session is
+        // held to it: one approved for files is ended if it offers a picture
+        // or sound (`handle_offer`).
+        let (question, detail) = if files_only {
+            (
+                "Allow this device to send you files?",
+                Some("It will not show its screen. You are asked again before any file is saved."),
+            )
+        } else {
+            ("Allow this device to cast?", None)
+        };
+        ui.label(RichText::new(question).size(24.0).strong());
+        if let Some(detail) = detail {
+            ui.label(RichText::new(detail).color(theme::MUTED));
+        }
         theme::card(ui, |ui| {
             ui.vertical_centered(|ui| {
                 ui.label(
@@ -151,7 +162,8 @@ impl ReceiverWindow {
                         sender_name,
                         connection,
                         via_relay,
-                    } => self.consent(ui, sender_name, *connection, *via_relay),
+                        files_only,
+                    } => self.consent(ui, sender_name, *connection, *via_relay, *files_only),
                     Status::ShowingCode {
                         sender_name,
                         code,

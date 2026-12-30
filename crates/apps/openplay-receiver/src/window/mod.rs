@@ -509,8 +509,9 @@ impl ReceiverWindow {
                         sender_name,
                         connection,
                         via_relay,
+                        files_only,
                     } => centred_column(ui, |ui| {
-                        self.consent(ui, sender_name, *connection, *via_relay)
+                        self.consent(ui, sender_name, *connection, *via_relay, *files_only)
                     }),
                     Status::ShowingCode {
                         sender_name,
@@ -587,6 +588,7 @@ mod tests {
             sender_name: "Guest".into(),
             connection: ConnectionId::for_test(1),
             via_relay: false,
+            files_only: false,
         };
         let _ = ctx.run(egui::RawInput::default(), |ctx| w.draw(ctx));
         assert!(on_screen(&w));

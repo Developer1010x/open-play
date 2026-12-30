@@ -68,6 +68,7 @@ async fn ask(receiver: &mut Receiver, link: &Link, name: &str) -> IncomingMessag
         protocol_version: 3,
         capabilities: Capabilities::default(),
         paired: false,
+        files_only: false,
     };
     link.0.send(request).await.expect("queue the request");
     timeout(STEP, receiver.inbox.recv())
@@ -223,6 +224,7 @@ async fn nothing_is_passed_on_after_close_was_requested() {
         protocol_version: 3,
         capabilities: Capabilities::default(),
         paired: false,
+        files_only: false,
     };
     to_receiver.send(text(&request)).await.unwrap();
     let got = timeout(STEP, receiver.inbox.recv())

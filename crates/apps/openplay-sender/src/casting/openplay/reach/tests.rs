@@ -65,6 +65,7 @@ async fn cast(target: &ReachTarget, typed: &str) -> anyhow::Result<Admission> {
         protocol_version: openplay_common::PROTOCOL_VERSION,
         capabilities: Capabilities::default(),
         paired: false,
+        files_only: false,
     };
     connection.outgoing.send(request).await.unwrap();
     let control = CastControl::new(None);

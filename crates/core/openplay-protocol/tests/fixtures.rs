@@ -177,6 +177,7 @@ fn messages() -> Vec<(&'static str, SignalingMessage)> {
                 protocol_version: PROTOCOL_VERSION,
                 capabilities: Capabilities::default(),
                 paired: false,
+                files_only: false,
             },
         ),
         (
@@ -196,6 +197,7 @@ fn messages() -> Vec<(&'static str, SignalingMessage)> {
                     supports_cursor: false,
                 },
                 paired: true,
+                files_only: false,
             },
         ),
         (

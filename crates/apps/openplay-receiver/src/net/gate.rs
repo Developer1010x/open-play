@@ -18,6 +18,7 @@ impl SessionLoop {
         capabilities: Capabilities,
         sender_id: String,
         paired: bool,
+        files_only: bool,
     ) {
         if protocol_version != PROTOCOL_VERSION {
             warn!(
@@ -36,7 +37,17 @@ impl SessionLoop {
             return;
         }
 
-        if !capabilities.video_codecs.iter().any(|c| c == "h264") {
+        if files_only {
+            // No picture and no sound, so no codec is needed. The files go
+            // over data channels, and those need the SCTP elements here.
+            if !openplay_pipeline::data_channels_available() {
+                warn!(sender = %display_name, "Rejecting a files-only session: no SCTP elements");
+                reply.send(SignalingMessage::SessionReject {
+                    reason: RejectReason::NoCompatibleCodecs,
+                });
+                return;
+            }
+        } else if !capabilities.video_codecs.iter().any(|c| c == "h264") {
             warn!(sender = %display_name, "Rejecting session: no H.264 support");
             reply.send(SignalingMessage::SessionReject {
                 reason: RejectReason::NoCompatibleCodecs,
@@ -146,6 +157,7 @@ impl SessionLoop {
                     sender_name: display_name.clone(),
                     connection,
                     via_relay,
+                    files_only,
                 };
             }
             free
@@ -170,6 +182,7 @@ impl SessionLoop {
                 audio: capabilities.audio_codecs.iter().any(|c| c == "opus"),
                 sender_id,
                 paired,
+                files_only,
                 remember: false,
                 stage: Stage::Consent,
             },
@@ -448,6 +461,7 @@ impl SessionLoop {
             frame: SharedFrame::default(),
             connected: false,
             via_relay: pending.via_relay,
+            files_only: pending.files_only,
             direct_by: None,
             disconnected_since: None,
         });

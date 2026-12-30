@@ -190,6 +190,7 @@ mod tests {
             counters: None,
             audio_only: false,
             audio: sound.then(openplay_pipeline::AudioControl::default),
+            files_only: false,
         }
     }
 
@@ -352,6 +353,7 @@ mod tests {
             sender_name: "Ann".to_string(),
             connection: ConnectionId::for_test(1),
             via_relay: false,
+            files_only: false,
         }
     }
 

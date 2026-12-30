@@ -185,6 +185,7 @@ fn an_openplay_prompt_or_tile_refuses_an_apple_device() {
         counters: None,
         audio_only: false,
         audio: None,
+        files_only: false,
     });
     let (tx, _rx) = oneshot::channel();
     a.ask(ask(2), tx);
