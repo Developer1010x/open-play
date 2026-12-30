@@ -11,15 +11,17 @@ import android.view.WindowManager
 /**
  * [extras] are buttons (a string resource and an action) that a flavour adds to
  * the waiting page, such as the phone's Notice Sync. The theme has no action
- * bar, so an options menu would never show.
+ * bar, so an options menu would never show. [openReach] is the phone's way to the
+ * Reach page; the board gives none.
  */
 class ReceiverActivityHelper(
     private val activity: Activity,
     private val role: String,
     private val extras: List<Pair<Int, () -> Unit>> = emptyList(),
+    private val openReach: (() -> Unit)? = null,
 ) {
     // Made in onCreate: the activity has no resources before that.
-    private val screen by lazy { ReceiverScreen(activity, role, extras) }
+    private val screen by lazy { ReceiverScreen(activity, role, extras, openReach) }
 
     /** From the activity's `onCreate`: keeps the screen on, shows the receiver's pages and starts the receiver. */
     fun onCreate() {

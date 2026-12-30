@@ -1,4 +1,4 @@
-package org.openplay.app.receive
+package org.openplay.app.reach
 
 import android.app.Activity
 import android.os.Bundle
@@ -7,6 +7,7 @@ import android.view.View
 import android.widget.EditText
 import android.widget.Switch
 import android.widget.TextView
+import org.openplay.app.receive.ReceiverController
 import org.openplay.app.ui.Kit
 import org.openplay.app.ui.TextStyle
 import org.openplay.core.reach.ReachSettings
@@ -17,7 +18,8 @@ import org.openplay.core.reach.ReachWording
  * Reach (#200, EXPERIMENTAL), receiving: the notice, the relay address, an
  * optional STUN server and the switch, which is off at every app start. There is
  * no address filled in by the app. Turned on, the page closes, so that the ID
- * and then the Allow prompt are on the receiver's page.
+ * and then the Allow prompt are on the receiver's page. Phone build only: the
+ * board does not offer receiving through a relay (verifyBoard*NoCapture checks).
  */
 class ReachActivity : Activity() {
     private lateinit var kit: Kit

@@ -1,7 +1,6 @@
 package org.openplay.app.receive
 
 import android.app.Activity
-import android.content.Intent
 import android.graphics.Color
 import android.net.ConnectivityManager
 import android.os.Build
@@ -47,11 +46,15 @@ import java.net.Inet4Address
  * prompt, and Allow and Deny work only 800 ms after the prompt appears
  * ([QuestionSlot]). Nothing here answers for the person. A request that came
  * through a relay says so, and has no "Remember this device".
+ *
+ * [openReach] opens the Reach page; null in a build that does not offer
+ * receiving through a relay (the board), whose waiting page then has no button.
  */
 class ReceiverScreen(
     private val activity: Activity,
     private val role: String,
     private val extras: List<Pair<Int, () -> Unit>> = emptyList(),
+    private val openReach: (() -> Unit)? = null,
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val slot = QuestionSlot()
@@ -361,9 +364,9 @@ class ReceiverScreen(
                 Node.Action(activity.getString(label), if (i == 0) ButtonStyle.PRIMARY else ButtonStyle.SECONDARY, onClick = onClick)
             } +
                 listOfNotNull(
-                    Node.Action(ReachWording.RECEIVER_SWITCH) {
-                        activity.startActivity(Intent(activity, ReachActivity::class.java))
-                    }.takeIf { state.reach == ReachView.Off },
+                    openReach?.takeIf { state.reach == ReachView.Off }?.let { open ->
+                        Node.Action(ReachWording.RECEIVER_SWITCH, onClick = open)
+                    },
                     state.reachNote?.let { text(it) },
                 ) +
                 Node.Action("Forget remembered devices") {

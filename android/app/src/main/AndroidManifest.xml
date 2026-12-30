@@ -27,12 +27,6 @@
             android:name="org.openplay.app.airplay.AirPlayActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
             android:exported="false" />
-
-        <!-- Reach (EXPERIMENTAL): the relay address, the notice and the switch for
-             receiving from another network. Not exported: no other app can open it. -->
-        <activity
-            android:name="org.openplay.app.receive.ReachActivity"
-            android:exported="false" />
     </application>
 
 </manifest>
