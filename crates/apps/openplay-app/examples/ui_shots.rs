@@ -11,7 +11,7 @@ mod app;
 #[path = "../src/made_up.rs"]
 mod made_up;
 
-use app::{errors, App, Page};
+use app::{errors, local_send, App, Page};
 use made_up::{window, Scene};
 use openplay_ui as theme;
 

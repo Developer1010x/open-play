@@ -3,9 +3,8 @@
 //! put on the clipboard.
 //!
 //! The clipboard is read only in the moment after "Send clipboard" is
-//! pressed, never in the background: the window asks the system for the
-//! clipboard's text (the same request as Ctrl+V) and passes on what comes
-//! back. That gives the text only; a mark a password manager may have put on
+//! pressed, never in the background: at once on macOS and Windows, and on
+//! Linux with the same request as Ctrl+V, whose text comes some frames later. That gives the text only; a mark a password manager may have put on
 //! a copy is not visible here.
 
 use std::time::{Duration, Instant};
@@ -18,6 +17,8 @@ use crate::control::{CastControl, ClipboardShare};
 
 /// How long the window waits for the system to hand over the clipboard.
 const PASTE_WAIT: Duration = Duration::from_secs(2);
+
+const NOT_READ: &str = "The clipboard could not be read, or has no text.";
 
 impl SenderApp {
     /// Puts text that arrived from a receiver on the system clipboard, and
@@ -89,8 +90,7 @@ fn hand_over_paste<'a>(
         };
         if since.elapsed() >= PASTE_WAIT {
             control.end_clipboard_read();
-            control
-                .set_clipboard_note("The clipboard could not be read, or has no text.".to_string());
+            control.set_clipboard_note(NOT_READ.to_string());
         } else if let Some(text) = pasted.take() {
             control.end_clipboard_read();
             control.send_clipboard(text);
@@ -169,11 +169,13 @@ pub(super) fn clipboard_row(ui: &mut egui::Ui, control: &CastControl, reading: b
                     .inner
                     .clicked()
                 {
-                    // The same request as Ctrl+V: the text comes back as a
-                    // paste event on a later frame.
-                    control.begin_clipboard_read();
-                    ui.ctx()
-                        .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                    match theme::request_copied_text(ui.ctx()) {
+                        theme::CopiedText::Text(text) => control.send_clipboard(text),
+                        theme::CopiedText::Nothing => {
+                            control.set_clipboard_note(NOT_READ.to_string());
+                        }
+                        theme::CopiedText::Later => control.begin_clipboard_read(),
+                    }
                 }
                 if ui.button("Stop").clicked() {
                     control.stop_clipboard();
@@ -258,6 +260,22 @@ mod tests {
         assert_eq!(control.clipboard_read_since(), None, "another cast waits");
         click_send(&ctx, &control, false);
         assert!(control.clipboard_read_since().is_some());
+    }
+
+    /// Where the system can be read at once, nothing waits for a later frame:
+    /// a hidden window on macOS may have none for seconds (#240).
+    #[test]
+    fn a_clipboard_that_can_be_read_at_once_is_sent_by_the_click() {
+        let (ctx, control) = (egui::Context::default(), shared());
+        theme::set_clipboard_reader(&ctx, || Some("copied".into()));
+        click_send(&ctx, &control, false);
+        assert_eq!(control.take_clipboard_to_send().as_deref(), Some("copied"));
+        assert_eq!(control.clipboard_read_since(), None);
+
+        theme::set_clipboard_reader(&ctx, || None);
+        click_send(&ctx, &control, false);
+        assert_eq!(control.take_clipboard_to_send(), None);
+        assert_eq!(control.clipboard_note().as_deref(), Some(NOT_READ));
     }
 
     #[test]

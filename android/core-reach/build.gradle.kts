@@ -18,6 +18,8 @@ dependencies {
 
     // The interop test runs the real Gate with the real pairing library (JNI).
     testImplementation(project(":core-crypto"))
+    // The interop test connects with the app's own sender code.
+    testImplementation(project(":core-sender"))
     testImplementation(libs.kotlinx.serialization.json)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)

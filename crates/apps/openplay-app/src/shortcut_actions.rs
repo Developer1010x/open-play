@@ -3,7 +3,6 @@
 //! None of them answers a cast request. On the Receive page the receiver itself
 //! keeps every key away from an open question.
 
-use openplay_receiver::ReceiverWindow;
 use openplay_ui::Action;
 
 use super::{App, Page};
@@ -62,7 +61,9 @@ impl App {
         if esc && fullscreen && self.page != Page::Receive {
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
         }
-        let typing = self.page == Page::Share && self.sender.wants_code();
+        // No shortcut acts on what lies under a program's question.
+        let typing =
+            (self.page == Page::Share && self.sender.wants_code()) || self.asks_local_send();
         for action in self.shell.actions(ctx, typing, false) {
             match part(action) {
                 Part::Sender => {
@@ -103,11 +104,11 @@ impl App {
 
     /// The settings page and the opening animation, over the pages.
     pub(crate) fn show_shell(&mut self, ctx: &egui::Context) {
-        let asked = self
-            .receiver
-            .as_ref()
-            .is_some_and(ReceiverWindow::wants_attention);
-        self.shell.show(ctx, asked || self.sender.wants_code());
+        let waiting = self.asks_something_else() || self.asks_local_send();
+        let casting = self.sender.is_casting();
+        let local_send = &mut self.local_send;
+        self.shell
+            .show_with(ctx, waiting, |ui| local_send.settings(ui, casting));
     }
 }
 

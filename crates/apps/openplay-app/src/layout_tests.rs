@@ -4,10 +4,12 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use egui::{Event, Key, Modifiers, Rect, Vec2};
 use openplay_ui::{self as theme, TextSize};
 
+use super::local_send_question::{self, QuestionWindow};
 use super::made_up::{window, Scene};
 use super::{App, Page};
 
@@ -28,7 +30,10 @@ struct Drawn {
     size: Vec2,
     scale: f32,
     time: f64,
+    start: Instant,
     texts: Vec<Text>,
+    /// A program's question over the page, with this many files.
+    question: Option<(QuestionWindow, usize)>,
     output: egui::PlatformOutput,
     dir: PathBuf,
 }
@@ -77,7 +82,9 @@ impl Drawn {
             size,
             scale,
             time: 0.0,
+            start: Instant::now(),
             texts: Vec::new(),
+            question: None,
             output: egui::PlatformOutput::default(),
             dir,
         };
@@ -106,8 +113,13 @@ impl Drawn {
             .or_default()
             .native_pixels_per_point = Some(self.scale);
         let app = &mut self.app;
+        let question = &mut self.question;
+        let now = self.start + Duration::from_secs_f64(self.time);
         let full = self.ctx.run(input, |ctx| {
             app.show(ctx, &mut |_, _| unreachable!("nothing is received here"));
+            if let Some((window, files)) = question {
+                window.show(ctx, &local_send_question::tests::question(1, *files), now);
+            }
         });
         self.output = full.platform_output;
         self.texts.clear();
@@ -136,7 +148,9 @@ impl Drawn {
     fn over(&self) -> Option<(egui::LayerId, Rect)> {
         let over = self.ctx.viewport(|v| {
             let layers: Vec<_> = v.prev_pass.widgets.layer_ids().collect();
-            layers.into_iter().find(|l| l.order == egui::Order::Middle)
+            layers
+                .into_iter()
+                .find(|l| l.order >= egui::Order::Middle && l.order < egui::Order::Tooltip)
         })?;
         let rect = self.ctx.memory(|m| m.area_rect(over.id))?;
         Some((over, rect.expand(2.0)))
@@ -352,6 +366,30 @@ fn help_settings_and_shortcuts_fit_every_window() {
     check(&[Scene::Help, Scene::Settings, Scene::Shortcuts]);
 }
 
+/// A program's question is over whatever page is open, with both answers in sight.
+#[test]
+fn a_programs_question_fits_every_window_and_is_over_every_page() {
+    let mut wrong = Vec::new();
+    for scene in [Scene::Welcome, Scene::TwoCasts, Scene::Receive] {
+        for size in SIZES {
+            for text in [TextSize::Normal, TextSize::ExtraLarge] {
+                for files in [1, 100] {
+                    let mut drawn = Drawn::new(scene, size, 1.0, true, text);
+                    drawn.question = Some((QuestionWindow::default(), files));
+                    for _ in 0..8 {
+                        drawn.frame(Vec::new());
+                    }
+                    assert!(drawn.over().is_some());
+                    for fault in drawn.faults(&["Send", "Do not send"], true) {
+                        wrong.push(format!("{scene:?} {size:?} {text:?} {files}: {fault}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// The measuring itself: a text too wide for the window, two buttons on one place
 /// and a main button below the edge are all found.
 #[test]
@@ -434,13 +472,13 @@ fn the_first_pages_have_no_technical_word() {
         Scene::Help,
     ] {
         // Tall, so that everything is on the page.
-        let drawn = Drawn::new(
-            scene,
-            Vec2::new(900.0, 3000.0),
-            1.0,
-            false,
-            TextSize::Normal,
-        );
+        let tall = Vec2::new(900.0, 3000.0);
+        let mut drawn = Drawn::new(scene, tall, 1.0, false, TextSize::Normal);
+        // The question of a program too, which can come over any of them.
+        drawn.question = Some((QuestionWindow::default(), 3));
+        drawn.frame(Vec::new());
+        drawn.frame(Vec::new());
+        assert!(drawn.texts.iter().any(|t| t.string == "Do not send"));
         assert!(drawn.texts.len() > 3, "{scene:?} is empty");
         for text in &drawn.texts {
             for word in text

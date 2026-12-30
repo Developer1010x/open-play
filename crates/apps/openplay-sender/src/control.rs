@@ -167,6 +167,11 @@ impl CastControl {
         self.live.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Whether `other` is a handle of the same cast.
+    pub fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.live, &other.live)
+    }
+
     /// Asks the cast to stop.
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);

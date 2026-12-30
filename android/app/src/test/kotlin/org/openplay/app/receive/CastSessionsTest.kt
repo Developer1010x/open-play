@@ -34,11 +34,13 @@ class CastSessionsTest {
     private val timers = mutableListOf<Pair<Long, () -> Unit>>()
     private val cancelled = mutableListOf<Int>()
     private var changes = 0
+    private var noDirect = 0
 
     private val sessions = CastSessions(
         openEngine = { Engine(++engines).also { made += it } },
         closeEngine = { it.closed = true },
-        openMedia = { _, c, events -> Media(c, events).also { medias += it } },
+        openMedia = { _, s, events -> Media(s.connection, events).also { medias += it } },
+        onNoDirect = { noDirect++ },
         endSession = { ended += it },
         schedule = { ms, action ->
             val i = timers.size
@@ -49,6 +51,41 @@ class CastSessionsTest {
     )
 
     private fun sender(c: Long, name: String = "Laptop") = Admitted(c, name, 30u, false, viaRelay = false)
+
+    private fun relayed(c: Long) = Admitted(c, "Far", 30u, false, viaRelay = true)
+
+    @Test
+    fun `a sender from the relay has 40 seconds to reach us directly, one on this network has no limit`() {
+        sessions.admittedChanged(listOf(sender(1)))
+        assertTrue(timers.isEmpty())
+        sessions.admittedChanged(listOf(sender(1), relayed(2)))
+        assertEquals(listOf(40_000L), timers.map { it.first })
+        timers[0].second()
+        assertEquals(listOf(2L), ended)
+        assertEquals(1, noDirect)
+    }
+
+    @Test
+    fun `a relayed cast that connects in time keeps running`() {
+        sessions.admittedChanged(listOf(relayed(2)))
+        medias[0].events.onConnected()
+        assertEquals(listOf(0), cancelled)
+        timers[0].second() // a timer that fired although called off
+        assertTrue(ended.isEmpty())
+        assertEquals(0, noDirect)
+    }
+
+    @Test
+    fun `no way found is said of a relayed connection only, not of another fault`() {
+        sessions.admittedChanged(listOf(sender(1), relayed(2), relayed(3)))
+        medias[0].events.onFailed("connection failed")
+        assertEquals(0, noDirect)
+        medias[1].events.onFailed("answer refused: no H.264")
+        assertEquals(0, noDirect)
+        medias[2].events.onFailed("connection failed")
+        assertEquals(1, noDirect)
+        assertEquals(listOf(1L, 2L, 3L), ended)
+    }
 
     @Test
     fun `media is made only when the gate lets a sender in, with one engine`() {

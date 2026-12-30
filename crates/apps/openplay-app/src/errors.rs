@@ -60,6 +60,50 @@ const VIEWING_ELSE: Row = (
     "Connect again. If it does not help, try another VNC program on that computer.",
 );
 
+/// "Quick Send from other programs", on the settings page.
+const PROGRAMS: &[Row] = &[
+    (
+        "is damaged",
+        "The file with the token is damaged.",
+        "Press New token, and give the new one to your programs.",
+    ),
+    (
+        "new token could not be saved",
+        "The new token could not be saved. The old one still works.",
+        "Check that the disk is not full, then press New token again.",
+    ),
+    (
+        "token could not be",
+        "The token could not be saved or read, so this stays off.",
+        "Check that the disk is not full, then switch it on again.",
+    ),
+    (
+        "is the port for receiving",
+        "Receiving uses the same port, so this stays off.",
+        "Set another local_send_port in the config file, then open OpenPlay again.",
+    ),
+    (
+        "is in use",
+        "Its port is in use by another program, so this stays off.",
+        "Close the other program, or another OpenPlay, then switch it on again.",
+    ),
+    (
+        "could not be opened",
+        "Its port could not be opened, so this stays off.",
+        "Set another local_send_port in the config file, then open OpenPlay again.",
+    ),
+    (
+        "not saved",
+        "This is changed only until OpenPlay is closed.",
+        "Check that the disk is not full, then change it again.",
+    ),
+];
+const PROGRAMS_ELSE: Row = (
+    "",
+    "Quick Send from other programs has a problem.",
+    "Switch it off and on again.",
+);
+
 fn words(table: &[Row], otherwise: Row, raw: &str) -> Problem {
     let (_, what, next) = table
         .iter()
@@ -79,6 +123,11 @@ pub fn viewing(raw: &str) -> Problem {
     words(VIEWING, VIEWING_ELSE, raw)
 }
 
+/// What is wrong with Quick Send from other programs.
+pub fn programs(raw: &str) -> Problem {
+    words(PROGRAMS, PROGRAMS_ELSE, raw)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,13 +137,22 @@ mod tests {
     fn every_problem_has_two_plain_sentences_and_keeps_the_raw_text_apart() {
         let rows = [RECEIVING, VIEWING].concat();
         for (_, what, next) in rows.into_iter().chain([RECEIVING_ELSE, VIEWING_ELSE]) {
+            for technical in ["TLS", "port", "signaling", "receiver", "certificate"] {
+                assert!(!what.contains(technical), "{technical} in {what:?}");
+            }
             for text in [what, next] {
                 assert!(text.len() > 8 && text.ends_with('.'), "{text:?}");
                 assert!(!text.contains("  "), "{text:?}");
             }
-            for technical in ["TLS", "port", "signaling", "receiver", "certificate"] {
-                assert!(!what.contains(technical), "{technical} in {what:?}");
-            }
+        }
+        for (raw, what, next) in PROGRAMS.iter().copied().chain([PROGRAMS_ELSE]) {
+            assert!(what.ends_with('.') && next.ends_with('.'), "{raw}");
+            let source = include_str!("local_send.rs");
+            assert!(source.contains(raw), "nothing says {raw:?}");
+            assert!(
+                raw.is_empty() || programs(raw).what == what,
+                "{raw:?} is hidden"
+            );
         }
         let raw = "Failed to bind the signaling port: Address already in use (os error 48)";
         let problem = receiving(raw);

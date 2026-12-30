@@ -8,7 +8,7 @@ use openplay_common::AppConfig;
 use openplay_sender::{MadeUp, SenderApp};
 use openplay_ui as theme;
 
-use super::{errors, App, Page};
+use super::{errors, local_send, App, Page};
 
 /// The states of the window that are drawn, by name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,7 +115,15 @@ pub fn window(ctx: &egui::Context, scene: Scene, dir: &Path) -> App {
     };
     let shell = theme::Shell::new(ctx, theme::Host::App, &config, dir.join("config.toml"));
     let sender = SenderApp::made_up(config.clone(), &scene.sharing());
-    let mut app = App::new(config, shell, sender);
+    // Switched off, as it is at first, so nothing listens.
+    let local_send = local_send::LocalSend::in_folder(
+        ctx,
+        sender.runtime(),
+        &config,
+        dir.join("config.toml"),
+        dir.to_path_buf(),
+    );
+    let mut app = App::new(config, shell, sender, local_send);
     app.page = match scene {
         Scene::Welcome => Page::Welcome,
         Scene::Receive | Scene::ReceiveProblem => Page::Receive,

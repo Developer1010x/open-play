@@ -277,6 +277,11 @@ static TABLE: &[Row] = &[
         FILES_AGAIN,
     ),
     row(
+        "There are no files to send",
+        "There are no files to send.",
+        "Choose the files again.",
+    ),
+    row(
         "There is no file to send",
         "There is no file in what you chose.",
         "Choose something else.",
@@ -874,6 +879,8 @@ mod tests {
                     "bail!(",
                     "anyhow!(",
                     "fail_cast(",
+                    "let raw =",
+                    "NOT_READ: &str =",
                     "NotSent(",
                     "NotShared(",
                     "self.finish(control,",

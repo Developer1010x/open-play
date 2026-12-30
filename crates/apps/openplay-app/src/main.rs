@@ -5,6 +5,8 @@ mod cli;
 pub(crate) mod errors;
 #[cfg(test)]
 mod layout_tests;
+pub(crate) mod local_send;
+mod local_send_question;
 #[cfg(test)]
 mod made_up;
 mod remote_view;
@@ -89,6 +91,8 @@ pub(crate) struct App {
     /// Why receiving could not be started.
     pub(crate) receive_error: Option<theme::Problem>,
     pub(crate) remote: remote_view::RemoteView,
+    /// Quick Send for other programs on this computer. Off by default.
+    pub(crate) local_send: local_send::LocalSend,
     /// The app's end of the status icon: Linux tray, macOS menu bar or Windows
     /// task bar. `None` on any other system.
     pub(crate) tray: Option<TrayLink>,
@@ -103,7 +107,12 @@ pub(crate) struct App {
 
 impl App {
     /// The window on the page it was last on, with no status icon.
-    pub(crate) fn new(config: AppConfig, shell: theme::Shell, sender: SenderApp) -> Self {
+    pub(crate) fn new(
+        config: AppConfig,
+        shell: theme::Shell,
+        sender: SenderApp,
+        local_send: local_send::LocalSend,
+    ) -> Self {
         App {
             page: Page::from_remembered(shell.remembered(PAGE)),
             config,
@@ -111,6 +120,7 @@ impl App {
             sender,
             receiver: None,
             receive_error: None,
+            local_send,
             remote: remote_view::RemoteView::new(None, false),
             tray: None,
             #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -237,6 +247,7 @@ impl App {
                 .receiver
                 .as_ref()
                 .is_some_and(ReceiverWindow::wants_attention),
+            send_request: self.local_send.has_question(),
             screens: self.sender.receiver_choices(),
             senders: self
                 .receiver
@@ -283,6 +294,7 @@ impl App {
             }
         });
         self.waiting_device(ui);
+        self.local_send.incoming_row(ui);
         if self.page != Page::Receive && self.receiver.is_some() {
             ui.label(egui::RichText::new("Receiving is on").color(theme::SUCCESS));
         }
@@ -308,6 +320,21 @@ impl App {
         {
             self.page = Page::Receive;
         }
+        let to = program_waits_behind(
+            self.page,
+            self.local_send.has_question(),
+            self.sender.wants_code(),
+            asking,
+        );
+        if let Some(page) = to {
+            if ui
+                .button("A program is waiting for an answer — show")
+                .on_hover_text("Its question comes after the one that is open now")
+                .clicked()
+            {
+                self.page = page;
+            }
+        }
     }
 
     /// The very first page: which of the two things OpenPlay is for.
@@ -317,6 +344,7 @@ impl App {
                 theme::follow_focus(ui);
                 theme::column(ui, |ui| {
                     self.waiting_device(ui);
+                    self.local_send.incoming_row(ui);
                     ui.add_space((ctx.screen_rect().height() * 0.12).min(120.0));
                     ui.vertical_centered(|ui| {
                         theme::icon::picture(ui, 64.0);
@@ -347,6 +375,21 @@ impl App {
                 });
             });
         });
+    }
+
+    /// Whether another question is open. A program's question waits for it:
+    /// two at once would have their buttons in the same place.
+    fn asks_something_else(&self) -> bool {
+        self.sender.wants_code()
+            || self
+                .receiver
+                .as_ref()
+                .is_some_and(ReceiverWindow::wants_attention)
+    }
+
+    /// Whether a program's question is on screen.
+    fn asks_local_send(&self) -> bool {
+        self.local_send.has_question() && !self.asks_something_else()
     }
 
     fn start_page(&mut self, ctx: &egui::Context) {
@@ -429,6 +472,11 @@ impl App {
             self.shell.remember(PAGE, page);
         }
         self.show_shell(ctx);
+        let covered = self.asks_something_else();
+        if self.local_send.question(ctx, covered) {
+            // Where the session is shown, and the receiver's code is typed.
+            self.page = Page::Share;
+        }
     }
 }
 
@@ -438,6 +486,11 @@ impl eframe::App for App {
         self.handle_close(ctx);
         // Casting carries on while the other page is shown.
         self.sender.poll();
+        self.local_send.poll(&mut self.sender);
+        // Keys are for buttons of the page below, not for the question over it.
+        if self.asks_local_send() {
+            theme::block_button_keys(ctx);
+        }
         // Text from the other device goes on the clipboard on the next frame,
         // whichever page is on screen; one text per frame across both sides
         // (`openplay_ui::clipboard_free`), the other waits. A hidden window
@@ -457,6 +510,19 @@ impl eframe::App for App {
         self.show(ctx, &mut |receiver, ctx| receiver.update(ctx, frame));
         self.publish_tray_state(ctx);
     }
+}
+
+/// A program's question is over every page, but it waits for one that is open
+/// already. Gives the page of that one, to be answered first. Nothing on that page
+/// itself: a new line there would move its buttons under a finger.
+fn program_waits_behind(page: Page, program: bool, code: bool, device: bool) -> Option<Page> {
+    let first = match (device, code) {
+        (true, _) => Page::Receive,
+        (false, true) => Page::Share,
+        (false, false) => return None,
+    };
+    let answering = (page == Page::Receive && device) || (page == Page::Share && code);
+    (program && !answering).then_some(first)
 }
 
 fn main() -> anyhow::Result<()> {
@@ -507,6 +573,13 @@ fn main() -> anyhow::Result<()> {
         Box::new(|cc| {
             let sender = SenderApp::new(cc, config.clone());
             theme::apply_touch_sizes(&cc.egui_ctx);
+            theme::use_system_clipboard(&cc.egui_ctx);
+            let local_send = local_send::LocalSend::new(
+                &cc.egui_ctx,
+                sender.runtime(),
+                &config,
+                config_path.clone(),
+            );
             let shell = theme::Shell::new(&cc.egui_ctx, theme::Host::App, &config, config_path);
             #[cfg(target_os = "linux")]
             let tray = Some(tray::start(&cc.egui_ctx));
@@ -532,7 +605,7 @@ fn main() -> anyhow::Result<()> {
                 #[cfg(any(target_os = "macos", target_os = "windows"))]
                 native_tray,
                 can_hide,
-                ..App::new(config, shell, sender)
+                ..App::new(config, shell, sender, local_send)
             }))
         }),
     )
@@ -628,6 +701,22 @@ mod tests {
         for odd in [None, Some(""), Some("shared"), Some("welcome")] {
             assert_eq!(Page::from_remembered(odd), Page::Welcome, "{odd:?}");
         }
+    }
+
+    #[test]
+    fn a_program_that_waits_is_said_on_every_page_but_that_of_the_open_question() {
+        let to = program_waits_behind;
+        for page in [Page::Welcome, Page::Share, Page::RemoteView] {
+            assert_eq!(to(page, true, false, true), Some(Page::Receive));
+            assert_eq!(to(page, false, false, true), None);
+            // Nothing else is open: the question itself is on screen.
+            assert_eq!(to(page, true, false, false), None);
+        }
+        for page in [Page::Welcome, Page::Receive, Page::RemoteView] {
+            assert_eq!(to(page, true, true, false), Some(Page::Share));
+        }
+        assert_eq!(to(Page::Receive, true, false, true), None);
+        assert_eq!(to(Page::Share, true, true, true), None);
     }
 
     #[test]

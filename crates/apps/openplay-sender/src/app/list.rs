@@ -9,6 +9,7 @@ use openplay_ui as theme;
 use super::SenderApp;
 use crate::receiver_list::{
     display_labels, is_hidden_char, usable_ip, DiscoveredReceiver, MiracastMode, MiracastReceiver,
+    Protocol,
 };
 
 /// Most receivers kept in the list.
@@ -181,17 +182,15 @@ impl SenderApp {
             .collect();
         let names: Vec<&str> = shown.iter().map(|(_, r)| r.display_name()).collect();
         let labels = display_labels(&names);
+        // With one kind only, saying it on every row tells nobody anything.
+        let mixed = shown
+            .iter()
+            .any(|(_, r)| r.protocol() != shown[0].1.protocol());
         let mut clicked = None;
         let mut forget = None;
         for ((key, receiver), label) in shown.into_iter().zip(&labels) {
             let selected = self.selected_key.as_deref() == Some(key.as_str());
-            // Two with one name: only their kind tells them apart.
-            let alike = names
-                .iter()
-                .filter(|n| **n == receiver.display_name())
-                .count()
-                > 1;
-            if receiver_row(ui, receiver, label, selected, alike) {
+            if receiver_row(ui, receiver, label, selected, mixed) {
                 clicked = Some(key.clone());
             }
             // Only what the user added by address can be removed; the rest is
@@ -213,29 +212,21 @@ impl SenderApp {
     }
 }
 
-/// One row in the receiver list. Returns `true` if clicked. `alike` is whether
-/// another row has the same name.
+/// One row in the receiver list. Returns `true` if clicked. `mixed` is whether
+/// the list has more than one kind of device.
 fn receiver_row(
     ui: &mut egui::Ui,
     receiver: &DiscoveredReceiver,
     label_text: &str,
     selected: bool,
-    alike: bool,
+    mixed: bool,
 ) -> bool {
     let (fill, border) = if selected {
         (theme::ACCENT.gamma_multiply(0.22), theme::ACCENT)
     } else {
         (theme::SURFACE, theme::BORDER)
     };
-    let about = if alike {
-        format!(
-            "{} ({})",
-            receiver_subtitle(receiver),
-            receiver.protocol().label()
-        )
-    } else {
-        receiver_subtitle(receiver)
-    };
+    let about = receiver_subtitle(receiver, mixed);
     const TICK: f32 = 18.0;
 
     let row = egui::Frame::none()
@@ -253,8 +244,15 @@ fn receiver_row(
                     // The same place for the text whether or not it is ticked.
                     ui.set_width(ui.available_width() - TICK - ui.spacing().item_spacing.x);
                     ui.spacing_mut().item_spacing.y = 2.0;
+                    if about.is_empty() {
+                        // A name alone stands in the middle of a row for a finger.
+                        let line = ui.fonts(|f| f.row_height(&egui::FontId::proportional(18.0)));
+                        ui.add_space(((ui.spacing().interact_size.y - line) / 2.0).max(0.0));
+                    }
                     ui.label(RichText::new(label_text).size(18.0).strong());
-                    ui.label(RichText::new(&about).color(theme::MUTED));
+                    if !about.is_empty() {
+                        ui.label(RichText::new(&about).color(theme::MUTED));
+                    }
                 });
                 // Drawn in no colour on the others, so that all rows are as high.
                 let tick = if selected {
@@ -275,7 +273,11 @@ fn receiver_row(
         .on_hover_text(receiver_kind(receiver));
     // A frame says nothing to a screen reader, and shows no keyboard focus.
     row.widget_info(|| {
-        let text = format!("{label_text}, {about}");
+        let text = if about.is_empty() {
+            label_text.to_string()
+        } else {
+            format!("{label_text}, {about}")
+        };
         egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, text)
     });
     if row.has_focus() {
@@ -295,26 +297,31 @@ fn via_vpn(receiver: &DiscoveredReceiver) -> bool {
         .is_some_and(|a| openplay_common::is_tailscale_range(&a.ip()))
 }
 
-/// The line under a receiver's name, in words for everybody. Never an address or
-/// a port: people pick a screen by its name, and a number tells them nothing. (The
-/// address is still in the log for anyone who needs it.)
-fn receiver_subtitle(receiver: &DiscoveredReceiver) -> String {
-    let what = match receiver {
-        DiscoveredReceiver::ReachOpenPlay { .. } => "On another network",
-        r if r.is_manual() => "Added by hand",
-        DiscoveredReceiver::OpenPlay(_) | DiscoveredReceiver::ManualOpenPlay { .. } => {
-            "Has OpenPlay"
-        }
-        DiscoveredReceiver::AirPlay(_) => "TV, speaker or computer",
-        DiscoveredReceiver::Miracast(r) => match &r.mode {
-            MiracastMode::Infrastructure { .. } => "TV or display",
-            MiracastMode::WifiDirect { .. } => "TV or display nearby",
-        },
+/// The line under a receiver's name: its kind if the list has several (`mixed`), and
+/// what is special about it. Never an address or a port: people pick a screen by its
+/// name, and a number tells them nothing. (The address is still in the log for
+/// anyone who needs it.)
+fn receiver_subtitle(receiver: &DiscoveredReceiver, mixed: bool) -> String {
+    let kind = match receiver.protocol() {
+        Protocol::OpenPlay => "Device with OpenPlay",
+        Protocol::AirPlay => "Apple TV or AirPlay screen",
+        Protocol::Miracast => "Miracast screen",
     };
+    let mut about: Vec<&str> = Vec::new();
+    about.extend(mixed.then_some(kind));
+    match receiver {
+        DiscoveredReceiver::ReachOpenPlay { .. } => about.push("on another network"),
+        r if r.is_manual() => about.push("added by hand"),
+        _ => {}
+    }
     if via_vpn(receiver) {
-        format!("{what}, over a VPN")
-    } else {
-        what.to_string()
+        about.push("over a VPN");
+    }
+    let about = about.join(", ");
+    let mut letters = about.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => about,
     }
 }
 
@@ -425,7 +432,7 @@ mod tests {
         for receiver in &all {
             let line = format!(
                 "{} {}",
-                receiver_subtitle(receiver),
+                receiver_subtitle(receiver, true),
                 receiver_kind(receiver)
             );
             // The name is shown in the list as well, so it is checked also.
@@ -445,7 +452,10 @@ mod tests {
         assert_eq!(receiver_kind(&airplay("a\u{202E}b")), "AirPlay");
         assert_eq!(receiver_kind(&airplay(&"m".repeat(33))), "AirPlay");
         assert_eq!(receiver_kind(&airplay("AppleTV6,2")), "AirPlay, AppleTV6,2");
-        assert_eq!(receiver_subtitle(&airplay("Manual")), "Added by hand");
+        assert_eq!(
+            receiver_subtitle(&airplay("Manual"), false),
+            "Added by hand"
+        );
     }
 
     #[test]
@@ -456,7 +466,7 @@ mod tests {
         };
         for ip in ["100.64.0.1", "100.127.255.254", "fd7a:115c:a1e0::1234"] {
             assert!(via_vpn(&manual(ip)), "{ip} should be labelled");
-            assert!(receiver_subtitle(&manual(ip)).ends_with("over a VPN"));
+            assert!(receiver_subtitle(&manual(ip), false).ends_with("over a VPN"));
         }
         for ip in [
             "100.63.255.255",

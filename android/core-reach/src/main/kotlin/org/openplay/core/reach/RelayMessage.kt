@@ -9,7 +9,10 @@ package org.openplay.core.reach
  */
 sealed interface RelayMessage {
     /** The receiver is parked, and [id] is the ID to show. Not checked here. */
-    data class Parked(val id: String, val ttlSecs: ULong) : RelayMessage
+    data class Parked(val id: String, val ttlSecs: ULong) : RelayMessage {
+        /** Never the ID: a message written to a log or an exception must not give it away. */
+        override fun toString() = "Parked(id=<hidden>, ttlSecs=$ttlSecs)"
+    }
 
     /** The other side is there. What follows is the pipe. The relay always sends `true`. */
     data class Paired(val value: Boolean) : RelayMessage

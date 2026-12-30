@@ -22,6 +22,7 @@ import org.openplay.core.crypto.Pairing
 import org.openplay.core.protocol.Resolution
 import org.openplay.core.protocol.SessionEndReason
 import org.openplay.core.protocol.SignalingMessage
+import org.openplay.core.reach.ReachWording
 import org.openplay.core.sender.HostPort
 import org.openplay.core.sender.InstallId
 import org.openplay.core.sender.JniSenderPairing
@@ -43,6 +44,10 @@ import org.openplay.core.sender.SignalingConnection
  * projection ending (the user revoked it from the system, or the system ended
  * it), "Stop after" and a refusal each end it. A lost session is reconnected
  * only by asking Allow again, a few times, on the same capture.
+ *
+ * A share through a relay ([ReceiverTarget.Reach], EXPERIMENTAL) is one cast:
+ * no reconnect, since its ID is used up, and no more than
+ * [ReachWording.SENDER_DIRECT_LIMIT_MS] to find a direct way for the video.
  */
 class ShareService : Service() {
     @Volatile
@@ -87,7 +92,8 @@ class ShareService : Service() {
             val end = try {
                 run(target, data, sound, stopAfterMin)
             } catch (e: Exception) {
-                Log.e("OpenPlayShare", "share failed", e)
+                // Through a relay only the kind: nothing typed may reach a log.
+                if (target is ReceiverTarget.Reach) log("share failed: ${e.javaClass.simpleName}") else Log.e("OpenPlayShare", "share failed", e)
                 "Sharing failed (${e.javaClass.simpleName})"
             }
             log("share over: $end")
@@ -116,21 +122,27 @@ class ShareService : Service() {
         var media: ShareMedia? = null
         var everShared = false
         var attempts = 0
+        // Through a relay, each way out but Stop, the time set and the receiver's End says
+        // that the ID is used up.
+        val relayed = target is ReceiverTarget.Reach
+        fun last(reason: String) = if (relayed) ReachWording.lastWord(reason) else reason
         try {
             while (true) {
                 if (ShareState.isStopRequested) return "Sharing stopped"
                 val opened = try {
                     sender.open(target, offer, ShareState.control)
                 } catch (e: ShareRefused) {
-                    return e.message ?: "Sharing stopped"
+                    val why = e.message ?: "Sharing stopped"
+                    return if (ShareState.isStopRequested) why else last(why)
                 } catch (e: IOException) {
-                    OpenResult.NotNow("Could not reach ${target.name}")
+                    // A relay's failures carry fixed texts for the user (ReachException).
+                    OpenResult.NotNow(e.message?.takeIf { relayed } ?: "Could not reach ${target.name}")
                 }
                 val open = when (opened) {
                     is OpenResult.NotNow -> {
                         // Retried only after a share that was running was lost; each
                         // retry is a new Allow.
-                        if (!everShared || ++attempts > MAX_RECONNECTS) return opened.reason
+                        if (relayed || !everShared || ++attempts > MAX_RECONNECTS) return last(opened.reason)
                         ShareState.update { it.copy(phase = ShareState.Phase.RECONNECTING, status = "Connection lost — reconnecting...") }
                         SystemClock.sleep(RECONNECT_DELAY_MS)
                         continue
@@ -141,13 +153,15 @@ class ShareService : Service() {
                 // Capture starts only now, after the receiver has accepted (as the
                 // Linux sender builds its pipeline only after acceptance).
                 val m = media ?: ShareMedia(this, projection, sound, sw, sh, ::projectionEnded, ::log).also { media = it }
-                when (val outcome = stream(open, m, target.name, deadline)) {
+                when (val outcome = stream(open, m, target, deadline)) {
                     Outcome.LOST -> {
+                        if (relayed) return last("The connection to ${target.name} was lost")
                         everShared = true
                         if (++attempts > MAX_RECONNECTS) return "The connection to ${target.name} was lost"
                         ShareState.update { it.copy(phase = ShareState.Phase.RECONNECTING, status = "Connection lost — reconnecting...") }
                         SystemClock.sleep(RECONNECT_DELAY_MS)
                     }
+                    Outcome.NO_DIRECT, Outcome.MEDIA_FAILED -> return last(outcome.text)
                     else -> return outcome.text
                 }
             }
@@ -162,6 +176,7 @@ class ShareService : Service() {
         RECEIVER_ENDED("The receiver ended the share"),
         PROJECTION_ENDED("Sharing stopped: screen capture was ended"),
         MEDIA_FAILED("Sharing failed: the video connection could not be made"),
+        NO_DIRECT(ReachWording.SENDER_NO_DIRECT),
         LOST(""),
     }
 
@@ -173,22 +188,33 @@ class ShareService : Service() {
     }
 
     /** Pumps signaling between the receiver and the peer till the share ends. */
-    private fun stream(open: OpenResult.Open, media: ShareMedia, name: String, deadline: Long): Outcome {
+    private fun stream(open: OpenResult.Open, media: ShareMedia, target: ReceiverTarget, deadline: Long): Outcome {
         val connection = open.connection
+        val name = target.name
+        val relayed = target is ReceiverTarget.Reach
+        val connected = java.util.concurrent.atomic.AtomicBoolean(false)
+        val noWay = java.util.concurrent.atomic.AtomicBoolean(false)
+        val directBy = SystemClock.elapsedRealtime() + ReachWording.SENDER_DIRECT_LIMIT_MS
         val mediaFailed = java.util.concurrent.atomic.AtomicBoolean(false)
         val peer = media.newPeer(
             signaling = { connection.send(it) },
             listener = object : SenderPeer.Listener {
-                override fun onConnected() = ShareState.update {
-                    it.copy(phase = ShareState.Phase.SHARING, status = "Sharing to $name", wantsCode = false)
+                override fun onConnected() {
+                    connected.set(true)
+                    ShareState.update {
+                        it.copy(phase = ShareState.Phase.SHARING, status = "Sharing to $name", wantsCode = false)
+                    }
                 }
 
                 override fun onFailed(reason: String) {
+                    // As `no_way_found`: a VPN does not mend a broken encoder.
+                    if (relayed && reason == "connection failed") noWay.set(true)
                     mediaFailed.set(true)
                 }
             },
             maxBitrateKbps = open.accepted.negotiated.maxBitrateKbps,
             dataChannels = open.accepted.dataChannels,
+            iceServers = target.iceServers,
         )
         // Touch control, Camera Link and Notice Sync ride on this session: asked
         // for after SessionAccept, each channel opened only after its grant.
@@ -201,10 +227,15 @@ class ShareService : Service() {
                     ShareState.isStopRequested -> return end(connection, Outcome.STOPPED)
                     projectionGone -> return end(connection, Outcome.PROJECTION_ENDED)
                     SystemClock.elapsedRealtime() >= deadline -> return end(connection, Outcome.TIME_UP)
+                    noWay.get() || (relayed && !connected.get() && SystemClock.elapsedRealtime() >= directBy) -> {
+                        connection.send(SignalingMessage.SessionEnd(SessionEndReason.ERROR))
+                        connection.close()
+                        return Outcome.NO_DIRECT
+                    }
                     mediaFailed.get() -> {
                         connection.send(SignalingMessage.SessionEnd(SessionEndReason.ERROR))
                         connection.close()
-                        return Outcome.LOST
+                        return if (relayed) Outcome.MEDIA_FAILED else Outcome.LOST
                     }
                 }
                 when (val next = connection.poll(200)) {
@@ -292,6 +323,7 @@ class ShareService : Service() {
 
         /** The target as extras. A [ReceiverTarget.Discovered] is rebuilt through its checks, never trusted as given. */
         fun putTarget(intent: Intent, target: ReceiverTarget): Intent = when (target) {
+            is ReceiverTarget.Reach -> intent.putExtra(EXTRA_KIND, "reach").also { ShareState.handOver(target) }
             is ReceiverTarget.Discovered -> intent.putExtra(EXTRA_KIND, "discovered")
                 .putExtra(EXTRA_NAME, target.name)
                 .putStringArrayListExtra(EXTRA_HOSTS, ArrayList(target.addresses.map { it.host }))
@@ -303,6 +335,7 @@ class ShareService : Service() {
         }
 
         private fun targetFrom(intent: Intent): ReceiverTarget? {
+            if (intent.getStringExtra(EXTRA_KIND) == "reach") return ShareState.takeReach()
             val hosts = intent.getStringArrayListExtra(EXTRA_HOSTS) ?: return null
             val port = intent.getIntExtra(EXTRA_PORT, 0)
             return when (intent.getStringExtra(EXTRA_KIND)) {

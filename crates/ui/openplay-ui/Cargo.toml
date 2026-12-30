@@ -13,5 +13,10 @@ openplay-common = { workspace = true }
 tracing = { workspace = true }
 sha2 = { workspace = true }
 
+# The clipboard's text, read when "Send clipboard" is pressed. On Linux egui's
+# own paste is used.
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+arboard = { workspace = true }
+
 [dev-dependencies]
 tempfile = { workspace = true }

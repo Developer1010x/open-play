@@ -21,7 +21,7 @@ OpenPlay casts a screen from a computer to a TV, a smart board or another comput
 
 <table>
   <tr>
-    <td align="center" width="50%"><img src="docs/images/share-page.png" alt="The Share page lists the receivers found on the network and the cast options" width="320"><br><sub><b>Share my screen</b>: receivers found by themselves, options, one button</sub></td>
+    <td align="center" width="50%"><img src="docs/images/share-page.png" alt="The Share page: the screens found, one of them chosen, and the button Share to Living room" width="320"><br><sub><b>Share</b>: choose a screen, press one button</sub></td>
     <td align="center" width="50%"><img src="docs/images/receiver-allow-prompt.png" alt="The receiver asks Allow or Deny for each cast" width="420"><br><sub><b>Allow or Deny</b>: somebody at the receiver must press it, every time</sub></td>
   </tr>
   <tr>
@@ -411,7 +411,7 @@ On Linux, `scripts/check` builds a Debian package (`dist/openplay_<version>_amd6
 
 ## Repository layout
 
-A Cargo workspace of 23 crates (21 under `crates/`, grouped by layer, and 2 in `tools/`). The programs are `openplay`, `openplay-sender` and `openplay-receiver`; the rest are libraries.
+A Cargo workspace of 24 crates (22 under `crates/`, grouped by layer, and 2 in `tools/`). The programs are `openplay`, `openplay-sender` and `openplay-receiver`; the rest are libraries.
 
 ```
 open-play/
@@ -423,6 +423,7 @@ open-play/
     net/         openplay-signaling    TLS WebSocket signaling, client and server
                  openplay-discovery    mDNS advertisement and browsing
                  openplay-reach        Reach through a relay, client side (experimental)
+                 openplay-local-send   Quick Send for helper programs on the same computer
     media/       openplay-capture      Screen capture (XDG Portal / PipeWire on Linux)
                  openplay-pipeline     GStreamer pipelines, encoder probing, WebRTC
                  openplay-captions     Live captions on the device (off by default)

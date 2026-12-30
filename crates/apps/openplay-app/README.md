@@ -12,6 +12,11 @@ page used last. The window has:
 Receiving is off till you press **Start receiving**, so a computer is not visible
 to the network just because the app is open.
 
+**Quick Send from other programs** (Settings, off by default) lets a program on
+the same computer ask to send files to an OpenPlay receiver. You are asked each
+time in this window. Tested in one process only, never with a real helper
+program ([docs/local-send.md](../../../docs/local-send.md)).
+
 Smart boards and TVs use the `openplay-receiver` binary, which only receives.
 
 ```bash
