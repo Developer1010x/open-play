@@ -235,12 +235,17 @@ impl Drop for PrintInbox {
 fn save(held: &Held, save_dir: &Path, id: JobId) -> Result<PathBuf, AnswerError> {
     let half = save_dir.join(half_file_name(id.0));
     // From here on the half file is ours: made new, by us.
-    let mut to = new_private_file(&half)?;
-    let installed = (|| {
+    let to = new_private_file(&half)?;
+    // The copy is closed when this returns, before the file gets its name
+    // or is deleted: Windows may refuse either on a file that is open.
+    let copied = (move || {
+        let mut to = to;
         io::copy(&mut File::open(&held.path)?, &mut to)?;
-        to.sync_all()?;
-        Ok(install(&half, save_dir, &held.name)?)
+        to.sync_all()
     })();
+    let installed = copied
+        .map_err(AnswerError::from)
+        .and_then(|()| Ok(install(&half, save_dir, &held.name)?));
     if installed.is_err() {
         let _ = fs::remove_file(&half);
     }
@@ -681,19 +686,27 @@ async fn spool_document<S: AsyncRead + AsyncWrite + Unpin>(
     };
     let mut file = tokio::fs::File::from_std(file);
     let mut size = 0u64;
-    let mut chunk = start.as_slice();
-    loop {
-        file.write_all(chunk)
-            .await
-            .map_err(|_| status::INTERNAL_ERROR)?;
-        size += chunk.len() as u64;
-        match conn.read_body(body, &mut step).await {
-            Ok(0) => break,
-            Ok(n) => chunk = &step[..n],
-            Err(_) => return Err(status::BAD_REQUEST),
+    let written: Result<(), u16> = async {
+        let mut chunk = start.as_slice();
+        loop {
+            file.write_all(chunk)
+                .await
+                .map_err(|_| status::INTERNAL_ERROR)?;
+            size += chunk.len() as u64;
+            match conn.read_body(body, &mut step).await {
+                Ok(0) => break,
+                Ok(n) => chunk = &step[..n],
+                Err(_) => return Err(status::BAD_REQUEST),
+            }
         }
+        file.flush().await.map_err(|_| status::INTERNAL_ERROR)
     }
-    file.flush().await.map_err(|_| status::INTERNAL_ERROR)?;
+    .await;
+    // Waits for a write that is still going on and closes the file, so that
+    // it is closed before it is deleted or copied: Windows may refuse to
+    // delete a file that is open.
+    drop(file.into_std().await);
+    written?;
     let path = unfinished.path.take().ok_or(status::INTERNAL_ERROR)?;
     Ok((path, format, size))
 }
