@@ -7,6 +7,7 @@
 //!   a session for files only (`CastSettings::files_only`)
 //! - `reach`: a receiver on another network, through a relay (EXPERIMENTAL)
 //! - `clipboard`: Shared Clipboard with the receiver of a live cast
+//! - `link`: Pick Up, web links to and from the receiver of a live cast
 //! - `identity`: this sender's name and id, and where pairings are remembered
 //!
 //! This file holds the cast loop which reconnects when a session is lost. A
@@ -17,6 +18,7 @@ mod connect;
 mod files;
 mod handshake;
 mod identity;
+mod link;
 mod reach;
 mod session;
 

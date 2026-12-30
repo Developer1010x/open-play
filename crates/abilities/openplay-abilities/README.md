@@ -14,8 +14,9 @@ book (issue #83).
 > not sent is tested here, but the apps cannot see that mark yet
 > (`docs/protocols.md`). The receiver also uses `input`, `camera_link` and
 > `notice_sync` for touch control, webcam and notices from a phone
-> (`net/input.rs`, `net/camera.rs`, `net/notices.rs`). Pick Up (`link`) is not
-> called by either desktop app. The data channels (F2) and the protocol v3
+> (`net/input.rs`, `net/camera.rs`, `net/notices.rs`). Pick Up (`link`)
+> is called by both apps (`net/link.rs`, `casting/openplay/link.rs`), run only
+> in tests, in one process. The data channels (F2) and the protocol v3
 > messages (F3) are in `docs/protocols.md` (#93). The crate's tests are
 > in-process (tier 1/2) with fakes.
 
@@ -80,13 +81,16 @@ first, in the session; this crate never sees the code.
 ## Platform traits (`platform`)
 
 `UrlOpener`, `Clipboard`, `Notifier`, `InputInjector`, `InputCapture`,
-`VirtualDisplay`. Each has a fake in `platform::fake`. The real implementations
-on Linux are `PortalUrlOpener` (XDG OpenURI portal through `ashpd`),
+`VirtualDisplay`. Each has a fake in `platform::fake`. `SystemUrlOpener` is the
+`UrlOpener` of each system: the XDG OpenURI portal through `ashpd` on Linux
+(`PortalUrlOpener`), `/usr/bin/open` with the link as its one argument on macOS,
+and `ShellExecuteExW` on Windows. None starts a shell, and none has opened a
+link on a real desktop yet. The other real implementations on Linux are
 `PortalInputInjector` (RemoteDesktop portal) and `DesktopNotifications` (which
 does not implement the `Notifier` trait). The other traits have only fakes, and
 their shape may change.
 
-macOS and Windows have two pieces: `DesktopNotifications`, for Notice Sync,
+macOS and Windows have two more pieces: `DesktopNotifications`, for Notice Sync,
 with the same three calls as on Linux, and `SystemInputInjector`, for touch
 control (below).
 
@@ -188,7 +192,7 @@ OpenPlay cast. Tried between two machines only without a cast
 
 - "Always" grants are kept in memory only; saving them across restarts is
   for the Pick Up / Quick Send jobs.
-- `PortalUrlOpener` has not been run on a real desktop (tier 3).
+- `SystemUrlOpener` has not been run on a real desktop (tier 3).
 
 ## Tests
 

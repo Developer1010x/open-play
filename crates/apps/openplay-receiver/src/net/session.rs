@@ -110,6 +110,12 @@ impl SessionLoop {
                     Command::NoticesShow(connection, show) => {
                         self.phone.notices.set_show(connection, show);
                     }
+                    Command::LinkAnswer {
+                        connection,
+                        link,
+                        open,
+                    } => self.answer_link(connection, link, open),
+                    Command::LinkSend(connection, link) => self.phone.link.send(connection, link),
                 },
                 Some((connection, opened)) = channels.recv() => {
                     self.handle_channel(connection, opened);
