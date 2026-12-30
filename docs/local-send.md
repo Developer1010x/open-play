@@ -159,6 +159,10 @@ What it cannot do:
   between the two. That part was never run on Windows.
 - A program with the token learns the names of the receivers near you, for as
   long as it asks.
+- It can be kept busy. A program that holds the places for a handshake keeps
+  others from connecting, also without the token; one that has the token can
+  hold the places for programs, or the one open question. Switching it off, or
+  a new token, ends that for those who have the token. Nothing is sent by it.
 - The names in the question are chosen by the program. OpenPlay does not look
   at what is in a file. Characters of a name that the font cannot draw are shown
   as boxes, with a line that says so.
