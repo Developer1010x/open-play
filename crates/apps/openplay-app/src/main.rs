@@ -277,6 +277,12 @@ impl App {
         )
     }
 
+    /// Whether another device controls this computer now.
+    fn is_controlled(&self) -> bool {
+        let receiver = self.receiver.as_ref();
+        receiver.is_some_and(ReceiverWindow::is_controlled)
+    }
+
     /// Whether a program's question is on screen.
     fn asks_local_send(&self) -> bool {
         self.local_send.has_question() && !self.asks_something_else()
@@ -342,9 +348,7 @@ impl eframe::App for App {
         if let Some(receiver) = &mut self.receiver {
             receiver.poll_background(ctx);
         }
-        let receiver = self.receiver.as_ref();
-        self.sender
-            .set_controlled(receiver.is_some_and(ReceiverWindow::is_controlled));
+        self.sender.set_controlled(self.is_controlled());
         self.handle_shortcuts(ctx);
 
         let fullscreen_video = self.page == Page::Receive
@@ -379,7 +383,8 @@ impl eframe::App for App {
         }
         self.show_shell(ctx);
         let covered = self.asks_something_else();
-        if self.local_send.question(ctx, covered) {
+        let controlled = self.is_controlled();
+        if self.local_send.question(ctx, covered, controlled) {
             // Where the session is shown, and the receiver's code is typed.
             self.page = Page::Share;
         }
