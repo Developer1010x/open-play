@@ -454,11 +454,14 @@ mod tests {
     use std::net::{Ipv4Addr, TcpStream};
     use tokio::runtime::Runtime;
 
+    /// Who was to get which files, by name and content.
+    type Started = (DiscoveredReceiver, Vec<(String, Vec<u8>)>, CastControl);
+
     /// The sharing side, without a network: it notes what was started.
     #[derive(Default)]
     struct FakeSessions {
         receivers: Vec<DiscoveredReceiver>,
-        started: Vec<(DiscoveredReceiver, Vec<(String, Vec<u8>)>, CastControl)>,
+        started: Vec<Started>,
         running: bool,
         refuse: bool,
     }
