@@ -16,7 +16,7 @@ pub use clipboard_read::{
     request_copied_text, set_clipboard_reader, use_system_clipboard, CopiedText,
 };
 pub use link::{link_entry, show_link, ShownLink, ARM_AFTER, RELAYED_CAST};
-pub use problem::Problem;
+pub use problem::{for_details, Problem};
 pub use shell::{window_icon, Shell};
 pub use shortcuts::{block_button_keys, refusal, with_key, Action, Host};
 pub use size::{column, zoom_for, TextSize, COLUMN_WIDTH, LEAST_PAGE};

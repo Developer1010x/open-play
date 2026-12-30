@@ -109,7 +109,8 @@ impl SenderApp {
                 egui::CollapsingHeader::new("Details")
                     .id_salt(("details", &cast.key))
                     .show(ui, |ui| {
-                        ui.label(RichText::new(&cast.status).small().color(theme::MUTED));
+                        let raw = theme::for_details(&cast.status);
+                        ui.label(RichText::new(raw).small().color(theme::MUTED));
                         if let Some(stats) = cast.control.stats() {
                             stats_rows(ui, &cast.key, &stats);
                         }

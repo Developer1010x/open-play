@@ -126,6 +126,11 @@ static TABLE: &[Row] = &[
         "This computer could not check that screen, so nothing was shared.",
         "Close OpenPlay on the other device and open it again. Then share again.",
     ),
+    row(
+        "certificate fingerprint mismatch",
+        "That screen could not prove that it is the one that was found, so nothing was shared.",
+        NOT_PROVED,
+    ),
     // Reaching it through a relay.
     row(
         "Could not connect directly to the receiver",
@@ -849,7 +854,9 @@ mod tests {
     /// A row whose text nobody writes any more explains nothing.
     #[test]
     fn every_row_matches_a_text_that_exists_and_no_row_hides_another() {
-        let all: String = SOURCES.into_iter().map(texts_of).collect();
+        let mut all: String = SOURCES.into_iter().map(texts_of).collect();
+        // The words of the check itself.
+        all += &texts_of(include_str!("../../../../core/openplay-crypto/src/tls.rs"));
         let mut wrong = Vec::new();
         for row in TABLE {
             if !all.contains(row.raw) {
@@ -944,6 +951,30 @@ mod tests {
         let p = problem("TV", "0x80070005");
         assert_eq!(p.next, UNKNOWN.next);
         assert!(!p.what.contains("0x"));
+    }
+
+    /// Another device may be posing as the one that was found, so never "check the
+    /// Wi-Fi and share again".
+    #[test]
+    fn a_screen_with_another_certificate_is_not_told_as_one_that_does_not_answer() {
+        let (theirs, found) = ("ab".repeat(32), "cd".repeat(32));
+        let raw = format!(
+            "Casting failed: Could not reach the receiver on any advertised address \
+             (192.168.1.5:7290: Connection failed: WebSocket connect failed: IO error: \
+             certificate fingerprint mismatch: receiver presented {theirs}, mDNS advertised \
+             {found})"
+        );
+        let Over::Problem(p) = over("TV", &raw) else {
+            panic!("it is a problem");
+        };
+        assert!(p.what.contains("could not prove"), "{p:?}");
+        assert_eq!(p.next, NOT_PROVED);
+        let details = p.details.expect("the raw text");
+        assert!(details.contains("fingerprint mismatch"));
+        assert!(
+            !details.contains(&theirs) && !details.contains(&found),
+            "{details}"
+        );
     }
 
     #[test]
