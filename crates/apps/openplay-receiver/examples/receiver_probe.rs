@@ -764,8 +764,7 @@ mod tests {
         let s = r#"ShowingCode { sender_name: "Phone", code: "012345", connection: ConnectionId(17), via_relay: false }"#;
         assert_eq!(connection_in(s), Some(17));
         assert_eq!(code_in(s).as_deref(), Some("012345"));
-        let p =
-            r#"PendingConsent { sender_name: "x", connection: ConnectionId(3), via_relay: false }"#;
+        let p = r#"PendingConsent { sender_name: "x", connection: ConnectionId(3), via_relay: false, files_only: false }"#;
         assert_eq!(connection_in(p), Some(3));
         assert_eq!(code_in(p), None);
     }

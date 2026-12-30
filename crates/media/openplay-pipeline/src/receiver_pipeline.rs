@@ -266,6 +266,19 @@ impl ReceiverPipeline {
     /// The appsink is set to drop and not queue, so a slow handler loses frames
     /// but latency does not increase.
     pub fn with_frame_handler(on_frame: FrameHandler) -> Result<Self> {
+        Self::build(Some(on_frame))
+    }
+
+    /// Creates a receiver pipeline for a connection that may carry data
+    /// channels only ("Quick Send" without a cast). A picture or sound pad
+    /// is never linked to a decoder, a sink or a frame handler, so nothing is
+    /// shown or played even if the sender's offer has such a section. The
+    /// unlinked pad makes the stream fail, which ends the session.
+    pub fn data_only() -> Result<Self> {
+        Self::build(None)
+    }
+
+    fn build(on_frame: Option<FrameHandler>) -> Result<Self> {
         let pipeline = gst::Pipeline::with_name("openplay-receiver");
 
         let webrtcbin = gst::ElementFactory::make("webrtcbin")
@@ -298,6 +311,10 @@ impl ReceiverPipeline {
                 return;
             };
 
+            let Some(on_frame) = on_frame.as_ref() else {
+                warn!("A media pad on a data-only connection: not linked");
+                return;
+            };
             allow_quick_feedback(webrtcbin);
             let media = Self::pad_media(pad);
 

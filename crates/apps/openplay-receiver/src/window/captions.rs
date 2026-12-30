@@ -472,6 +472,7 @@ mod tests {
             counters: None,
             audio_only: true,
             audio: sound.then(openplay_pipeline::AudioControl::default),
+            files_only: false,
         }
     }
 

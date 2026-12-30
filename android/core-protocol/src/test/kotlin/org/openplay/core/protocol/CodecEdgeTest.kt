@@ -65,6 +65,25 @@ class CodecEdgeTest {
     }
 
     @Test
+    fun `files_only reads as false when missing, and only true is written`() {
+        val cast = """{"type":"session_request","sender_id":"s","display_name":"A","protocol_version":3,""" +
+            """"capabilities":{"video_codecs":["h264"],"audio_codecs":[],"max_resolution":null,""" +
+            """"max_framerate":null,"supports_cursor":true},"paired":false}"""
+        val missing = SignalingCodec.read(cast) as SignalingMessage.SessionRequest
+        assertEquals(false, missing.filesOnly)
+        assertEquals(cast, SignalingCodec.encode(missing), "false is not written")
+
+        val explicit = SignalingCodec.read(cast.dropLast(1) + ""","files_only":false}""")
+        assertEquals(cast, SignalingCodec.encode(explicit))
+
+        val text = cast.dropLast(1) + ""","files_only":true}"""
+        val files = SignalingCodec.read(text) as SignalingMessage.SessionRequest
+        assertEquals(true, files.filesOnly)
+        assertEquals(text, SignalingCodec.encode(files))
+        assertEquals(files, SignalingCodec.read(SignalingCodec.encode(files)))
+    }
+
+    @Test
     fun `a unit variant ignores extra fields, as serde does`() {
         assertEquals(SignalingMessage.IceComplete, SignalingCodec.decode("""{"type":"ice_complete","x":1}"""))
     }

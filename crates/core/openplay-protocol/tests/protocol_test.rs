@@ -360,6 +360,7 @@ fn receiver_event_from_session_request() {
         protocol_version: 1,
         capabilities: Capabilities::default(),
         paired: false,
+        files_only: false,
     };
     assert_eq!(
         receiver_event_from_message(&msg),
@@ -401,6 +402,7 @@ fn request_with_name(name: &str) -> SignalingMessage {
         protocol_version: 1,
         capabilities: Capabilities::default(),
         paired: false,
+        files_only: false,
     }
 }
 
@@ -489,8 +491,64 @@ fn validate_rejects_too_many_codecs() {
             ..Capabilities::default()
         },
         paired: false,
+        files_only: false,
     };
     assert!(msg.validate().is_err());
+}
+
+#[test]
+fn a_cast_request_does_not_mention_files_only() {
+    // A cast request must stay the same bytes, so that nothing which reads it
+    // (an older receiver, the Android app) sees a difference.
+    let msg = SignalingMessage::SessionRequest {
+        sender_id: "sender".to_string(),
+        display_name: "Sender".to_string(),
+        protocol_version: 3,
+        capabilities: Capabilities {
+            video_codecs: vec!["h264".to_string()],
+            ..Capabilities::default()
+        },
+        paired: false,
+        files_only: false,
+    };
+    let json = serde_json::to_string(&msg).unwrap();
+    assert!(!json.contains("files_only"), "{json}");
+    // And a request without the field, which is what every sender sent before
+    // it existed, reads as a cast request.
+    match serde_json::from_str::<SignalingMessage>(&json).expect("it parses") {
+        SignalingMessage::SessionRequest { files_only, .. } => assert!(!files_only),
+        other => panic!("expected a session request, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_files_only_request_has_no_codecs_and_round_trips() {
+    let msg = SignalingMessage::SessionRequest {
+        sender_id: "sender".to_string(),
+        display_name: "Sender".to_string(),
+        protocol_version: 3,
+        capabilities: Capabilities {
+            video_codecs: Vec::new(),
+            audio_codecs: Vec::new(),
+            ..Capabilities::default()
+        },
+        paired: false,
+        files_only: true,
+    };
+    msg.validate().expect("no codec is not an error");
+    let json = serde_json::to_string(&msg).unwrap();
+    assert!(json.contains(r#""files_only":true"#), "{json}");
+    assert_eq!(
+        serde_json::from_str::<SignalingMessage>(&json).unwrap(),
+        msg
+    );
+    // What a receiver that does not know the field goes by: no H.264 offered.
+    match msg {
+        SignalingMessage::SessionRequest { capabilities, .. } => {
+            assert!(capabilities.video_codecs.is_empty())
+        }
+        _ => unreachable!(),
+    }
 }
 
 #[test]
@@ -700,6 +758,7 @@ fn a_session_request_keeps_the_fields_a_protocol_2_build_reads() {
         protocol_version: 3,
         capabilities: Capabilities::default(),
         paired: false,
+        files_only: false,
     };
     let json = serde_json::to_value(&request).unwrap();
     let mut fields: Vec<&str> = json

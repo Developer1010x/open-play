@@ -122,6 +122,7 @@ fn tile(id: u64) -> Tile {
         counters: None,
         audio_only: false,
         audio: None,
+        files_only: false,
     }
 }
 
