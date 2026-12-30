@@ -204,7 +204,11 @@ impl Receiver {
             computer_name: config.computer_name,
             model_name: config.model_name,
             dest: config.dest,
-            gate: Gate::new(config.limits.grant_time, config.limits.refusal_cooldown),
+            gate: Gate::new(
+                config.limits.grant_time,
+                config.limits.refusal_cooldown,
+                config.limits.question_gap,
+            ),
             limits: config.limits,
             events,
         });
@@ -423,6 +427,11 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(stream: S, address: IpAddr, sh
         // A body that was not read to its end cannot be followed by a request.
         let close = reply.close || head.close || body != Body::Done;
         if conn.answer(reply.status, &reply.body, close).await.is_err() {
+            // The sender left before it could be told yes: no permission
+            // stays behind for whoever has its address next.
+            if request == Request::Ask {
+                shared.gate.revoke(address);
+            }
             return;
         }
         if close {
@@ -506,26 +515,43 @@ async fn ask<S: AsyncRead + AsyncWrite + Unpin>(
         offer.files.clone(),
         limits.max_upload_bytes,
     );
-    // Wait for a person. The only thing time does here is refuse.
-    let answered = timeout(limits.ask_time, async {
-        if shared.events.send(Event::Question(q)).await.is_err() {
-            return None;
-        }
-        answer.await.ok()
-    })
-    .await;
+    // Wait for a person. The only thing time does here is refuse, and a
+    // sender that leaves meanwhile is not waited for.
+    let answered = tokio::select! {
+        answered = timeout(limits.ask_time, async {
+            if shared.events.send(Event::Question(q)).await.is_err() {
+                return None;
+            }
+            answer.await.ok()
+        }) => Some(answered),
+        () = conn.peer_left(limits.max_head_bytes) => None,
+    };
+    let withdraw = async {
+        let gone = shared.events.send(Event::Withdrawn { id });
+        let _ = timeout(Duration::from_secs(1), gone).await;
+    };
     let (outcome, reply) = match answered {
-        Ok(Some(true)) => (
+        Some(Ok(Some(true))) => (
             Outcome::Accepted(offer.files),
             Reply::ok(ask_answer(&shared.computer_name, &shared.model_name)),
         ),
-        Ok(Some(false)) => (Outcome::Refused, Reply::status(403)),
+        Some(Ok(Some(false))) => (Outcome::Refused, Reply::status(403)),
         // The question was dropped, or nobody is there to be asked.
-        Ok(None) => (Outcome::Unanswered, Reply::status(403)),
-        Err(_) => {
-            let gone = shared.events.send(Event::Withdrawn { id });
-            let _ = timeout(Duration::from_secs(1), gone).await;
-            (Outcome::Unanswered, Reply::status(408))
+        Some(Ok(None)) => (Outcome::Unanswered, Reply::status(403)),
+        Some(Err(_)) => {
+            withdraw.await;
+            (Outcome::TimedOut, Reply::status(408))
+        }
+        // The sender left: nothing is granted, whatever is answered now.
+        None => {
+            withdraw.await;
+            (
+                Outcome::Unanswered,
+                Reply {
+                    close: true,
+                    ..Reply::status(408)
+                },
+            )
         }
     };
     turn.finish(outcome, Instant::now());

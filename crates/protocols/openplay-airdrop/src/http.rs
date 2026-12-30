@@ -209,6 +209,17 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
         Ok(all)
     }
 
+    /// Returns when the peer has closed the connection or it failed. Bytes
+    /// that arrive meanwhile (a next request sent early) are kept, up to
+    /// `max`; a peer that sends more than that is treated as gone.
+    pub async fn peer_left(&mut self, max: usize) {
+        while self.buf.len() <= max {
+            if !matches!(self.fill().await, Ok(true)) {
+                return;
+            }
+        }
+    }
+
     /// Tells a sender that asked with `Expect: 100-continue` to send the body.
     pub async fn go_ahead(&mut self) -> Result<(), HttpError> {
         self.stream

@@ -103,6 +103,15 @@ impl Rig {
     }
 }
 
+/// The shipped limits, without the pause between two questions and with
+/// room for the several connections a test opens from one address.
+fn quick() -> Limits {
+    Limits {
+        question_gap: Duration::ZERO,
+        ..Limits::default()
+    }
+}
+
 // ── The minimal sender ──
 
 type Client = TlsStream<TcpStream>;
@@ -265,7 +274,7 @@ fn read(dir: &Path, name: &str) -> Vec<u8> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn accept_saves_the_exact_bytes_on_one_connection() {
-    let mut rig = rig(Limits::default()).await;
+    let mut rig = rig(quick()).await;
     let mut c = connect(rig.addr).await;
 
     let (status, body) = post(&mut c, "/Discover", &bplist(Dictionary::new())).await;
@@ -319,7 +328,7 @@ async fn accept_saves_the_exact_bytes_on_one_connection() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_dropped_question_accepts_nothing() {
-    let mut rig = rig(Limits::default()).await;
+    let mut rig = rig(quick()).await;
     let mut c = connect(rig.addr).await;
     let body = ask_body("x", &[("a.txt", false)]);
     let (reply, ()) = tokio::join!(post(&mut c, "/Ask", &body), async {
@@ -335,7 +344,7 @@ async fn a_dropped_question_accepts_nothing() {
 async fn refuse_saves_nothing_and_cools_the_address_down() {
     let mut rig = rig(Limits {
         refusal_cooldown: Duration::from_millis(600),
-        ..Limits::default()
+        ..quick()
     })
     .await;
     let files = [("a.txt", false)];
@@ -361,7 +370,7 @@ async fn refuse_saves_nothing_and_cools_the_address_down() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_second_offer_is_told_busy_while_a_question_is_open() {
-    let mut rig = rig(Limits::default()).await;
+    let mut rig = rig(quick()).await;
     let files = [("a.txt", false)];
     let body = ask_body("first", &files);
     let mut first = connect(rig.addr).await;
@@ -402,7 +411,7 @@ async fn a_second_offer_is_told_busy_while_a_question_is_open() {
 async fn time_refuses_an_unanswered_question_and_never_accepts() {
     let mut rig = rig(Limits {
         ask_time: Duration::from_millis(400),
-        ..Limits::default()
+        ..quick()
     })
     .await;
     let mut c = connect(rig.addr).await;
@@ -422,7 +431,7 @@ async fn time_refuses_an_unanswered_question_and_never_accepts() {
 async fn an_accepted_offer_whose_upload_comes_too_late_is_dropped() {
     let mut rig = rig(Limits {
         grant_time: Duration::from_millis(300),
-        ..Limits::default()
+        ..quick()
     })
     .await;
     let mut c = connect(rig.addr).await;
@@ -435,7 +444,7 @@ async fn an_accepted_offer_whose_upload_comes_too_late_is_dropped() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_upload_with_no_accepted_offer_is_refused() {
-    let mut rig = rig(Limits::default()).await;
+    let mut rig = rig(quick()).await;
     let mut c = connect(rig.addr).await;
     let packed = archive(&[("./a.txt", FILE, b"x")]);
     assert_eq!(post_chunked(&mut c, "/Upload", &packed).await.0, 403);
@@ -450,11 +459,84 @@ async fn an_upload_with_no_accepted_offer_is_refused() {
     )));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sender_that_leaves_while_asked_gets_no_permission() {
+    let mut rig = rig(quick()).await;
+    let files = [("a.txt", false)];
+    let body = ask_body("x", &files);
+    let mut c = connect(rig.addr).await;
+    let head = format!(
+        "POST /Ask HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    c.write_all(head.as_bytes()).await.unwrap();
+    c.write_all(&body).await.unwrap();
+    c.flush().await.unwrap();
+    let question = rig.question().await;
+
+    // The sender goes away: the question is taken down at once, long
+    // before its time limit.
+    drop(c);
+    let gone = timeout(Duration::from_secs(5), rig.outcome()).await;
+    assert!(
+        matches!(gone, Ok(Event::Withdrawn { id }) if id == question.id),
+        "{gone:?}"
+    );
+    // A yes that comes after that gives nothing to whoever has the address.
+    question.accept();
+    let mut c = connect(rig.addr).await;
+    let packed = archive(&[("./a.txt", FILE, b"x")]);
+    assert_eq!(post_chunked(&mut c, "/Upload", &packed).await.0, 403);
+    assert!(rig.saved().is_empty());
+    // Leaving is not a refusal: the next offer is asked about.
+    let mut c = connect(rig.addr).await;
+    assert_eq!(ask(&mut rig, &mut c, &files, true).await, 200);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unanswered_question_cools_the_address_down_like_a_refusal() {
+    let mut rig = rig(Limits {
+        ask_time: Duration::from_millis(300),
+        ..quick()
+    })
+    .await;
+    let body = ask_body("x", &[("a.txt", false)]);
+    let mut c = connect(rig.addr).await;
+    assert_eq!(post(&mut c, "/Ask", &body).await.0, 408);
+    rig.drain();
+    // Asking again at once puts nothing on the screen.
+    assert_eq!(post(&mut c, "/Ask", &body).await.0, 429);
+    assert!(!rig.drain().iter().any(|e| matches!(e, Event::Question(_))));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_new_question_right_after_another() {
+    let mut rig = rig(Limits {
+        question_gap: Duration::from_millis(800),
+        ..quick()
+    })
+    .await;
+    let files = [("a.txt", false)];
+    let body = ask_body("x", &files);
+    let mut c = connect(rig.addr).await;
+    // A question that ends without a refusal (it was dropped): no cooldown.
+    let (reply, ()) = tokio::join!(post(&mut c, "/Ask", &body), async {
+        drop(rig.question().await);
+    });
+    assert_eq!(reply.0, 403);
+    rig.drain();
+    // Still, nobody gets a new question in the moment after it.
+    assert_eq!(post(&mut c, "/Ask", &body).await.0, 503);
+    assert!(!rig.drain().iter().any(|e| matches!(e, Event::Question(_))));
+    sleep(Duration::from_millis(900)).await;
+    assert_eq!(ask(&mut rig, &mut c, &files, true).await, 200);
+}
+
 // ── Hostile uploads, each after an accepted offer ──
 
 #[tokio::test(flavor = "multi_thread")]
 async fn hostile_uploads_are_refused_and_leave_nothing() {
-    let mut rig = rig(Limits::default()).await;
+    let mut rig = rig(quick()).await;
     let outside = tempfile::tempdir().unwrap();
     let target = outside.path().join("x").to_string_lossy().into_owned();
     let announced = [("a.txt", false), ("Trip", true)];
@@ -506,7 +588,7 @@ async fn hostile_uploads_are_refused_and_leave_nothing() {
 async fn an_upload_over_the_size_limit_is_stopped() {
     let mut rig = rig(Limits {
         max_upload_bytes: 64 * 1024,
-        ..Limits::default()
+        ..quick()
     })
     .await;
     let announced = [("a.bin", false)];
@@ -538,7 +620,7 @@ async fn an_upload_over_the_size_limit_is_stopped() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_compression_bomb_is_stopped() {
-    let mut rig = rig(Limits::default()).await;
+    let mut rig = rig(quick()).await;
     // 64 MiB of zeros in about 64 KiB: far under the size limit, far over
     // what a real file expands to.
     let zeros = vec![0u8; 64 * 1024 * 1024];
@@ -557,7 +639,7 @@ async fn a_compression_bomb_is_stopped() {
 async fn a_sender_that_stops_sending_is_cut_off() {
     let mut rig = rig(Limits {
         stall_time: Duration::from_millis(400),
-        ..Limits::default()
+        ..quick()
     })
     .await;
     let mut c = connect(rig.addr).await;
@@ -591,7 +673,7 @@ async fn a_sender_that_stops_sending_is_cut_off() {
 async fn an_upload_that_takes_too_long_in_all_is_cut_off() {
     let mut rig = rig(Limits {
         upload_time: Duration::from_millis(500),
-        ..Limits::default()
+        ..quick()
     })
     .await;
     let mut c = connect(rig.addr).await;
@@ -628,7 +710,7 @@ async fn malformed_property_lists_raise_no_question() {
     let mut rig = rig(Limits {
         max_ask_bytes: 10_000,
         max_files: 3,
-        ..Limits::default()
+        ..quick()
     })
     .await;
     let good = ask_body("x", &[("a.txt", false)]);
@@ -670,7 +752,7 @@ async fn malformed_property_lists_raise_no_question() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn other_requests_and_oversized_heads_are_turned_away() {
-    let rig = rig(Limits::default()).await;
+    let rig = rig(quick()).await;
     for (request, want) in [
         (&b"GET /Ask HTTP/1.1\r\n\r\n"[..], 404),
         (b"POST /Exchange HTTP/1.1\r\nContent-Length: 0\r\n\r\n", 404),
@@ -700,7 +782,7 @@ async fn other_requests_and_oversized_heads_are_turned_away() {
 async fn a_connection_that_sends_no_request_is_closed() {
     let rig = rig(Limits {
         idle_time: Duration::from_millis(300),
-        ..Limits::default()
+        ..quick()
     })
     .await;
     let mut c = connect(rig.addr).await;
@@ -717,7 +799,7 @@ async fn a_connection_that_sends_no_request_is_closed() {
 async fn connections_over_the_limit_are_dropped() {
     let rig = rig(Limits {
         max_connections: 2,
-        ..Limits::default()
+        ..quick()
     })
     .await;
     let mut a = connect(rig.addr).await;
@@ -746,7 +828,7 @@ async fn connections_over_the_limit_are_dropped() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sender_that_waits_for_a_go_ahead_gets_one() {
-    let mut rig = rig(Limits::default()).await;
+    let mut rig = rig(quick()).await;
     let mut c = connect(rig.addr).await;
     assert_eq!(ask(&mut rig, &mut c, &[("a.txt", false)], true).await, 200);
     let packed = archive(&[("./a.txt", FILE, b"hello")]);

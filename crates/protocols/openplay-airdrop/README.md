@@ -36,7 +36,10 @@ Wi-Fi. This crate serves on whatever network interface its caller names:
   checked file names and their count. It waits for `accept()` or `refuse()`.
   **No timer accepts**; the time limit (2 minutes) only refuses. One question at a
   time: a second offer is told busy, also while an accepted upload is awaited or
-  running. After a refusal the same address is refused without a question for 30 s.
+  running. After a refusal, or a question nobody answered in time, the same address is
+  refused without a question for 30 s, and after any question nobody gets a new one for
+  3 s. A sender that leaves while its question is open has it taken down at once and
+  gets nothing, whatever is answered afterwards.
   An offer does not say how large it is (see the table), so the question shows the
   most that would be taken instead of a size.
 - **`/Upload`** is a gzip cpio archive (our own reader, `src/cpio.rs`), unpacked as it

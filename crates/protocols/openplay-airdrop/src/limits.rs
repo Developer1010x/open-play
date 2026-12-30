@@ -39,9 +39,12 @@ pub struct Limits {
     pub ask_time: Duration,
     /// An accepted offer whose upload has not started within this is dropped.
     pub grant_time: Duration,
-    /// After a person refuses, the same address is refused without a
-    /// question for this long.
+    /// After a person refuses, or a question gets no answer in time, the
+    /// same address is refused without a question for this long.
     pub refusal_cooldown: Duration,
+    /// After any question ends, no new one is raised for this long, whoever
+    /// asks: a crowd of addresses cannot keep a prompt on the screen.
+    pub question_gap: Duration,
 }
 
 /// Unpacked bytes always allowed, whatever the ratio: a tiny archive of an
@@ -69,6 +72,7 @@ impl Default for Limits {
             ask_time: Duration::from_secs(120),
             grant_time: Duration::from_secs(60),
             refusal_cooldown: Duration::from_secs(30),
+            question_gap: Duration::from_secs(3),
         }
     }
 }
