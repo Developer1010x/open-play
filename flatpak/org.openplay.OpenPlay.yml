@@ -5,10 +5,10 @@ sdk: org.gnome.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
 
-# STATUS: the offline crate sources are now supplied (`cargo-sources.json`, below)
-# but NO flatpak-builder run has ever succeeded on this manifest. `.github/workflows/
-# flatpak.yml` is what builds it and checks the result; until that has gone green
-# on GitHub, treat everything here as unbuilt.
+# STATUS: the offline crate sources are supplied (`cargo-sources.json`, below) and
+# the bundle built in the release dry runs of 31 December 2026. `.github/workflows/
+# flatpak.yml` is what builds it and checks the result. Built is not the same as
+# tried: no cast made with the installed bundle is on record.
 command: openplay
 
 finish-args:
