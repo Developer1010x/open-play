@@ -314,7 +314,7 @@ fn main_buttons(scene: Scene) -> &'static [&'static str] {
         Scene::OtherNetwork => &["Share once"],
         Scene::Receive | Scene::ReceiveProblem => &["Start receiving"],
         Scene::RemoteView => &["Connect"],
-        Scene::Help | Scene::Settings | Scene::Shortcuts => &["Close"],
+        Scene::Help | Scene::About | Scene::Settings | Scene::Shortcuts => &["Close"],
     }
 }
 
@@ -378,8 +378,8 @@ fn receiving_and_remote_view_fit_every_window() {
 }
 
 #[test]
-fn help_settings_and_shortcuts_fit_every_window() {
-    check(&[Scene::Help, Scene::Settings, Scene::Shortcuts]);
+fn help_about_settings_and_shortcuts_fit_every_window() {
+    check(&[Scene::Help, Scene::About, Scene::Settings, Scene::Shortcuts]);
 }
 
 /// A program's question is over whatever page is open, with both answers in sight.
@@ -595,6 +595,7 @@ fn esc_closes_every_dialog() {
         (Scene::NotListed, "Not listed?"),
         (Scene::OtherNetwork, "Where is the other screen?"),
         (Scene::Help, "If something goes wrong"),
+        (Scene::About, "What OpenPlay is"),
         (Scene::Settings, "Text size"),
         (Scene::Shortcuts, "Keyboard shortcuts"),
     ] {

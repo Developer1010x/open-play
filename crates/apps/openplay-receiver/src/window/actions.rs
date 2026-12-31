@@ -103,7 +103,7 @@ impl ReceiverWindow {
         }
     }
 
-    /// Settings and the list of shortcuts. The PC app has its own.
+    /// Settings, the list of shortcuts and the About page. The PC app has its own.
     pub(super) fn settings_buttons(&mut self, ui: &mut egui::Ui) {
         if let Some(shell) = &mut self.shell {
             if ui.button("Settings").clicked() {
@@ -111,6 +111,9 @@ impl ReceiverWindow {
             }
             if ui.button("Keyboard shortcuts").clicked() {
                 shell.open_shortcuts();
+            }
+            if ui.button(openplay_ui::ABOUT).clicked() {
+                shell.open_about();
             }
         }
     }
