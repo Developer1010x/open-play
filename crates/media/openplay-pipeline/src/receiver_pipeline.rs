@@ -1,5 +1,5 @@
 //! OpenPlay receiver pipeline: `webrtcbin`, and a decode chain for each incoming stream.
-//! Video: queue → rtph264depay → h264parse → decoder → videoconvert → capsfilter(RGBA) → appsink.
+//! Video: queue → rtph264depay → h264parse → (whole pictures only) → decoder → videoconvert → capsfilter(RGBA) → appsink.
 //! Audio: rtpopusdepay → opusdec → tee, then playback and a tap for captions.
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -18,6 +18,7 @@ use crate::encoder::build_decoder_element;
 use crate::frame_dump::FrameDump;
 use crate::stats::StreamCounters;
 use crate::webrtc::stop_pipeline;
+use crate::whole_pictures::pass_whole_pictures_only;
 use crate::PipelineError;
 
 /// One decoded frame in tightly packed RGBA, ready for upload.
@@ -578,6 +579,9 @@ impl ReceiverPipeline {
         let parse = gst::ElementFactory::make("h264parse")
             .build()
             .map_err(|e| PipelineError::MissingElement(format!("h264parse: {e}")))?;
+        // A decoder given a picture whose reference is lost paints green or
+        // smears. The last good picture stays instead, until a whole keyframe.
+        pass_whole_pictures_only(&depay, &parse)?;
 
         let decoder = build_decoder_element()?;
 

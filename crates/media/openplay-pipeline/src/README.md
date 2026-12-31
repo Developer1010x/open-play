@@ -23,6 +23,7 @@ The source of `openplay-pipeline`: one file for each pipeline, plus the parts th
 | `pace.rs` | Spreads the packets of a large frame over a few milliseconds. |
 | `steady.rs` | Makes a constant frame rate from a screen source that sends only what changed. |
 | `frame_dump.rs` | A debugging aid of the receiver: with `OPENPLAY_DUMP_FRAME=<file>` it measures one decoded frame every two seconds, logs it and writes it small as a PPM. |
+| `whole_pictures.rs` | After a lost packet, lets nothing reach the receiver's decoder until a whole keyframe, so the last good picture stays instead of a green or smeared one. |
 | `stats.rs` | `StreamCounters`: counters of frames and bytes, read for live stats. |
 
 Status and usage: [the crate README](../README.md).

@@ -37,6 +37,7 @@ mod sound_sender_pipeline;
 mod stats;
 mod steady;
 mod webrtc;
+mod whole_pictures;
 
 pub use airplay_audio_pipeline::{
     AirPlayAudioPipeline, AIRPLAY_AUDIO_CHANNELS, AIRPLAY_AUDIO_RATE,
