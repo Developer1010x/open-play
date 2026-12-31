@@ -180,6 +180,13 @@ pub struct ClientReader {
 }
 
 impl ClientReader {
+    /// Makes a read give up with an error. Only the tests need it: a helper
+    /// program waits for as long as a person takes to answer.
+    #[cfg(test)]
+    pub(crate) fn wait_at_most(&self, limit: Duration) -> io::Result<()> {
+        self.stream.get_ref().set_read_timeout(Some(limit))
+    }
+
     /// Waits for the next message. `None` when OpenPlay closed the connection:
     /// it was switched off, it has a new token, or this program broke the
     /// protocol.
