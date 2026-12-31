@@ -1,5 +1,6 @@
 //! Capture session for Windows and macOS: it only reads the primary display's size.
-//! GStreamer's own capture elements do the capture itself.
+//! GStreamer's own capture elements do the capture itself. On macOS it can also
+//! hold the extra display of a "Second Screen" (`virtual_display.rs`).
 // Capture support for non-Linux platforms.
 //
 // On Windows and macOS, GStreamer's capture elements do the actual screen capture
@@ -7,6 +8,8 @@
 // This CaptureSession only reads the screen resolution, so that the pipeline can
 // be configured correctly before capture starts.
 
+#[cfg(target_os = "macos")]
+use crate::virtual_display::{DisplaySpec, VirtualDisplay, CANNOT};
 use crate::CaptureError;
 use tracing::info;
 
@@ -35,15 +38,63 @@ pub struct CaptureSource {
 /// needed. This struct only holds the screen resolution for configuring the pipeline.
 pub struct CaptureSession {
     sources: Vec<CaptureSource>,
+    /// The extra display of a Second Screen. It is there as long as this
+    /// session: dropping the session takes it away.
+    #[cfg(target_os = "macos")]
+    second_screen: Option<VirtualDisplay>,
 }
 
 impl CaptureSession {
     /// A second screen needs a virtual monitor from the desktop, which only
-    /// the Linux portal gives. Here it always fails.
-    pub async fn start_second_screen() -> Result<Self, CaptureError> {
+    /// the Linux portal and macOS give. On Windows it always fails.
+    #[cfg(not(target_os = "macos"))]
+    pub async fn start_second_screen(_size: Option<(u32, u32)>) -> Result<Self, CaptureError> {
         Err(CaptureError::Portal(
-            "A second screen is only available on Linux for now".to_string(),
+            "A second screen is only available on Linux and on a Mac for now".to_string(),
         ))
+    }
+
+    /// Adds a new, empty display of `size` pixels (1920x1080 if `None`) to
+    /// this Mac and makes it the one to capture, so the receiver shows an
+    /// extra screen rather than a copy of this one. The display is removed
+    /// when the session is closed or dropped.
+    ///
+    /// EXPERIMENTAL: it uses classes of macOS that Apple does not document.
+    /// Where they are missing this fails with [`CaptureError::SecondScreen`]
+    /// and nothing is added. It may block for up to a few seconds while macOS
+    /// lists the new display.
+    #[cfg(target_os = "macos")]
+    pub async fn start_second_screen(size: Option<(u32, u32)>) -> Result<Self, CaptureError> {
+        let screen = VirtualDisplay::create(&DisplaySpec::for_size(size))?;
+        // Without its place among the screens only the main display could be
+        // captured, which would be a mirror. `screen` is dropped, and the
+        // new screen with it.
+        let display_index = screen.screen_index().ok_or_else(|| {
+            tracing::warn!(id = screen.id(), "AppKit does not list the extra screen");
+            CaptureError::SecondScreen(CANNOT.to_string())
+        })?;
+        let (width, height) = screen.size();
+        info!(
+            id = screen.id(),
+            display_index, width, height, "Second Screen capture session ready"
+        );
+        Ok(Self {
+            sources: vec![CaptureSource {
+                display_index,
+                width: Some(width),
+                height: Some(height),
+            }],
+            second_screen: Some(screen),
+        })
+    }
+
+    /// For a Second Screen: the place of its display in `[NSScreen screens]`,
+    /// which is the `device-index` of GStreamer's `avfvideosrc`. `None` for a
+    /// plain capture, which takes the main display.
+    #[cfg(target_os = "macos")]
+    pub fn screen_index(&self) -> Option<u32> {
+        self.second_screen.as_ref()?;
+        self.primary_source().map(|s| s.display_index)
     }
 
     /// Starts a session by reading the primary display resolution.
@@ -60,11 +111,14 @@ impl CaptureSession {
                 width: Some(width),
                 height: Some(height),
             }],
+            #[cfg(target_os = "macos")]
+            second_screen: None,
         })
     }
 
-    /// Ends the session. Nothing to close here: GStreamer's own elements do the
-    /// capture, so this only matches the Linux API.
+    /// Ends the session. GStreamer's own elements do the capture, so there is
+    /// nothing to close but a Second Screen's display on macOS, which goes
+    /// away as the session is dropped here.
     pub async fn close(self) {}
 
     /// The primary capture source.

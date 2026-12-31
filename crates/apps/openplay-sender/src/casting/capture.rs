@@ -35,7 +35,14 @@ pub(super) fn make_capture_config(capture: &CaptureSession, framerate: u32) -> C
         config.size_known = known.is_some();
         config
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        let mut config = CaptureConfig::new(capture.width(), capture.height(), framerate);
+        // A Second Screen's extra display, and not the main one.
+        config.screen_index = capture.screen_index();
+        config
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         CaptureConfig::new(capture.width(), capture.height(), framerate)
     }
