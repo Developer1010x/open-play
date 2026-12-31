@@ -43,6 +43,9 @@ pub fn run(
             openplay_ui::use_system_clipboard(&cc.egui_ctx);
             let shell = openplay_ui::Shell::new(&cc.egui_ctx, host, &config, config_path)
                 .with_locked(locked);
+            // The About page lists captions only in a build that has them.
+            #[cfg(feature = "captions-whisper")]
+            let shell = shell.with_live_captions();
             let window = ReceiverWindow::new(&cc.egui_ctx, config, net, fullscreen)
                 .with_start_error(start_error)
                 .with_room_mode(&cc.egui_ctx)

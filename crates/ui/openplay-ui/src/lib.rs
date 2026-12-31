@@ -1,6 +1,7 @@
 //! Common look for both OpenPlay windows, and what they all have around their
 //! pages: shortcuts, settings, help, the opening animation ([`Shell`]) and the icon.
 
+mod about;
 mod clipboard_read;
 mod help;
 pub mod icon;
@@ -12,12 +13,13 @@ mod shortcuts;
 mod size;
 mod splash;
 
+pub use about::{plain_text as about_text, Build as AboutBuild};
 pub use clipboard_read::{
     request_copied_text, set_clipboard_reader, use_system_clipboard, CopiedText,
 };
 pub use link::{link_entry, show_link, ShownLink, ARM_AFTER, RELAYED_CAST};
 pub use problem::{for_details, Problem};
-pub use shell::{window_icon, Shell};
+pub use shell::{window_icon, Shell, ABOUT};
 pub use shortcuts::{block_button_keys, refusal, with_key, Action, Host};
 pub use size::{column, zoom_for, TextSize, COLUMN_WIDTH, LEAST_PAGE};
 

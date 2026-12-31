@@ -29,12 +29,13 @@ pub enum Scene {
     ReceiveProblem,
     RemoteView,
     Help,
+    About,
     Settings,
     Shortcuts,
 }
 
 impl Scene {
-    pub const ALL: [Scene; 18] = [
+    pub const ALL: [Scene; 19] = [
         Scene::Welcome,
         Scene::NothingFound,
         Scene::OneScreen,
@@ -51,6 +52,7 @@ impl Scene {
         Scene::ReceiveProblem,
         Scene::RemoteView,
         Scene::Help,
+        Scene::About,
         Scene::Settings,
         Scene::Shortcuts,
     ];
@@ -143,6 +145,7 @@ pub fn window(ctx: &egui::Context, scene: Scene, dir: &Path) -> App {
             app.receive_error = Some(errors::receiving(raw));
         }
         Scene::Help => app.shell.open_help(),
+        Scene::About => app.shell.open_about(),
         Scene::Settings => app.shell.open_settings(),
         Scene::Shortcuts => app.shell.open_shortcuts(),
         _ => {}

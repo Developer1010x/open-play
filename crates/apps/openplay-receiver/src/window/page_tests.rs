@@ -803,6 +803,7 @@ fn more_holds_what_the_first_level_leaves_out() {
         "Show stats",
         "Settings",
         "Keyboard shortcuts",
+        "About OpenPlay",
     ] {
         assert!(
             page.names().iter().any(|n| n.starts_with(part)),
@@ -916,6 +917,7 @@ fn a_locked_room_offers_no_more_than_before() {
         "Show stats (S)",
         "Settings",
         "Keyboard shortcuts",
+        "About OpenPlay",
     ];
     let mut wanted = set(&admin);
     wanted.insert(DETAILS.into());

@@ -5,8 +5,9 @@ Source of the `openplay-ui` crate: the common look of the OpenPlay windows and w
 | Name | What it holds |
 |---|---|
 | `lib.rs` | Crate root: the colours, the theme, touch sizes, cards, buttons, the digit pad, badges, stat tiles, clipboard helpers and `Notice`. |
-| `shell.rs` | `Shell`: the shortcuts, the settings page and the opening animation of one window. |
+| `shell.rs` | `Shell`: the shortcuts, the settings, help and About pages and the opening animation of one window. |
 | `help.rs` | The words of the help page. |
+| `about.rs` | The words of the About page, as data: what OpenPlay is, the ways to connect, the features with where each works, the one table of systems, safety and help. Its tests hold the exact feature names and compare the numbers with `packaging/` and `android/`. |
 | `problem.rs` | `Problem`: what went wrong and what to do next, with the technical text folded away. |
 | `size.rs` | The text size, how the page grows with the window, and the centred column. |
 | `remembered.rs` | The small file beside the config with the text size and the page last open. |

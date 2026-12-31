@@ -48,6 +48,8 @@ openplay-receiver --config /path/to/config.toml
   next and previous sender large, Ctrl+Comma settings, F1 the list. All can be
   changed under **More**, **Settings** on the waiting page (`[shortcuts]` in the config).
   No key answers Allow, the code or a files question.
+- **More**, **About OpenPlay** on the waiting page says what OpenPlay is, the ways
+  to connect and the features (the text is in `openplay-ui`).
 - With several senders: **Make large** puts one sender's tile large and the
   others in a strip below it; a tap on a strip tile swaps it in, **Even grid**
   goes back. **Stop** on a tile removes that sender.
