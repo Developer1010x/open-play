@@ -237,10 +237,10 @@ jobs:
   # crate selection as cross-platform-check, which keeps this to a bare
   # `cargo check` with no apt step and makes it the cheapest job here.
   #
-  # THE PIN BELOW IS NOT `[workspace.package] rust-version`. That field says
-  # "1.80", and 1.80 provably cannot build this workspace — cargo refuses at
-  # resolution, before compiling anything. Measured against the current
-  # Cargo.lock:
+  # THE PIN BELOW IS THE SAME AS `[workspace.package] rust-version`, which is
+  # "1.88". That field once said "1.80", and 1.80 provably cannot build this
+  # workspace — cargo refuses at resolution, before compiling anything. Measured
+  # against the Cargo.lock of that time:
   #
   #   1.80  zvariant_utils 3.3.0 needs the `edition2024` cargo feature, which
   #         was not stabilised until 1.85. Reached via zbus 5, which both
@@ -250,9 +250,8 @@ jobs:
   #   1.88  resolves, and `cargo check --locked --all-targets` is clean.
   #
   # So 1.88.0 is the real floor and is what is pinned here. `rust-version` in the
-  # root Cargo.toml is wrong by eight minor versions and should be corrected to
-  # match; that file is outside this workflow's remit. When it is corrected, the
-  # two must move together — this pin is the number CI actually enforces.
+  # root Cargo.toml says 1.88 too. The two must move together — this pin is the
+  # number CI actually enforces.
   msrv:
     name: MSRV (1.88.0)
     runs-on: ubuntu-24.04
