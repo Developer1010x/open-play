@@ -12,7 +12,9 @@ What every change has to meet.
 | GStreamer | 1.22 or newer |
 | Rust | 1.88 or newer |
 | Linux desktop | XDG Desktop Portal and PipeWire. Old portals can share only full screens |
-| macOS, Windows | Written but not tested |
+| macOS | 13 or newer, Apple Silicon. Tried by hand |
+| Windows | 10 or 11, 64-bit. New: installed on one Windows 10 PC so far |
+| Android | 8.0 or newer. Tried on one tablet and emulators, never on a phone |
 
 The 4 GB figure is a target. It is not yet measured on such a machine.
 
@@ -36,14 +38,17 @@ GStreamer and its plugins are extra. Memory during a cast is not measured.
 - Never log codes or secrets. Secret files are owner-only.
 - Bound and validate everything which comes from the network.
 - Sharing of sound is off by default.
+- Each ability (files, clipboard, links, touch control, camera, notices) has its own
+  question. A cast never grants one, and no timeout accepts.
 
 ## Before merging
 
 ```bash
-cargo fmt --all -- --check
-cargo clippy --all-targets --all-features -- -D warnings
-cargo test --all
-cargo build --release
+scripts/check
 ```
+
+It runs the format check, clippy, the repository checks, the tests and a release
+build. The branch, pull request and review rules are in
+[CONTRIBUTING.md](../CONTRIBUTING.md).
 
 Say "verified" only for what was seen working on real machines.
