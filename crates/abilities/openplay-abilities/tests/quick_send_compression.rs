@@ -268,6 +268,32 @@ fn nothing_but_the_rest_of_a_block_may_follow_it() {
     assert_eq!(desk.files_left(), 0);
 }
 
+/// The channel closes, or files are stopped, while a block is half here or
+/// just written: the half file goes and the slot is free, as without
+/// compression. Unpacking runs inside `on_frame`, so nothing is left running.
+#[test]
+fn a_channel_that_closes_during_a_block_leaves_no_half_file() {
+    let mut desk = Desk::new(&[COMPRESSION_NAME]);
+    desk.feed(&head(65_536, 40_000, &noise(16_374)));
+    assert_eq!(desk.files_left(), 1);
+    desk.receiver.end(&mut desk.rules);
+    assert!(desk.receiver.is_over());
+    assert_eq!(desk.files_left(), 0);
+    assert!(!desk.rules.is_busy());
+
+    let mut desk = Desk::new(&[COMPRESSION_NAME]);
+    let plain = text(BLOCK_BYTES);
+    let packed = pack(&plain);
+    assert_eq!(
+        desk.feed(&head(plain.len() as u32, packed.len() as u32, &packed)),
+        ReceiverEvent::Nothing
+    );
+    assert_eq!(desk.receiver.written(), BLOCK_BYTES as u64);
+    desk.receiver.end(&mut desk.rules);
+    assert_eq!(desk.files_left(), 0);
+    assert!(!desk.rules.is_busy());
+}
+
 #[test]
 fn frames_of_an_unfinished_block_do_not_hold_off_the_stall_timer() {
     let mut desk = Desk::new(&[COMPRESSION_NAME]);
