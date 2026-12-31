@@ -87,14 +87,15 @@ elsewhere, or the store pages.
 
 Use another device as an extra monitor, not a mirror. The capture side exists
 for a Linux sender (GNOME) and, EXPERIMENTAL, for a Mac (private Apple
-classes; the display and its capture tried on one Mac on 31 December 2026,
-never cast to a receiver). Not for a Windows sender.
+classes; cast from one Mac to one Android tablet on 31 December 2026, see the
+README's Status table). Not for a Windows sender.
 
 - **Touches today:** `crates/media/openplay-capture/src/portal.rs` and
   `src/desktop.rs` (`start_second_screen`, the ScreenCast portal's virtual
-  monitor); `src/virtual_display.rs` (the extra display on macOS);
-  `crates/media/openplay-pipeline/src/encoder.rs` (`avfvideosrc` set to that
-  display); `crates/apps/openplay-sender` (the Second Screen option);
+  monitor); `src/virtual_display.rs` (the extra display on macOS) and
+  `src/display_stream.rs` (its pictures);
+  `crates/media/openplay-pipeline/src/display_source.rs` (those pictures as a
+  pipeline source); `crates/apps/openplay-sender` (the Second Screen option);
   `crates/apps/openplay-receiver` (full-screen, unscaled display, and reporting
   its resolution back so the virtual monitor matches it);
   `crates/core/openplay-protocol` if the resolution report needs a message.
