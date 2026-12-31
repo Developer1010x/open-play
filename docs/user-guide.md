@@ -78,7 +78,8 @@ You need two devices with OpenPlay on the same Wi-Fi or cable network.
    [By address](#by-address).
 5. Press the big **Share to** button with its name. On Linux, a window of your
    desktop then asks which screen or window to share. On a Mac, macOS asks for
-   the Screen Recording permission the first time.
+   the Screen Recording permission the first time: switch it on for OpenPlay,
+   close OpenPlay, open it again and share again.
 
 **On the device that receives**
 
@@ -261,8 +262,9 @@ be used now is grey, and a line under it says why.
 
 ### Share the screen
 
-Shows your whole screen on the other device. It works from Linux, a Mac, Windows
-and the Android phone app. Linux has been tested most.
+Shows your whole screen on the other device. It is built for Linux, a Mac, Windows
+and the Android phone app. Linux has been tested most; a Mac and one Android
+tablet have shared by hand; sharing a Windows screen has never been tried.
 
 On Linux your choice of screen is remembered. To choose again, press **Choose
 another screen or window** under More options. On a Mac and on Windows the main
@@ -294,7 +296,7 @@ Tick **Share sound too** on the Share page before you share. The computer's soun
 then plays on the other device. It is what the computer plays, not the
 microphone. It is off until you tick it.
 
-OpenPlay only. It works from Linux. From Windows it is built but not yet tried.
+OpenPlay only. From Linux it is built and tested on one computer. From Windows it is built but not yet tried.
 From a Mac it is not possible yet.
 
 On the receiving device, **Mute** and **Volume** are over the picture.
@@ -388,8 +390,8 @@ Sends copied text between the two devices during a cast. Text only.
 
 Nothing is sent until you press the button. The button sends whatever is copied
 at that moment, **including passwords**. The text stays on the other clipboard
-after the cast. **Stop** ends it. OpenPlay only. Not yet tried between two
-devices.
+after the cast. **Stop** ends it. OpenPlay only. Tried once, between a Mac
+and an Android tablet; never between two computers.
 
 ### Pick Up
 

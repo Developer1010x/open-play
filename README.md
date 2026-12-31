@@ -77,7 +77,7 @@ There is also `openplay-sender`, with only the sharing half, mostly for developm
 
 All files are on the [page of the latest release](https://github.com/Developer1010x/open-play/releases/latest), under **Assets**. `<version>` below stands for its number.
 
-> **Releases before 1.0.0 have Linux files only.** If the latest release has a lower number, the files for macOS, Windows and Android are not there yet.
+> **Releases before 1.0.0 have only the `.deb` and the `.tar.gz` for Linux.** If the latest release has a lower number, the Flatpak and the files for macOS, Windows and Android are not there yet: use the tarball, or build from source.
 
 | System | File | Needs | How to install |
 |---|---|---|---|
@@ -124,7 +124,7 @@ Install OpenPlay on both devices and put them on the same network.
 
 To end it, press **Stop sharing**.
 
-- The first time, your system asks too: Linux lets you pick the screen or window, and macOS wants **Screen Recording** switched on for OpenPlay in Privacy & Security, and may ask for access to your local network.
+- The first time, your system asks too: Linux lets you pick the screen or window, and macOS wants **Screen Recording** switched on for OpenPlay in Privacy & Security (then close OpenPlay, open it again and share again), and may ask for access to your local network.
 - If you tick **Remember this device** at the question, the code is not asked next time. **Allow** always is.
 - Device not in the list? Press **Not listed?** and type the address the other device shows. Guest Wi-Fi often stops devices from finding each other. A firewall there must let port 7290 in.
 - From an Android phone, press **Share screen** and pick the computer.
@@ -157,7 +157,7 @@ Between devices with OpenPlay, each of these asks a person at the other device f
 
 **Receiving**
 
-- **Up to 5 senders in a grid**, each with its own Allow and Disconnect (4 unless you set 5).
+- **Up to 5 senders in a grid**, each with its own Allow and Stop (4 unless you set 5).
 - **For a board:** presenter control, drawing over the picture, large touch buttons, fullscreen, and a locked room mode with an admin PIN.
 - **From an iPhone, iPad or Mac** through their own screen mirroring. Off until you switch it on.
 
@@ -189,7 +189,8 @@ Between devices with OpenPlay, each of these asks a person at the other device f
 | Play a file on a DLNA TV | Built; never tried on a real TV |
 | Receiving from iPhones and Macs (vendored UxPlay) | Built separately with `scripts/build-uxplay`; the receiver can start it (Linux only, off by default, a 4-digit PIN). Tried with one iPhone (16 and 22 December 2026): it paired and mirrored, a little laggy ([record](docs/uxplay-wiring.md)) |
 | Receiving from iPhones and Macs with OpenPlay's own receiver (Rust; behind Allow and a 4-digit code, off by default) | Tested over loopback. On the desktop **never tried with an Apple device**; in the Android app one Apple device has mirrored to one tablet, picture only ([record](docs/airplay-rust-receiver.md)) |
-| **Quick Send** (files) and **Shared Clipboard** during an OpenPlay cast | Built and tested in one process; not confirmed between two machines |
+| **Quick Send** (files) during an OpenPlay cast | Built and tested in one process; not confirmed between two machines |
+| **Shared Clipboard** during an OpenPlay cast | Tried once, between a Mac and an Android tablet (29 December 2026); never between two computers |
 | **Pick Up** (a web link to the other device) during an OpenPlay cast | Built and tested in one process; never between two running apps, and no real browser opened by it yet |
 | **Quick Send** with no cast running (desktop apps) | Tried by hand on 30 and 31 December 2026: Mac to Mac, Mac to Linux and back, and Linux to Linux, each file arriving with the same checksum ([record of the first runs](docs/evidence/quick-send-files-only/README.md)). Never on Windows |
 | Touch control, **Camera Link** and **Notice Sync** from an Android device | Touch control: on one Mac a tablet's swipes moved the pointer; never on Windows. Camera Link: tried with one tablet and a Linux computer. Notice Sync: never with a real phone |

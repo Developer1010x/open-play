@@ -19,7 +19,7 @@ After installing, go on with [your first cast](user-guide.md#your-first-cast).
 All files are on the
 [page of the latest release](https://github.com/Developer1010x/open-play/releases/latest).
 The names below are those of version 1.0.0. A later version has another number in
-the name. A release older than 1.0.0 has files for Linux only.
+the name. A release older than 1.0.0 has only the `.deb` and the tarball for Linux.
 
 | Your device | File |
 |---|---|
@@ -145,8 +145,7 @@ sharing fails then, turn the permission off and on again.
 3. Leave **Allow OpenPlay through Windows Firewall on private networks (needed to
    receive)** ticked. It is offered only when you install for everybody. Otherwise
    Windows asks when you first receive: allow private networks.
-4. Start **OpenPlay** or **OpenPlay Receiver** from the Start menu. A black window
-   may flash for a moment. That is normal.
+4. Start **OpenPlay** or **OpenPlay Receiver** from the Start menu.
 
 The firewall rule is for **private** networks. If Windows calls your home network
 public, other devices cannot reach this computer: change the network to private in
@@ -209,7 +208,7 @@ log file.
 | Flatpak | `flatpak run org.openplay.OpenPlay`. For the receiver: `flatpak run --command=openplay-receiver org.openplay.OpenPlay` |
 | Tarball | `./openplay` in its folder |
 | macOS | `/Applications/OpenPlay.app/Contents/MacOS/openplay` |
-| Windows | `& "C:\Program Files\OpenPlay\bin\openplay.exe"` in PowerShell |
+| Windows | `& "C:\Program Files\OpenPlay\bin\openplay.exe"` in PowerShell, when it is installed for everybody. Installed only for you: right-click its Start menu entry and choose **Open file location** to find the folder |
 
 Add the command after it, for example `openplay list`.
 
