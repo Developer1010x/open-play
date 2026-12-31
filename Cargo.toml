@@ -190,6 +190,10 @@ dispatch2 = { version = "0.3", default-features = false, features = ["std"] }
 # Win32 (Windows only — primary display metrics for the capture stub)
 windows = { version = "0.58", features = ["Win32_UI_WindowsAndMessaging"] }
 
+# The PC app's own window handle (Windows only, to hide the window). MIT OR
+# Apache-2.0 OR Zlib; already in the tree through eframe, at this version.
+raw-window-handle = "0.6"
+
 # CoreGraphics (macOS only: touch control posts keyboard and mouse events with
 # it). MIT OR Apache-2.0; already in the tree through winit, at this version.
 # `highsierra` is the scroll event without C varargs.

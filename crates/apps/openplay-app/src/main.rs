@@ -3,6 +3,8 @@
 
 mod cli;
 pub(crate) mod errors;
+#[cfg(target_os = "windows")]
+mod hide_windows;
 #[cfg(test)]
 mod layout_tests;
 pub(crate) mod local_send;
@@ -101,6 +103,9 @@ pub(crate) struct App {
     /// The macOS or Windows icon itself, which must stay on this thread.
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub(crate) native_tray: Option<tray_native::NativeTray>,
+    /// Hides the window so that it still runs. `None` if it has no handle.
+    #[cfg(target_os = "windows")]
+    pub(crate) hideable: Option<hide_windows::HideableWindow>,
     /// Whether this window system can hide the window and show it again.
     pub(crate) can_hide: bool,
     /// Set by the tray's Quit, so the close that follows is not cancelled.
@@ -128,6 +133,8 @@ impl App {
             tray: None,
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             native_tray: None,
+            #[cfg(target_os = "windows")]
+            hideable: None,
             can_hide: false,
             quitting: false,
         }
@@ -150,7 +157,26 @@ impl App {
         }
     }
 
+    /// Takes the window off the screen, to be brought back by the tray.
+    fn hide_window(&self, ctx: &egui::Context) {
+        // A window that is really hidden never runs `update` again on Windows.
+        #[cfg(target_os = "windows")]
+        {
+            let hidden = self.hideable.as_ref().map(|window| window.hide());
+            if !matches!(hidden, Some(Ok(()))) {
+                warn!("The window could not be hidden, so it is minimised: {hidden:?}");
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+    }
+
     fn show_window(&self, ctx: &egui::Context) {
+        #[cfg(target_os = "windows")]
+        if let Some(Err(e)) = self.hideable.as_ref().map(|window| window.show()) {
+            warn!("The window could not be shown again: {e}");
+        }
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -237,7 +263,7 @@ impl App {
             CloseAction::Quit => {}
             CloseAction::Hide => {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                self.hide_window(ctx);
             }
         }
     }
@@ -681,6 +707,8 @@ fn main() -> anyhow::Result<()> {
                 tray,
                 #[cfg(any(target_os = "macos", target_os = "windows"))]
                 native_tray,
+                #[cfg(target_os = "windows")]
+                hideable: hide_windows::HideableWindow::of(cc),
                 can_hide,
                 ..App::new(config, shell, sender, local_send)
             }))
