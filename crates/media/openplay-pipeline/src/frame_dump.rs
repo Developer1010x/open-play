@@ -37,7 +37,7 @@ impl FrameColours {
         let mut sum = [0f64; 3];
         let mut squares = [0f64; 3];
         let mut count = 0f64;
-        for pixel in frame.rgba.chunks_exact(4).step_by(16) {
+        for pixel in frame.rgba.as_chunks::<4>().0.iter().step_by(16) {
             for c in 0..3 {
                 let v = f64::from(pixel[c]);
                 sum[c] += v;
@@ -158,8 +158,8 @@ mod tests {
         }
         // A picture with green in it, and other things, is not flat.
         let mut mixed = flat(64, 64, [0, 200, 0, 255]);
-        for pixel in mixed.rgba.chunks_exact_mut(4).skip(1024) {
-            pixel.copy_from_slice(&[250, 250, 250, 255]);
+        for pixel in mixed.rgba.as_chunks_mut::<4>().0.iter_mut().skip(1024) {
+            *pixel = [250, 250, 250, 255];
         }
         let c = FrameColours::of(&mixed).unwrap();
         assert!(!c.is_flat_green(), "{c:?}");
@@ -173,7 +173,7 @@ mod tests {
         assert!(width <= LONGEST_SIDE && height <= LONGEST_SIDE);
         assert_eq!((width, height), (310, 202));
         assert_eq!(pixels.len(), (width * height * 3) as usize);
-        assert!(pixels.chunks_exact(3).all(|p| p == [10, 20, 30]));
+        assert!(pixels.as_chunks::<3>().0.iter().all(|p| *p == [10, 20, 30]));
         // A small frame is written as it is.
         assert_eq!(small_rgb(&flat(4, 2, [1, 2, 3, 255])).0, 4);
     }
