@@ -65,7 +65,7 @@ Names are written exactly so. In this table `S` is `crates/apps/openplay-sender/
 | Receiving from Apple devices | `openplay-airplay-rx`, `R/airplay_rx.rs`, `R/uxplay.rs`, `android/core-airplay` | See [airplay-rust-receiver.md](airplay-rust-receiver.md) and [uxplay-wiring.md](uxplay-wiring.md) |
 | Drawing and presenter control | `R/window/` (`layout.rs`, `annotate.rs`, `video.rs`), `android/core-drawing` | Tier 1; no real touch board. Local to the receiver, nothing on the wire |
 | [Room mode](#room-mode) | `R/window/room.rs`, `openplay-common` | Tier 1 |
-| [Status icon](#menu-bar--tray) | `crates/apps/openplay-app/src/tray*.rs` | Linux and macOS driven by script; Windows never run |
+| [Status icon](#menu-bar--tray) | `crates/apps/openplay-app/src/tray*.rs` | Linux and macOS driven by script; Windows: icon clicked by hand on one computer, its menu never run |
 | [Command line](#command-line) | `crates/apps/openplay-app/src/cli.rs` | Used for hand runs |
 | [Play a file on a TV](#play-a-file-on-a-tv) | `openplay-dlna`, `S/app/media.rs` | Tier 2; no real TV |
 | Live captions | `openplay-captions`, `R/captions*.rs`, `android/core-captions` | In no release build. See [live-captions-design.md](live-captions-design.md) |
@@ -248,11 +248,13 @@ A status icon with a small menu, on Linux, macOS and Windows.
 
 - **Lives in:** `crates/apps/openplay-app/src/`: `tray_model.rs` (the menu, free of any
   tray library), `tray.rs` (Linux, `ksni`, its own thread) and `tray_native.rs` (macOS and
-  Windows, `tray-icon`, on the window's thread).
+  Windows, `tray-icon`, on the window's thread). On Windows the window is cloaked, not
+  hidden, or the app would stop reading the icon (`hide_windows.rs`).
 - **Must not touch:** consent. The menu never offers **Allow**; a request opens the
   window with the prompt. Closing the window hides it, and Quit really quits.
-- **Proven by:** tier 1 for the menu; on Linux and on one Mac driven by a script. Never
-  run on Windows.
+- **Proven by:** tier 1 for the menu; on Linux and on one Mac driven by a script. On
+  one Windows 10 computer a click on the icon brought a closed window back; the
+  menu was never run there.
 
 ### Do Not Disturb while casting
 

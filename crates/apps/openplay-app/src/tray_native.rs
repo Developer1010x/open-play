@@ -5,7 +5,8 @@
 //! the icon made and changed on the thread that runs the event loop. So the app
 //! calls [`NativeTray::pump`] once a frame, and a click comes back over the
 //! same channel the Linux tray uses, followed by `request_repaint`, because a
-//! hidden egui window only runs `update` when asked.
+//! hidden egui window only runs `update` when asked (on Windows not even then,
+//! if it is really hidden: see `hide_windows`).
 //!
 //! The menu comes from `tray_model::menu`, which has no entry that answers a
 //! cast request. Each built menu has its own number, and a click carries it: a

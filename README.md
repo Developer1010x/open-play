@@ -273,7 +273,7 @@ How the cryptography works, and what is not protected, is in [docs/crypto.md](do
 | Build in CI | Build and tests | Compile check | Build and tests | Build and tests |
 | Screen capture | **Yes** (portal and PipeWire; GNOME on Wayland checked) | Tried by hand | Never tried | Phone app only |
 | Hardware encoding | VA-API, NVENC | VideoToolbox | Media Foundation, NVENC | The device's own |
-| Status icon | Tray: KDE, and GNOME with the AppIndicator extension | Menu bar | Task bar, never run | None |
+| Status icon | Tray: KDE, and GNOME with the AppIndicator extension | Menu bar | Task bar, its menu never run | None |
 
 With the status icon shown, closing the window on macOS and Windows only hides it, and **Quit** in its menu ends the app. On a Wayland session, and wherever there is no icon, closing the window quits.
 

@@ -3437,10 +3437,12 @@ dependencies = [
  "openplay-sender",
  "openplay-ui",
  "openplay-vnc",
+ "raw-window-handle",
  "tempfile",
  "tokio",
  "tracing",
  "tray-icon",
+ "windows 0.58.0",
 ]
 
 [[package]]
