@@ -8,11 +8,17 @@ Platform abstraction for screen capture. Exposes a single `CaptureSession` type 
 
 **Windows / macOS** (`desktop.rs`) — reports the primary display size only; capture itself is left to GStreamer's `d3d11screencapturesrc` (Windows) or `screencapturesrc`/`avfvideosrc` (macOS) inside the pipeline. The size comes from `GetSystemMetrics` on Windows and CoreGraphics on macOS, falling back to 1920x1080. **Neither capture path has been exercised.**
 
+**macOS, "Second Screen"** (`virtual_display.rs`, EXPERIMENTAL) — `CaptureSession::start_second_screen(size)` adds an extra, empty display named "OpenPlay Second Screen" (the size given, or 1920x1080; 60 Hz; not mirrored) and reports its place among the screens with `screen_index()`, which the pipeline gives to `avfvideosrc` as `device-index`, so that only this display is captured. The display is there as long as the session: `close()` or dropping it removes it, and macOS removes it with the process. It is made with four classes of CoreGraphics that are in no public header (`CGVirtualDisplayDescriptor`, `CGVirtualDisplaySettings`, `CGVirtualDisplayMode`, `CGVirtualDisplay`), so a macOS update may break it. Each class and selector is looked up at run time; if one is missing the call fails with `CaptureError::SecondScreen("This Mac cannot make an extra screen.")` and no message is sent. Argument types cannot be checked that way. Tried on one Mac (macOS 26.7.3, 31 December 2026) with the two by-hand tests below; never in a cast to a receiver. On Windows `start_second_screen` always fails.
+
 ## Public API
 
 ```rust
 // Start a capture session (shows platform UI on Linux)
 let session = CaptureSession::start().await?;
+
+// Or an extra, empty screen ("Second Screen"; Linux portal or macOS).
+// The size is used on macOS only: on Linux the pipeline asks for it.
+let session = CaptureSession::start_second_screen(Some((1920, 1080))).await?;
 
 // Linux: access the PipeWire fd and node id
 let fd = session.pipewire_fd();
@@ -26,10 +32,17 @@ On Linux the size is in `source.width` / `source.height`.
 
 **`detect_session_type()`** — returns `SessionType::Wayland`, `X11`, or `Unknown` based on `XDG_SESSION_TYPE` on Linux; `SessionType::Native` on other platforms. Only called from tests; nothing uses it at runtime.
 
-**`CaptureError`** — `Portal`, `Cancelled`, `NoScreens`, `UnsupportedSession`, `Platform`.
+**`CaptureError`** — `Portal`, `Cancelled`, `NoScreens`, `UnsupportedSession`, `Platform`, `SecondScreen`.
 
 ## Tests
 
 ```bash
 cargo test -p openplay-capture
+```
+
+Two tests are run by hand on a Mac only, because each adds a real, empty display for 3 seconds (the screens may flicker). The second one also needs the Screen Recording permission for the program that runs it:
+
+```bash
+cargo test -p openplay-capture --lib -- --ignored --nocapture a_real_extra_screen
+cargo test -p openplay-pipeline --lib -- --ignored --nocapture a_real_second_screen
 ```
