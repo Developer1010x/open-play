@@ -93,6 +93,8 @@ real hardware.
 
 ### Fixed
 
+- **The Flatpak can save received files.** The package had no access to the Downloads folder, so a file from "Quick Send" would have been written inside the package's own storage, where nobody looks. It may now write to Downloads and to no other folder. Not yet tried with an installed Flatpak.
+
 - **Android: a link typed for "Pick Up" can be sent from the keyboard (built).** The keyboard covered "Send link"; its action key is now "Send".
 - **Android: "Forget remembered devices" now asks first (built; "Cancel" tried on one tablet, "Forget" not pressed there).** One tap acted at once. It now asks "Forget all remembered devices? Each one will need the code again." with Forget and Cancel, on the phone and the board. The same button for Apple devices still acts at once.
 - **Android: Reach says in plain words why it could not reach a relay (built and unit tested).** It showed a programming name such as "ConnectException". It now names the relay you typed, says what went wrong and asks you to check the address and that the relay is running.
