@@ -8,10 +8,25 @@ says what the code does. It was grounded in open-presser at `4465283` and
 updated for format version 2 (open-presser PR #10, `c2d6327`). The build
 pins `1b77d25` (section 10).
 
-Tested in one process only, including over a real data channel. No file has
-gone compressed between two machines, and nothing about speed or ratio has
-been measured: the stop rule (section 6) and the default (section 9) are
+Tested in one process, including over a real data channel, and once
+between two machines (below). The ratio on the wire between two machines has
+not been measured: the stop rule (section 6) and the default (section 9) are
 still proposals for B18.
+
+Two runs between two machines are on record, both on 31 December 2026, a
+Mac sending a 67 MB file of one repeated line and 20 MiB of random bytes to
+a Linux laptop with the setting on. In the first the laptop's receiver was a
+build from before compression existed, so the files went plain, as designed
+for an older peer: equal SHA-256, 97.6 MB on the Mac's network interface
+against 96.6 MB with the setting off. In the second the receiver was built
+from the same tree as the sender: both ends logged `compression_agreed=true`,
+both files arrived with equal SHA-256 and no `.part` file, and the time from
+Accept to saved was 46 s against 84 s plain. Bytes on the wire were not
+measured in that run (a cast was using the same interface), so the ratio
+between two machines is still not on record. Both ends log the agreement
+(`compression_offered` and `compression_agreed` on the sender,
+`compression_agreed` on the receiver), and
+`quick_send_probe --compress` repeats the run.
 
 The Android app does not have this (B17).
 
@@ -271,13 +286,19 @@ against an older build is recorded. A two-machine pass is B18.
   block that finishes compressing after Cancel, and the channel closing
   during a block.
 - `quick_send/receive.rs`: a decoder that panics (made to by the test).
+- `quick_send/block.rs`: the pinned compressor, built as this crate builds
+  it, turns a full block of one repeated line into one small frame.
 - `openplay-pipeline/tests/quick_send_loopback.rs`: a folder that compresses
   and a folder of random bytes over a real data channel, SHA-256 equal.
 - `openplay-sender` (`casting/openplay/files.rs`): the app's sending side with
   the setting on, and Cancel while a block is being compressed. Also Cancel
   in the middle of a file, compressed and plain, with a receiver that answers
   and with one that has gone silent: over within a second, one `cancel`,
-  nothing after it, no half file at the receiver.
+  nothing after it, no half file at the receiver. And a 6.7 MB file of one
+  repeated line takes under a fifth of its size on a real data channel.
+- `openplay-receiver` (`net/tests.rs`): the app's receiving side agrees to
+  compression when it is offered, and saves that file whole from under a
+  fifth of its size.
 - `fixtures/links/files_blocks.json`: vectors for B17.
 
 Not covered: two machines (B18), Android (B17), exact pixels and sound

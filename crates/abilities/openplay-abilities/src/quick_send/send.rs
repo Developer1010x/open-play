@@ -454,6 +454,12 @@ impl Sender {
         (self.acked, self.plan.total)
     }
 
+    /// True once the receiver has agreed to compressed blocks. A block that
+    /// does not shrink still goes plain.
+    pub fn compression_agreed(&self) -> bool {
+        !matches!(self.packer, Packer::Off)
+    }
+
     /// True once the transfer is over, for any reason.
     pub fn is_over(&self) -> bool {
         matches!(self.stage, Stage::Over) && self.queue.is_empty()

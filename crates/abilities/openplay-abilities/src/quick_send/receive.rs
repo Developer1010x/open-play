@@ -179,6 +179,11 @@ impl Receiver {
         self.written
     }
 
+    /// True while a transfer accepted with compressed blocks is running.
+    pub fn compression_agreed(&self) -> bool {
+        self.unpacker.is_some()
+    }
+
     /// True once the transfer is over, for any reason.
     pub fn is_over(&self) -> bool {
         matches!(self.stage, Stage::Over)

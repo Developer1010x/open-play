@@ -29,6 +29,7 @@ mod data_only_pipeline;
 #[cfg(target_os = "macos")]
 mod display_source;
 mod encoder;
+mod frame_dump;
 mod miracast_sender_pipeline;
 mod pace;
 mod quick_send_channel;
@@ -38,6 +39,7 @@ mod sound_sender_pipeline;
 mod stats;
 mod steady;
 mod webrtc;
+mod whole_pictures;
 
 pub use airplay_audio_pipeline::{
     AirPlayAudioPipeline, AIRPLAY_AUDIO_CHANNELS, AIRPLAY_AUDIO_RATE,
@@ -56,6 +58,7 @@ pub use data_channel::{
 };
 pub use data_only_pipeline::DataOnlyPipeline;
 pub use encoder::{probe_best_encoder, set_encoder_bitrate, EncoderType};
+pub use frame_dump::{FrameColours, DUMP_FRAME_ENV};
 pub use miracast_sender_pipeline::MiracastSenderPipeline;
 pub use receiver_pipeline::{
     AudioControl, CaptionTap, FrameHandler, ReceiverPipeline, VideoFrame, CAPTION_SAMPLE_RATE,

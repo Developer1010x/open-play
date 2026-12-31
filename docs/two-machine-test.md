@@ -82,7 +82,7 @@ wrong, attach more of the log; the whole file is fine in a `<details>` block.
 | No Allow prompt | The request did not arrive: port, firewall, or wrong address |
 | Code rejected | One try per Allow. Cast again and use the new code |
 | Connected, but no picture | UDP blocked, encoder failed, or `nice` missing on either end |
-| Green picture | Capture, not the network. `OPENPLAY_DUMP_CAPTURE=1` logs what was captured |
+| Green picture | Find which end: `OPENPLAY_DUMP_CAPTURE=1` on the sender logs what was captured, and `OPENPLAY_DUMP_FRAME=/tmp/frame.ppm` on the receiver logs what was decoded (`flat_green=true`) and writes that picture small every two seconds |
 | Drops after a while | Note the time. The old two-minute drop is fixed; a new one is a bug |
 
 See [troubleshooting.md](troubleshooting.md) for the per-symptom details.

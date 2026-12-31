@@ -4,6 +4,9 @@
 //!
 //! `cargo run -p openplay-sender --example quick_send_probe -- 192.168.1.20:7290 photo.jpg`
 //!
+//! `--compress` anywhere after the address offers the receiver compressed
+//! files, as "Compress files while sending" does in the app.
+//!
 //! The receiver is given by address, so its certificate is not pinned and the
 //! code it shows, typed here, is what proves who it is.
 
@@ -21,10 +24,12 @@ fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
     let to: SocketAddr = args
         .next()
-        .context("Usage: quick_send_probe <address:port> <file>...")?
+        .context("Usage: quick_send_probe <address:port> [--compress] <file>...")?
         .parse()
         .context("The receiver must be an address and a port")?;
-    let files: Vec<PathBuf> = args
+    let (switches, files): (Vec<String>, Vec<String>) = args.partition(|arg| arg == "--compress");
+    let files: Vec<PathBuf> = files
+        .into_iter()
         .map(|file| std::path::absolute(&file).with_context(|| format!("Not a path: {file}")))
         .collect::<Result<_, _>>()?;
     if files.is_empty() {
@@ -32,6 +37,7 @@ fn main() -> anyhow::Result<()> {
     }
 
     let control = CastControl::new(None);
+    control.set_compress_files(!switches.is_empty());
     control.queue_files(files);
     let codes = control.clone();
     std::thread::spawn(move || {
