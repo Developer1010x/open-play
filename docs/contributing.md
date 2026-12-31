@@ -80,10 +80,10 @@ needs neither.
 
 ## Branches
 
-Work lands on `dev`, is tried on `testing` and is released from `master`; a
-pull request goes into `dev`. The rules and the `scripts/promote` commands are
-in [`CONTRIBUTING.md`](../CONTRIBUTING.md#branches). CI runs for a pull request
-into any of the three, and for a push to `dev` or `master`.
+There is one long-lived branch, `master`. A pull request goes straight into
+`master`, and releases are cut from it. The rules are in
+[`CONTRIBUTING.md`](../CONTRIBUTING.md#branches). CI runs for a pull request
+into `master` and for a push to `master`.
 
 ## CI jobs
 
@@ -96,7 +96,6 @@ into any of the three, and for a push to `dev` or `master`.
 | `MSRV (1.88.0)` | ubuntu-24.04 | `cargo check --locked --all-targets` on the same crates, on the oldest toolchain that can build them |
 | `Dependency audit (advisories / bans licenses sources)` | ubuntu-24.04 | `cargo deny check` against [`deny.toml`](../deny.toml) |
 | `Build Release` | ubuntu-24.04 | `cargo build --release`, uploads binaries and the `.deb` |
-| `Promotion path` (its own workflow) | ubuntu-24.04 | `scripts/check-promotion`: the pull request goes branch → `dev` → `testing` → `master` and no other way |
 
 CI also runs every Monday, because a new advisory or a new stable Rust can break
 `master` without a commit. If `Dependency audit (advisories)` fails on a pull

@@ -17,7 +17,7 @@ on:
   # release.yml runs these tests before it builds anything.
   workflow_call:
   push:
-    branches: [dev, master]
+    branches: [master]
     paths:
       - "android/**"
       - "fixtures/**"

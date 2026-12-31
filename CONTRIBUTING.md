@@ -133,49 +133,26 @@ it. The **PR body headings** check fails a PR with a missing or empty heading;
 run it yourself with `scripts/check-pr-body body.md`.
 
 - One task, one branch (`feat/<you>-<what>` or `fix/<you>-<what>`), one PR,
-  opened against `dev` (see "Branches" below). Never push to `dev`, `testing`
-  or `master`.
+  opened against `master` (see "Branches" below). Never push to `master`.
 - Title as in the history: `fix(receiver): ...`, `feat(android): ...`,
   `docs: ...`.
 - A new folder needs a `README.md`, and a new Rust file a `//!` header;
   `scripts/check-docs` fails CI without them.
-- A maintainer reviews and squash-merges into `dev`.
+- A maintainer reviews and squash-merges into `master`.
   [CODEOWNERS](.github/CODEOWNERS) asks the right people by itself.
 
 ### Branches
 
-Code goes one way:
+There is one long-lived branch, `master`:
 
 ```
-your branch  →  dev  →  testing  →  master
+your branch  →  master
 ```
 
-| Branch | What it is | How code gets in |
-|---|---|---|
-| `dev` | Where work lands first. Start your branch from it. | A pull request from your branch, squash-merged when the checks are green. |
-| `testing` | What is tried by hand before a release. (The nightly build is still made from `master`.) | Only from `dev`, by `scripts/promote testing`. |
-| `master` | What is released. A release tag is accepted on `master` only. | Only from `testing`, by `scripts/promote master`. |
-
-So a contributor needs to know one thing: **open the pull request against
-`dev`.** A pull request from a feature branch into `testing` or `master` fails
-the *Promotion path* check (`scripts/check-promotion`).
-
-The three branches are one line of commits: `master` is behind `testing`, and
-`testing` is behind `dev`. A promotion moves a branch forward along that line,
-so the commit that was tested is the commit that lands, with the same id. For
-maintainers:
-
-```bash
-scripts/promote testing            # opens the pull request dev -> testing; CI runs on it
-scripts/promote testing --apply    # when it is green: moves testing forward
-scripts/promote master             # the same, testing -> master
-scripts/promote master --apply
-```
-
-Do not press GitHub's merge button on a promotion pull request. Squash and
-rebase both make new commits, and after that the branches no longer share a
-line. A fix for something found on `testing` is a normal pull request into
-`dev`, promoted again; nothing is committed to `testing` or `master` directly.
+Start your branch from the tip of `master` and **open the pull request against
+`master`.** It is squash-merged when the checks are green. Nothing is pushed to
+`master` directly. Releases are cut from `master`, and a release tag is
+accepted on `master` only. The nightly build is made from `master` too.
 
 ## Review agents
 

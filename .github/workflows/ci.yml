@@ -1,17 +1,16 @@
 name: CI
 
-# The main checks, for every push to dev or master, every pull request to dev,
-# testing or master, and once a week: fmt, clippy, the repo's script checks, macOS and Windows, the
+# The main checks, for every push to master, every pull request to master, and
+# once a week: fmt, clippy, the repo's script checks, macOS and Windows, the
 # MSRV, the dependency audit, the tests, a release build and the .deb.
 on:
-  # Code goes dev -> testing -> master (CONTRIBUTING.md, "Branches"). testing
-  # and master only ever move forward to a commit that a pull request already
-  # checked; a push to testing is not built again, a push to master is, because
+  # There is one long-lived branch, master (CONTRIBUTING.md, "Branches"). A pull
+  # request goes straight into it. A push to master is built again, because
   # that is the commit a release is cut from.
   push:
-    branches: [dev, master]
+    branches: [master]
   pull_request:
-    branches: [dev, testing, master]
+    branches: [master]
   # Mondays. A new advisory, or a new stable Rust with new lints, can break
   # master without a commit; this finds it before somebody's pull request does.
   schedule:

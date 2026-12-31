@@ -1,5 +1,5 @@
 #!/bin/sh
-# Squash-merge pull requests into dev one at a time, only when every CI check passed on the
+# Squash-merge pull requests into master one at a time, only when every CI check passed on the
 # current head and GitHub reports no conflict. The merge is locked to the tested
 # commit, so nothing pushed in between slips in.
 #
@@ -24,10 +24,10 @@ for n in "$@"; do
   done
   title=$(gh pr view "$n" -R "$repo" --json title -q .title)
   base=$(gh pr view "$n" -R "$repo" --json baseRefName -q .baseRefName)
-  # A squash into testing or master would break the one line of commits the
-  # three branches share. Those move with scripts/promote.
+  # There is one long-lived branch. A pull request into any other is not merged here.
   case "$base" in
-    testing | master) echo "#$n NOT merged: it goes into $base; use scripts/promote $base"; continue ;;
+    master) ;;
+    *) echo "#$n NOT merged: it goes into $base; pull requests go into master"; continue ;;
   esac
   total=$(gh pr checks "$n" -R "$repo" 2>/dev/null | grep -c . || true)
   bad=$(gh pr checks "$n" -R "$repo" 2>/dev/null | awk -F'\t' '$2!="pass"' | grep -c . || true)
