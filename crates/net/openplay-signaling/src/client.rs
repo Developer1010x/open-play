@@ -9,8 +9,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
+use tokio_tungstenite::tungstenite::error::ProtocolError;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
-use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 use tokio_tungstenite::{Connector, WebSocketStream};
 use tracing::{debug, error, info, warn};
 use url::Url;
@@ -53,6 +54,26 @@ pub struct SignalingClient {
     tls_config: Arc<ClientConfig>,
 }
 
+/// Why the handshake did not finish. A connection that was taken and then
+/// closed with nothing said is told apart from one that was never made
+/// (refused, unreachable) and from a certificate that was not accepted.
+fn connect_error(e: WsError) -> SignalingError {
+    use std::io::ErrorKind;
+    let closed_early = match &e {
+        WsError::Io(io) => matches!(
+            io.kind(),
+            ErrorKind::UnexpectedEof | ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted
+        ),
+        WsError::Protocol(ProtocolError::HandshakeIncomplete) => true,
+        _ => false,
+    };
+    if closed_early {
+        SignalingError::ClosedEarly(e.to_string())
+    } else {
+        SignalingError::Connection(format!("WebSocket connect failed: {e}"))
+    }
+}
+
 impl SignalingClient {
     /// Creates a new signaling client targeting the given receiver URL.
     ///
@@ -79,11 +100,7 @@ impl SignalingClient {
         let (ws_stream, _response) = match tokio::time::timeout(HANDSHAKE_TIMEOUT, connecting).await
         {
             Ok(Ok(connected)) => connected,
-            Ok(Err(e)) => {
-                return Err(
-                    SignalingError::Connection(format!("WebSocket connect failed: {e}")).into(),
-                )
-            }
+            Ok(Err(e)) => return Err(connect_error(e).into()),
             Err(_) => {
                 warn!(url = %self.url, "Receiver did not complete the handshake in time");
                 return Err(SignalingError::Timeout.into());
@@ -111,9 +128,7 @@ impl SignalingClient {
         );
         match tokio::time::timeout(HANDSHAKE_TIMEOUT, connecting).await {
             Ok(Ok((ws_stream, _response))) => Ok(Self::start(ws_stream)),
-            Ok(Err(e)) => {
-                Err(SignalingError::Connection(format!("WebSocket connect failed: {e}")).into())
-            }
+            Ok(Err(e)) => Err(connect_error(e).into()),
             Err(_) => Err(SignalingError::Timeout.into()),
         }
     }

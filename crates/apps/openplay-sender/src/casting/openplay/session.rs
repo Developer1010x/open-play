@@ -5,6 +5,8 @@
 
 use super::*;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use super::clipboard::ClipboardSharer;
 use super::connect::Connection;
 use super::files::FileSender;
@@ -51,7 +53,8 @@ pub(super) async fn run_openplay_pipeline(
         ));
     }
 
-    let _ = status.send(STATUS_AWAITING_CONSENT);
+    // "Waiting for Allow" is said by the handshake, once the receiver has
+    // been quiet for a moment: a refusal that comes at once is told first.
     let handshake = Handshake {
         fingerprint: &connection.fingerprint,
         secret,
@@ -113,8 +116,12 @@ pub(super) async fn run_openplay_pipeline(
     let (webrtc_tx, mut webrtc_rx) = mpsc::unbounded_channel::<WebRtcEvent>();
     // A pipeline error or end-of-stream (shared window closed, encoder died)
     // arrives as WebRtcEvent::Failed, so the cast ends and can reconnect.
-    if let Err(e) = pipeline.setup_bus_watch(openplay_pipeline::bus_handler_with_events(
+    // Set once the end of the session has been told by either end. What the
+    // connection says while it is taken apart is then no fault.
+    let end_told = Arc::new(AtomicBool::new(false));
+    if let Err(e) = pipeline.setup_bus_watch(openplay_pipeline::bus_handler_with_events_until(
         webrtc_tx.clone(),
+        Arc::clone(&end_told),
     )) {
         warn!(%e, "Could not watch the sender pipeline bus");
     }
@@ -167,6 +174,11 @@ pub(super) async fn run_openplay_pipeline(
             .then(|| std::time::Instant::now() + FIRST_PICTURE_LIMIT),
     )
     .await;
+    // The receiver said the session is over, or Stop was pressed here and
+    // the receiver is told just below.
+    if matches!(outcome, Ok(SessionOutcome::Ended)) || control.is_stopped() {
+        end_told.store(true, Ordering::Relaxed);
+    }
     control.set_stats(None);
     files.session_ended(&control);
     clipboard.session_ended(&control);
@@ -464,7 +476,7 @@ async fn drive_session(
 
     loop {
         if control.is_stopped() {
-            info!("OpenPlay casting stopped by user");
+            info!(why = why_stopped(control), "OpenPlay cast is over");
             return Err(anyhow::anyhow!("Casting stopped by user"));
         }
         // Quick Send: take a new request or a Cancel, and send what can go now.

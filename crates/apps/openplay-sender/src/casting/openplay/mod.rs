@@ -190,8 +190,8 @@ pub async fn start_openplay_cast(
 
     // Files that cannot be sent are refused before the receiver asks anyone.
     if settings.files_only {
+        // `why` may name a file: it is shown, and `check_queued` has logged.
         if let Err(why) = files::check_queued(&control).await {
-            info!(%why, "Quick Send did not start");
             status_callback(&if control.is_stopped() {
                 "Quick Send stopped".to_string()
             } else {
@@ -349,19 +349,61 @@ pub async fn start_openplay_cast(
         status_callback(&files_final_status(&result, &control.file_send()));
         return;
     }
-    match result {
-        Ok(()) => status_callback("Casting ended"),
-        Err(e) if e.to_string().contains("stopped by user") => status_callback("Casting stopped"),
-        Err(e) => {
-            error!(%e, "OpenPlay casting failed");
-            status_callback(&format!("Casting failed: {e}"));
+    // The reason is the last status, which the window and the command line
+    // show to the person. Here it is only kept for the log, as the other two
+    // protocols do: at "error" the command line printed it a second time.
+    if let Err(e) = &result {
+        if !e.to_string().contains("stopped by user") {
+            info!(%e, "OpenPlay casting failed");
         }
+    }
+    status_callback(&cast_final_status(&result));
+}
+
+/// The final status line of a cast that was sent on its way.
+const STATUS_RECEIVER_ENDED: &str = "The receiver ended the cast";
+
+/// The final status line of a cast. Like every final line it contains
+/// "ended", "failed" or "stopped".
+///
+/// A cast is over without an error only when the receiver sent `SessionEnd`
+/// for it ([`SessionOutcome::Ended`]): somebody there pressed End, or the
+/// receiver closed it. So that is what the line says.
+fn cast_final_status(result: &anyhow::Result<()>) -> String {
+    match result {
+        Ok(()) => STATUS_RECEIVER_ENDED.to_string(),
+        Err(e) if e.to_string().contains("stopped by user") => "Casting stopped".to_string(),
+        Err(e) => format!("Casting failed: {e}"),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A cast the receiver ended says so, and is not told as a bare "ended".
+    #[test]
+    fn a_cast_the_receiver_ended_says_who_ended_it() {
+        assert_eq!(cast_final_status(&Ok(())), "The receiver ended the cast");
+        assert_eq!(
+            cast_final_status(&Err(anyhow::anyhow!("Casting stopped by user"))),
+            "Casting stopped"
+        );
+        assert_eq!(
+            cast_final_status(&Err(anyhow::anyhow!("no way"))),
+            "Casting failed: no way"
+        );
+        // Every final line has a word by which the window knows the cast is over.
+        for result in [Ok(()), Err(anyhow::anyhow!("x"))] {
+            let line = cast_final_status(&result).to_lowercase();
+            assert!(
+                ["ended", "failed", "stopped"]
+                    .iter()
+                    .any(|w| line.contains(w)),
+                "{line}"
+            );
+        }
+    }
 
     #[test]
     fn reconnecting_backs_off_but_never_gives_up() {

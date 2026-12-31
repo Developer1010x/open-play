@@ -35,6 +35,12 @@ pub enum SignalingError {
     #[error("Connection failed: {0}")]
     Connection(String),
 
+    /// The other end took the connection and closed it before the handshake
+    /// was over. A receiver does this when it refuses a connection, and a
+    /// closed socket does not say why.
+    #[error("Connection closed before it began: {0}")]
+    ClosedEarly(String),
+
     #[error("TLS error: {0}")]
     Tls(String),
 

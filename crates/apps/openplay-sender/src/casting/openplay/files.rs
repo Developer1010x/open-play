@@ -18,8 +18,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use openplay_abilities::quick_send::{
-    FailCode, Flush, Limits, Outbox, PackedBlock, PlanError, SendPlan, Sender, SenderEvent,
-    FILES_CHANNEL_LABEL,
+    BadName, FailCode, Flush, Limits, NameError, NameProblem, Outbox, PackedBlock, PlanError,
+    SendPlan, Sender, SenderEvent, FILES_CHANNEL_LABEL,
 };
 use openplay_pipeline::{DataChannel, DataChannelEvent, DataChannelEvents};
 use openplay_protocol::{AbilityAction, AbilityDenyReason, AbilityMessage, SignalingMessage};
@@ -258,7 +258,10 @@ impl FileSender {
                 self.stage = Stage::AwaitingGrant(plan);
             }
             FileEvent::Planned(Err(error)) => {
-                self.finish(control, plan_error_text(&error));
+                // The text may name a file, so the log gets the error's own
+                // words, which never do.
+                info!(why = %error, "Files not sent");
+                self.end_quietly(control, &plan_error_text(&error));
             }
             FileEvent::Channel(Some(DataChannelEvent::Open)) => self.channel_opened(control),
             FileEvent::Channel(Some(DataChannelEvent::Message(frame))) => {
@@ -556,6 +559,11 @@ impl FileSender {
     fn finish(&mut self, control: &CastControl, text: &str) {
         // `text` is one of the fixed sentences of this file: no file name.
         info!(why = text, "Files not sent");
+        self.end_quietly(control, text);
+    }
+
+    /// [`Self::finish`] without the log line, for a text with a file name.
+    fn end_quietly(&mut self, control: &CastControl, text: &str) {
         self.label_wait = None;
         self.close();
         control.set_file_send(FileSend::NotSent(text.to_string()));
@@ -590,9 +598,16 @@ impl FileSender {
 /// Whether the files queued for a files-only session can be sent at all, as
 /// far as their listing tells, or a sentence saying why not. Asked before the
 /// receiver is: nobody should press Allow for files that will not come.
+///
+/// The sentence may name a file, so it is for the person and never for the
+/// log: what is logged here is the error's own text, which names nothing.
 pub(super) async fn check_queued(control: &CastControl) -> Result<(), String> {
+    let refused = |error: PlanError| {
+        info!(why = %error, "Quick Send did not start");
+        plan_error_text(&error)
+    };
     let Some(paths) = control.queued_files() else {
-        return Err(plan_error_text(&PlanError::Empty).to_string());
+        return Err(refused(PlanError::Empty));
     };
     let stop = Arc::new(AtomicBool::new(false));
     // A large folder on a slow disk can take a while; Stop ends the listing.
@@ -602,22 +617,28 @@ pub(super) async fn check_queued(control: &CastControl) -> Result<(), String> {
         tokio::task::spawn_blocking(move || SendPlan::check(&paths, &Limits::default(), &listing));
     loop {
         match tokio::time::timeout(IDLE_RETRY, &mut task).await {
-            Ok(Ok(checked)) => return checked.map_err(|e| plan_error_text(&e).to_string()),
+            Ok(Ok(checked)) => return checked.map_err(refused),
             Ok(Err(_)) => return Err("The files could not be read.".to_string()),
-            Err(_) if control.is_stopped() => {
-                return Err(plan_error_text(&PlanError::Cancelled).to_string())
-            }
+            Err(_) if control.is_stopped() => return Err(refused(PlanError::Cancelled)),
             Err(_) => {}
         }
     }
 }
 
-fn plan_error_text(error: &PlanError) -> &'static str {
-    match error {
+/// The sentence for files that cannot be sent. One bad name stops them all,
+/// so that sentence names the file, says why, and says that nothing went.
+fn plan_error_text(error: &PlanError) -> String {
+    let fixed = match error {
         PlanError::Empty => "There is no file to send in what was chosen.",
-        PlanError::BadName => {
-            "A file or folder has a name that cannot be sent (for example with ':' or a \
-             space at the end). Rename it and try again."
+        PlanError::OnlySkipped => {
+            "There is no file to send in what was chosen (links and special files are skipped)."
+        }
+        PlanError::BadName(bad) => {
+            return format!(
+                "{} has a name that cannot be sent: {}. Nothing was sent. Rename it and try again.",
+                shown_name(&bad.name),
+                name_problem_text(bad),
+            )
         }
         PlanError::TooDeep => "The folder has too many folders inside each other.",
         PlanError::TooMany => "Too many files to send at once.",
@@ -625,7 +646,65 @@ fn plan_error_text(error: &PlanError) -> &'static str {
         PlanError::PathTooLong => "A file is inside folders whose names are too long together.",
         PlanError::Cancelled => "Cancelled.",
         PlanError::Io(_) => "A file could not be read.",
+    };
+    fixed.to_string()
+}
+
+/// Most characters of a file name shown in a sentence.
+const SHOWN_NAME_CHARS: usize = 60;
+
+/// A file name for a sentence: in quotes, cut if long, and with `?` for
+/// every character that draws nothing or changes how the text around it is
+/// drawn (a line break, a direction mark).
+fn shown_name(name: &str) -> String {
+    let mut shown: String = name
+        .chars()
+        .take(SHOWN_NAME_CHARS)
+        .map(|c| match c {
+            c if openplay_protocol::is_hidden_or_misleading(c) => '?',
+            c => c,
+        })
+        .collect();
+    if name.chars().count() > SHOWN_NAME_CHARS {
+        shown.push_str("...");
     }
+    format!("\"{shown}\"")
+}
+
+/// What is wrong with the name, one short reason for each rule of
+/// `sanitize_file_name` and of the listing.
+fn name_problem_text(bad: &BadName) -> String {
+    let name = bad.name.as_str();
+    let fixed = match bad.problem {
+        NameProblem::NotText => "it has letters that are not proper text",
+        NameProblem::Ends if name.starts_with(' ') => "it starts with a space",
+        NameProblem::Ends if name.ends_with('.') => "it ends with a dot",
+        NameProblem::Ends => "it ends with a space",
+        NameProblem::Rule(NameError::Empty) => "it is only spaces or dots",
+        NameProblem::Rule(NameError::TooLong) => "it is too long",
+        NameProblem::Rule(NameError::PathLike) if name.contains('\\') => {
+            "it has a backslash (\\) in it"
+        }
+        NameProblem::Rule(NameError::PathLike) if name.contains(':') => "it has ':' in it",
+        NameProblem::Rule(NameError::PathLike) if name.contains('/') => "it has '/' in it",
+        NameProblem::Rule(NameError::PathLike) => "it is only dots",
+        NameProblem::Rule(NameError::HiddenCharacter) if name.contains(['\n', '\r']) => {
+            "it has a line break in it"
+        }
+        NameProblem::Rule(NameError::HiddenCharacter) => {
+            "it has a character in it that cannot be seen"
+        }
+        NameProblem::Rule(NameError::BadCharacter) => {
+            return match name.chars().find(|c| "<>\"|?*".contains(*c)) {
+                Some(c) => format!("it has '{c}' in it, which Windows does not allow"),
+                None => "it starts with '.openplay-', which OpenPlay keeps for itself".to_string(),
+            }
+        }
+        NameProblem::Rule(NameError::Reserved) => {
+            "Windows keeps this name for itself (like CON or NUL)"
+        }
+    };
+    fixed.to_string()
 }
 
 fn deny_text(reason: AbilityDenyReason) -> &'static str {
@@ -1508,5 +1587,95 @@ mod tests {
         let mut files = FileSender::new(true, &control);
         files.on_ability(&AbilityAction::Grant, &control);
         assert!(!files.granted);
+    }
+
+    /// One bad name stops the whole send. The sentence names the file, gives
+    /// the reason for that very name, and says that nothing went.
+    #[test]
+    fn a_refused_name_is_named_with_its_own_reason_and_nothing_was_sent() {
+        let rule = NameProblem::Rule;
+        for (name, problem, why) in [
+            (
+                "a\\b.txt",
+                rule(NameError::PathLike),
+                "it has a backslash (\\) in it",
+            ),
+            ("a:b.txt", rule(NameError::PathLike), "it has ':' in it"),
+            ("..", rule(NameError::PathLike), "it is only dots"),
+            (
+                "a\nb.txt",
+                rule(NameError::HiddenCharacter),
+                "it has a line break in it",
+            ),
+            (
+                "a\u{202e}b.txt",
+                rule(NameError::HiddenCharacter),
+                "it has a character in it that cannot be seen",
+            ),
+            (
+                "what?.txt",
+                rule(NameError::BadCharacter),
+                "it has '?' in it, which Windows does not allow",
+            ),
+            (
+                ".openplay-1.part",
+                rule(NameError::BadCharacter),
+                "it starts with '.openplay-', which OpenPlay keeps for itself",
+            ),
+            (
+                "CON",
+                rule(NameError::Reserved),
+                "Windows keeps this name for itself (like CON or NUL)",
+            ),
+            ("x", rule(NameError::TooLong), "it is too long"),
+            (" ", rule(NameError::Empty), "it is only spaces or dots"),
+            ("end ", NameProblem::Ends, "it ends with a space"),
+            ("end.", NameProblem::Ends, "it ends with a dot"),
+            (" start", NameProblem::Ends, "it starts with a space"),
+            (
+                "x",
+                NameProblem::NotText,
+                "it has letters that are not proper text",
+            ),
+        ] {
+            let text = plan_error_text(&PlanError::BadName(BadName {
+                name: name.to_string(),
+                problem,
+            }));
+            assert!(
+                text.contains(&format!(": {why}. Nothing was sent.")),
+                "{text}"
+            );
+            assert!(text.ends_with("Rename it and try again."), "{text}");
+            // The old guess at a reason is gone.
+            assert!(!text.contains("for example"), "{text}");
+        }
+    }
+
+    /// The name is shown in quotes, cut if long, and a character that would
+    /// break the line or turn the text around is shown as `?`.
+    #[test]
+    fn a_name_in_a_sentence_cannot_break_or_reorder_it() {
+        assert_eq!(shown_name("a\nb\u{202e}c.txt"), "\"a?b?c.txt\"");
+        let long = shown_name(&"n".repeat(SHOWN_NAME_CHARS + 1));
+        assert_eq!(long, format!("\"{}...\"", "n".repeat(SHOWN_NAME_CHARS)));
+        let text = plan_error_text(&PlanError::BadName(BadName {
+            name: "notes\\2.txt".to_string(),
+            problem: NameProblem::Rule(NameError::PathLike),
+        }));
+        assert!(text.starts_with("\"notes\\2.txt\" has a name"), "{text}");
+    }
+
+    /// A folder with only a link in it: the person is told links are skipped.
+    #[test]
+    fn nothing_but_skipped_links_is_told_as_that() {
+        assert_eq!(
+            plan_error_text(&PlanError::OnlySkipped),
+            "There is no file to send in what was chosen (links and special files are skipped)."
+        );
+        assert_eq!(
+            plan_error_text(&PlanError::Empty),
+            "There is no file to send in what was chosen."
+        );
     }
 }

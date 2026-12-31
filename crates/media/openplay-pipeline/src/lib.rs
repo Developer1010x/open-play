@@ -69,7 +69,8 @@ pub use sender_pipeline::{
 pub use sound_sender_pipeline::SoundSenderPipeline;
 pub use stats::StreamCounters;
 pub use webrtc::{
-    bus_handler_with_events, log_bus_message, Role, SdpKind, WebRtcEvent, WebRtcPeer,
+    bus_handler_with_events, bus_handler_with_events_until, log_bus_message, Role, SdpKind,
+    WebRtcEvent, WebRtcPeer,
 };
 
 use thiserror::Error;

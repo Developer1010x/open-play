@@ -38,6 +38,8 @@ pub(super) async fn connect_to_receiver(target: &OpenPlayTarget) -> anyhow::Resu
     // What answered, but is not the receiver. It says more than a later address
     // that is silent.
     let mut another = None;
+    // An address took the connection and closed it before the handshake was over.
+    let mut closed_early = false;
     for addr in &target.addrs {
         let url = match Url::parse(&format!("wss://{addr}")) {
             Ok(u) => u,
@@ -81,6 +83,10 @@ pub(super) async fn connect_to_receiver(target: &OpenPlayTarget) -> anyhow::Resu
                 if why.contains("fingerprint mismatch") {
                     another = Some(why);
                 } else {
+                    closed_early |= matches!(
+                        e.downcast_ref::<SignalingError>(),
+                        Some(SignalingError::ClosedEarly(_))
+                    );
                     last_error = Some(why);
                 }
             }
@@ -91,12 +97,48 @@ pub(super) async fn connect_to_receiver(target: &OpenPlayTarget) -> anyhow::Resu
         }
     }
 
-    Err(anyhow::anyhow!(
+    Err(anyhow::anyhow!(not_reached(
+        target,
+        another,
+        closed_early,
+        last_error
+    )))
+}
+
+/// Why no address gave a connection, in the order of what says most:
+/// something that answered with another certificate; a receiver that closed
+/// the connection during the handshake; an address the person typed; and
+/// last, addresses that were found and did not answer.
+fn not_reached(
+    target: &OpenPlayTarget,
+    another: Option<String>,
+    closed_early: bool,
+    last_error: Option<String>,
+) -> String {
+    if let Some(another) = another {
+        return format!("Could not reach the receiver on any advertised address ({another})");
+    }
+    // A closed socket does not say why. The receiver does this when it has
+    // too many connections from one address, so that is named as a "may".
+    if closed_early {
+        return "The receiver closed the connection before it began. It may be handling too \
+                many connections from this computer; wait a few seconds and try again."
+            .to_string();
+    }
+    // No fingerprint: the receiver was added by address, so nothing was
+    // "advertised" and the address is the first thing to check.
+    if target.fingerprint.is_none() {
+        let typed: Vec<String> = target.addrs.iter().map(SocketAddr::to_string).collect();
+        return format!(
+            "Could not reach {}. Check the address and port, that OpenPlay is open on the \
+             other computer, and that its firewall lets this port in.",
+            typed.join(", ")
+        );
+    }
+    format!(
         "Could not reach the receiver on any advertised address ({})",
-        another
-            .or(last_error)
-            .unwrap_or_else(|| "no addresses tried".to_string())
-    ))
+        last_error.unwrap_or_else(|| "no addresses tried".to_string())
+    )
 }
 
 #[cfg(test)]
@@ -177,6 +219,84 @@ mod tests {
         assert!(
             told.to_string().contains("fingerprint mismatch"),
             "got: {told}"
+        );
+    }
+
+    /// A receiver over its limit for one address takes the connection and
+    /// closes it. The sender says what it saw and what may be the cause, and
+    /// does not call a receiver that answered "not reachable".
+    #[tokio::test]
+    async fn a_connection_closed_in_the_handshake_is_told_as_that() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let certs = CertificateManager::load_or_generate(dir.path()).expect("a certificate");
+        let server = SignalingServer::bind(
+            SocketAddr::from(([127, 0, 0, 1], 0)),
+            certs.server_config().expect("build a ServerConfig"),
+        )
+        .await
+        .expect("bind an ephemeral loopback port")
+        .with_limits_for_test(100, 1);
+        let live = server.local_addr().expect("the bound port");
+        let (inbox_tx, _inbox) = mpsc::channel::<IncomingMessage>(8);
+        let server_task = tokio::spawn(server.run(inbox_tx));
+
+        let found = OpenPlayTarget {
+            addrs: vec![live],
+            fingerprint: Some(certs.fingerprint().to_string()),
+        };
+        let _kept = connect_to_receiver(&found)
+            .await
+            .expect("the first is taken");
+        // Both a found receiver and one typed by address are told the same.
+        for fingerprint in [found.fingerprint.clone(), None] {
+            let target = OpenPlayTarget {
+                addrs: vec![live],
+                fingerprint,
+            };
+            let told = connect_to_receiver(&target)
+                .await
+                .err()
+                .expect("over the limit for this address")
+                .to_string();
+            assert_eq!(
+                told,
+                "The receiver closed the connection before it began. It may be handling too \
+                 many connections from this computer; wait a few seconds and try again."
+            );
+        }
+        server_task.abort();
+    }
+
+    /// An address the person typed, which does not answer: the address is
+    /// named with what to check, and nothing is called "advertised".
+    #[tokio::test]
+    async fn a_typed_address_that_does_not_answer_says_what_to_check() {
+        let typed = OpenPlayTarget {
+            addrs: vec![SocketAddr::from(([127, 0, 0, 1], 1))],
+            fingerprint: None,
+        };
+        let told = connect_to_receiver(&typed)
+            .await
+            .err()
+            .expect("nothing listens");
+        assert_eq!(
+            told.to_string(),
+            "Could not reach 127.0.0.1:1. Check the address and port, that OpenPlay is open \
+             on the other computer, and that its firewall lets this port in."
+        );
+        // A timeout, which is what a wrong address on a real network gives.
+        let timed_out = not_reached(&typed, None, false, Some("127.0.0.1:1: timed out".into()));
+        assert_eq!(timed_out, told.to_string());
+
+        // A receiver that was found keeps its words.
+        let found = OpenPlayTarget {
+            fingerprint: Some("ab".repeat(32)),
+            ..typed
+        };
+        let told = not_reached(&found, None, false, Some("127.0.0.1:1: timed out".into()));
+        assert_eq!(
+            told,
+            "Could not reach the receiver on any advertised address (127.0.0.1:1: timed out)"
         );
     }
 

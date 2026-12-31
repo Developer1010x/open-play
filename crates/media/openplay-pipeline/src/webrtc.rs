@@ -31,6 +31,8 @@
 //! third-party STUN server would leak that a cast is going on. Only a cast through
 //! a relay (Reach) calls [`WebRtcPeer::set_stun_server`], before negotiation.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use gstreamer as gst;
@@ -480,7 +482,7 @@ const EVENTS_KEY: &str = "openplay-webrtc-events";
 /// watching. This only logs. To also end the session on an error, use
 /// [`bus_handler_with_events`].
 pub fn log_bus_message(_bus: &gst::Bus, message: &gst::Message) -> gst::BusSyncReply {
-    bus_message_failure(message);
+    bus_message_failure(message, false);
     gst::BusSyncReply::Pass
 }
 
@@ -493,8 +495,20 @@ pub fn log_bus_message(_bus: &gst::Bus, message: &gst::Message) -> gst::BusSyncR
 pub fn bus_handler_with_events(
     events: mpsc::UnboundedSender<WebRtcEvent>,
 ) -> impl Fn(&gst::Bus, &gst::Message) -> gst::BusSyncReply + Send + Sync + 'static {
+    bus_handler_with_events_until(events, Arc::default())
+}
+
+/// [`bus_handler_with_events`] for a session whose end is told before its
+/// connection is taken apart. Once `over` is set, a pipeline error is logged
+/// as information and not as an error: the other end closing its side of an
+/// ended session shows up here as one (`SCTP association went into error
+/// state`), and it is no fault.
+pub fn bus_handler_with_events_until(
+    events: mpsc::UnboundedSender<WebRtcEvent>,
+    over: Arc<AtomicBool>,
+) -> impl Fn(&gst::Bus, &gst::Message) -> gst::BusSyncReply + Send + Sync + 'static {
     move |_bus, message| {
-        if let Some(reason) = bus_message_failure(message) {
+        if let Some(reason) = bus_message_failure(message, over.load(Ordering::Relaxed)) {
             let _ = events.send(WebRtcEvent::Failed(reason));
         }
         gst::BusSyncReply::Pass
@@ -502,7 +516,8 @@ pub fn bus_handler_with_events(
 }
 
 /// Logs the message, and gives the reason if it means the pipeline is finished.
-fn bus_message_failure(message: &gst::Message) -> Option<String> {
+/// `over`: the session's end was already told, so an error is expected.
+fn bus_message_failure(message: &gst::Message, over: bool) -> Option<String> {
     use gst::MessageView;
     match message.view() {
         MessageView::Error(err) => {
@@ -510,12 +525,20 @@ fn bus_message_failure(message: &gst::Message) -> Option<String> {
                 .src()
                 .map(|s| s.path_string().to_string())
                 .unwrap_or_else(|| "unknown".into());
-            error!(
-                %source,
-                error = %err.error(),
-                debug = ?err.debug(),
-                "GStreamer error"
-            );
+            if over {
+                info!(
+                    %source,
+                    error = %err.error(),
+                    "GStreamer error after the session was over"
+                );
+            } else {
+                error!(
+                    %source,
+                    error = %err.error(),
+                    debug = ?err.debug(),
+                    "GStreamer error"
+                );
+            }
             Some(format!("Media pipeline error: {}", err.error()))
         }
         MessageView::Eos(_) => {
@@ -556,6 +579,67 @@ mod tests {
         assert!(matches!(rx.try_recv(), Ok(WebRtcEvent::Failed(m)) if m.contains("boom")));
 
         bus.post(gst::message::Eos::new()).unwrap();
+        assert!(matches!(rx.try_recv(), Ok(WebRtcEvent::Failed(_))));
+    }
+
+    /// Counts the events logged as errors on this thread.
+    struct ErrorCount(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl tracing::Subscriber for ErrorCount {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            if *event.metadata().level() == tracing::Level::ERROR {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    /// The other end closing its side of an ended session reaches the bus as
+    /// an error. Once the end was told it is not logged as one; before, it is.
+    #[test]
+    fn a_pipeline_error_after_the_end_was_told_is_not_logged_as_an_error() {
+        gst::init().unwrap();
+        let bus = gst::Bus::new();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let over = Arc::new(AtomicBool::new(false));
+        bus.set_sync_handler(bus_handler_with_events_until(tx, Arc::clone(&over)));
+        let errors = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let post = || {
+            // The handler runs on the thread that posts.
+            tracing::subscriber::with_default(ErrorCount(Arc::clone(&errors)), || {
+                bus.post(gst::message::Error::new(
+                    gst::CoreError::Failed,
+                    "SCTP association went into error state",
+                ))
+                .unwrap();
+            });
+        };
+
+        post();
+        assert_eq!(
+            errors.load(Ordering::Relaxed),
+            1,
+            "a fault in a live session"
+        );
+        assert!(matches!(rx.try_recv(), Ok(WebRtcEvent::Failed(_))));
+
+        over.store(true, Ordering::Relaxed);
+        post();
+        assert_eq!(
+            errors.load(Ordering::Relaxed),
+            1,
+            "not an error once it is over"
+        );
+        // The reason is still passed on, for a loop that is still reading.
         assert!(matches!(rx.try_recv(), Ok(WebRtcEvent::Failed(_))));
     }
 
