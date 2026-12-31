@@ -495,6 +495,7 @@ target-specific ones):
 | `openplay-ui` | none | `-sender`, `-receiver`, `-app` |
 | `openplay-miracast` | none | `-sender`, `-app` |
 | `openplay-dlna` | none | `-sender`, `-app` |
+| `openplay-airdrop` | `-abilities`, `-protocol` (`-crypto` dev only) | none |
 | `openplay-capture` | `-common` (Linux only) | `-sender`, `-app` |
 | `openplay-airplay` | `-common` | `-sender`, `-app` |
 | `openplay-signaling` | `-protocol` (`-crypto` dev only) | `-sender`, `-receiver`, `-app` |

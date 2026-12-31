@@ -413,7 +413,7 @@ On Linux, `scripts/check` builds a Debian package (`dist/openplay_<version>_amd6
 
 ## Repository layout
 
-A Cargo workspace of 25 crates (22 under `crates/`, grouped by layer, and 3 in `tools/`). The programs are `openplay`, `openplay-sender` and `openplay-receiver`; the rest are libraries, but for two programs in `tools/`.
+A Cargo workspace of 26 crates (23 under `crates/`, grouped by layer, and 3 in `tools/`). The programs are `openplay`, `openplay-sender` and `openplay-receiver`; the rest are libraries, but for two programs in `tools/`.
 
 ```
 open-play/
@@ -435,6 +435,7 @@ open-play/
                  openplay-airplay-rx-jni  That receiver behind JNI, for the Android app
                  openplay-dlna         Play a file on a UPnP/DLNA TV
                  openplay-vnc          View-only VNC client, for Remote view
+                 openplay-airdrop      Receiving files over AirDrop (a library, used by no app yet)
     abilities/   openplay-abilities    Abilities, grants, the consent model, OS service traits
     ui/          openplay-ui           Theme and widgets shared by the windows
     apps/        openplay-app          Program: PC app, share and receive, tray, command line

@@ -10,5 +10,6 @@ The crates that speak one casting protocol each. They hold the protocol only; ca
 | `openplay-miracast/` | [openplay-miracast](openplay-miracast/README.md): Miracast / Wi-Fi Display, sender side. |
 | `openplay-dlna/` | [openplay-dlna](openplay-dlna/README.md): play a video, music or picture file on a UPnP/DLNA MediaRenderer. |
 | `openplay-vnc/` | [openplay-vnc](openplay-vnc/README.md): view-only VNC (RFB) client core that gives an RGBA `Frame`. |
+| `openplay-airdrop/` | [openplay-airdrop](openplay-airdrop/README.md): the receiving side of the AirDrop file protocol above the radio link, "Everyone" mode only; never tried with an Apple device. |
 
 Status of each crate is in its own README. Project overview: [the repo root README](../../README.md).
