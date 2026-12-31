@@ -240,7 +240,8 @@ Server hardening to mirror (`crates/net/openplay-signaling/src/server.rs`):
 2. No `"h264"` in `video_codecs` gives `no_compatible_codecs` (`gate.rs:34`).
 3. A request on a connection that already owns a session, or already has a prompt,
    is **ignored** and the first request's data stays (`gate.rs:42-53`).
-4. A source IP in cool-down gets `busy` and the socket is closed. Cool-down is 10 s,
+4. A source IP in cool-down gets `busy`, with the seconds left in `wait_secs`
+   (rounded up), and the socket is closed. Cool-down is 10 s,
    doubling to 120 s, forgotten after 10 minutes, table capped at 64 (`gate.rs:57`,
    `:312-345`).
 5. Screen full (`active.len() >= max_screens`) gives `busy` (`gate.rs:68`). **A phone
@@ -304,7 +305,7 @@ it. A unit variant is `{"type":"ice_complete"}`. Kotlin must **ignore unknown fi
 |---|---|---|---|
 | `session_request` | `sender_id`, `display_name`, `protocol_version`, `capabilities`, `paired` | in | names via `check_name`; codecs <= 16 of <= 32 chars |
 | `session_accept` | `receiver_id`, `negotiated {video_codec, audio_codec?, max_bitrate_kbps, framerate}` | out | `receiver_id` via `check_name` |
-| `session_reject` | `reason` | out | |
+| `session_reject` | `reason`, `wait_secs?` | out | `wait_secs` only with `busy` for a source in cool-down |
 | `pairing_challenge` | `receiver_pub_ecdh` | out | <= 1024 bytes |
 | `pairing_response` | `sender_pub_ecdh`, `pin_proof` | in | <= 1024 each |
 | `pairing_confirm` | `confirm`, `receiver_cert_fingerprint` | out | <= 1024 each |

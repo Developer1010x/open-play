@@ -150,6 +150,27 @@
     },
     {
       "expect": "refused",
+      "input": "{\"type\":\"session_reject\",\"reason\":\"busy\",\"wait_secs\":-1}",
+      "name": "reject_wait_negative",
+      "refused_by": "parse",
+      "why": "wait_secs is unsigned"
+    },
+    {
+      "expect": "refused",
+      "input": "{\"type\":\"session_reject\",\"reason\":\"busy\",\"wait_secs\":4294967296}",
+      "name": "reject_wait_over_u32",
+      "refused_by": "parse",
+      "why": "wait_secs is a u32"
+    },
+    {
+      "expect": "refused",
+      "input": "{\"type\":\"session_reject\",\"reason\":\"busy\",\"wait_secs\":\"40\"}",
+      "name": "reject_wait_as_string",
+      "refused_by": "parse",
+      "why": "wait_secs must be a JSON number"
+    },
+    {
+      "expect": "refused",
       "input": "{\"capabilities\":{\"audio_codecs\":[\"opus\"],\"max_framerate\":60,\"max_resolution\":null,\"supports_cursor\":true,\"video_codecs\":[\"h264\"]},\"display_name\":\"Alice\",\"files_only\":null,\"paired\":false,\"protocol_version\":3,\"sender_id\":\"openplay-0123456789abcdef0123456789abcdef\",\"type\":\"session_request\"}",
       "name": "files_only_null",
       "refused_by": "parse",
@@ -508,6 +529,27 @@
       "receiver_reply": "{\"type\":\"ability\",\"kind\":\"teleport\",\"action\":\"deny\",\"reason\":\"unsupported\"}",
       "receiver_reply_when": "after_admit",
       "why": "a kind this build lacks is answered deny/unsupported"
+    },
+    {
+      "expect": "accepted",
+      "input": "{\"type\":\"session_reject\",\"reason\":\"busy\",\"wait_secs\":null}",
+      "name": "reject_wait_null",
+      "read_as": "{\"type\":\"session_reject\",\"reason\":\"busy\"}",
+      "why": "a null wait_secs is no wait"
+    },
+    {
+      "expect": "accepted",
+      "input": "{\"type\":\"session_reject\",\"reason\":\"busy\",\"wait_secs\":4294967295}",
+      "name": "reject_wait_at_u32_max",
+      "read_as": "{\"type\":\"session_reject\",\"reason\":\"busy\",\"wait_secs\":4294967295}",
+      "why": "read whole; the sender caps what it shows at 120"
+    },
+    {
+      "expect": "accepted",
+      "input": "{\"type\":\"session_reject\",\"reason\":\"denied\",\"wait_secs\":40}",
+      "name": "reject_wait_with_another_reason",
+      "read_as": "{\"type\":\"session_reject\",\"reason\":\"denied\",\"wait_secs\":40}",
+      "why": "read, and the sender ignores it: only busy has a wait"
     },
     {
       "expect": "accepted",

@@ -23,6 +23,25 @@ class CodecEdgeTest {
         assertEquals(String(expected, Charsets.UTF_8), SignalingCodec.encode(SignalingMessage.SdpOffer(sdp)))
     }
 
+    /** `wait_secs` of a refusal: optional both ways, as in message.rs (also in fixtures/protocol). */
+    @Test
+    fun `the wait of a refusal is optional, and left out when there is none`() {
+        val plain = """{"type":"session_reject","reason":"busy"}"""
+        val told = """{"type":"session_reject","reason":"busy","wait_secs":40}"""
+        assertEquals(SignalingMessage.SessionReject(RejectReason.BUSY), SignalingCodec.decode(plain))
+        assertEquals(SignalingMessage.SessionReject(RejectReason.BUSY, 40u), SignalingCodec.decode(told))
+        assertEquals(plain, SignalingCodec.encode(SignalingMessage.SessionReject(RejectReason.BUSY)))
+        assertEquals(told, SignalingCodec.encode(SignalingMessage.SessionReject(RejectReason.BUSY, 40u)))
+        // Read whole: the sender caps what it shows, not the codec.
+        val most = """{"type":"session_reject","reason":"busy","wait_secs":4294967295}"""
+        assertEquals(SignalingMessage.SessionReject(RejectReason.BUSY, UInt.MAX_VALUE), SignalingCodec.decode(most))
+        assertEquals(most, SignalingCodec.encode(SignalingMessage.SessionReject(RejectReason.BUSY, UInt.MAX_VALUE)))
+        listOf("-1", "4294967296", "\"40\"", "1.5").forEach { bad ->
+            val input = """{"type":"session_reject","reason":"busy","wait_secs":$bad}"""
+            assertThrows<ParseException>(input) { SignalingCodec.decode(input) }
+        }
+    }
+
     @Test
     fun `what Rust refuses is refused`() {
         listOf(

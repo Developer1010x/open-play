@@ -35,7 +35,7 @@ use openplay_pipeline::{
     SoundSenderPipeline, StreamCounters, WebRtcEvent, WebRtcPeer,
 };
 use openplay_protocol::{
-    Capabilities, RejectReason, Resolution, SessionEndReason, SignalingMessage,
+    Capabilities, RejectReason, Resolution, SessionEndReason, SignalingMessage, MAX_WAIT_SECS,
 };
 use openplay_signaling::SignalingClient;
 use url::Url;
@@ -49,6 +49,7 @@ pub use airplay_audio::{start_airplay_audio_cast, AirPlayAudioTarget};
 pub use miracast::start_miracast_cast;
 #[cfg(target_os = "linux")]
 pub use miracast::start_miracast_p2p_cast;
+pub(crate) use openplay::told_wait;
 pub use openplay::{start_openplay_cast, CastRoute, OpenPlayTarget, ReachTarget};
 
 /// Config values needed for an AirPlay cast. The UI fills it from `AppConfig`,

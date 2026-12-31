@@ -29,6 +29,9 @@ const val MAX_ABILITY_KIND_BYTES = 32
 /** Maximum number of codec names in one capability list. */
 const val MAX_CODECS = 16
 
+/** The longest wait a receiver gives after a refused try, in seconds, and the most a sender shows for `wait_secs`. */
+const val MAX_WAIT_SECS = 120
+
 /** Maximum length of a codec name, in code points. */
 const val MAX_CODEC_CHARS = 32
 

@@ -148,6 +148,11 @@
     },
     {
       "family": "session",
+      "name": "session_reject_busy_wait",
+      "wire": "{\"type\":\"session_reject\",\"reason\":\"busy\",\"wait_secs\":40}"
+    },
+    {
+      "family": "session",
       "name": "bitrate_hint_packet_loss",
       "wire": "{\"type\":\"bitrate_hint\",\"target_kbps\":2500,\"reason\":\"packet_loss\"}"
     },

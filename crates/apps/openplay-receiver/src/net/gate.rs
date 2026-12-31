@@ -33,6 +33,7 @@ impl SessionLoop {
             }
             reply.send(SignalingMessage::SessionReject {
                 reason: RejectReason::VersionMismatch,
+                wait_secs: None,
             });
             return;
         }
@@ -45,6 +46,7 @@ impl SessionLoop {
                 warn!(sender = %display_name, "Rejecting a files-only session: it came through a relay, or there are no SCTP elements");
                 reply.send(SignalingMessage::SessionReject {
                     reason: RejectReason::NoCompatibleCodecs,
+                    wait_secs: None,
                 });
                 return;
             }
@@ -52,6 +54,7 @@ impl SessionLoop {
             warn!(sender = %display_name, "Rejecting session: no H.264 support");
             reply.send(SignalingMessage::SessionReject {
                 reason: RejectReason::NoCompatibleCodecs,
+                wait_secs: None,
             });
             return;
         }
@@ -75,6 +78,7 @@ impl SessionLoop {
             debug!(%connection, "Refusing a second request on one connection");
             reply.send(SignalingMessage::SessionReject {
                 reason: RejectReason::Busy,
+                wait_secs: None,
             });
             reply.close();
             return;
@@ -85,6 +89,7 @@ impl SessionLoop {
             info!(%connection, "Refusing a request through the relay: Reach is off");
             reply.send(SignalingMessage::SessionReject {
                 reason: RejectReason::Busy,
+                wait_secs: None,
             });
             reply.close();
             return;
@@ -92,10 +97,14 @@ impl SessionLoop {
 
         // A source which was just refused gets no prompt, so it cannot make the
         // Allow dialog appear again and again. This only refuses, never accepts.
-        if self.in_cooldown(peer.ip()) {
-            debug!(%peer, "Refusing a request: this source was refused a moment ago");
+        //
+        // The reply says how long is left, to the address that has to wait and
+        // about its own wait only, so that its person is not left guessing.
+        if let Some(wait_secs) = self.cooldown_left(peer.ip()) {
+            info!(%peer, wait_secs, "Turning a request away: this source was refused a moment ago");
             reply.send(SignalingMessage::SessionReject {
                 reason: RejectReason::Busy,
+                wait_secs: Some(wait_secs),
             });
             reply.close();
             return;
@@ -107,6 +116,7 @@ impl SessionLoop {
             warn!(sender = %display_name, "Rejecting session: the screen is full");
             reply.send(SignalingMessage::SessionReject {
                 reason: RejectReason::Busy,
+                wait_secs: None,
             });
             return;
         }
@@ -130,6 +140,7 @@ impl SessionLoop {
             );
             reply.send(SignalingMessage::SessionReject {
                 reason: RejectReason::Busy,
+                wait_secs: None,
             });
             return;
         }
@@ -167,6 +178,7 @@ impl SessionLoop {
             warn!(sender = %display_name, "Rejecting session: an Apple device has the screen");
             reply.send(SignalingMessage::SessionReject {
                 reason: RejectReason::Busy,
+                wait_secs: None,
             });
             return;
         }
@@ -370,9 +382,10 @@ impl SessionLoop {
     /// at once and keep the Allow dialog on the screen.
     pub(super) fn reject(&mut self, connection: ConnectionId, reason: RejectReason) {
         if let Some(pending) = self.pending.remove(&connection) {
-            pending
-                .reply
-                .send(SignalingMessage::SessionReject { reason });
+            pending.reply.send(SignalingMessage::SessionReject {
+                reason,
+                wait_secs: None,
+            });
             pending.reply.close();
             // A relayed sender's address is its own and never comes back. The wait
             // before the next Reach ID does this job (`reach.rs`).
@@ -397,10 +410,17 @@ impl SessionLoop {
         }
     }
 
-    fn in_cooldown(&self, ip: IpAddr) -> bool {
-        self.cooldowns
-            .get(&ip)
-            .is_some_and(|c| std::time::Instant::now() < c.until)
+    /// The whole seconds, rounded up, that `ip` still has to wait after a
+    /// refusal. `None` when it does not have to wait.
+    pub(super) fn cooldown_left(&self, ip: IpAddr) -> Option<u32> {
+        let left = self
+            .cooldowns
+            .get(&ip)?
+            .until
+            .checked_duration_since(std::time::Instant::now())
+            .filter(|left| !left.is_zero())?;
+        let secs = left.as_secs() + u64::from(left.subsec_nanos() > 0);
+        Some(u32::try_from(secs).unwrap_or(MAX_WAIT_SECS))
     }
 
     /// 10 s after a refusal, doubling on each repeat up to 2 minutes. An entry is
@@ -409,7 +429,7 @@ impl SessionLoop {
     pub(super) fn start_cooldown(&mut self, ip: IpAddr) {
         use std::time::{Duration, Instant};
         const FIRST: Duration = Duration::from_secs(10);
-        const MAX: Duration = Duration::from_secs(120);
+        const MAX: Duration = Duration::from_secs(MAX_WAIT_SECS as u64);
         const FORGET_AFTER: Duration = Duration::from_secs(600);
         const MAX_ENTRIES: usize = 64;
 

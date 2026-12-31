@@ -371,8 +371,23 @@ fn messages() -> Vec<(&'static str, SignalingMessage)> {
         ("session_reject_denied", RejectReason::Denied),
         ("session_reject_wrong_code", RejectReason::WrongCode),
     ] {
-        cases.push((name, M::SessionReject { reason }));
+        cases.push((
+            name,
+            M::SessionReject {
+                reason,
+                wait_secs: None,
+            },
+        ));
     }
+    // The wait after a refused try, as the receiver tells it to the address
+    // that has to wait.
+    cases.push((
+        "session_reject_busy_wait",
+        M::SessionReject {
+            reason: RejectReason::Busy,
+            wait_secs: Some(40),
+        },
+    ));
     for (name, reason) in [
         ("bitrate_hint_packet_loss", BitrateHintReason::PacketLoss),
         ("bitrate_hint_high_rtt", BitrateHintReason::HighRtt),
@@ -417,7 +432,7 @@ fn protocol_message_fixtures() {
 
         seen[0].insert(message_variant(&message));
         match &message {
-            SignalingMessage::SessionReject { reason } => {
+            SignalingMessage::SessionReject { reason, .. } => {
                 seen[1].insert(reject_reason(reason));
             }
             SignalingMessage::BitrateHint { reason, .. } => {
@@ -497,7 +512,13 @@ fn receiver_reply(message: &SignalingMessage) -> Option<(&'static str, Signaling
             } else {
                 return None;
             };
-            Some(("before_allow", SignalingMessage::SessionReject { reason }))
+            Some((
+                "before_allow",
+                SignalingMessage::SessionReject {
+                    reason,
+                    wait_secs: None,
+                },
+            ))
         }
         SignalingMessage::Ability(ability)
             if !RECEIVER_ABILITIES.contains(&ability.kind.as_str()) =>
@@ -572,6 +593,9 @@ fn inputs() -> Vec<(&'static str, Expect, &'static str, String)> {
         ("u64_with_fraction", Refused, "1.0 is a float, not an integer", r#"{"type":"ping","timestamp_ms":1.0}"#.into()),
         ("u64_with_exponent", Refused, "1e3 is a float, not an integer", r#"{"type":"ping","timestamp_ms":1e3}"#.into()),
         ("paired_null", Refused, "paired may be missing, but not null", with_field(&request("Alice"), "paired", Value::Null)),
+        ("reject_wait_negative", Refused, "wait_secs is unsigned", r#"{"type":"session_reject","reason":"busy","wait_secs":-1}"#.into()),
+        ("reject_wait_over_u32", Refused, "wait_secs is a u32", r#"{"type":"session_reject","reason":"busy","wait_secs":4294967296}"#.into()),
+        ("reject_wait_as_string", Refused, "wait_secs must be a JSON number", r#"{"type":"session_reject","reason":"busy","wait_secs":"40"}"#.into()),
         ("files_only_null", Refused, "files_only may be missing, but not null", with_field(&request("Alice"), "files_only", Value::Null)),
         ("lone_surrogate_escape", Refused, "\\ud800 with no low surrogate is not a string", request("SURROGATE").replace("SURROGATE", r"\ud800")),
         // ── Refused by validate(): within the shape, outside the limits ──
@@ -621,6 +645,9 @@ fn inputs() -> Vec<(&'static str, Expect, &'static str, String)> {
         ("ability_deny_unknown_reason", Accepted, "read as reason \"other\"", r#"{"type":"ability","kind":"files","action":"deny","reason":"tired"}"#.into()),
         ("ability_kind_at_limit", Accepted, "32 bytes", ability(&format!("k_9{}", "k".repeat(MAX_ABILITY_KIND_BYTES - 3)))),
         ("ability_unknown_kind", Accepted, "a kind this build lacks is answered deny/unsupported", ability("teleport")),
+        ("reject_wait_null", Accepted, "a null wait_secs is no wait", r#"{"type":"session_reject","reason":"busy","wait_secs":null}"#.into()),
+        ("reject_wait_at_u32_max", Accepted, "read whole; the sender caps what it shows at 120", r#"{"type":"session_reject","reason":"busy","wait_secs":4294967295}"#.into()),
+        ("reject_wait_with_another_reason", Accepted, "read, and the sender ignores it: only busy has a wait", r#"{"type":"session_reject","reason":"denied","wait_secs":40}"#.into()),
         ("ice_complete_extra_fields_ignored", Accepted, "unknown fields are ignored on a unit variant too", r#"{"type":"ice_complete","x":1,"y":[2]}"#.into()),
         ("enum_action_as_index_rust_quirk", Accepted, "serde reads an internally tagged enum's index: action 1 is grant; never sent, Kotlin may refuse it (README)", r#"{"type":"ability","kind":"files","action":1}"#.into()),
         ("struct_as_array_rust_quirk", Accepted, "serde reads a struct from an array of its fields in order; never sent, Kotlin may refuse it (README)", with_field(&request("Alice"), "capabilities", json!([["h264"], [], null, null, true]))),

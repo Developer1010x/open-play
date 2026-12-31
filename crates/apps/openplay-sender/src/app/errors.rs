@@ -8,6 +8,7 @@
 
 use openplay_ui::Problem;
 
+use crate::casting::told_wait;
 use crate::control::{CastControl, CastStats};
 
 /// `raw` is a piece of the technical text, `what` and `next` are shown in its place.
@@ -659,8 +660,29 @@ fn find(raw: &str) -> &'static Row {
         .unwrap_or(&UNKNOWN)
 }
 
+/// The words for a screen, called `who`, that says how many seconds this
+/// computer has to wait after a refused try: what happened, and what to do.
+/// `None` for any other text. The number is not in [`TABLE`], whose words are
+/// fixed.
+fn wait(who: &str, raw: &str) -> Option<(String, &'static str)> {
+    let secs = told_wait(raw)?;
+    let unit = if secs == 1 { "second" } else { "seconds" };
+    let next = if raw.contains("send the files again") {
+        "Then send the files again."
+    } else {
+        "Then share again."
+    };
+    Some((
+        format!("{who} asks you to wait {secs} {unit} after a refused try."),
+        next,
+    ))
+}
+
 /// The words for `raw`, with `raw` itself under "Details".
 pub(super) fn problem(name: &str, raw: &str) -> Problem {
+    if let Some((what, next)) = wait(name, raw) {
+        return Problem::new(what, next).with_details(raw);
+    }
     let row = find(raw);
     let mut next = row.next.to_string();
     if raw.contains(ID_IS_USED) {
@@ -671,6 +693,9 @@ pub(super) fn problem(name: &str, raw: &str) -> Problem {
 
 /// The words for `raw` on one line, for a place with no room for "Details".
 pub(super) fn line(raw: &str) -> String {
+    if let Some((what, next)) = wait("That screen", raw) {
+        return format!("{what} {next}");
+    }
     let row = find(raw);
     format!("{} {}", row.what, row.next)
 }
@@ -956,6 +981,50 @@ mod tests {
         let p = problem("TV", "0x80070005");
         assert_eq!(p.next, UNKNOWN.next);
         assert!(!p.what.contains("0x"));
+    }
+
+    /// A screen that says how long the wait is has its number told, with its
+    /// name, and never more than the longest wait a screen really gives.
+    #[test]
+    fn a_wait_after_a_refused_try_is_told_in_seconds() {
+        let raw = "Casting failed: The receiver asks you to wait 40 seconds after a refused \
+                   try. Then cast again";
+        let Over::Problem(p) = over("Living Room", raw) else {
+            panic!("a wait is a problem");
+        };
+        assert_eq!(
+            p.what,
+            "Living Room asks you to wait 40 seconds after a refused try."
+        );
+        assert_eq!(p.next, "Then share again.");
+        assert_eq!(p.details.as_deref(), Some(raw));
+        assert_eq!(
+            line(raw),
+            "That screen asks you to wait 40 seconds after a refused try. Then share again."
+        );
+
+        let files = "Quick Send failed: The receiver asks you to wait 1 second after a refused \
+                     try. Then send the files again";
+        let p = problem("TV", files);
+        assert_eq!(p.what, "TV asks you to wait 1 second after a refused try.");
+        assert_eq!(p.next, "Then send the files again.");
+
+        let years = "The receiver asks you to wait 4000000000 seconds after a refused try. \
+                     Then cast again";
+        assert_eq!(
+            problem("TV", years).what,
+            "TV asks you to wait 120 seconds after a refused try."
+        );
+
+        // With no number, the words that name both causes stay.
+        let busy = "The receiver cannot take this cast right now. It may be busy with another \
+                    device, or making you wait after a refused try. Wait a little and cast again";
+        let p = problem("TV", busy);
+        assert_eq!(
+            p.what,
+            "TV: That screen is busy, or it makes you wait after a refused try."
+        );
+        assert_eq!(p.next, "Wait a little, then share again.");
     }
 
     /// Another device may be posing as the one that was found, so never "check the

@@ -379,14 +379,14 @@ async fn main() -> ExitCode {
                 }
                 return ExitCode::SUCCESS;
             }
-            SignalingMessage::SessionReject { reason } => {
+            SignalingMessage::SessionReject { reason, wait_secs } => {
                 // A replaying probe shares the store path but is not its owner.
                 if reason == RejectReason::NotPaired && replay.is_none() {
                     let _ = store.forget(fingerprint);
                 }
                 println!(
                     "REJECTED {}",
-                    serde_json::to_string(&SignalingMessage::SessionReject { reason })
+                    serde_json::to_string(&SignalingMessage::SessionReject { reason, wait_secs })
                         .expect("a message serialises")
                 );
                 return ExitCode::from(5);
