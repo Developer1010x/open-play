@@ -13,6 +13,17 @@ gone compressed between two machines, and nothing about speed or ratio has
 been measured: the stop rule (section 6) and the default (section 9) are
 still proposals for B18.
 
+One run between two machines is on record, and it did not show compression:
+on 31 December 2026 a Mac sent a 67 MB file of one repeated line and 20 MiB
+of random bytes to a Linux laptop with the setting on. Both arrived with
+equal SHA-256, and 97.6 MB left the Mac's network interface, against 96.6 MB
+with the setting off. Neither end logged whether compression was agreed, so
+the cause is UNKNOWN; the same file sent through each app's code in one
+process takes under 1% of its size on the channel (section 11). Both ends
+now log it (`compression_offered` and `compression_agreed` on the sender,
+`compression_agreed` on the receiver), and
+`quick_send_probe --compress` repeats the run.
+
 The Android app does not have this (B17).
 
 ## 1. Negotiation
@@ -271,13 +282,19 @@ against an older build is recorded. A two-machine pass is B18.
   block that finishes compressing after Cancel, and the channel closing
   during a block.
 - `quick_send/receive.rs`: a decoder that panics (made to by the test).
+- `quick_send/block.rs`: the pinned compressor, built as this crate builds
+  it, turns a full block of one repeated line into one small frame.
 - `openplay-pipeline/tests/quick_send_loopback.rs`: a folder that compresses
   and a folder of random bytes over a real data channel, SHA-256 equal.
 - `openplay-sender` (`casting/openplay/files.rs`): the app's sending side with
   the setting on, and Cancel while a block is being compressed. Also Cancel
   in the middle of a file, compressed and plain, with a receiver that answers
   and with one that has gone silent: over within a second, one `cancel`,
-  nothing after it, no half file at the receiver.
+  nothing after it, no half file at the receiver. And a 6.7 MB file of one
+  repeated line takes under a fifth of its size on a real data channel.
+- `openplay-receiver` (`net/tests.rs`): the app's receiving side agrees to
+  compression when it is offered, and saves that file whole from under a
+  fifth of its size.
 - `fixtures/links/files_blocks.json`: vectors for B17.
 
 Not covered: two machines (B18), Android (B17), exact pixels and sound
