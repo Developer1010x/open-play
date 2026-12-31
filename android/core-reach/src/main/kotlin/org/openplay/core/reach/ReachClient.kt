@@ -5,13 +5,17 @@ import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.ConnectException
 import java.net.InetSocketAddress
+import java.net.NoRouteToHostException
 import java.net.Socket
 import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLException
 import javax.net.ssl.SSLSocket
 
 /**
@@ -84,9 +88,9 @@ class ReachClient(
                 val host = if (relay.toText().endsWith(":${relay.port}")) "${relay.hostForUrl}:${relay.port}" else relay.hostForUrl
                 ClientWebSocket.open(socket, socket.getInputStream(), socket.getOutputStream(), host, path, Relay.MAX_FRAME_BYTES, raw = raw)
             } catch (e: IOException) {
-                // Only the kind of failure: its message and its trace can hold the relay's
-                // address or text the relay sent, so neither goes on to a log or the screen.
-                throw ReachException(ReachError.UNREACHABLE, e.javaClass.simpleName)
+                // Plain words for the screen, with the address the person typed. The failure's
+                // own message and trace can hold text the relay sent, so neither goes on.
+                throw ReachException(ReachError.UNREACHABLE, "${relay.toText()}: ${why(e)}. $CHECK_RELAY")
             }
             return action(ws)
         } catch (e: Exception) {
@@ -118,6 +122,20 @@ class ReachClient(
 
         private val TIMERS = Executors.newSingleThreadScheduledExecutor { r ->
             Thread(r, "openplay-reach-timers").apply { isDaemon = true }
+        }
+
+        /** The end of every [ReachError.UNREACHABLE] message. No full stop: more may follow it. */
+        internal const val CHECK_RELAY = "Check the address and that the relay is running"
+
+        /** What went wrong while reaching a relay, for a person: never a class name. */
+        internal fun why(e: IOException): String = when {
+            e is UnknownHostException -> "there is no such name"
+            e is SocketTimeoutException -> "it did not answer in time"
+            e is NoRouteToHostException -> "there is no network route to it"
+            // Android and the JDK both give ConnectException for more than a refusal.
+            e is ConnectException && e.message.orEmpty().contains("refused", ignoreCase = true) -> "the connection was refused"
+            e is SSLException -> "a secure connection could not be made"
+            else -> "the connection did not work"
         }
 
         private fun closeQuietly(socket: Socket) {
