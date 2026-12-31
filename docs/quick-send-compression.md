@@ -5,7 +5,8 @@ Owner: @Developer1010x. Author: @Developer1010x.
 This was the B15 card from `local-docs/OpenPlay-OpenPresser-Job-Cards.md`,
 the wire change and the threat model. B16 has built it, and this note now
 says what the code does. It was grounded in open-presser at `4465283` and
-updated for format version 2 (open-presser PR #10, `c2d6327`).
+updated for format version 2 (open-presser PR #10, `c2d6327`). The build
+pins `1b77d25` (section 10).
 
 Tested in one process only, including over a real data channel. No file has
 gone compressed between two machines, and nothing about speed or ratio has
@@ -16,7 +17,7 @@ The Android app does not have this (B17).
 
 ## 1. Negotiation
 
-`Frame::decode` (`quick_send/frame.rs:104-123`) returns `FrameError::Version`
+`Frame::decode` (`quick_send/frame.rs`) returns `FrameError::Version`
 for any `v` other than 1, and an unknown type byte closes the channel.
 `FRAME_VERSION` therefore stays 1, and `PROTOCOL_VERSION` is not raised
 because negotiation stays inside the `files` channel.
@@ -129,9 +130,21 @@ handle belongs to the running transfer and is dropped with it, so a result
 never reaches another transfer; `block_ready` after Cancel does nothing.
 Reading the file stays where it was.
 
+Cancel does not wait for the job or for the receiver. `FileSender::step`
+takes it at the next round of the session loop (250 ms at most), sends
+`cancel` once if the channel takes it, closes the channel and goes back to
+idle, all without an `await`. A block being compressed at that moment cannot
+be stopped half way: it runs to its end on the blocking thread and its result
+is dropped with the handle. One 64 KiB block took at most 19 ms in a debug
+build and 9 ms in a release build on one Mac (six kinds of input, 31 December
+2026); this is a measurement, not a limit openpresser promises.
+
 **Receive side.** A block is restored inline, in the receive task's existing
 `block_in_place` (`net/files.rs`). `0x03` is treated like `0x02` there, so
-grants are not copied again for each frame.
+grants are not copied again for each frame. No task or thread is started for
+a block, so a `cancel` frame or the close of the channel is read after the
+block in hand and ends the transfer as it does a plain one: the half file is
+removed and the slot is free (`Receiver::abandon`).
 
 ## 6. Stop-compressing rule
 
@@ -204,8 +217,11 @@ Out of scope; file sharing is not a legal channel.
   honest sender stays under the same bound as before.
 - **Grants copied per frame.** `net/files.rs` treats `0x03` like `0x02`.
 - **Decoder panic poisons the transfers mutex.** The decode runs under that
-  lock. open-presser fuzzes its decoders for panics; open-play adds no
-  `catch_unwind`.
+  lock. open-presser fuzzes its decoders for panics and no input is known to
+  cause one; all the same the call is inside `catch_unwind`
+  (`Unpacker::restore` in `quick_send/receive.rs`), and a panic ends the
+  transfer with `FailCode::BadCompressedBlock` like any block that cannot be
+  restored.
 
 ### Elevation of privilege
 
@@ -242,7 +258,7 @@ against an older build is recorded. A two-machine pass is B18.
 ## 10. Dependency and tool changes
 
 - Root `Cargo.toml`: `openpresser`, from git at
-  `c2d6327a947b8b407cc7618300bb6b00fcdc9413`, with `default-features = false`
+  `1b77d25d9a0912ba89dbc47631a7b337f1fe6158`, with `default-features = false`
   (no rayon). B14 (crates.io) replaces the git source with a version.
 - Only `openplay-abilities` depends on it.
 - `deny.toml` allows that git source until then.
@@ -251,11 +267,17 @@ against an older build is recorded. A two-machine pass is B18.
 ## 11. Tests
 
 - `openplay-abilities/tests/quick_send_compression.rs`: hostile blocks, the
-  header limits, `0x03` unasked, the stop rule, old and new ends, Cancel.
+  header limits, `0x03` unasked, the stop rule, old and new ends, Cancel, a
+  block that finishes compressing after Cancel, and the channel closing
+  during a block.
+- `quick_send/receive.rs`: a decoder that panics (made to by the test).
 - `openplay-pipeline/tests/quick_send_loopback.rs`: a folder that compresses
   and a folder of random bytes over a real data channel, SHA-256 equal.
 - `openplay-sender` (`casting/openplay/files.rs`): the app's sending side with
-  the setting on, and Cancel while a block is being compressed.
+  the setting on, and Cancel while a block is being compressed. Also Cancel
+  in the middle of a file, compressed and plain, with a receiver that answers
+  and with one that has gone silent: over within a second, one `cancel`,
+  nothing after it, no half file at the receiver.
 - `fixtures/links/files_blocks.json`: vectors for B17.
 
 Not covered: two machines (B18), Android (B17), exact pixels and sound
@@ -294,5 +316,5 @@ Per the job cards and confirmed by the research pass before this note:
 - `crates/abilities/openplay-abilities/src/quick_send/{frame,send,receive,transfer}.rs`.
 - `crates/apps/openplay-receiver/src/net/files.rs`.
 - `crates/media/openplay-pipeline/src/data_channel.rs`.
-- Open-presser at `c2d6327`: `crates/openpresser/src/{lib,codec}.rs`,
+- Open-presser at `1b77d25`: `crates/openpresser/src/{lib,codec}.rs`,
   `docs/FUZZING.md`.
