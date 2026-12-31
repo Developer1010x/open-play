@@ -88,7 +88,8 @@ object SignalingCodec {
                 },
                 dataChannels = o.boolOrFalse("data_channels"),
             )
-            "session_reject" -> SignalingMessage.SessionReject(o.enumOf("reason", RejectReason.entries))
+            "session_reject" ->
+                SignalingMessage.SessionReject(o.enumOf("reason", RejectReason.entries), o.optU32("wait_secs"))
             "pairing_challenge" -> SignalingMessage.PairingChallenge(o.str("receiver_pub_ecdh"))
             "pairing_response" -> SignalingMessage.PairingResponse(o.str("sender_pub_ecdh"), o.str("pin_proof"))
             "pairing_confirm" ->
@@ -162,6 +163,7 @@ object SignalingCodec {
             is SignalingMessage.SessionReject -> {
                 put("type", "session_reject")
                 put("reason", message.reason.wire)
+                message.waitSecs?.let { put("wait_secs", it.toLong()) }
             }
             is SignalingMessage.PairingChallenge -> {
                 put("type", "pairing_challenge")

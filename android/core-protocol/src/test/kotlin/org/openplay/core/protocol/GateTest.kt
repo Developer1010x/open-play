@@ -41,6 +41,9 @@ class GateTest {
 
     private fun reject(reason: RejectReason) = SignalingMessage.SessionReject(reason)
 
+    /** The refusal for a source that has to wait, with the seconds left. */
+    private fun wait(secs: Int) = SignalingMessage.SessionReject(RejectReason.BUSY, secs.toUInt())
+
     private fun consent(g: Gate) = g.status as GateStatus.PendingConsent
 
     private fun shown(g: Gate) = g.status as GateStatus.ShowingCode
@@ -171,7 +174,7 @@ class GateTest {
 
         transport.clear()
         g.onMessage(2, alice, request(), viaRelay = false)
-        assertEquals(listOf(reject(RejectReason.BUSY)), transport.to(2), "no prompt during the cool-down")
+        assertEquals(listOf(wait(10)), transport.to(2), "no prompt during the cool-down, and the wait is told")
         assertEquals(listOf(2L), transport.closed)
         assertEquals(GateStatus.Waiting, g.status)
 
@@ -185,6 +188,32 @@ class GateTest {
         assertEquals(reject(RejectReason.WRONG_CODE), transport.to(3).last())
     }
 
+    /** gate.rs `a_try_during_the_wait_is_told_how_long_and_gets_no_prompt`. */
+    @Test
+    fun `a try during the wait is told the seconds left, rounded up, and gets no prompt`() {
+        val g = gate()
+        g.onMessage(1, alice, request(), viaRelay = false)
+        deny(g)
+        var connection = 2L
+        // Of 10 s: all of it, 9.2 s told as 10, 9 s as 9, 1 ms as 1.
+        for ((passedMs, told) in listOf(0L to 10, 800L to 10, 200L to 9, 8_999L to 1)) {
+            now += passedMs
+            g.onMessage(connection, alice, request(), viaRelay = false)
+            assertEquals(listOf(wait(told)), transport.to(connection))
+            assertEquals(GateStatus.Waiting, g.status, "no prompt may appear")
+            connection++
+        }
+        // Another address is told nothing of it: it gets its prompt.
+        g.onMessage(connection, bob, request("Bob", "openplay-bob"), viaRelay = false)
+        assertEquals(connection, consent(g).connection)
+        deny(g)
+        // Asking did not make the wait longer or shorter: it is over 1 ms later.
+        now += 1
+        connection++
+        g.onMessage(connection, alice, request(), viaRelay = false)
+        assertEquals(connection, consent(g).connection)
+    }
+
     @Test
     fun `the cool-down doubles up to 120 s`() {
         val g = gate()
@@ -195,7 +224,7 @@ class GateTest {
             connection++
             now += delaySeconds * 1000L - 1
             g.onMessage(connection, alice, request(), viaRelay = false)
-            assertEquals(reject(RejectReason.BUSY), transport.to(connection).single(), "still waiting at ${delaySeconds}s - 1 ms")
+            assertEquals(wait(1), transport.to(connection).single(), "still waiting at ${delaySeconds}s - 1 ms: 1 ms is told as 1 s")
             connection++
             now += 1
         }
@@ -227,7 +256,7 @@ class GateTest {
         }
         transport.clear()
         g.onMessage(100, peers[1], request(), viaRelay = false)
-        assertEquals(listOf(reject(RejectReason.BUSY)), transport.to(100))
+        assertEquals(listOf(wait(10)), transport.to(100))
         assertEquals(listOf(100L), transport.closed, "the second-oldest is still cooling down")
         g.onMessage(101, peers[0], request(), viaRelay = false)
         assertEquals(101L, consent(g).connection, "the oldest was dropped to make room")
@@ -480,7 +509,7 @@ class GateTest {
             assertFalse(g.isAdmitted(1))
             assertClean(g)
             g.onMessage(2, alice, request(), viaRelay = false)
-            assertEquals(reject(RejectReason.BUSY), transport.to(2).single(), "$method: the cool-down started")
+            assertEquals(wait(10), transport.to(2).single(), "$method: the cool-down started")
         }
         remembered.secrets["openplay-alice"] = "s3cret"
         for (method in listOf("authStart", "authNonce")) {

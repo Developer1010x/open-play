@@ -46,6 +46,45 @@ class SenderHandshakeTest {
         assertTrue(text.contains("wait after a refused try"), text)
     }
 
+    /** A receiver that says how long the wait is has its number shown, in place of the guess. */
+    @Test
+    fun `a told wait is shown in seconds, and a refusal with it may be retried`() {
+        link.reply(SignalingMessage.SessionReject(RejectReason.BUSY, 40u))
+        val admission = assertInstanceOf(Admission.NotNow::class.java, handshake().waitForAccept(link))
+        assertEquals("The receiver asks you to wait 40 seconds after a refused try. Then share again", admission.reason)
+        assertEquals(
+            "The receiver asks you to wait 1 second after a refused try. Then share again",
+            SenderHandshake.describeWait(1u),
+        )
+    }
+
+    /** The number is the receiver's own: one that no receiver gives is cut to the longest real wait. */
+    @Test
+    fun `a told wait is cut to the longest real one`() {
+        for (secs in listOf(120u, 121u, 86_400u, UInt.MAX_VALUE)) {
+            val text = SenderHandshake.describeWait(secs)
+            assertTrue(text.contains("wait 120 seconds"), text)
+        }
+    }
+
+    /** A wait of 0 s, or none (an older receiver, or one busy with another device), keeps the old words. */
+    @Test
+    fun `no told wait keeps the words that name both causes`() {
+        for (wait in listOf(null, 0u)) {
+            val busy = FakeLink()
+            busy.reply(SignalingMessage.SessionReject(RejectReason.BUSY, wait))
+            val admission = assertInstanceOf(Admission.NotNow::class.java, handshake().waitForAccept(busy))
+            assertEquals(SenderHandshake.describe(RejectReason.BUSY), admission.reason)
+        }
+    }
+
+    /** A wait with another reason changes nothing: it is still a "no". */
+    @Test
+    fun `a wait does not turn a refusal into something to retry`() {
+        link.reply(SignalingMessage.SessionReject(RejectReason.DENIED, 40u))
+        assertThrows(ShareRefused::class.java) { handshake().waitForAccept(link) }
+    }
+
     /** A fake receiver which skips the code must not get the screen. */
     @Test
     fun `an accept without proof is refused`() {
