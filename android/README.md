@@ -918,6 +918,15 @@ with sound from the Rust sender example also showed the button greyed out with
 "Captions need Android 13 or newer". Never run: any recogniser, the band on a
 screen, real speech, a real phone.
 
+## About OpenPlay
+
+"About OpenPlay", the last button on the main screen of both flavours, is a page
+that explains what OpenPlay is, how a cast starts, the ways to connect, what
+this build can do, what OpenPlay runs on, and the safety rules. Its words are in
+one object, `app/src/main/.../about/AboutText.kt`; the board's page never says
+it shares its screen (`AboutTextTest`). **Change it when a feature or its status
+changes**: nothing else checks it against what the app does.
+
 ## What is missing
 
 - **Reach tried for real (#200).** The screens exist; no cast has crossed two
