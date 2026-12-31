@@ -87,11 +87,8 @@ a copy outside GitHub.
    raise `versionCode` by one (it must go up with every release after the
    first, or a phone refuses the update). Read the moved changelog section
    once as the public release notes it becomes, and take out lines that later
-   work made untrue. Merge it into `dev`.
-   Then bring it to `master`: `scripts/promote testing`, and when its checks
-   are green `scripts/promote testing --apply`; try that build by hand; then
-   `scripts/promote master` and `scripts/promote master --apply`. A tag on a
-   commit that is not on `master` is refused.
+   work made untrue. Merge it into `master`. A tag on a commit that is not on
+   `master` is refused.
 4. **Check**: `scripts/release-check v0.2.0`. It must say the automated checks
    pass. Then read the four manual gates it prints.
 5. **Tag**, exactly as the script prints it:

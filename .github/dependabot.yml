@@ -4,8 +4,8 @@ updates:
   # job and upgraded by hand, because the MSRV limits which versions fit.
   - package-ecosystem: github-actions
     directory: /
-    # Everything enters through dev (CONTRIBUTING.md, "Branches").
-    target-branch: dev
+    # Everything enters through master (CONTRIBUTING.md, "Branches").
+    target-branch: master
     schedule:
       interval: weekly
     commit-message:

@@ -24,13 +24,61 @@ const SECRETS: [&str; 3] = [
 /// How long a test waits for something that must happen.
 const PATIENCE: Duration = Duration::from_secs(10);
 
+/// How long one test may take in all. The slowest takes a few seconds.
+const TEST_LIMIT: Duration = Duration::from_secs(60);
+
+/// Ends the whole run if the test that holds it is not over in time. Every
+/// wait of a test has an end of its own; this is for the one that was missed,
+/// so that it costs a minute and not the 40 minutes a stuck run was left for.
+struct Watch {
+    /// Dropped with the test, which the watching thread hears.
+    _over: std::sync::mpsc::Sender<()>,
+}
+
+fn watch() -> Watch {
+    let test = std::thread::current()
+        .name()
+        .unwrap_or("a test")
+        .to_string();
+    let (over, wait) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        if wait.recv_timeout(TEST_LIMIT) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            // Not `eprintln!`, which the test harness keeps to itself.
+            let _ = writeln!(
+                std::io::stderr(),
+                "\n{test} was not over after {} seconds: the run is ended",
+                TEST_LIMIT.as_secs()
+            );
+            std::process::exit(1);
+        }
+    });
+    Watch { _over: over }
+}
+
 struct Rig {
-    // Dropped first: the endpoint lives on the runtime.
     endpoint: Option<Endpoint<String>>,
     token: Token,
     port: u16,
     root: tempfile::TempDir,
-    runtime: Runtime,
+    /// `None` only while the rig is dropped.
+    runtime: Option<Runtime>,
+    // Dropped last: it watches the end of the rig too.
+    _watch: Watch,
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        // First: the endpoint lives on the runtime.
+        self.endpoint = None;
+        // Dropping a runtime waits for its threads without an end.
+        let started = Instant::now();
+        if let Some(runtime) = self.runtime.take() {
+            runtime.shutdown_timeout(PATIENCE);
+        }
+        if started.elapsed() >= PATIENCE && !std::thread::panicking() {
+            panic!("the tasks of the endpoint did not end after it was switched off");
+        }
+    }
 }
 
 fn rig() -> Rig {
@@ -38,6 +86,7 @@ fn rig() -> Rig {
 }
 
 fn rig_with(timing: Timing) -> Rig {
+    let watch = watch();
     let runtime = Runtime::new().unwrap();
     let root = tempfile::tempdir().unwrap();
     let token = Token::generate();
@@ -56,7 +105,8 @@ fn rig_with(timing: Timing) -> Rig {
         endpoint: Some(endpoint),
         token,
         root,
-        runtime,
+        runtime: Some(runtime),
+        _watch: watch,
     }
 }
 
@@ -84,6 +134,10 @@ impl Rig {
         self.endpoint.as_ref().unwrap()
     }
 
+    fn runtime(&self) -> &Runtime {
+        self.runtime.as_ref().unwrap()
+    }
+
     fn raw(&self) -> Raw {
         Raw::open(self.port)
     }
@@ -95,8 +149,12 @@ impl Rig {
         raw
     }
 
+    /// A client whose reads give up, as those of [`Raw`] do: by itself
+    /// [`ClientReader::next`] waits as long as a person may take.
     fn connect(&self) -> (ClientWriter, ClientReader) {
-        client::connect(self.port, &self.token).unwrap()
+        let (writer, reader) = client::connect(self.port, &self.token).unwrap();
+        reader.wait_at_most(PATIENCE).unwrap();
+        (writer, reader)
     }
 
     fn question(&self) -> Question<String> {
@@ -420,6 +478,7 @@ fn deaf_server(token: Token) -> (u16, std::thread::JoinHandle<TcpStream>) {
 #[test]
 fn a_server_that_stops_reading_cannot_hold_the_client() {
     // Hanging up is not kept waiting by a write that is stuck.
+    let _watch = watch();
     let token = Token::generate();
     let (port, server) = deaf_server(token.clone());
     let (writer, _reader) = client::connect(port, &token).unwrap();
@@ -530,7 +589,7 @@ fn it_listens_on_127_0_0_1_only_and_never_on_another_port() {
 
     // The port is taken now: an error, and no second listener.
     let second: Result<Endpoint<String>, _> = Endpoint::start(
-        rig.runtime.handle(),
+        rig.runtime().handle(),
         rig.port,
         Token::generate(),
         rig.root.path().to_path_buf(),
@@ -547,7 +606,7 @@ fn it_listens_on_127_0_0_1_only_and_never_on_another_port() {
 #[test]
 fn no_other_program_can_share_the_port() {
     let rig = rig();
-    let _inside = rig.runtime.enter();
+    let _inside = rig.runtime().enter();
     let other = tokio::net::TcpSocket::new_v4().unwrap();
     other.set_reuseaddr(true).unwrap();
     let address = (Ipv4Addr::LOCALHOST, rig.port).into();
@@ -565,7 +624,7 @@ fn another_endpoint_that_starts_leaves_the_bytes_of_this_one() {
         rig.endpoint().incoming().filter(|i| i.done == 2)
     });
     let other: Endpoint<String> = Endpoint::start(
-        rig.runtime.handle(),
+        rig.runtime().handle(),
         0,
         Token::generate(),
         rig.root.path().to_path_buf(),
@@ -586,7 +645,7 @@ fn off_is_off_and_on_again_gets_the_same_port() {
     raw.ask(7, &json!([{"name": "a.txt", "size": 3}]));
     rig.question();
     let endpoint = rig.endpoint.take().unwrap();
-    rig.runtime.block_on(endpoint.stop());
+    rig.runtime().block_on(endpoint.stop());
     assert!(raw.is_closed(), "the client is dropped");
     let gone = TcpStream::connect((Ipv4Addr::LOCALHOST, rig.port));
     assert!(gone.is_err(), "still listening");
@@ -596,7 +655,7 @@ fn off_is_off_and_on_again_gets_the_same_port() {
     ));
 
     let again: Endpoint<String> = Endpoint::start(
-        rig.runtime.handle(),
+        rig.runtime().handle(),
         rig.port,
         rig.token.clone(),
         rig.root.path().to_path_buf(),
@@ -614,7 +673,7 @@ fn off_is_off_and_on_again_gets_the_same_port() {
 
 #[test]
 fn a_new_token_drops_a_live_client_its_question_and_its_bytes() {
-    let rig = rig();
+    let mut rig = rig();
     let mut raw = rig.proven();
     raw.ask(7, &json!([{"name": "a.txt", "size": 3}]));
     let question = rig.question();
@@ -631,7 +690,7 @@ fn a_new_token_drops_a_live_client_its_question_and_its_bytes() {
     ));
 
     // In the middle of the bytes too.
-    let rig = Rig { token: new, ..rig };
+    rig.token = new;
     let mut raw = allowed(&rig, &json!([{"name": "a.txt", "size": 3}]));
     raw.data(7, 0, b"ab");
     until("the bytes", || {
@@ -946,6 +1005,7 @@ fn two_clients_share_one_allowance_of_messages() {
 fn bytes_that_come_in_do_not_wake_the_window_each_time() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let wakes = std::sync::Arc::new(AtomicUsize::new(0));
+    let watch = watch();
     let runtime = Runtime::new().unwrap();
     let root = tempfile::tempdir().unwrap();
     let token = Token::generate();
@@ -966,7 +1026,8 @@ fn bytes_that_come_in_do_not_wake_the_window_each_time() {
         endpoint: Some(endpoint),
         token,
         root,
-        runtime,
+        runtime: Some(runtime),
+        _watch: watch,
     };
     let mut raw = allowed(&rig, &json!([{"name": "a.txt", "size": 500}]));
     let (before, start) = (wakes.load(Ordering::Relaxed), Instant::now());
@@ -1014,4 +1075,21 @@ fn nothing_that_goes_out_holds_a_secret_or_an_address() {
     assert!(!text.contains(rig.root.path().to_str().unwrap()));
     // As a value of its own: the digits may turn up inside a random id.
     assert!(!text.contains(&format!(":{}", rig.port)));
+}
+
+/// A read of a test must not wait for ever: one that did kept a run on
+/// Windows busy for 40 minutes.
+#[test]
+fn a_read_in_a_test_gives_up_by_itself() {
+    let rig = rig();
+    let (_writer, mut reader) = rig.connect();
+    reader.wait_at_most(Duration::from_millis(200)).unwrap();
+    let started = Instant::now();
+    // Nothing was asked, so nothing comes, and the endpoint does not hang up.
+    let kind = reader.next().unwrap_err().kind();
+    assert!(matches!(
+        kind,
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+    ));
+    assert!(started.elapsed() < PATIENCE);
 }

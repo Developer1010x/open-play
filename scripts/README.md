@@ -49,12 +49,10 @@ Each runs Rust and Kotlin code against each other on one machine, over loopback.
 
 | Script | What it does |
 |---|---|
-| `merge-green` | Squash-merges pull requests into `dev` one at a time, only when every CI check passed on the current head and GitHub reports no conflict. Needs `gh`. Its header says a person runs it, not an AI unasked. |
+| `merge-green` | Squash-merges pull requests into `master` one at a time, only when every CI check passed on the current head and GitHub reports no conflict. Needs `gh`. Its header says a person runs it, not an AI unasked. |
 | `resolve-union-conflicts` | Python. Resolves git conflict blocks by keeping both sides, for doc tables where both sides added rows. Not for code conflicts. |
-| `protect-branch` | Shows the branch protection that would be set for `dev`, `testing` or `master`; sets it only with `--apply`. A person's decision. |
-| `check-promotion` | Checks that a pull request goes branch → `dev` → `testing` → `master` and no other way. Has a `--self-test`. Run by `.github/workflows/promotion.yml`. |
-| `required-checks` | Not a script: the names of the checks a commit must pass, one per line. Read by `protect-branch` and `promote`. |
-| `promote` | Opens the pull request `dev` → `testing` or `testing` → `master`, and with `--apply` moves the branch forward once every check on it is green. Needs `gh`. A person runs it. |
+| `protect-branch` | Shows the branch protection that would be set for `master`; sets it only with `--apply`. A person's decision. |
+| `required-checks` | Not a script: the names of the checks a commit must pass, one per line. Read by `protect-branch`. |
 | `release-check` | Says whether a release tag can be cut now and what is still manual. It only reads; it never creates or pushes a tag. |
 | `release-notes` | Prints draft release notes for a version: the `CHANGELOG.md` section, then the subjects of the commits since the previous tag. |
 | `verify-release` | Downloads a GitHub Release's files into a temporary folder and checks them against the attached `SHA256SUMS`. |

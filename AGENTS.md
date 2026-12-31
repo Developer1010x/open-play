@@ -41,14 +41,11 @@ success claim without a run) and §"Data and keys" below.
 
 ## Branch, commit, PR
 
-- **Code goes one way: your branch → `dev` → `testing` → `master`.** Start a
-  branch from the tip of `dev` on GitHub and open the PR against `dev`. `testing` and
-  `master` take nothing but a promotion (`scripts/promote`, run by a
-  maintainer); releases are cut from `master` only. The *Promotion path* check
-  fails a PR that goes another way. There is no `main`; never hardcode it.
+- **There is one long-lived branch, `master`.** Start a branch from the tip of
+  `master` on GitHub and open the PR against `master`; releases are cut from
+  `master` only. There is no `main`; never hardcode it.
 - **One task, one branch, one PR.** Branch `feat/<owner>-<desc>` or
-  `fix/<owner>-<desc>`. Never push to `dev`, `testing` or `master`, and never
-  press the merge button on a promotion PR.
+  `fix/<owner>-<desc>`. Never push to `master`.
 - **Stage only the files you changed.** Never `git add -A`. Never commit a
   secret (a signing key, a token, a `.env`).
 - **Leave edits uncommitted** for the author to run, unless the person asks this

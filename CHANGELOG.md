@@ -76,6 +76,10 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
   test texts (the system took them without an error; nobody looked at the
   banners). The Windows part has never been run on Windows by a person.
 
+### Changed
+
+- **For contributors: pull requests now go straight into `master`.** There is one long-lived branch. The `dev` and `testing` branches, the promotion scripts and the "Promotion path" check are no longer used. Releases are still cut from `master`.
+
 ### Fixed
 
 - **Live captions lost the start of a long sentence** (part of #117; captions

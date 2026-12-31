@@ -1,13 +1,11 @@
 #!/bin/sh
-# Show (and, only with --apply, set) branch protection for dev, testing or master.
+# Show (and, only with --apply, set) branch protection for master.
 #
-#   scripts/protect-branch                    print what would be set for master; changes nothing
-#   scripts/protect-branch dev                the same for dev (or testing)
-#   scripts/protect-branch testing --apply    set it (needs admin rights; asks to confirm)
+#   scripts/protect-branch            print what would be set for master; changes nothing
+#   scripts/protect-branch --apply    set it (needs admin rights; asks to confirm)
 #
-# The three branches get the same rules: the required checks, no force-push, no
-# deletion, and one line of commits (no merge commits), which is what lets
-# scripts/promote move testing and master forward.
+# The rules: the required checks, no force-push, no deletion, and one line of
+# commits (no merge commits).
 #
 # This is a repository setting that affects everyone who pushes. It is a person's
 # decision, never run unasked. Read the warning below first.
@@ -18,8 +16,7 @@
 # requires only the status checks and no force-push; add --require-review (and
 # --require-code-owner) when the team is large enough to review each other.
 #
-# The required checks are the lines of scripts/required-checks, which
-# scripts/promote reads too.
+# The required checks are the lines of scripts/required-checks.
 set -eu
 
 APPLY=no
@@ -29,10 +26,10 @@ REVIEW=no
 for a in "$@"; do
     case "$a" in
         --apply) APPLY=yes ;;
-        dev | testing | master) BRANCH=$a ;;
+        master) BRANCH=$a ;;
         --require-review) REVIEW=yes ;;
         --require-code-owner) REVIEW=yes; CODEOWNER=true ;;
-        -h | --help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h | --help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $a" >&2; exit 2 ;;
     esac
 done

@@ -4,7 +4,7 @@ change from it. Keep the headings in this order. See AGENTS.md "The PR body must
 stand alone" and docs/formats/. For a one-line change, short answers are fine,
 but keep every heading.
 
-Open the pull request against `dev`, not `master` (CONTRIBUTING.md, "Branches").
+Open the pull request against `master` (CONTRIBUTING.md, "Branches").
 
 AI tools are allowed (CONTRIBUTING.md, "Using AI tools"). The rules are the same:
 you answer for every line, and "How it was verified" holds only what really ran.

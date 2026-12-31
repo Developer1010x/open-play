@@ -31,7 +31,7 @@ on:
       ANDROID_KEY_PASSWORD:
         required: false
   push:
-    branches: [dev, master]
+    branches: [master]
     paths:
       - "android/**"
       - ".github/workflows/android-app.yml"
