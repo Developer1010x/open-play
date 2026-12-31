@@ -289,14 +289,27 @@ pub fn set_encoder_bitrate(
     true
 }
 
+/// The `device-index` of `avfvideosrc` for a screen. When it captures a screen
+/// the index is the screen's place in `[NSScreen screens]`, and -1, the
+/// element's default, is the main display.
+#[cfg(target_os = "macos")]
+fn avf_device_index(screen_index: Option<u32>) -> i32 {
+    screen_index
+        .and_then(|index| i32::try_from(index).ok())
+        .unwrap_or(-1)
+}
+
 /// Makes the screen capture source element for this platform.
 ///
 /// - **Linux**: `pipewiresrc` with the PipeWire fd and node_id from XDG portal.
 /// - **Windows**: `d3d11screencapturesrc` (GStreamer Windows plugin).
-/// - **macOS**: `screencapturesrc` (GStreamer 1.22+) or `avfvideosrc` (older).
+/// - **macOS**: `screencapturesrc` if GStreamer has it, else `avfvideosrc`.
+///   `screen_index` picks the screen (see [`avf_device_index`]); with one
+///   set, only `avfvideosrc` is used, as it is the one known to take it.
 pub fn build_capture_element(
     #[cfg(target_os = "linux")] pw_fd: i32,
     #[cfg(target_os = "linux")] node_id: u32,
+    #[cfg(target_os = "macos")] screen_index: Option<u32>,
 ) -> Result<gst::Element, PipelineError> {
     #[cfg(target_os = "linux")]
     {
@@ -327,16 +340,20 @@ pub fn build_capture_element(
 
     #[cfg(target_os = "macos")]
     {
-        // First try screencapturesrc (GStreamer 1.22+), else use avfvideosrc
-        if let Ok(elem) = gst::ElementFactory::make("screencapturesrc")
-            .property("show-cursor", true)
-            .build()
-        {
-            return Ok(elem);
+        // First try screencapturesrc (GStreamer 1.22+), else use avfvideosrc.
+        // Never for a chosen screen: it must not fall back to the main one.
+        if screen_index.is_none() {
+            if let Ok(elem) = gst::ElementFactory::make("screencapturesrc")
+                .property("show-cursor", true)
+                .build()
+            {
+                return Ok(elem);
+            }
         }
         gst::ElementFactory::make("avfvideosrc")
             .property("capture-screen", true)
             .property("capture-screen-cursor", true)
+            .property("device-index", avf_device_index(screen_index))
             .build()
             .map_err(|e| PipelineError::MissingElement(format!("avfvideosrc: {e}")))
     }
@@ -400,6 +417,107 @@ mod tests {
 
     /// CI's Windows job has the GStreamer version which the installer ships. A
     /// renamed element or property would otherwise show only when a person casts.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_chosen_screen_is_the_device_index_and_none_is_the_main_display() {
+        assert_eq!(avf_device_index(None), -1);
+        assert_eq!(avf_device_index(Some(0)), 0);
+        assert_eq!(avf_device_index(Some(1)), 1);
+        // No screen has such a place: the main display, not a wrapped number.
+        assert_eq!(avf_device_index(Some(u32::MAX)), -1);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_capture_source_of_a_chosen_screen_is_set_to_that_screen() {
+        gst::init().unwrap();
+        if gst::ElementFactory::find("avfvideosrc").is_none() {
+            eprintln!("SKIP: GStreamer element `avfvideosrc` is not installed");
+            return;
+        }
+        // Building the element opens nothing: no screen is captured here.
+        let src = build_capture_element(Some(1)).unwrap();
+        assert_eq!(src.factory().unwrap().name(), "avfvideosrc");
+        assert_eq!(src.property::<i32>("device-index"), 1);
+        assert!(src.property::<bool>("capture-screen"));
+        assert!(src.property::<bool>("capture-screen-cursor"));
+    }
+
+    /// Really adds a display to this Mac and captures it for 3 seconds.
+    /// Needs the Screen Recording permission for the program that runs it.
+    /// Run it by hand:
+    /// `cargo test -p openplay-pipeline --lib -- --ignored --nocapture a_real_second_screen`
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "adds a real, empty display to this Mac and captures it for 3 seconds"]
+    fn a_real_second_screen_is_captured() {
+        use gst::prelude::*;
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::sync::{Arc, Mutex};
+
+        gst::init().unwrap();
+        let session = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(openplay_capture::CaptureSession::start_second_screen(Some(
+                (1280, 720),
+            )))
+            .expect("the extra screen");
+        let screen_index = session.screen_index();
+        println!(
+            "extra screen: place {screen_index:?}, {}x{}",
+            session.width(),
+            session.height()
+        );
+        assert!(screen_index.is_some());
+
+        // The source as a cast builds it, then a filter only the extra screen's
+        // size passes: a picture of a screen of another size fails here.
+        let src = build_capture_element(screen_index).unwrap();
+        let size = gst::ElementFactory::make("capsfilter")
+            .property(
+                "caps",
+                gst::Caps::builder("video/x-raw")
+                    .field("width", session.width() as i32)
+                    .field("height", session.height() as i32)
+                    .build(),
+            )
+            .build()
+            .unwrap();
+        let sink = gst::ElementFactory::make("fakesink").build().unwrap();
+        let pipeline = gst::Pipeline::new();
+        pipeline.add_many([&src, &size, &sink]).unwrap();
+        gst::Element::link_many([&src, &size, &sink]).unwrap();
+
+        let buffers = Arc::new(AtomicU32::new(0));
+        let caps_seen = Arc::new(Mutex::new(None::<String>));
+        let (count, seen) = (buffers.clone(), caps_seen.clone());
+        let pad = sink.static_pad("sink").unwrap();
+        pad.add_probe(gst::PadProbeType::BUFFER, move |pad, _| {
+            if count.fetch_add(1, Ordering::Relaxed) == 0 {
+                *seen.lock().unwrap() = pad.current_caps().map(|c| c.to_string());
+            }
+            gst::PadProbeReturn::Ok
+        });
+
+        pipeline.set_state(gst::State::Playing).unwrap();
+        let bus = pipeline.bus().unwrap();
+        let problem = bus
+            .timed_pop_filtered(gst::ClockTime::from_seconds(3), &[gst::MessageType::Error])
+            .map(|m| match m.view() {
+                gst::MessageView::Error(e) => format!("{} ({:?})", e.error(), e.debug()),
+                _ => unreachable!(),
+            });
+        pipeline.set_state(gst::State::Null).unwrap();
+        drop(session);
+
+        let buffers = buffers.load(Ordering::Relaxed);
+        println!("buffers in 3 seconds: {buffers}");
+        println!("caps: {:?}", caps_seen.lock().unwrap());
+        assert_eq!(problem, None, "the pipeline reported an error");
+        assert!(buffers > 0, "no picture came from the extra screen");
+    }
+
     #[cfg(target_os = "windows")]
     #[test]
     fn windows_has_a_capture_an_encoder_and_a_decoder_element() {

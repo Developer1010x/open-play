@@ -175,6 +175,12 @@ reports a display size, and capture itself is left to GStreamer's own elements â
 exercised, so treat them as untested rather than working. See the README Status
 section.
 
+For a "Second Screen" from a Mac (EXPERIMENTAL), `CaptureSession` also holds an
+extra display made by `virtual_display.rs` with Apple's private
+`CGVirtualDisplay` classes, and `CaptureConfig::screen_index` tells
+`avfvideosrc` (`device-index`) to capture that display only. The display is
+removed when the session is dropped. Tried on one Mac without a cast.
+
 On Linux the portal lets the user pick a screen or a single window. A portal
 which cannot share windows is asked for screens only.
 

@@ -38,6 +38,8 @@ impl AirPlaySenderPipeline {
             capture.pw_fd,
             #[cfg(target_os = "linux")]
             capture.node_id,
+            #[cfg(target_os = "macos")]
+            capture.screen_index,
         )?;
 
         // The portal decides the pixel format and may give a variable framerate,

@@ -49,6 +49,8 @@ impl SenderPipeline {
             capture.pw_fd,
             #[cfg(target_os = "linux")]
             capture.node_id,
+            #[cfg(target_os = "macos")]
+            capture.screen_index,
         )?;
         // A Wayland compositor sends only what changes: see `steady`.
         Self::build(

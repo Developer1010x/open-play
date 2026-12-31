@@ -29,7 +29,7 @@ async fn main() {
 
     if std::env::args().any(|a| a == "--second-screen") {
         println!("── asking the desktop for a second screen");
-        match CaptureSession::start_second_screen().await {
+        match CaptureSession::start_second_screen(None).await {
             Ok(session) => {
                 let src = session.primary_source().expect("portal returned a stream");
                 println!(

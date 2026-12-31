@@ -50,8 +50,9 @@
 - **[reach.md](reach.md)** — casting across networks: over a VPN (the receiver shows its VPN address), or through a relay you run (EXPERIMENTAL)
 
 "Sound Only" casting to OpenPlay receivers is built and tested in-process on one machine (Linux sender), never tried between two machines; to AirPlay it is built and not tried on real hardware. "Second Screen" (extend the
-desktop) has capture and a sender option on Linux (GNOME) and has never been
-tried with a real cast. See [roadmap.md](roadmap.md).
+desktop) has capture and a sender option on Linux (GNOME) and, EXPERIMENTAL
+(private Apple classes), on a Mac; from a Mac it has never been cast to a
+receiver. See [roadmap.md](roadmap.md).
 
 - **[live-captions-design.md](live-captions-design.md)** — design for opt-in, on-device live captions of a cast's sound (issue #117). Partly built (`openplay-captions`), off by default, in no release build
 - **[airplay-receiver-design.md](airplay-receiver-design.md)** — the earlier

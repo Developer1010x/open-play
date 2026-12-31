@@ -85,6 +85,11 @@ pub struct CaptureConfig {
     /// PipeWire node ID of the capture stream (Linux only).
     #[cfg(target_os = "linux")]
     pub node_id: u32,
+    /// Which screen to capture (macOS only): its place in `[NSScreen screens]`.
+    /// `None` is the main display. A Second Screen sets it to the extra
+    /// display it made.
+    #[cfg(target_os = "macos")]
+    pub screen_index: Option<u32>,
 }
 
 /// Above this height a receiver's screen is halved (a whole number of screen
@@ -165,6 +170,8 @@ impl CaptureConfig {
             max_height: None,
             virtual_size: None,
             preferred_size: None,
+            #[cfg(target_os = "macos")]
+            screen_index: None,
         }
     }
 }

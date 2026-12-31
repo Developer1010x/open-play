@@ -3463,6 +3463,7 @@ name = "openplay-capture"
 version = "0.3.0-beta"
 dependencies = [
  "ashpd",
+ "objc2 0.6.5",
  "openplay-common",
  "tempfile",
  "thiserror 2.0.21",
@@ -3614,6 +3615,7 @@ dependencies = [
  "gstreamer-video",
  "gstreamer-webrtc",
  "openplay-abilities",
+ "openplay-capture",
  "openplay-crypto",
  "openplay-protocol",
  "openplay-signaling",

@@ -10,6 +10,10 @@
 //! **On macOS and Windows this crate does not capture anything itself.**
 //! [`CaptureSession`] only reports the display size, and the capture is done by
 //! GStreamer's own elements. This path is not tested.
+//!
+//! On macOS a "Second Screen" session also adds an extra, empty display for
+//! as long as it lives (EXPERIMENTAL, through classes Apple does not
+//! document: see `virtual_display.rs`).
 
 /// Capture code for each platform.
 #[cfg(target_os = "linux")]
@@ -20,6 +24,9 @@ mod restore_token;
 
 #[cfg(not(target_os = "linux"))]
 mod desktop;
+
+#[cfg(target_os = "macos")]
+mod virtual_display;
 
 // Re-export CaptureSession and helpers for the current platform.
 #[cfg(target_os = "linux")]
@@ -47,6 +54,10 @@ pub enum CaptureError {
 
     #[error("Platform capture error: {0}")]
     Platform(String),
+
+    /// A Second Screen could not be made. The text is for the user as it is.
+    #[error("{0}")]
+    SecondScreen(String),
 }
 
 /// Forgets the screen saved with the portal, so that the next capture shows the
