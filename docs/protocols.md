@@ -10,7 +10,7 @@ audio-only "Sound Only", below). OpenPlay can also send computer sound
 
 | Protocol | Discovery | Session setup | Transport | State |
 |---|---|---|---|---|
-| OpenPlay | mDNS `_openplay._tcp`, or by IP | TLS WebSocket signalling + Allow + code | WebRTC | Wired at both ends; no run between two machines on record |
+| OpenPlay | mDNS `_openplay._tcp`, or by IP | TLS WebSocket signalling + Allow + code | WebRTC | Wired at both ends; tried by hand between two machines, no run recorded with the logs of both ends |
 | Miracast | mDNS + Wi-Fi Direct | RTSP M1–M7, then a control channel held open | RTP/MPEG2-TS over UDP | Wired end to end; never verified against a real sink |
 | AirPlay | mDNS `_airplay._tcp` | HTTP/plist, then HAP if asked | Mirror stream (TCP) | Video only without authentication; pairing reported working on a Mac (#27), video after pairing not built: tested receivers (Mac, UxPlay) need FairPlay for it (#66); no FairPlay |
 
@@ -236,7 +236,8 @@ The native protocol, and the only one where both ends are OpenPlay.
 
 Both programs use it. Tests cover the messages, signalling over loopback TLS, the
 approval code, and two `webrtcbin`s carrying video and sound in one process.
-Nothing in the repository records a cast between two machines. See
+Casts between two machines were made by hand in December 2026; none is recorded with
+the logs of both ends. See
 [architecture.md](architecture.md#the-openplaywebrtc-path) for the call path.
 
 The protocol version is **3**. A build with another version is refused with
@@ -295,9 +296,11 @@ Another program on the sender's computer can ask the PC app for such a session,
 over a protocol of its own on 127.0.0.1: [local-send.md](local-send.md). A
 person there answers first; for the receiver nothing is different.
 
-Rejections: `VersionMismatch`, `NoCompatibleCodecs` (no H.264; also the answer
-to a files-only request that cannot be served), `Busy`,
-`Denied`, `WrongCode`, and `NotPaired` (the remembered secret did not match; the
+### Rejections and ends
+
+A `SessionReject` has one of these reasons: `VersionMismatch`,
+`NoCompatibleCodecs` (no H.264; also the answer to a files-only request that cannot
+be served), `Busy`, `Denied`, `WrongCode`, and `NotPaired` (the remembered secret did not match; the
 sender forgets it and asks for a code next time).
 
 `Busy` has several causes. For one of them, an address that was refused a moment
@@ -324,7 +327,14 @@ WebSocket.
   (`files_only` is left out when false; a request with it names no codec)
 - `SessionAccept { receiver_id, negotiated, data_channels }`
 - `SessionReject { reason, wait_secs }` (`wait_secs` is optional and left out
-  when there is none: see below)
+  when there is none: see [Rejections](#rejections-and-ends))
+
+`capabilities` is `{ video_codecs, audio_codecs, max_resolution, max_framerate,
+supports_cursor }`. `negotiated` is `{ video_codec, audio_codec, max_bitrate_kbps,
+framerate, screen }`; `screen` is the receiver's size in pixels, left out by a
+receiver that does not say it, such as the desktop one. On the wire every message
+has a `type` in snake case (`session_request`), and so have the reasons
+(`no_compatible_codecs`).
 
 **Approval code** (new device)
 - `PairingChallenge { receiver_pub_ecdh }`
@@ -343,7 +353,8 @@ The `*_pub_ecdh` fields carry SPAKE2 messages.
 **Session control**
 - `BitrateHint { target_kbps, reason }` — receiver → sender, see below
 - `Ping { timestamp_ms }` / `Pong { timestamp_ms, receiver_timestamp_ms }`
-- `SessionEnd { reason }`
+- `SessionEnd { reason }`, where `reason` is `UserStopped`, `Error`, `Timeout` or
+  `NetworkLost`
 
 **Abilities** (protocol 3)
 - `Ability { kind, action }`, where `action` is `request`, `grant`,
@@ -433,9 +444,10 @@ and only after a grant keeps a `files` channel that sender opens
 `crates/apps/openplay-sender/src/casting/openplay/files.rs`). The sender opens
 one `files` channel per set of files and closes it when the receiver has
 answered `done`. The frames on that channel are in
-`docs/quick-send-design.md`, section 4. Files have been sent between a running
-sender and receiver on one machine (20 December 2026); never between two
-machines.
+[quick-send-design.md](quick-send-design.md), section 4. Files have gone between a Mac
+and a Linux laptop, and between two Linux machines, with equal checksums (30 and 31
+December 2026). The recorded runs were files-only sessions
+(`docs/evidence/quick-send-files-only/`).
 
 Shared Clipboard works the same way with the kind `clipboard`: the receiver
 asks "Share clipboards with this device?", and after a grant the sender opens
@@ -489,8 +501,7 @@ refuse to send if the types cannot be read. The types to look for are
 to an app is UNKNOWN.
 
 A request for any other ability is answered with `unsupported`, and every other
-channel is closed. A real cast with the base channel has not been run on two
-machines.
+channel is closed.
 
 The sender lists `opus` in `audio_codecs` only when sound is shared, and the
 receiver then answers `audio_codec: "opus"`.
@@ -564,4 +575,4 @@ authentication. See [crypto.md](crypto.md#the-approval-code).
   values. A `BitrateHint` can only lower it from there, and the receiver keeps
   its hints at or below the `max_bitrate_kbps` it offered, but the sender never
   reads that value itself.
-- **A cross-machine run.** All tests run in one process.
+- **An automated run between two machines.** All tests run in one process.
