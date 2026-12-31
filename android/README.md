@@ -86,6 +86,7 @@ export ANDROID_HOME=$HOME/Android/Sdk      # or put sdk.dir in local.properties
 ./gradlew :app:assemblePhoneDebug :app:assembleBoardDebug
 # app/build/outputs/apk/{phone,board}/debug/app-{phone,board}-debug.apk
 ./gradlew :app:check                       # lint and the board check below
+./gradlew :app:lintPhoneDebug :app:lintBoardDebug   # lint of both flavours, as CI runs it
 ```
 
 On a small machine add `--max-workers=2`. CI runs the same in

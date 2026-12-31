@@ -101,6 +101,12 @@ jobs:
           ./android/gradlew -p android --console=plain --continue
           :app:testPhoneDebugUnitTest :app:testBoardDebugUnitTest
 
+      # `:app:check` lints one flavour only, so each is named here.
+      - name: Lint the app, phone and board
+        run: >-
+          ./android/gradlew -p android --console=plain --continue
+          :app:lintPhoneDebug :app:lintBoardDebug
+
       # The core modules are plain JVM code, which no compiler or lint checks
       # against Android: check every Java API they call exists at the app's minSdk.
       - name: Core modules use only Java APIs Android has at minSdk
