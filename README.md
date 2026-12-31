@@ -57,7 +57,7 @@ A computer installs one app that does both jobs. A smart board or a TV box insta
 
 | Program | What it does |
 |---|---|
-| **`openplay`** | The PC app: a **Share** page, a **Receive** page and, under **More**, **Remote view** (see another computer over VNC, view only), the settings and a help page. Receiving is off until you press **Start receiving**. Also a command line (`list`, `cast`, `view`) and, on Linux, a status icon in the system tray. |
+| **`openplay`** | The PC app: a **Share** page, a **Receive** page and, under **More**, **Remote view** (see another computer over VNC, view only), the settings, a help page and an About page. Receiving is off until you press **Start receiving**. Also a command line (`list`, `cast`, `view`) and, on Linux, a status icon in the system tray. |
 | **`openplay-sender`** | Only the sending half: captures your screen and sends it to the receiver you pick. |
 | **`openplay-receiver`** | Only the receiving half, for boards and TVs: shows incoming casts, up to 5 senders at once, with fullscreen, touch control and drawing. |
 
@@ -249,7 +249,7 @@ On a Wayland session the window cannot be hidden and a minimised window cannot b
 ./target/release/openplay
 ```
 
-The first time it asks what you want to do: share this screen, or show another screen here. After that it opens on the page you used last. **Share** lists the screens found and has one button for the chosen one; quality, Sound Only, Second Screen, a time limit, crop and sending files without sharing are under **More options**. **Receive** turns this computer into a receiver. **More** has **Remote view** (another computer's screen over VNC, view only), **Settings**, **Keyboard shortcuts** and **Help**.
+The first time it asks what you want to do: share this screen, or show another screen here. After that it opens on the page you used last. **Share** lists the screens found and has one button for the chosen one; quality, Sound Only, Second Screen, a time limit, crop and sending files without sharing are under **More options**. **Receive** turns this computer into a receiver. **More** has **Remote view** (another computer's screen over VNC, view only), **Settings**, **Keyboard shortcuts**, **Help** and **About OpenPlay**, a page that says how a share goes, every way to connect, every feature with where it works, and what OpenPlay runs on. The receive-only app and the sender have the same page.
 
 It also puts an OpenPlay icon in the system tray on Linux (a StatusNotifierItem), in the menu bar on macOS and in the notification area of the task bar on Windows, with **Share to** (the screens found; picking one selects it in the window, where you press the button), **Stop sharing to** each screen and **Stop all**, **Receive** on/off, **Disconnect** each sender shown here, **Mute**, **Quality** and, where it can work, **Share sound too** (both for the next time while you share), **Pause notifications while sharing**, **Settings…**, **Keyboard shortcuts**, **Open OpenPlay** and **Quit**. Names from the network are cleaned, shortened and put in quotes. When someone asks to cast, the tray only opens the window with the real prompt; it never accepts, shows a code or answers a question.
 

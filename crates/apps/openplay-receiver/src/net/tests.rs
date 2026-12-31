@@ -3614,3 +3614,35 @@ fn a_files_only_request_through_a_relay_is_refused_without_a_prompt() {
     assert!(session.pending.is_empty());
     assert_eq!(status_of(&session), Status::Waiting);
 }
+
+// ── What the log says ──
+
+/// A refused request for files only is not logged as a refused cast, and a
+/// transfer that did not finish says which end stopped it. No line has room
+/// for a file name.
+#[test]
+fn the_log_says_what_was_refused_and_how_a_transfer_stopped() {
+    use files::Unfinished;
+
+    assert_eq!(gate::denied_words(false), "User denied the cast");
+    let files = gate::denied_words(true);
+    assert!(
+        files.contains("files") && !files.contains("cast"),
+        "{files}"
+    );
+
+    let lines = [
+        Unfinished::DeclinedHere,
+        Unfinished::CancelledHere,
+        Unfinished::CancelledBySender,
+        Unfinished::Interrupted,
+    ]
+    .map(Unfinished::words);
+    for (at, line) in lines.iter().enumerate() {
+        assert!(line.contains("file"), "{line}");
+        assert!(!line.contains('{'), "{line}");
+        assert!(!lines[..at].contains(line), "{line} is said twice");
+    }
+    assert!(lines[0].contains("declined here"), "{}", lines[0]);
+    assert!(lines[2].contains("sender cancelled"), "{}", lines[2]);
+}

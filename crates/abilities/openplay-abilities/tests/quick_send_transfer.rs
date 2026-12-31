@@ -1170,7 +1170,7 @@ fn the_sender_refuses_what_the_receiver_would_before_reading_a_byte() {
             max_name_bytes: 4,
             ..base
         }),
-        Err(PlanError::BadName)
+        Err(PlanError::BadName(_))
     ));
 
     #[cfg(unix)]
@@ -1208,6 +1208,67 @@ fn more_files_than_the_receiver_takes_are_refused_by_the_sender() {
     assert!(matches!(
         SendPlan::from_paths(&[share]),
         Err(PlanError::TooMany)
+    ));
+}
+
+/// A name that cannot be sent is told with the name and with the rule it
+/// breaks, so the person can be told which file to rename and why. Neither
+/// the text of the error nor its `Debug` holds the name: both may be logged.
+#[cfg(unix)]
+#[test]
+fn a_bad_name_is_told_with_the_name_and_the_rule_it_breaks() {
+    use openplay_abilities::quick_send::{NameError, NameProblem};
+
+    let source = tempfile::tempdir().unwrap();
+    for (name, problem) in [
+        ("back\\slash.txt", NameProblem::Rule(NameError::PathLike)),
+        ("a:b.txt", NameProblem::Rule(NameError::PathLike)),
+        (
+            "line\nbreak.txt",
+            NameProblem::Rule(NameError::HiddenCharacter),
+        ),
+        ("what?.txt", NameProblem::Rule(NameError::BadCharacter)),
+        ("CON", NameProblem::Rule(NameError::Reserved)),
+        ("end. ", NameProblem::Ends),
+        (" start.txt", NameProblem::Ends),
+    ] {
+        let folder = source.path().join("share");
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("good.txt"), b"x").unwrap();
+        fs::write(folder.join(name), b"x").unwrap();
+        let planned = SendPlan::from_paths(std::slice::from_ref(&folder));
+        let Err(PlanError::BadName(bad)) = &planned else {
+            panic!("{name:?} must be refused for its name");
+        };
+        assert_eq!((bad.name.as_str(), bad.problem), (name, problem));
+        let error = planned.unwrap_err();
+        let said = format!("{error} {error:?}");
+        assert!(!said.contains(name.trim()), "{said}");
+        fs::remove_dir_all(&folder).unwrap();
+    }
+}
+
+/// A folder with nothing but a link in it has no file to send, and the
+/// error says that something was skipped. An empty folder says only "empty".
+#[cfg(unix)]
+#[test]
+fn a_folder_with_only_a_link_says_that_links_are_skipped() {
+    let source = tempfile::tempdir().unwrap();
+    let target = source.path().join("target.txt");
+    fs::write(&target, b"x").unwrap();
+    let only_link = source.path().join("only-link");
+    fs::create_dir(&only_link).unwrap();
+    std::os::unix::fs::symlink(&target, only_link.join("link.txt")).unwrap();
+    assert!(matches!(
+        SendPlan::from_paths(&[only_link]),
+        Err(PlanError::OnlySkipped)
+    ));
+
+    let empty = source.path().join("empty");
+    fs::create_dir(&empty).unwrap();
+    assert!(matches!(
+        SendPlan::from_paths(&[empty]),
+        Err(PlanError::Empty)
     ));
 }
 

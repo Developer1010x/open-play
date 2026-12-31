@@ -579,8 +579,41 @@ fn start_inner(
 
     let status: SharedStatus = Arc::new(Mutex::new(Status::Waiting));
 
-    // Advertise first. The fingerprint in the TXT record must match the
-    // certificate which the signaling server will present.
+    let tls_config = certs
+        .server_config()
+        .context("Failed to build the TLS server config")?;
+
+    // Bind before advertising and before reporting success. Then a port clash is
+    // shown to the user as an error, and not as a log line after the window
+    // already says "listening", and nothing is advertised that cannot be reached.
+    //
+    // `SignalingServer::bind` makes `[::]` accept IPv4 also. This matters because mDNS
+    // advertises all interface addresses, IPv6 also. If we bind only IPv4, we
+    // publish addresses on which nothing is listening. Hosts with IPv6 disabled
+    // fall back to `0.0.0.0`.
+    let mut server = runtime
+        .block_on(async {
+            let v6 = SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, config.port));
+            match SignalingServer::bind(v6, Arc::clone(&tls_config)).await {
+                Ok(server) => Ok(server),
+                Err(e) => {
+                    debug!("Dual-stack bind failed ({e:#}), falling back to IPv4");
+                    let v4 = SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, config.port));
+                    SignalingServer::bind(v4, tls_config).await
+                }
+            }
+        })
+        .context(BIND_FAILED)?;
+
+    if let Some(addr) = server.local_addr() {
+        info!(%addr, "Signaling socket bound");
+    }
+
+    // Advertise only once the port is ours. A second receiver started on a
+    // busy port used to register over mDNS, fail to bind, and unregister at
+    // once: senders saw a receiver come and go, and the log filled with the
+    // mDNS library's errors. The fingerprint in the TXT record must match the
+    // certificate which the signaling server presents.
     //
     // mDNS registration has to happen inside the runtime, because the daemon
     // spawns work which needs a reactor. That is why we `enter` it here.
@@ -606,35 +639,6 @@ fn start_inner(
                 reason: reason.clone(),
             },
         );
-    }
-
-    let tls_config = certs
-        .server_config()
-        .context("Failed to build the TLS server config")?;
-
-    // Bind before reporting success. Then a port clash is shown to the user as an
-    // error, and not as a log line after the window already says "listening".
-    //
-    // `SignalingServer::bind` makes `[::]` accept IPv4 also. This matters because mDNS
-    // advertises all interface addresses, IPv6 also. If we bind only IPv4, we
-    // publish addresses on which nothing is listening. Hosts with IPv6 disabled
-    // fall back to `0.0.0.0`.
-    let mut server = runtime
-        .block_on(async {
-            let v6 = SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, config.port));
-            match SignalingServer::bind(v6, Arc::clone(&tls_config)).await {
-                Ok(server) => Ok(server),
-                Err(e) => {
-                    debug!("Dual-stack bind failed ({e:#}), falling back to IPv4");
-                    let v4 = SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, config.port));
-                    SignalingServer::bind(v4, tls_config).await
-                }
-            }
-        })
-        .context(BIND_FAILED)?;
-
-    if let Some(addr) = server.local_addr() {
-        info!(%addr, "Signaling socket bound");
     }
 
     let (incoming_tx, incoming_rx) = mpsc::channel::<IncomingMessage>(32);

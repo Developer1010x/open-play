@@ -23,6 +23,9 @@ first.
 | "Casting failed: Receiver certificate is not usable" | The receiver's mDNS `fp` value is bad |
 | "Receiver did not publish a certificate fingerprint" | A discovered receiver had no `fp`. The sender will not connect unpinned |
 | No sound on an AirPlay or Miracast screen cast | Not implemented. Use "Sound Only" for AirPlay audio |
+| "The receiver closed the connection before it began..." | The receiver took the connection and closed it at once. It does this when it already has too many connections from your computer; the sender cannot see the reason, so it says "may". Wait a few seconds and try again |
+| "Could not reach 192.168.1.20:7290. Check the address and port..." | A receiver you added by address did not answer. Check the address and the port, that OpenPlay is open there and receiving, and that its firewall lets the port in |
+| "The receiver ended the cast" | Somebody pressed End at the receiver, or the receiver closed the cast. The window says "It was closed on that screen" |
 | "Casting ended: time limit reached" | "Stop by itself after a time" was ticked in the sender. The window says that the time you set is up; the text on the left is in the log |
 | A Miracast cast ends within moments of the handshake succeeding | Was a fault, now fixed; if you still see it, report it — see [Miracast](#miracast) |
 | AirPlay says a receiver "does not advertise transient pairing support" | Expected on Apple TV 2nd and 3rd generation, which need FairPlay; see [crypto.md](crypto.md) |

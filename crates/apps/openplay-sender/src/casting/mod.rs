@@ -37,7 +37,7 @@ use openplay_pipeline::{
 use openplay_protocol::{
     Capabilities, RejectReason, Resolution, SessionEndReason, SignalingMessage, MAX_WAIT_SECS,
 };
-use openplay_signaling::SignalingClient;
+use openplay_signaling::{SignalingClient, SignalingError};
 use url::Url;
 
 use crate::control::{CastControl, CastStats, FileSend};
@@ -148,6 +148,16 @@ async fn start_capture_or_report(
     }
 }
 
+/// Why a cast was stopped from this end, for the log: the time the person set
+/// is up, or the person stopped it. Both set the same Stop flag.
+fn why_stopped(control: &CastControl) -> &'static str {
+    if control.is_expired() {
+        "the time limit was reached"
+    } else {
+        "stopped by the user"
+    }
+}
+
 /// Runs `fut` but gives up with an error containing "stopped" within 250 ms of
 /// Stop. Without this, Stop did nothing while connecting or while no frames came.
 async fn unless_stopped<T>(
@@ -201,6 +211,22 @@ fn report_result(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A cast that reached its time limit is not logged as stopped by the user.
+    #[test]
+    fn the_log_tells_a_time_limit_from_a_stop() {
+        let stopped = CastControl::new(None);
+        stopped.stop();
+        assert_eq!(why_stopped(&stopped), "stopped by the user");
+
+        let limited = CastControl::new(Some(std::time::Duration::from_millis(20)));
+        limited.mark_streaming();
+        let by = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !limited.is_expired() && std::time::Instant::now() < by {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(why_stopped(&limited), "the time limit was reached");
+    }
 
     #[test]
     fn only_a_second_screen_asks_for_a_screen_size() {

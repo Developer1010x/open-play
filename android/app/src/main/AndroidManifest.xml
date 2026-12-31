@@ -27,6 +27,12 @@
             android:name="org.openplay.app.airplay.AirPlayActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
             android:exported="false" />
+
+        <!-- "About OpenPlay": text to read. Not exported: only this app opens it. -->
+        <activity
+            android:name="org.openplay.app.about.AboutActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="false" />
     </application>
 
 </manifest>

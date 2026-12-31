@@ -655,6 +655,9 @@ fn main() -> anyhow::Result<()> {
                 config_path.clone(),
             );
             let shell = theme::Shell::new(&cc.egui_ctx, theme::Host::App, &config, config_path);
+            // The About page lists captions only in a build that has them.
+            #[cfg(feature = "captions-whisper")]
+            let shell = shell.with_live_captions();
             #[cfg(target_os = "linux")]
             let tray = Some(tray::start(&cc.egui_ctx));
             #[cfg(any(target_os = "macos", target_os = "windows"))]

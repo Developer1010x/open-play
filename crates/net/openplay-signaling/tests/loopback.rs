@@ -649,6 +649,48 @@ async fn assert_closed_by_server(link: &mut Link, why: &str) {
     assert!(matches!(closed, Ok(None)), "{why}: {closed:?}");
 }
 
+/// A connection over the limit for one address is taken and closed with
+/// nothing said. The client tells that apart from a port where nothing
+/// listens, so the sender can say something true about each.
+#[tokio::test]
+async fn a_connection_closed_during_the_handshake_is_told_apart_from_no_answer() {
+    use openplay_signaling::SignalingError;
+
+    let certs = CertificateManager::generate().expect("generate a certificate");
+    let (addr, inbox, server_task) =
+        start_tuned_server(&certs, |s| s.with_limits_for_test(100, 1)).await;
+    let kept = connect_client(addr, certs.fingerprint())
+        .await
+        .expect("the first connection from this address is taken");
+
+    let over = connect_client(addr, certs.fingerprint())
+        .await
+        .expect_err("the second one is over the limit for this address");
+    assert!(
+        matches!(
+            over.downcast_ref::<SignalingError>(),
+            Some(SignalingError::ClosedEarly(_))
+        ),
+        "{over:?}"
+    );
+
+    // Nothing listens on loopback port 1: refused, which is not "closed early".
+    let dead = SocketAddr::from(([127, 0, 0, 1], 1));
+    let refused = connect_client(dead, certs.fingerprint())
+        .await
+        .expect_err("nothing listens there");
+    assert!(
+        matches!(
+            refused.downcast_ref::<SignalingError>(),
+            Some(SignalingError::Connection(_))
+        ),
+        "{refused:?}"
+    );
+
+    drop(kept);
+    shutdown(inbox, server_task).await;
+}
+
 /// The total limit is the same code path as the 16 of the default. It is set lower
 /// here, because loopback is one source address.
 #[tokio::test]

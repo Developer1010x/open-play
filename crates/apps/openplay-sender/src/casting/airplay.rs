@@ -137,14 +137,14 @@ async fn run_airplay_pipeline(
             }
             _ = tick.tick() => {
                 if control.is_stopped() {
-                    info!("AirPlay casting stopped by user");
+                    info!(why = why_stopped(&control), "AirPlay cast is over");
                     break;
                 }
                 continue;
             }
         };
         if control.is_stopped() {
-            info!("AirPlay casting stopped by user");
+            info!(why = why_stopped(&control), "AirPlay cast is over");
             break;
         }
         if data.is_empty() {
