@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="138" height="44" viewBox="0 0 138 44" role="img" aria-label="User guide">
+  <title>User guide</title>
+  <rect x="1" y="1" width="136" height="42" rx="11" fill="#2a2f55" stroke="#8d97f0" stroke-width="1.5"/>
+  <g transform="translate(11 8)"><path d="M14 7c-3-2-6-2.5-10-2.5v17c4 0 7 .5 10 2.5 3-2 6-2.5 10-2.5v-17c-4 0-7 .5-10 2.5z" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 7v17" fill="none" stroke="#ffc146" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, &quot;Noto Sans&quot;, Ubuntu, Cantarell, Helvetica, Arial, sans-serif">
+    <text x="46" y="27.5" font-size="15" font-weight="600" fill="#ffffff">User guide</text>
+  </g>
+</svg>

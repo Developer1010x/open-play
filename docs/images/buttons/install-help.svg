@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="144" height="44" viewBox="0 0 144 44" role="img" aria-label="Install help">
+  <title>Install help</title>
+  <rect x="1" y="1" width="142" height="42" rx="11" fill="#2a2f55" stroke="#8d97f0" stroke-width="1.5"/>
+  <g transform="translate(11 8)"><path d="M14 3l10 5v11l-10 6-10-6V8z" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M9.5 14l3.5 3.5 6-6.5" fill="none" stroke="#ffc146" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, &quot;Noto Sans&quot;, Ubuntu, Cantarell, Helvetica, Arial, sans-serif">
+    <text x="46" y="27.5" font-size="15" font-weight="600" fill="#ffffff">Install help</text>
+  </g>
+</svg>
