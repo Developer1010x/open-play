@@ -1015,9 +1015,15 @@ async fn sound_and_resending_share_no_payload_type() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "a measurement, not a check"]
 async fn measure() {
+    // `MEASURE_SIZE=3420x2224` for another size than 1440x900.
+    let size = std::env::var("MEASURE_SIZE").ok();
+    let size = size.as_deref().and_then(|s| s.split_once('x'));
+    let (width, height) = size
+        .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+        .unwrap_or((1440, 900));
     let page = Page {
-        width: 1440,
-        height: 900,
+        width,
+        height,
         scroll: 2,
     };
     let ms = Duration::from_millis;
