@@ -1,6 +1,7 @@
 # Architecture
 
-OpenPlay is a flat Cargo workspace of twenty-seven crates. Five are programs (two of
+OpenPlay is one Cargo workspace of twenty-seven crates: twenty-four in folders by
+layer under `crates/`, and three in `tools/`. Five are programs (two of
 them are in `tools/`: `openplay-relay`, a relay you host yourself, and
 `openplay-nekodrop-plugin`, which the Windows app NekoDrop runs) and each
 library is used by at least one of them, except `openplay-crypto-jni` and
@@ -11,51 +12,50 @@ app) uses `openplay-sender` and `openplay-receiver` as libraries.
 
 For what actually works today versus what is merely connected, see the Status
 section of the [README](../README.md). This document describes the shape of the
-code. All three casting paths are wired and none is confirmed in the field.
+code.
+
+A path that is wired is not a path that was seen working. OpenPlay casts between
+two computers were made by hand in December 2026, without a full record; no Miracast
+cast and no AirPlay cast to a real device is on record.
 
 ## Crate graph
 
-Arrows are dependencies the code actually uses today.
+Who uses whom among the programs (from the `Cargo.toml` files; the full table with
+every internal dependency is in
+[features-map.md](features-map.md#how-to-change-one-module-without-breaking-the-rest)):
 
 ```
-openplay-sender (bin)                     openplay-receiver (bin)
-      │                                             │
-      ├── app/, receiver_list.rs                    ├── app.rs, window/
-      └── casting/, control.rs                      └── net/
-      │                                             │
-      ▼                                             ▼
- openplay-airplay   openplay-capture         openplay-discovery
- openplay-miracast  openplay-discovery       openplay-signaling
- openplay-dlna
- openplay-pipeline  openplay-signaling       openplay-protocol
- openplay-protocol  openplay-crypto          openplay-crypto
- openplay-ui                                 openplay-pipeline
- openplay-reach     openplay-abilities       openplay-ui
-      │                                      openplay-reach
-      │                                      openplay-abilities
-      │                                      openplay-airplay-rx
-      │                                      openplay-captions (feature)
-      │                                             │
-      └── openplay-common                    openplay-common
+openplay-app (program `openplay`)
+  ├── openplay-sender      Share: the receiver list and every cast
+  ├── openplay-receiver    Receive: the prompt, the code and the picture
+  ├── openplay-vnc         Remote view
+  ├── openplay-local-send  Quick Send from other programs
+  └── -capture  -common  -crypto  -discovery  -pipeline  -ui
+
+openplay-sender                          openplay-receiver
+  ├── app/, receiver_list.rs               ├── app.rs, window/
+  └── casting/, control.rs                 └── net/, uxplay.rs, airplay_rx.rs
+  only here:                               only here:
+    -capture  -airplay                       -airplay-rx
+    -miracast -dlna                          -captions (feature `captions`)
+
+  both: -abilities  -common  -crypto  -discovery  -pipeline
+        -protocol   -reach   -signaling  -ui
 ```
 
-In the receiver, `net/` owns mDNS advertisement, the TLS signalling server and
+In the receiver, `net/` owns the TLS signalling server, the mDNS advertisement and
 the session loop.
-
-The two sides are not the same. Only the sender depends on `openplay-capture`,
-`-airplay`, `-miracast` and `-dlna`. Only the receiver depends on
-`openplay-airplay-rx` and, with its `captions` feature, `openplay-captions`.
 
 | Crate | Owns |
 |---|---|
-| `openplay-app` | Program `openplay`. The PC app: Share and Receive pages in one window. Also the switch and the question for `openplay-local-send` |
+| `openplay-app` | Program `openplay`. The PC app: Share, Receive and Remote view in one window, the status icon (`tray*.rs`), the command line `list`, `cast` and `view` (`cli.rs`), and the switch and the question for `openplay-local-send` |
 | `openplay-sender` | Program and library. egui UI, receiver list, `casting/` for all three protocols (one file each; `openplay/` split by concern), `control.rs` (stop, time limit, code, live numbers) |
-| `openplay-receiver` | Program and library. egui window (waiting, prompt, code, video) plus `net/` — advertisement, signalling server, session loop |
+| `openplay-receiver` | Program and library. egui window (waiting, prompt, code, video) plus `net/` — signalling server, advertisement, the Allow gate, session loop and the abilities. Starts UxPlay (`uxplay.rs`) and OpenPlay's own AirPlay receiver (`airplay_rx.rs`), each behind its own switch |
 | `openplay-ui` | Theme and widgets of the windows, shortcuts, the settings, help and About pages (one About text for all three programs, `src/about.rs`), opening animation and app icon. egui and `openplay-common` |
 | `openplay-airplay` | AirPlay: HAP pairing, SRP, NTP, mirror stream, TLV8. Also `fairplay.rs`, which has no callers |
 | `openplay-airplay-rx` | OpenPlay's own AirPlay *receiver* (iPhones and Macs cast to OpenPlay): a Rust port of UxPlay 1.73.7, FairPlay included (maintainer decision of 22 Dec 2026 in `docs/crypto.md`). Wired into the receiver behind its own switch, off at every start; one real Apple device has mirrored through it on Android (`docs/evidence/android-airplay/`), never on the desktop receiver. See `docs/airplay-rust-receiver.md` |
 | `openplay-airplay-rx-jni` | JNI facade of `openplay-airplay-rx` for the Android app |
-| `openplay-vnc` | View-only VNC client core, used by the PC app's Remote View window; never tried against a real VNC server |
+| `openplay-vnc` | View-only VNC client core, used by the PC app's Remote view window; never tried against a real VNC server |
 | `openplay-ipp` | "Print Inbox": a driverless IPP printer on the local network that hands each printed job to its caller as a question; only the caller's accept saves the file, and no timer accepts. No program calls it yet; tested in one process only, never tried with a real phone. See its [README](../crates/protocols/openplay-ipp/README.md) |
 | `openplay-captions` | On-device live captions core; receiver feature `captions`, off by default |
 | `uxplay-ref` | In `tools/`, test-only: UxPlay's C compiled so the Rust port can be compared with it byte for byte. Never linked into a program |
@@ -71,10 +71,10 @@ The two sides are not the same. Only the sender depends on `openplay-capture`,
 | `openplay-discovery` | mDNS advertisement and browsing |
 | `openplay-protocol` | `SignalingMessage` wire format and connection state machines. The messages are used; **the state machines still have no callers** |
 | `openplay-crypto` | Certificate lifecycle, `tls.rs` (server, pinned and unpinned client configs) and `pairing.rs` (SPAKE2 code, remembered devices) |
-| `openplay-crypto-jni` | `pairing.rs` compiled in with `#[path]`, a handle-based facade and JNI functions for the Android app (#184). Host-tested and called from a desktop JVM; never built for Android |
-| `openplay-capture` | Screen capture abstraction |
+| `openplay-crypto-jni` | `pairing.rs` compiled in with `#[path]`, a handle-based facade and JNI functions for the Android app (#184). Host-tested, called from a desktop JVM, and used in the Android app on emulators and one tablet; never on a phone |
+| `openplay-capture` | Screen capture abstraction: the portal on Linux, the display size elsewhere, and the extra display of a Mac |
 | `openplay-common` | `AppConfig`, XDG paths, logging, shared constants |
-| `openplay-abilities` | Abilities, grants and the ability consent prompt; OS service traits with fakes. Used by both programs |
+| `openplay-abilities` | Abilities, grants and the ability consent prompt; Quick Send, Shared Clipboard, Pick Up, touch control, Camera Link and Notice Sync; OS service traits with fakes. Used by the sender and the receiver |
 
 Internal dependencies are declared once in the root `Cargo.toml` under
 `[workspace.dependencies]` and referenced as `{ workspace = true }`. When adding
@@ -111,9 +111,10 @@ The three protocol paths are documented in detail in
 
 **Sound with a screen cast is OpenPlay only** (AirPlay has audio-only Sound
 Only, see [protocols.md](protocols.md#audio-sound-only-raop)). The sender can add an Opus track, taken with
-`pulsesrc` from the monitor of the default output, to `SenderPipeline`
-(`attach_audio`). `ReceiverPipeline` plays it with `autoaudiosink`. It is off by
-default and captured only on Linux. The AirPlay and Miracast screen pipelines
+`pulsesrc` from the monitor of the default output on Linux and with `wasapi2src`
+(else `wasapisrc`) in loopback on Windows, to `SenderPipeline` (`attach_audio`).
+`ReceiverPipeline` plays it with `autoaudiosink`. It is off by default, was never
+run on Windows by a person, and is not offered on macOS (`system_audio_supported()`). The AirPlay and Miracast screen pipelines
 are video only. `openplay-miracast` has a `WfdAudioCodecs` type, but M4 sends no audio
 parameter.
 
@@ -171,9 +172,9 @@ then exposes a file descriptor and a PipeWire node ID that GStreamer's
 On macOS and Windows there is no portal: `CaptureSession` in `desktop.rs` only
 reports a display size, and capture itself is left to GStreamer's own elements —
 `d3d11screencapturesrc` on Windows, `screencapturesrc` (GStreamer 1.22+) or
-`avfvideosrc` on macOS, selected in `pipeline/encoder.rs`. Neither has been
-exercised, so treat them as untested rather than working. See the README Status
-section.
+`avfvideosrc` on macOS, selected in `pipeline/encoder.rs`. Casts from a Mac have
+been made by hand; no test covers either system's capture, and none from Windows is
+on record. See the README Status section.
 
 For a "Second Screen" from a Mac (EXPERIMENTAL), `CaptureSession` also holds an
 extra display made by `virtual_display.rs` with Apple's private
@@ -224,18 +225,18 @@ These crates cannot be usefully cross-checked from Linux with
 not build for those hosts, so such a run fails for reasons unrelated to the
 code. Native runners are the only reliable signal.
 
-### Configuration is validated once, after overrides
+### Configuration is validated again after overrides
 
 `AppConfig::load_or_create_at()` writes defaults on first run, then validates.
-Both binaries call it and then call `validate()` **again** after applying CLI
+Every program calls it and then calls `validate()` **again** after applying CLI
 overrides, because `--port 0` and `--name ""` bypass the first check. See
 [configuration.md](configuration.md).
 
 ## The OpenPlay/WebRTC path
 
-This is the native protocol, used by both programs. Nothing in the repository
-records it working between two machines, and the automated tests all run in one
-process. Read this as "here is the call path", not "here is a proven feature".
+This is the native protocol, used by both programs. Casts between two machines were
+made by hand in December 2026, but no run is kept with the logs of both ends, and the
+automated tests all run in one process. Read this as "here is the call path".
 
 ### Receiver: `receiver/src/net/`
 
@@ -243,12 +244,14 @@ process. Read this as "here is the call path", not "here is a proven feature".
 window holds till the process ends. In order:
 
 1. `CertificateManager::load_or_generate(data_dir)`.
-2. `ReceiverAdvertiser::new(...)`, inside `runtime.enter()` because the mDNS
-   daemon needs a reactor. Advertising comes first, because the fingerprint in
-   the TXT record must match the certificate the server will present.
-3. `SignalingServer::bind` on `[::]:port`, falling back to `0.0.0.0`.
-4. A `SessionLoop` task, which owns all session state and handles one message at
-   a time.
+2. `SignalingServer::bind` on `[::]:port`, falling back to `0.0.0.0`. Binding comes
+   before advertising, so that a second receiver on a busy port shows an error and is
+   never listed.
+3. `ReceiverAdvertiser::new(...)`, inside `runtime.enter()` because the mDNS daemon
+   needs a reactor. The fingerprint in the TXT record is that of the certificate the
+   server presents.
+4. The server task, and a `SessionLoop` task, which owns all session state and
+   handles one message at a time.
 
 A failed advertisement is not fatal. The window says so, and the sender can add
 the receiver by IP address. A failed bind is fatal.
@@ -263,12 +266,14 @@ the receiver by IP address. A failed bind is fatal.
 - A receiver **added by address** has none. `client_config_unpinned` accepts the
   certificate and records its fingerprint; the code exchange then proves it.
 
-It captures the screen, connects to each address in turn (five seconds each),
+It starts the capture (none for Sound Only or a files-only session), connects to
+each address in turn (five seconds each),
 sends `SessionRequest` and goes through approval. It builds `SenderPipeline` only
 after `SessionAccept`. `drive_session` then passes SDP and ICE both ways, sends a
 `Ping` every second, and updates the live numbers. If an approved session is
 lost, the sender reconnects (waiting up to 10 seconds between tries) till Stop is
-pressed. Allow is needed again each time.
+pressed. Allow is needed again each time. A cast through a relay and a files-only
+session are never reconnected.
 
 ### Approval
 
@@ -287,9 +292,10 @@ The certificate fingerprint is mixed into both. A wrong code ends the request
 `SessionAccept` which comes without the receiver's proof. Details are in
 [crypto.md](crypto.md#the-approval-code).
 
-One session runs at a time. A second sender, even while a prompt or code is on
-screen, is refused as `Busy`. Only the connection which owns a session may end
-it.
+Up to `max_screens` approved senders (4 by default, 5 at most) are shown together.
+A prompt or a code is exclusive: while one is on screen, another sender is refused
+as `Busy`. An address that was just refused has to wait, and `Busy` then carries
+`wait_secs`. Only the connection which owns a session may end it.
 
 ### Keepalive
 
@@ -385,7 +391,7 @@ the listed kinds (`the_kinds_are_exactly_the_frozen_set` and its Kotlin twins).
 - Unit tests in `crypto/src/pairing.rs`, `receiver/src/net/` and
   `sender/src/casting/openplay/handshake.rs` — the code, remembered devices and refusals.
 
-Not covered: two machines, a real network, mDNS between hosts, and the real
-capture-fed sender pipeline. `SenderStateMachine` and `ReceiverStateMachine` are
+Not covered by any automated test: two machines, a real network, mDNS between hosts,
+and the real capture-fed sender pipeline. `SenderStateMachine` and `ReceiverStateMachine` are
 still not used by either program. For the message list see
 [protocols.md](protocols.md#openplay-webrtc).
