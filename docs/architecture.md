@@ -177,9 +177,15 @@ section.
 
 For a "Second Screen" from a Mac (EXPERIMENTAL), `CaptureSession` also holds an
 extra display made by `virtual_display.rs` with Apple's private
-`CGVirtualDisplay` classes, and `CaptureConfig::screen_index` tells
-`avfvideosrc` (`device-index`) to capture that display only. The display is
-removed when the session is dropped. Tried on one Mac without a cast.
+`CGVirtualDisplay` classes. Its pictures do not come from `avfvideosrc`: in a
+program with a window, AVFoundation cannot set up its capture for a display
+added after the program started (`com.apple.cmio` logs "SetupScreenCapture
+returned false"), and the element then waits for ever without an error. They
+are taken with `CGDisplayStream` in `display_stream.rs` and pushed into an
+`appsrc` by `pipeline/display_source.rs`, chosen by `CaptureConfig::display_id`;
+as on Wayland, pictures come only when the screen changes, so `steady.rs`
+repeats the last one. The display is removed when the session is dropped.
+Cast from one Mac to one Android tablet on 31 December 2026 (README Status).
 
 On Linux the portal lets the user pick a screen or a single window. A portal
 which cannot share windows is asked for screens only.

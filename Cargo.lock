@@ -3463,6 +3463,7 @@ name = "openplay-capture"
 version = "0.3.0-beta"
 dependencies = [
  "ashpd",
+ "block2 0.6.2",
  "objc2 0.6.5",
  "openplay-common",
  "tempfile",

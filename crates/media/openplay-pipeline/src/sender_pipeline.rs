@@ -50,16 +50,15 @@ impl SenderPipeline {
             #[cfg(target_os = "linux")]
             capture.node_id,
             #[cfg(target_os = "macos")]
-            capture.screen_index,
-        )?;
-        // A Wayland compositor sends only what changes: see `steady`.
-        Self::build(
-            src,
             capture,
-            encoder_type,
-            bitrate_kbps,
-            cfg!(target_os = "linux"),
-        )
+        )?;
+        // A Wayland compositor sends only what changes, and so does the extra
+        // display of a Second Screen on a Mac: see `steady`.
+        #[cfg(target_os = "macos")]
+        let steady = capture.display_id.is_some();
+        #[cfg(not(target_os = "macos"))]
+        let steady = cfg!(target_os = "linux");
+        Self::build(src, capture, encoder_type, bitrate_kbps, steady)
     }
 
     /// The same pipeline fed by `src` instead of the screen. The tests use it to

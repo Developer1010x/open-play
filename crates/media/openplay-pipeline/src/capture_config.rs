@@ -85,11 +85,12 @@ pub struct CaptureConfig {
     /// PipeWire node ID of the capture stream (Linux only).
     #[cfg(target_os = "linux")]
     pub node_id: u32,
-    /// Which screen to capture (macOS only): its place in `[NSScreen screens]`.
-    /// `None` is the main display. A Second Screen sets it to the extra
-    /// display it made.
+    /// Which display to capture (macOS only), as a `CGDirectDisplayID`. `None`
+    /// is the main display, captured by GStreamer's own element. A Second
+    /// Screen sets it to the extra display it made, whose pictures are taken
+    /// by `display_source.rs`, `width` x `height` pixels each.
     #[cfg(target_os = "macos")]
-    pub screen_index: Option<u32>,
+    pub display_id: Option<u32>,
 }
 
 /// Above this height a receiver's screen is halved (a whole number of screen
@@ -187,7 +188,7 @@ impl CaptureConfig {
             virtual_size: None,
             preferred_size: None,
             #[cfg(target_os = "macos")]
-            screen_index: None,
+            display_id: None,
         }
     }
 }

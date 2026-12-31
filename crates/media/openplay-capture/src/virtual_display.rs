@@ -84,10 +84,8 @@ extern "C" {
     fn CGCancelDisplayConfiguration(config: *mut c_void) -> i32;
 }
 
-// `NSScreen` is in AppKit and `NSString`/`NSArray` in Foundation. Nothing else
-// in this crate links them, and a class that is not loaded cannot be found.
-#[link(name = "AppKit", kind = "framework")]
-extern "C" {}
+// `NSString` and `NSArray` are in Foundation. Nothing else in this crate
+// links it, and a class that is not loaded cannot be found.
 #[link(name = "Foundation", kind = "framework")]
 extern "C" {}
 
@@ -132,10 +130,10 @@ impl DisplaySpec {
     }
 }
 
-/// Place of display `id` in `screens` (the display ids of `[NSScreen screens]`,
-/// in that order). This is what `avfvideosrc` calls `device-index`.
-pub(crate) fn screen_index_of(id: CGDirectDisplayID, screens: &[CGDirectDisplayID]) -> Option<u32> {
-    let index = screens.iter().position(|&screen| screen == id)?;
+/// Place of display `id` in `displays`, as CoreGraphics lists them (the main
+/// display first).
+pub(crate) fn place_of(id: CGDirectDisplayID, displays: &[CGDirectDisplayID]) -> Option<u32> {
+    let index = displays.iter().position(|&display| display == id)?;
     u32::try_from(index).ok()
 }
 
@@ -400,16 +398,10 @@ impl VirtualDisplay {
         (self.width, self.height)
     }
 
-    /// Its place in `[NSScreen screens]`, which `avfvideosrc` wants. AppKit
-    /// hears of a new display a moment after CoreGraphics, so this may wait
-    /// up to [`SETTLE`].
-    pub(crate) fn screen_index(&self) -> Option<u32> {
-        let mut index = None;
-        wait_until(|| {
-            index = screen_index_of(self.id, &screen_display_ids());
-            index.is_some()
-        });
-        index
+    /// Its place among the displays of this Mac, the main one being 0. Only
+    /// to say which one it is: 1 if macOS does not list it.
+    pub(crate) fn place(&self) -> u32 {
+        place_of(self.id, &online_displays()).unwrap_or(1)
     }
 }
 
@@ -456,47 +448,6 @@ fn pixel_size(id: CGDirectDisplayID) -> Option<(u32, u32)> {
     (size.0 > 0 && size.1 > 0).then_some(size)
 }
 
-/// The display id of each of `[NSScreen screens]`, in order. Empty if AppKit
-/// cannot be asked.
-fn screen_display_ids() -> Vec<CGDirectDisplayID> {
-    let (Some(screen), Some(string)) = (AnyClass::get(c"NSScreen"), AnyClass::get(c"NSString"))
-    else {
-        return Vec::new();
-    };
-    autoreleasepool(|_| {
-        let mut ids = Vec::new();
-        // SAFETY: public AppKit and Foundation API, with the argument and
-        // return types of their headers: `+[NSScreen screens]` is an
-        // `NSArray` of screens, `deviceDescription` an `NSDictionary`, and
-        // its "NSScreenNumber" an `NSNumber` holding the display id. Only
-        // read, never changed; GStreamer's `avfvideosrc` reads the same list
-        // from its own thread.
-        unsafe {
-            let key: Option<Retained<AnyObject>> =
-                msg_send![string, stringWithUTF8String: c"NSScreenNumber".as_ptr()];
-            let screens: Option<Retained<AnyObject>> = msg_send![screen, screens];
-            let (Some(key), Some(screens)) = (key, screens) else {
-                return ids;
-            };
-            let count: usize = msg_send![&*screens, count];
-            for at in 0..count {
-                let one: Option<Retained<AnyObject>> = msg_send![&*screens, objectAtIndex: at];
-                let Some(one) = one else { continue };
-                let about: Option<Retained<AnyObject>> = msg_send![&*one, deviceDescription];
-                let Some(about) = about else { continue };
-                let number: Option<Retained<AnyObject>> = msg_send![&*about, objectForKey: &*key];
-                // A screen with no number keeps its place, with an id no
-                // display has.
-                ids.push(match number {
-                    Some(number) => msg_send![&*number, unsignedIntValue],
-                    None => NO_DISPLAY,
-                });
-            }
-        }
-        ids
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -525,11 +476,11 @@ mod tests {
     }
 
     #[test]
-    fn a_display_is_found_by_its_place_among_the_screens() {
-        assert_eq!(screen_index_of(7, &[1, 7, 9]), Some(1));
-        assert_eq!(screen_index_of(1, &[1, 7, 9]), Some(0));
-        assert_eq!(screen_index_of(4, &[1, 7, 9]), None);
-        assert_eq!(screen_index_of(4, &[]), None);
+    fn a_display_is_found_by_its_place_among_the_displays() {
+        assert_eq!(place_of(7, &[1, 7, 9]), Some(1));
+        assert_eq!(place_of(1, &[1, 7, 9]), Some(0));
+        assert_eq!(place_of(4, &[1, 7, 9]), None);
+        assert_eq!(place_of(4, &[]), None);
     }
 
     fn refusal(result: Result<VirtualDisplay, CaptureError>) -> String {
@@ -593,11 +544,8 @@ mod tests {
         let mirrored = unsafe { CGDisplayIsInMirrorSet(id) } != 0;
         println!("mirrored: {mirrored}");
         assert!(!mirrored);
-        println!(
-            "screens of AppKit: {:?}, its place: {:?}",
-            screen_display_ids(),
-            display.screen_index()
-        );
+        println!("its place among the displays: {}", display.place());
+        assert_ne!(display.place(), 0, "the extra screen is not the main one");
 
         std::thread::sleep(Duration::from_secs(3));
         drop(display);

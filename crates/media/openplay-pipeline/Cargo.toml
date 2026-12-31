@@ -34,7 +34,7 @@ serde_json = { workspace = true }
 openplay-signaling = { workspace = true }
 url = { workspace = true }
 
-# The by-hand test of a "Second Screen" on a Mac makes the extra display
-# with the capture crate, then captures it (src/encoder.rs).
-[target.'cfg(target_os = "macos")'.dev-dependencies]
+# The pictures of a "Second Screen"'s extra display on a Mac come from the
+# capture crate, not from a GStreamer element (src/display_source.rs).
+[target.'cfg(target_os = "macos")'.dependencies]
 openplay-capture = { workspace = true }

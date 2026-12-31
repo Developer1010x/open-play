@@ -219,6 +219,9 @@ openplay cast       Cast this screen without the window; Ctrl-C stops
   --protocol <p>        openplay, airplay or miracast
   --minutes <n>         Stop after this many minutes (1 to 1440)
   --max-height <n>      Scale the picture down to this height (144 to 4320)
+  --second-screen       "Second Screen": show an extra, empty screen there, not a
+                        copy of this one (OpenPlay receivers; from Linux or a Mac;
+                        the size of the extra screen is the automatic one)
 
 openplay view [address]   Open the Remote View window (VNC, view only)
   --allow-no-password     Tick "Allow a computer with no password" at the start
