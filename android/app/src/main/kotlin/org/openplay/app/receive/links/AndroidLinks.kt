@@ -33,14 +33,28 @@ object AndroidLinks {
     /** The folder inside Downloads (API 29+). */
     const val DOWNLOADS_FOLDER = "OpenPlay"
 
+    /**
+     * Where received files are put on Android [sdk], in words for the screen:
+     * the saving code and the question before it both say this. [shared] is
+     * false where the app has no folder of its own that the person can open.
+     */
+    fun savedIn(sdk: Int, packageName: String, shared: Boolean = true): String = when {
+        sdk >= Build.VERSION_CODES.Q -> "Downloads/$DOWNLOADS_FOLDER"
+        shared -> "this app's folder (Android/data/$packageName/files/Download)"
+        else -> "this app's private storage"
+    }
+
+    /** The line of the files question that says where they go. */
+    fun filesQuestion(savedIn: String) = "Each transfer still asks you first. Files go to $savedIn and are never opened."
+
     /** The exporter for this device's API level. */
     fun exporter(context: Context): ReceivedFiles.Exporter =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaStoreExporter(context.applicationContext)
         } else {
-            val base = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)?.toPath()
-                ?: context.filesDir.toPath().resolve("Received")
-            AppFolderExporter(base, "this app's folder (Android/data/${context.packageName}/files/Download)")
+            val external = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)?.toPath()
+            val base = external ?: context.filesDir.toPath().resolve("Received")
+            AppFolderExporter(base, savedIn(Build.VERSION.SDK_INT, context.packageName, shared = external != null))
         }
 
     /** Text from a sender goes on the clipboard, marked sensitive so the system does not preview it. */
@@ -112,7 +126,7 @@ object AndroidLinks {
      */
     @android.annotation.TargetApi(Build.VERSION_CODES.Q)
     class MediaStoreExporter(private val context: Context) : ReceivedFiles.Exporter {
-        override val where = "Downloads/$DOWNLOADS_FOLDER"
+        override val where = savedIn(Build.VERSION_CODES.Q, context.packageName)
 
         override fun export(transfer: Path, files: List<ReceivedFiles.VerifiedFile>): Int {
             val resolver = context.contentResolver

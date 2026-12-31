@@ -164,6 +164,9 @@ class ReceiverScreen(
         addView(castLayer, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
 
+    /** Where the saving code puts received files on this device. */
+    private val filesSavedIn by lazy { AndroidLinks.exporter(activity).where }
+
     /** The links question on screen: its buttons work only after [QuestionSlot.ARM_AFTER_MS]. */
     private val linksArm = ArmedKey()
 
@@ -304,7 +307,7 @@ class ReceiverScreen(
             name(q.text),
             text("The name is chosen by the sender. This lasts until the cast ends."),
             when (q.ability) {
-                Ability.FILES -> text("Each transfer still asks you first. Files go to Downloads and are never opened.")
+                Ability.FILES -> text(AndroidLinks.filesQuestion(filesSavedIn))
                 Ability.CLIPBOARD -> text(
                     "Text it sends goes on this device's clipboard. Android lets an app read the clipboard only while it is on " +
                         "screen, so text from here goes only when you press Send clipboard.",
