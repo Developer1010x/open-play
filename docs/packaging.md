@@ -1,8 +1,19 @@
 # Packaging and system integration
 
-What lives under `data/` and `flatpak/`, what each file is for, and where to
-install it. Nothing here is installed by `cargo build` — these are for
-distribution packages and for making Wi-Fi Direct work on a developer machine.
+How each package is built, what is in it, what was tried, and the files under `data/`
+that go into it. Nothing here is installed by `cargo build`.
+
+| Package | Built by | Workflow | Tried |
+|---|---|---|---|
+| `openplay_<version>_amd64.deb` | `packaging/build-deb.sh` | `ci.yml`, `nightly.yml`, `release.yml` | Installed and used by hand on Linux |
+| `openplay-<version>-linux-x86_64.tar.gz` | `release.yml` | `release.yml` | The three programs, the README and the licence; it brings no libraries |
+| `OpenPlay-<version>.flatpak` | `flatpak/org.openplay.OpenPlay.yml` | `flatpak.yml` | Installed by the workflow; no cast from it on record |
+| `OpenPlay-<version>-macos-arm64.dmg` | `packaging/build-dmg.sh` | `macos-dmg.yml` | Its `--help` is run by the workflow; no install on a clean Mac on record |
+| `OpenPlay-<version>-windows-x64-setup.exe` | `packaging/windows/build-installer.ps1` | `windows-installer.yml` | Installed on one Windows 10 PC |
+| `OpenPlay-<version>-android-phone.apk`, `-board.apk` | Gradle, in `android/` | `android-app.yml` | See [android/README.md](../android/README.md) |
+
+The Flatpak, the `.dmg` and the Windows installer were built in the release dry runs
+of 31 December 2026. Built is not the same as tried. How they are published is in [releasing.md](releasing.md).
 
 ## `data/`
 
@@ -12,8 +23,8 @@ distribution packages and for making Wi-Fi Direct work on a developer machine.
 | `org.openplay.OpenPlay.Receiver.desktop` | `/usr/share/applications/` | Desktop entry for `openplay-receiver`, the receive-only app |
 | `org.openplay.OpenPlay.metainfo.xml` | `/usr/share/metainfo/` | AppStream metadata for software centres |
 | `icons/hicolor/scalable/apps/org.openplay.OpenPlay.svg` | `/usr/share/icons/hicolor/scalable/apps/` | Application icon |
-| `dbus/org.openplay.wpa.conf` | `/etc/dbus-1/system.d/` | D-Bus policy for wpa_supplicant access |
-
+| `dbus/org.openplay.wpa.conf` | `/usr/share/dbus-1/system.d/` (`.deb`), or `/etc/dbus-1/system.d/` by hand | D-Bus policy for wpa_supplicant access |
+| `autostart/org.openplay.OpenPlay.Receiver.desktop` | `/usr/share/doc/openplay/examples/autostart/` (`.deb`) | An example for meeting-room screens: an administrator copies it to `/etc/xdg/autostart` |
 
 The first desktop entry launches `openplay`, the PC app, which can share and
 receive. The second launches `openplay-receiver`, which only receives. It is
@@ -62,36 +73,46 @@ there is no polkit rule. The `.deb` installs the policy to
 MICE (both devices on the same network) needs none of this. It is only Wi-Fi
 Direct that requires D-Bus access.
 
+## Debian package
+
+```bash
+cargo build --release
+packaging/build-deb.sh dist
+```
+
+The script takes the version from `[workspace.package]` in `Cargo.toml`. Library
+dependencies come from `dpkg-shlibdeps`; the GStreamer plugins and the GUI libraries
+are listed by hand, because they are loaded at run time and that tool cannot see them.
+If `scripts/build-uxplay` was run first, UxPlay goes into the package with its licence
+and a source offer. The release and CI jobs do not run it, so their `.deb` has no
+UxPlay.
+
+The `.deb` is built on Ubuntu 24.04 and is for that release and newer.
+
 ## Flatpak
 
 `flatpak/org.openplay.OpenPlay.yml` targets the GNOME 47 runtime with the
-`rust-stable` SDK extension and would install both binaries plus the desktop
-entry, metainfo and icon.
+`rust-stable` SDK extension. It installs the three programs, both desktop entries, the
+metainfo and the icon.
 
-**It has never been built.** `flatpak-builder` is not installed on the machine
-this was written on, so nothing below has run. What changed: the old blocker
-(`cargo --offline` with no crate sources) is addressed. The manifest now lists
-`cargo-sources.json`, which `scripts/flatpak-sources` generates from
-`Cargo.lock` with `flatpak-cargo-generator.py` (pinned to a commit and a SHA-256).
-The generator was run against the real `Cargo.lock` and produced 580 crate
-archives (~320 KB); it is gitignored and regenerated before every build, so it
-cannot drift. The manifest also builds x264 and the x264 element of
-gst-plugins-ugly 1.24.10, because the GNOME runtime ships no H.264 encoder.
+**Status:** `flatpak.yml` builds the bundle, installs it, and fails if `webrtcbin`,
+`nice`, `x264enc`, `rtph264pay`, `opusenc` or `pipewiresrc` is missing inside the
+sandbox. It passed in the release dry runs of 31 December 2026. No cast to or from the
+Flatpak is on record.
 
-Not known, and the CI step below checks it: whether the GNOME 47 runtime ships
-`webrtcbin` and the `nice` plugin, whether the runtime's GStreamer is 1.24.10-
-compatible with the ugly plugin built here, whether the SDK has `nasm` for x264,
-and whether anything decodes H.264 (`avdec_h264` lives in the separate
-`org.freedesktop.Platform.ffmpeg-full` extension, which is not declared yet; the
-receiver may fall back to VA-API only). GNOME 47 is also past its support
-window; moving to a newer runtime is a one-line change once a build is green.
+- The build is offline. `scripts/flatpak-sources` writes `cargo-sources.json` from
+  `Cargo.lock`; the file is ignored by git and made again before every build.
+- The manifest builds x264 and the x264 element of gst-plugins-ugly 1.24.10, because
+  the GNOME runtime ships no H.264 encoder.
+- Not checked: whether anything in the sandbox decodes H.264 on a computer with no
+  hardware decoder. `avdec_h264` lives in the `org.freedesktop.Platform.ffmpeg-full`
+  extension, which the manifest does not declare.
+- GNOME 47 is an old runtime. A newer one brings another GStreamer, and the ugly
+  plugin built here must match it.
 
-To build the bundle: `.github/workflows/flatpak.yml` (Actions, *Flatpak*, *Run
-workflow*, or `gh workflow run flatpak.yml --ref <branch>`). It generates the
-sources, runs `flatpak-builder`, writes `OpenPlay-<version>.flatpak` and its
-`.sha256`, installs it, and fails if `webrtcbin`, `nice`, `x264enc`,
-`rtph264pay`, `opusenc` or `pipewiresrc` is missing inside the sandbox. A release
-tag also runs it, through `workflow_call` from `release.yml`.
+To build the bundle on GitHub: Actions, *Flatpak*, *Run workflow*, or
+`gh workflow run flatpak.yml --ref <branch>`. A release tag runs it too, through
+`workflow_call` from `release.yml`.
 
 Locally:
 
@@ -100,34 +121,23 @@ scripts/flatpak-sources
 flatpak-builder --user --install --force-clean --install-deps-from=flathub build flatpak/org.openplay.OpenPlay.yml
 ```
 
-It is not published to any remote.
+It is not on Flathub or any other remote; the file is attached to a release.
 
-### Known limitations, once it does build
+### Known limitations
 
 **Wi-Fi Direct will not work under Flatpak.** Nothing grants access to
 `fi.w1.wpa_supplicant1` on the system bus. `--system-talk-name=fi.w1.wpa_supplicant1`
 would be required, and it is a broad permission worth thinking about before
 granting. MICE and AirPlay are unaffected.
 
-**GStreamer plugins come from the runtime.** The manifest builds no GStreamer
-modules of its own, so the available elements are whatever
-`org.gnome.Platform//47` ships. Hardware encoders needing a plugin outside the
-runtime, or driver access beyond `--device=dri`, may not be found — expect the
-x264 fallback more often than on a host build.
-
-That caveat bites hardest on WebRTC. `webrtcbin` needs the `nice` plugin from
-libnice, which is a separate package from `gst-plugins-bad` on every
-distribution and should not be assumed present in the runtime. Absent it,
-`webrtcbin` constructs and then refuses every pad request, so casts fail with no
-useful error. Check inside the sandbox before concluding the app is broken:
+**Most GStreamer plugins come from the runtime.** Only `x264enc` is built by the
+manifest. A hardware encoder that needs a plugin outside the runtime, or a driver
+beyond `--device=dri`, may not be found, so expect x264 more often than on a normal
+install. To see what is there:
 
 ```bash
 flatpak run --command=gst-inspect-1.0 org.openplay.OpenPlay nice
 ```
-
-If that finds nothing, the manifest needs a libnice module built with its
-GStreamer plugin enabled. See
-[install.md](install.md#the-nice-plugin-specifically).
 
 Screen capture should work: `--socket=wayland` plus the portal access every
 sandbox has by default lets `ashpd` reach the XDG Desktop Portal, the same path
@@ -136,7 +146,7 @@ used outside the sandbox. The manifest asks for no
 reachable by default.
 
 The manifest requests `--socket=pulseaudio`, for sharing and playing computer
-sound. The Flatpak build has not been run with sound.
+sound. No run of the Flatpak with sound is on record.
 
 ## CI artifacts
 
@@ -144,24 +154,22 @@ sound. The Flatpak build has not been run with sound.
 commit) and keeps the `.deb`, tarball and `SHA256SUMS` as a workflow artifact for
 14 days. It is not a release. See [releasing.md](releasing.md).
 
-The `Build Release` job uploads `openplay-sender` and `openplay-receiver` as a
-GitHub Actions artifact named `openplay-binaries`. These are unsigned Linux
-build outputs for convenience, not a release channel.
+The `Build Release` job of `ci.yml` uploads `openplay`, `openplay-sender` and
+`openplay-receiver` as `openplay-binaries`, and the package as `openplay-deb`. These
+are unsigned Linux build outputs, not a release channel.
 
-## macOS `.dmg` (UNTESTED)
+<a id="macos-dmg-untested"></a>
+
+## macOS `.dmg`
 
 `packaging/build-dmg.sh` builds `OpenPlay.app` and
-`dist/OpenPlay-<version>-macos-<arch>.dmg`. `.github/workflows/macos-dmg.yml` runs
-it on `macos-15`, by hand or from `release.yml` for a tag, and uploads the `.dmg`
-and a log as a workflow artifact. It publishes nothing itself; a tag's release
-attaches the `.dmg` (docs/releasing.md).
+`dist/OpenPlay-<version>-macos-<arch>.dmg`. `macos-dmg.yml` runs it on `macos-15`, by
+hand or from `release.yml`, and uploads the `.dmg` and a log as a workflow artifact.
+The app needs macOS 13 or newer, and the published file is for Apple Silicon only.
 
-**Status, plainly:** the workflow has run green on `macos-15`: the Rust build,
-the bundling, the ad-hoc signing and a smoke check that `openplay --help` starts
-with a scrubbed environment all passed. It is not known to work until a person
-has installed the `.dmg` on a clean Mac and seen a cast. The smoke check only
-proves that no library still points at `/opt/homebrew` or `/usr/local`; it is
-not a cast.
+**Status:** the workflow builds it, signs it ad hoc and runs `openplay --help` with an
+emptied environment. That proves that no library still points at `/opt/homebrew` or
+`/usr/local`. It is not a cast, and no install on a clean Mac is on record.
 
 How it works, and why this way:
 
@@ -182,29 +190,28 @@ How it works, and why this way:
   binary whose signature `install_name_tool` broke. It is not Developer ID signed
   and not notarised, so Gatekeeper blocks it; the user steps are in the README.
 
-Open risks, none of them answered yet:
+Open points:
 
-- `cargo build --release` of `openplay-pipeline`, `-sender`, `-receiver` and
-  `-app` on macOS has never run; CI only runs `cargo check` there.
-- Screen capture on macOS is untested (CLAUDE.md), and the app needs the Screen
-  Recording permission, which macOS asks for on first capture.
+- The app needs the Screen Recording permission, which macOS asks for at the first
+  capture, and the local network permission.
 - Homebrew paths are per formula: the `nice` plugin comes from the separate
-  `libnice-gstreamer` formula, and the script resolves every plugin from the
-  keg it lives in.
-- Local-network and Bonjour permission prompts are untried.
-- Only the runner's architecture (arm64 on `macos-15`) is built.
+  `libnice-gstreamer` formula, and the script takes every plugin from the keg it
+  lives in.
+- The script builds for the machine it runs on, and the workflow has Apple Silicon
+  runners only.
 
-## Windows installer (UNTESTED)
+<a id="windows-installer-untested"></a>
 
-**Status, plainly:** this installer has never been built, never been run, and
-never been installed on a clean Windows 11 machine by a person. It is unsigned.
-Nothing here says a cast works on Windows. The card is only done when it
-installs on a clean Windows 11 machine and shows a cast.
+## Windows installer
+
+**Status:** the workflow builds the installer, installs it silently, starts
+`openplay.exe --help` from it and removes it. A person has installed it on one Windows
+10 PC. It is not signed.
 
 Files: `packaging/windows/openplay.iss` (Inno Setup script),
 `packaging/windows/build-installer.ps1` (stage, compile, smoke test, checksum)
-and `.github/workflows/windows-installer.yml` (manual dry run only, publishes
-nothing). Run the dry run with:
+and `.github/workflows/windows-installer.yml` (by hand, or called by `release.yml`;
+publishes nothing itself). Run it alone with:
 
 ```bash
 gh workflow run windows-installer.yml
@@ -249,8 +256,7 @@ videoconvertscale audioconvert audioresample playback typefindfunctions rtp
 rtpmanager webrtc dtls srtp nice opus x264 videoparsersbad udp tcp sctp`
 (`sctp` carries the data channels of protocol 3); optional
 (warns) `libav d3d11 mediafoundation nvcodec wasapi wasapi2` and a few
-helpers. Whether the official installer ships `gstnice.dll` is checked by the
-build, not assumed. Every DLL is copied rather than a traced subset, so the
+helpers. Every DLL is copied rather than a traced subset, so the
 installer is large; pruning it is a later step.
 
 ### What the installer does
@@ -262,21 +268,20 @@ Windows Firewall rules for the two executables on the **Private** profile only,
 removed on uninstall. Receiving needs inbound TCP 7290 and mDNS; without the
 rule Windows asks the first time the receiver starts.
 
-### Open risks (decided by the first dry runs)
+### Open points
 
-- **Settled: the GStreamer-dependent crates compile on Windows.** The installer
-  dry run built them in release mode (#134), and CI's `Windows build and test`
-  job builds every crate and runs all the tests. `aws-lc-sys` may want NASM and
-  `gstreamer-rs` needs `pkg-config`; this workflow installs both if missing.
-- **Screen capture on Windows is untested** (`d3d11screencapturesrc`). The
-  installer can succeed and a cast still show nothing.
-- **Linux-only parts are absent**: Miracast Wi-Fi Direct, PipeWire capture, and
-  computer-sound capture. AirPlay and Miracast are video only anyway.
+- **No cast from Windows is on record.** `d3d11screencapturesrc` captures the screen,
+  and no test covers it. A Windows PC has shown a cast from Linux once (26 December
+  2026).
+- **Not on Windows**: Miracast over Wi-Fi Direct, "Sound Only" and "Second Screen".
+  "Share sound too" is there and was never run on Windows by a person.
+- **The NekoDrop plugin is not in the installer.** `pack-nekodrop-plugin.ps1` packs it,
+  see [packaging/windows/README.md](../packaging/windows/README.md).
 - **No icon, and a console window for a moment.** There is no `.ico` in `data/`.
   The binaries are console programs, so that `openplay cast` can ask for the code
   in a terminal; started from the Start menu they close their console window as
   they start, so it may be seen briefly.
-- **Unsigned.** SmartScreen warns on download and run; see the README.
+- **Not signed.** SmartScreen warns on download and run.
 - **Licensing of the bundle.** OpenPlay is GPL-3.0-or-later; the bundle adds
   GStreamer (LGPL) and GPL plugins (x264). `THIRD-PARTY.txt` and the GStreamer
   licence texts are included; whether that satisfies the source-offer duty is for
@@ -285,10 +290,7 @@ rule Windows asks the first time the receiver starts.
 
 ## Not yet packaged
 
-Homebrew, Winget and AUR are listed as areas where help is useful in
-[contributing.md](contributing.md). The macOS `.dmg` and the Windows installer above are dry runs that have
-been built in CI but not installed on a clean machine or shown a cast, see
-[install.md](install.md).
+Homebrew, Winget and AUR. Help is welcome, see [contributing.md](contributing.md).
 
 Whatever the format, a package must pull in the **`nice` GStreamer plugin**
 alongside the other plugins, or every OpenPlay cast fails on a machine that
