@@ -57,6 +57,9 @@ const STATUS_AWAITING_CONSENT: &str = "Waiting for Allow to be pressed on the re
 const STATUS_ENTER_CODE: &str = "Type the code shown on the receiver";
 const STATUS_CHECKING_CODE: &str = "Checking the code...";
 const STATUS_STREAMING: &str = "Casting";
+/// The screen gave no picture for a while, so nothing could be offered to the
+/// receiver. The cast goes on waiting: a picture may still come, and Stop works.
+const STATUS_NO_PICTURE: &str = "No picture of this computer's screen yet...";
 /// Quick Send without a cast: nothing is cast, so the card must not say so.
 const STATUS_FILES_CONNECTED: &str = "Connected, for files only";
 const STATUS_RECONNECTING: &str = "Connection lost — reconnecting...";
@@ -515,6 +518,7 @@ mod tests {
             STATUS_ENTER_CODE,
             STATUS_CHECKING_CODE,
             STATUS_STREAMING,
+            STATUS_NO_PICTURE,
             STATUS_FILES_CONNECTED,
             STATUS_RECONNECTING,
         ] {

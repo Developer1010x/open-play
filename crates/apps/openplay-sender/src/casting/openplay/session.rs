@@ -154,6 +154,9 @@ pub(super) async fn run_openplay_pipeline(
         target
             .is_reach()
             .then(|| std::time::Instant::now() + DIRECT_LIMIT),
+        pipeline
+            .is_screen()
+            .then(|| std::time::Instant::now() + FIRST_PICTURE_LIMIT),
     )
     .await;
     control.set_stats(None);
@@ -367,6 +370,11 @@ impl Media {
         matches!(self, Media::Sound(_))
     }
 
+    /// A cast with a picture.
+    fn is_screen(&self) -> bool {
+        matches!(self, Media::Screen(_))
+    }
+
     /// Quick Send without a cast: the session lasts as long as its files.
     fn is_files(&self) -> bool {
         matches!(self, Media::Files(_))
@@ -404,7 +412,15 @@ fn lost_before_media(is_sound: bool, media_flowed: bool) -> bool {
 /// How long a dropped media link may take to come back before the cast is given up.
 const LINK_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// How long a screen cast may take to make its offer before the person is
+/// told that no picture comes. The offer needs the first encoded picture, which
+/// normally takes well under a second (0.2 to 0.4 s on a Mac, 31 December 2026).
+const FIRST_PICTURE_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Passes SDP and ICE both ways till the cast ends.
+///
+/// `first_picture_by`: when to say that the screen gives no picture, for a
+/// cast with a picture. Nothing is given up then: the wait goes on.
 ///
 /// It runs only once the receiver has let us in, so a `BitrateHint` seen here
 /// comes from the receiver we are casting to, after approval. One that comes
@@ -424,6 +440,7 @@ async fn drive_session(
     status: &mpsc::UnboundedSender<&'static str>,
     // Reach only: when to give up on a direct connection. `None` once there is one.
     mut direct_by: Option<std::time::Instant>,
+    mut first_picture_by: Option<std::time::Instant>,
 ) -> anyhow::Result<SessionOutcome> {
     let Connection {
         outgoing, incoming, ..
@@ -473,6 +490,7 @@ async fn drive_session(
                             warn!(?kind, "Sender produced a description that is not an offer");
                             continue;
                         }
+                        first_picture_by = None;
                         if outgoing.send(SignalingMessage::SdpOffer { sdp }).await.is_err() {
                             return lost("Receiver closed the connection");
                         }
@@ -626,6 +644,16 @@ async fn drive_session(
                 if dropped_at.is_some_and(|at| at.elapsed() >= LINK_GRACE) {
                     return lost("Media session disconnected");
                 }
+                // Without a first picture there is no offer, and without this
+                // the cast would wait in silence.
+                if first_picture_by.is_some_and(|by| std::time::Instant::now() >= by) {
+                    first_picture_by = None;
+                    warn!(
+                        waited_s = FIRST_PICTURE_LIMIT.as_secs(),
+                        "The screen capture gave no picture, so no offer was made yet"
+                    );
+                    let _ = status.send(STATUS_NO_PICTURE);
+                }
                 // No picture and no sound: no figures to show.
                 if !pipeline.is_files() {
                     control.set_stats(Some(meter.sample()));
@@ -719,6 +747,93 @@ mod tests {
         assert!(!lost_before_media(true, true));
         assert!(!lost_before_media(false, false), "video is left alone");
         assert!(!lost_before_media(false, true));
+    }
+
+    /// A screen that never gives a picture, as a Mac's extra display did to
+    /// GStreamer's own source: no offer can be made. The person must be told,
+    /// in words that do not end the cast, and Stop must still end it at once.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_cast_with_no_picture_says_so_and_still_stops_at_once() {
+        use gst::prelude::Cast as _;
+
+        gst::init().expect("GStreamer init");
+        let silent = gstreamer_app::AppSrc::builder()
+            .is_live(true)
+            .format(gst::Format::Time)
+            .build();
+        let screen = SenderPipeline::with_source(
+            silent.upcast(),
+            &sound_only_capture_config(30),
+            EncoderType::X264,
+            2_000,
+        )
+        .expect("sender pipeline");
+        let pipeline = Media::Screen(screen);
+        let (webrtc_tx, mut webrtc_rx) = mpsc::unbounded_channel();
+        let peer = WebRtcPeer::new(pipeline.webrtcbin(), Role::Offerer, webrtc_tx);
+        pipeline.start().expect("start the sender");
+
+        let control = CastControl::new(None);
+        let (outgoing, mut to_receiver) = mpsc::channel(64);
+        let (_from_receiver, incoming) = mpsc::channel(64);
+        let mut connection = Connection {
+            outgoing,
+            incoming,
+            fingerprint: "aabb".to_string(),
+        };
+        let (status, mut status_rx) = mpsc::unbounded_channel();
+        let mut meter = StatsMeter::new(pipeline.counters(), pipeline.label());
+        let mut files = FileSender::new(false, &control);
+        let mut clipboard = ClipboardSharer::new(false);
+        let mut link = LinkSharer::new(false);
+
+        let stopper = control.clone();
+        let watch = tokio::spawn(async move {
+            // The notice comes first, and only then is Stop pressed.
+            let said = tokio::time::timeout(DEADLINE, status_rx.recv()).await;
+            let asked = Instant::now();
+            stopper.stop();
+            (said, asked)
+        });
+        let outcome = tokio::time::timeout(
+            DEADLINE,
+            drive_session(
+                &pipeline,
+                &peer,
+                2_000,
+                &mut connection,
+                &mut webrtc_rx,
+                &mut meter,
+                &mut files,
+                &mut clipboard,
+                &mut link,
+                &control,
+                &status,
+                None,
+                Some(Instant::now() + Duration::from_secs(1)),
+            ),
+        )
+        .await
+        .expect("the session did not return after Stop");
+        let returned = Instant::now();
+        let (said, asked) = watch.await.unwrap();
+
+        assert_eq!(said.expect("no notice was given"), Some(STATUS_NO_PICTURE));
+        let error = outcome.expect_err("a stopped cast is an error to its caller");
+        assert!(error.to_string().contains("stopped by user"), "{error}");
+        assert!(
+            returned.duration_since(asked) < Duration::from_secs(2),
+            "Stop took {:?}",
+            returned.duration_since(asked)
+        );
+        // Nothing but pings went to the receiver: there was no offer to send.
+        while let Ok(message) = to_receiver.try_recv() {
+            assert!(
+                matches!(message, SignalingMessage::Ping { .. }),
+                "{message:?}"
+            );
+        }
+        pipeline.stop().expect("stop the sender");
     }
 
     fn settings(files_only: bool) -> CastSettings {
@@ -870,6 +985,7 @@ mod tests {
                 &mut link,
                 &self.control,
                 &self.status,
+                None,
                 None,
             );
             tokio::pin!(session);
