@@ -3548,6 +3548,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "openplay-ipp"
+version = "0.3.0-beta"
+dependencies = [
+ "httparse",
+ "mdns-sd",
+ "openplay-abilities",
+ "rand 0.8.8",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "openplay-local-send"
 version = "0.3.0-beta"
 dependencies = [
