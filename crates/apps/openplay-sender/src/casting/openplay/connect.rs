@@ -35,6 +35,9 @@ pub(super) async fn connect_to_receiver(target: &OpenPlayTarget) -> anyhow::Resu
     }
 
     let mut last_error = None;
+    // What answered, but is not the receiver. It says more than a later address
+    // that is silent.
+    let mut another = None;
     for addr in &target.addrs {
         let url = match Url::parse(&format!("wss://{addr}")) {
             Ok(u) => u,
@@ -74,7 +77,12 @@ pub(super) async fn connect_to_receiver(target: &OpenPlayTarget) -> anyhow::Resu
             }
             Ok(Err(e)) => {
                 info!(%addr, %e, "Receiver did not answer on this address");
-                last_error = Some(format!("{addr}: {e}"));
+                let why = format!("{addr}: {e}");
+                if why.contains("fingerprint mismatch") {
+                    another = Some(why);
+                } else {
+                    last_error = Some(why);
+                }
             }
             Err(_) => {
                 info!(%addr, "Timed out on this address");
@@ -85,7 +93,9 @@ pub(super) async fn connect_to_receiver(target: &OpenPlayTarget) -> anyhow::Resu
 
     Err(anyhow::anyhow!(
         "Could not reach the receiver on any advertised address ({})",
-        last_error.unwrap_or_else(|| "no addresses tried".to_string())
+        another
+            .or(last_error)
+            .unwrap_or_else(|| "no addresses tried".to_string())
     ))
 }
 
@@ -140,6 +150,34 @@ mod tests {
             .expect("fall past the dead address and reach the live one");
         drop(connected);
         server_task.abort();
+    }
+
+    /// Something that answers with another certificate is told as that, also when a
+    /// later address does not answer at all.
+    #[tokio::test]
+    async fn another_certificate_is_told_and_not_hidden_by_a_later_timeout() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let certs = CertificateManager::load_or_generate(dir.path()).expect("a certificate");
+        let server = SignalingServer::bind(
+            SocketAddr::from(([127, 0, 0, 1], 0)),
+            certs.server_config().expect("build a ServerConfig"),
+        )
+        .await
+        .expect("bind an ephemeral loopback port");
+        let other = server.local_addr().expect("the bound port");
+        let (inbox_tx, _inbox) = mpsc::channel::<IncomingMessage>(8);
+        let server_task = tokio::spawn(server.run(inbox_tx));
+
+        let target = OpenPlayTarget {
+            addrs: vec![other, SocketAddr::from(([127, 0, 0, 1], 1))],
+            fingerprint: Some("ab".repeat(32)),
+        };
+        let told = connect_to_receiver(&target).await.err().expect("not it");
+        server_task.abort();
+        assert!(
+            told.to_string().contains("fingerprint mismatch"),
+            "got: {told}"
+        );
     }
 
     /// When no address is reachable, the error must say what was tried.

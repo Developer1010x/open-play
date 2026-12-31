@@ -4,7 +4,7 @@
 
 use openplay_ui::{Action, Shell};
 
-use super::options::Quality;
+use super::options::{self, Quality};
 use super::SenderApp;
 
 /// What "Start or stop casting" does now.
@@ -24,9 +24,9 @@ fn start_or_stop(selected: Option<&str>, running: &[&str]) -> StartStop {
             Some(index) => StartStop::Stop(index),
             None => StartStop::Start,
         },
-        (None, []) => StartStop::Ask("Select a receiver first"),
+        (None, []) => StartStop::Ask("Choose a screen first."),
         (None, [_]) => StartStop::Stop(0),
-        (None, _) => StartStop::Ask("Select which cast to stop"),
+        (None, _) => StartStop::Ask("Choose the screen you want to stop sharing to."),
     }
 }
 
@@ -63,11 +63,11 @@ impl SenderApp {
             Action::ToggleSound => {
                 self.set_shares_sound(!self.share_audio);
                 self.status = if !openplay_pipeline::system_audio_supported() {
-                    "Sharing computer sound is not built for this system yet"
+                    options::NO_SOUND_HERE
                 } else if self.share_audio {
-                    "The next cast shares the computer's sound"
+                    "The next time you share, the sound goes too."
                 } else {
-                    "The next cast is without the computer's sound"
+                    "The next time you share, the sound stays here."
                 }
                 .to_string();
             }
@@ -141,6 +141,11 @@ impl SenderApp {
         self.config.do_not_disturb_while_casting = pause;
     }
 
+    /// Whether "Not listed?" is open.
+    pub fn dialog_is_open(&self) -> bool {
+        self.show_add || self.reach.is_open()
+    }
+
     /// The shortcuts of this window's own shell.
     pub(super) fn shell_actions(&mut self, ctx: &egui::Context) {
         let typing = self.wants_code();
@@ -158,11 +163,10 @@ impl SenderApp {
         }
     }
 
-    pub(super) fn settings_button(&mut self, ui: &mut egui::Ui) {
+    /// The "More" menu of the sending-only program.
+    pub(super) fn more_menu(&mut self, ui: &mut egui::Ui) {
         if let Some(shell) = &mut self.shell {
-            if ui.button("Settings").clicked() {
-                shell.open_settings();
-            }
+            ui.menu_button("More", |ui| shell.menu_items(ui));
         }
     }
 }

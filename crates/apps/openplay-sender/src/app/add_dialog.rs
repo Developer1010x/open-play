@@ -1,5 +1,5 @@
-//! The "Add a receiver" dialog: a receiver typed in by address and port, for
-//! any of the three protocols.
+//! The "Not listed?" dialog, first half: a receiver typed in by address and port,
+//! for any of the three protocols. The other half is `reach_dialog`.
 use std::net::IpAddr;
 use std::str::FromStr;
 
@@ -7,62 +7,102 @@ use egui::{RichText, Vec2};
 use openplay_ui as theme;
 use tracing::info;
 
-use super::SenderApp;
+use super::{errors, SenderApp};
 use crate::receiver_list::{DiscoveredReceiver, Protocol};
+
+/// The title both halves of the dialog have.
+pub(super) const TITLE: &str = "Not listed?";
+
+/// The two ways to a screen that is not in the list. Gives the one just pressed:
+/// `true` for the other network.
+pub(super) fn way(ui: &mut egui::Ui, other_network: bool) -> Option<bool> {
+    let mut pressed = None;
+    ui.label("Where is the other screen?");
+    ui.horizontal_wrapped(|ui| {
+        for (value, label) in [(false, "On this network"), (true, "On another network")] {
+            if ui.selectable_label(other_network == value, label).clicked() {
+                pressed = Some(value);
+            }
+        }
+    });
+    ui.separator();
+    pressed
+}
+
+/// A box to type in, under its name. Returns whether Enter was pressed in it.
+pub(super) fn field(ui: &mut egui::Ui, name: &str, text: &mut String, hint: &str) -> bool {
+    let label = ui.label(name);
+    let edit = egui::TextEdit::singleline(text)
+        .hint_text(hint)
+        .margin(egui::Margin::symmetric(8.0, 4.0))
+        .vertical_align(egui::Align::Center)
+        .desired_width(f32::INFINITY)
+        .min_size(theme::touch_size(ui, Vec2::ZERO));
+    let response = ui.add(edit).labelled_by(label.id);
+    response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+}
 
 impl SenderApp {
     pub(super) fn add_dialog(&mut self, ctx: &egui::Context) {
         let mut open = true;
-        egui::Window::new("Add a receiver")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .open(&mut open)
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
+        let mut entered = false;
+        let pressed = theme::dialog(ctx, TITLE, &mut open, "Add", |ui| {
+            if way(ui, false) == Some(true) {
+                self.show_add = false;
+                self.reach.open(&self.config);
+            }
+            ui.label(
+                "Press Start receiving on the other device. Its address is under Not \
+                     listed there? on its screen.",
+            );
+            let (name, hint) = if self.typing_mac() {
+                ("MAC address", "aa:bb:cc:dd:ee:ff")
+            } else {
+                ("Address", "192.168.1.20")
+            };
+            entered |= field(ui, name, &mut self.add_address, hint);
+            entered |= field(ui, "Name", &mut self.add_name, "optional");
+            ui.collapsing("More", |ui| {
+                ui.label("What does the other device have?");
+                ui.horizontal_wrapped(|ui| {
                     for (protocol, port) in [
                         (Protocol::OpenPlay, DEFAULT_PORT),
                         (Protocol::AirPlay, DEFAULT_AIRPLAY_PORT),
                         (Protocol::Miracast, DEFAULT_MIRACAST_PORT),
                     ] {
+                        let label = protocol.label();
                         if ui
-                            .selectable_value(&mut self.add_protocol, protocol, protocol.label())
+                            .selectable_value(&mut self.add_protocol, protocol, label)
                             .clicked()
                         {
                             self.add_port = port.to_string();
                         }
                     }
                 });
-
-                let p2p = self.add_protocol == Protocol::Miracast && self.add_p2p;
                 if self.add_protocol == Protocol::Miracast {
                     ui.checkbox(&mut self.add_p2p, "Wi-Fi Direct (MAC address)");
                 }
-                egui::Grid::new("add").num_columns(2).show(ui, |ui| {
-                    ui.label("Name");
-                    ui.add(egui::TextEdit::singleline(&mut self.add_name).hint_text("optional"));
-                    ui.end_row();
-                    ui.label(if p2p { "MAC address" } else { "IP address" });
-                    ui.text_edit_singleline(&mut self.add_address);
-                    ui.end_row();
-                    // Wi-Fi Direct has no port, as the sink has no address till the P2P
-                    // group is formed.
-                    if !p2p {
-                        ui.label("Port");
-                        ui.text_edit_singleline(&mut self.add_port);
-                        ui.end_row();
-                    }
-                });
-
-                if let Some(error) = self.add_error {
-                    ui.label(RichText::new(error).color(theme::DANGER));
-                }
-                let add = theme::touch_size(ui, Vec2::new(100.0, 32.0));
-                if theme::primary_button(ui, "Add", theme::ACCENT, add, true).clicked() {
-                    self.add_manual();
+                // Wi-Fi Direct has no port, as the sink has no address till the P2P
+                // group is formed.
+                if !self.typing_mac() {
+                    entered |= field(ui, "Port", &mut self.add_port, "");
                 }
             });
+
+            if let Some(error) = self.add_error {
+                ui.label(RichText::new(errors::line(error)).color(theme::DANGER));
+            }
+            true
+        });
+        if pressed || entered {
+            self.add_manual();
+        }
         self.show_add &= open;
+    }
+
+    /// Whether the address asked for is a MAC address.
+    fn typing_mac(&self) -> bool {
+        self.add_protocol == Protocol::Miracast && self.add_p2p
     }
 
     /// Adds what is typed in the dialog. If something is wrong, the dialog stays
@@ -78,7 +118,7 @@ impl SenderApp {
             self.add_name.trim().to_string()
         };
 
-        let receiver = if self.add_protocol == Protocol::Miracast && self.add_p2p {
+        let receiver = if self.typing_mac() {
             if address.len() < 11 || !address.contains(':') {
                 self.add_error = Some("Invalid MAC address");
                 return;
@@ -97,8 +137,14 @@ impl SenderApp {
         };
 
         info!(key = %receiver.key(), "Added a receiver by hand");
-        self.add_receiver(receiver);
+        let key = receiver.key();
+        if !self.add_receiver(receiver) {
+            self.add_error = Some("The list is full");
+            return;
+        }
         self.save_remembered();
+        // It was typed to be shared to, so it is the one chosen.
+        self.select_receiver(&key);
         self.show_add = false;
         self.add_name.clear();
         self.add_address.clear();
@@ -135,6 +181,23 @@ fn parse_port(raw: &str) -> Option<u16> {
 mod tests {
     use super::*;
     use crate::receiver_list::{MiracastMode, MiracastReceiver};
+
+    #[test]
+    fn a_full_list_is_said_and_what_was_typed_stays() {
+        let made_up = crate::app::MadeUp {
+            screens: 64,
+            not_listed: true,
+            ..Default::default()
+        };
+        let mut app = SenderApp::made_up(openplay_common::AppConfig::default(), &made_up);
+        app.add_address = "192.0.2.77".into();
+        app.add_manual();
+        assert!(app.show_add, "it closed as if the screen was added");
+        assert!(app
+            .add_error
+            .is_some_and(|e| errors::line(e).contains("full")));
+        assert_eq!(app.add_address, "192.0.2.77");
+    }
 
     #[test]
     fn parses_ordinary_ports() {

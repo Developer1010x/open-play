@@ -19,7 +19,8 @@ use openplay_ui as theme;
 use tokio::runtime::Handle;
 use tracing::{info, warn};
 
-use crate::local_send_question::QuestionWindow;
+use super::errors;
+use super::local_send_question::QuestionWindow;
 
 /// The token's file, in the local data folder.
 const TOKEN_FILE: &str = "local-send-token";
@@ -103,7 +104,8 @@ impl LocalSend {
         Self::in_folder(ctx, runtime, config, config_path, local_data_dir())
     }
 
-    fn in_folder(
+    /// [`Self::new`] with its files in `folder`.
+    pub(crate) fn in_folder(
         ctx: &egui::Context,
         runtime: Handle,
         config: &AppConfig,
@@ -368,8 +370,8 @@ impl LocalSend {
         else {
             return;
         };
-        ui.horizontal(|ui| {
-            ui.spinner();
+        ui.horizontal_wrapped(|ui| {
+            ui.add(egui::Spinner::new().size(20.0));
             ui.label(
                 RichText::new(format!(
                     "Quick Send: taking files from a program, {} of {}",
@@ -402,14 +404,23 @@ impl LocalSend {
         }
         ui.label(
             RichText::new(
-                "A program with the token below can see the names of the OpenPlay receivers on \
-                 this network, and ask to send them files. OpenPlay asks you each time and sends \
+                "A program with the token below can see the names of the screens with OpenPlay \
+                 on this network, and ask to send them files. OpenPlay asks you each time and sends \
                  nothing until you press Send. Give the token only to a program you trust.",
             )
             .color(theme::MUTED),
         );
         if let Some(problem) = &self.problem {
-            ui.label(RichText::new(problem).color(theme::DANGER));
+            let problem = errors::programs(problem);
+            ui.label(RichText::new(&problem.what).color(theme::DANGER));
+            ui.label(&problem.next);
+            ui.collapsing("Details", |ui| {
+                ui.label(
+                    RichText::new(problem.details.unwrap_or_default())
+                        .small()
+                        .color(theme::MUTED),
+                );
+            });
         }
         if let Some(token) = &self.token {
             ui.label(format!("On this computer only, port {}", self.port));
@@ -430,7 +441,7 @@ impl LocalSend {
         ui.horizontal_wrapped(|ui| {
             if let Some(token) = &self.token {
                 let label = if self.token_shown { "Hide" } else { "Show" };
-                if ui.add_enabled(!casting, egui::Button::new(label)).clicked() {
+                if theme::small_button(ui, label, !casting).clicked() {
                     self.token_shown = !self.token_shown;
                 }
                 if ui.button("Copy").clicked() && theme::clipboard_free(ui.ctx()) {

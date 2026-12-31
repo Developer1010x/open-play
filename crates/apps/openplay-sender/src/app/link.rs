@@ -176,6 +176,13 @@ fn link_question(
     answer
 }
 
+/// The casting code's sentences on Pick Up, with the words this window uses.
+fn plain(text: &str) -> String {
+    text.replace("The receiver", "The other screen")
+        .replace("This receiver", "That screen")
+        .replace("the receiver", "the other screen")
+}
+
 /// The Pick Up line of one cast card. Never drawn for a session for files
 /// only.
 pub(super) fn link_row(ui: &mut egui::Ui, control: &CastControl, controlled: bool) {
@@ -191,9 +198,9 @@ pub(super) fn link_row(ui: &mut egui::Ui, control: &CastControl, controlled: boo
                     control.pick_up().start();
                 }
                 let (text, colour) = match &status {
-                    LinkShare::NotOn(why) => (why.as_str(), theme::WARNING),
+                    LinkShare::NotOn(why) => (plain(why), theme::WARNING),
                     _ => (
-                        "Send a web link to the receiver, or get one from it.",
+                        "Send a web link to the other screen, or get one from it.".to_string(),
                         theme::MUTED,
                     ),
                 };
@@ -204,11 +211,11 @@ pub(super) fn link_row(ui: &mut egui::Ui, control: &CastControl, controlled: boo
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.label(
-                    RichText::new("Waiting for Allow on the receiver, for Pick Up...")
+                    RichText::new("Press Allow on the other screen, for Pick Up...")
                         .small()
                         .color(theme::MUTED),
                 );
-                if ui.small_button("Cancel").clicked() {
+                if ui.button("Cancel").clicked() {
                     control.pick_up().stop();
                 }
             });
@@ -216,7 +223,9 @@ pub(super) fn link_row(ui: &mut egui::Ui, control: &CastControl, controlled: boo
         LinkShare::On => {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Pick Up is on").small().color(theme::SUCCESS));
-                if ui.small_button("Stop").clicked() {
+                let stop = ui.button("Stop");
+                theme::say_as(&stop, "Turn Pick Up off");
+                if stop.clicked() {
                     control.pick_up().stop();
                 }
             });
@@ -245,7 +254,7 @@ pub(super) fn link_row(ui: &mut egui::Ui, control: &CastControl, controlled: boo
             .color(theme::WARNING),
         );
     }
-    let note = control.pick_up().note().map(str::to_string);
+    let note = control.pick_up().note().map(plain);
     if let Some(note) = note {
         ui.label(RichText::new(note).small().color(theme::MUTED));
     }

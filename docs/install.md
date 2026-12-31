@@ -50,7 +50,7 @@ section before exposing a receiver to a network you do not control.
   the D-Bus policy file from `data/dbus/` and membership of the `netdev` group** —
   see [packaging.md](packaging.md#wi-fi-direct-needs-d-bus-permission). Without
   this, Wi-Fi Direct silently finds no peers
-- Linux, only for "Share computer sound": PulseAudio, or PipeWire with
+- Linux, only for "Share sound too": PulseAudio, or PipeWire with
   `pipewire-pulse`. See [Sound](#sound)
 
 ### The `nice` plugin, specifically
@@ -258,8 +258,7 @@ mDNS, listens on the configured port and shows the waiting page.
 ```
 
 The sender looks for receivers on the local network. Pick one from the list, or
-press **+ Add by address**. The badge (OpenPlay, AirPlay or Miracast) shows how
-it will be cast to. Then press **Start casting**.
+press **Not listed?** to type its address. Then press **Share to** with its name.
 
 On Linux the first cast opens the XDG Desktop Portal dialog, where you choose a
 screen or a single window (screens only on old portals). The choice is
@@ -277,7 +276,7 @@ Add it on the sender by IP address and port.
 ### Verifying your setup without a receiver
 
 The encoder is only probed once a cast starts, so you need something in the list
-first. Use **+ Add by address**, choose Miracast, add any reachable address, then:
+first. Press **Not listed?**, open **More**, choose Miracast, add any reachable address, then:
 
 ```bash
 RUST_LOG=openplay_pipeline=debug ./target/release/openplay-sender

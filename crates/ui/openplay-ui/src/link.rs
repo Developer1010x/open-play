@@ -111,12 +111,13 @@ pub fn link_entry(
                     // One more than allowed: a link that is too long is
                     // refused, never cut to another link.
                     .char_limit(max_chars + 1)
+                    .margin(egui::Margin::symmetric(8.0, 4.0))
+                    .vertical_align(egui::Align::Center)
+                    .min_size(super::touch_size(ui, egui::Vec2::ZERO))
                     .desired_width((ui.available_width() - 130.0).max(120.0)),
             );
             let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            let clicked = ui
-                .add_enabled(ready, egui::Button::new("Send link"))
-                .clicked();
+            let clicked = super::small_button(ui, "Send link", ready).clicked();
             ready && (clicked || entered)
         })
         .inner;

@@ -10,6 +10,8 @@ mod pick_up;
 mod receiver_list;
 mod remembered;
 
+#[doc(hidden)]
+pub use app::MadeUp;
 pub use app::SenderApp;
 // For the `openplay` command line, which casts without the window.
 pub use awake::StayAwake;

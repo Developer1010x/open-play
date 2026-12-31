@@ -49,7 +49,9 @@ impl TargetError {
     pub fn text(self) -> &'static str {
         match self {
             TargetError::Empty => "Type the address of the computer to view, such as 192.168.1.20",
-            TargetError::BadHost => "That is not a computer name or address",
+            TargetError::BadHost => {
+                "That is not a computer name or address. Type one such as 192.168.1.20"
+            }
             TargetError::BadPort => "The port must be a number from 1 to 65535",
         }
     }
