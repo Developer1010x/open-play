@@ -9,4 +9,4 @@ The wire format and the receiver's gate: every `SignalingMessage` with a JSON co
 - `build.gradle.kts`: The Gradle build of this module: its plugin, its dependencies and what its test task is given.
 - `src/`: Sources. The package folders, each with its own README, are [src/main/kotlin/org/openplay/core/protocol](src/main/kotlin/org/openplay/core/protocol/README.md) and [src/test/kotlin/org/openplay/core/protocol](src/test/kotlin/org/openplay/core/protocol/README.md).
 
-For status, build and usage see [android/README.md](../README.md).
+For status, build and usage see [android/README.md](../README.md). The rules and what the tests prove are in [docs/android-development.md](../../docs/android-development.md#gate-rules).

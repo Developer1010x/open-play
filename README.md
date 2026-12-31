@@ -4,20 +4,30 @@
 
 # OpenPlay
 
-**Show your screen on any screen. No cloud account, no proprietary app.**
+**Show your screen on another screen. No account and no cloud service.**
+
+<a href="https://github.com/Developer1010x/open-play/releases/latest"><img src="docs/images/buttons/download-linux.svg" alt="Download for Linux"></a>
+<a href="https://github.com/Developer1010x/open-play/releases/latest"><img src="docs/images/buttons/download-macos.svg" alt="Download for macOS"></a>
+<a href="https://github.com/Developer1010x/open-play/releases/latest"><img src="docs/images/buttons/download-windows.svg" alt="Download for Windows"></a>
+<a href="https://github.com/Developer1010x/open-play/releases/latest"><img src="docs/images/buttons/download-android.svg" alt="Download for Android"></a>
+<a href="https://github.com/Developer1010x/open-play/releases/latest"><img src="docs/images/buttons/download-all.svg" alt="All downloads"></a>
+
+<a href="docs/user-guide.md"><img src="docs/images/buttons/user-guide.svg" alt="User guide"></a>
+<a href="docs/install.md"><img src="docs/images/buttons/install-help.svg" alt="Install help"></a>
+<a href="https://github.com/Developer1010x/open-play/issues/new/choose"><img src="docs/images/buttons/report-a-problem.svg" alt="Report a problem"></a>
+<a href="docs/contributing.md"><img src="docs/images/buttons/contribute.svg" alt="Contribute"></a>
 
 [![CI](https://github.com/Developer1010x/open-play/actions/workflows/ci.yml/badge.svg)](https://github.com/Developer1010x/open-play/actions/workflows/ci.yml)
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
 [![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](https://www.rust-lang.org)
-[![Platform: Linux first](https://img.shields.io/badge/platform-Linux%20first-lightgrey.svg)](#platform-support)
-
-[Quick start](#quick-start) · [How it works](#how-it-works) · [Status](#status-what-works-and-what-has-been-seen-working) · [Security](#security-model) · [Build](#building-from-source) · [Contribute](#contributing)
 
 </div>
 
-OpenPlay casts a screen from a computer to a TV, a smart board or another computer over your own network. It is written in Rust, uses GStreamer for video, and speaks three protocols: its own (WebRTC), **AirPlay** and **Miracast**.
+OpenPlay shows the screen of one device on another over your own network: a computer on a computer, a smart board or an Android tablet, and an Android device on a computer. It can also send files, a web link and copied text between them. It is free software for Linux, macOS, Windows and Android.
 
-> **Please read [Status](#status-what-works-and-what-has-been-seen-working) first.** All three protocols are connected to the programs, but none is finished, and **no OpenPlay cast between two separate machines has been fully verified yet**: a few hand runs have connected and shown a picture, none with logs from both ends ([beta sheet](docs/qa/v0.3.0-beta-go-no-go.md)). The macOS and Windows capture paths are written but untested.
+It speaks its own protocol (WebRTC) between devices with OpenPlay. It can also send to **AirPlay** and **Miracast** screens, but those two are far from finished.
+
+> **OpenPlay is young.** Casts between two devices have been seen working by hand, on a few machines only, and none is recorded with the logs of both ends. [Status](#status-what-works-and-what-has-been-seen-working) says what has been tried and what has not.
 
 <table>
   <tr>
@@ -30,38 +40,169 @@ OpenPlay casts a screen from a computer to a TV, a smart board or another comput
   </tr>
 </table>
 
-<sub>These are pictures of the real windows, taken from the program itself on Linux. The names are examples.</sub>
+<sub>These are the program's own windows, drawn with example names.</sub>
 
 ## Contents
 
 - [What it is](#what-it-is)
-- [How it works](#how-it-works)
+- [Download](#download)
 - [Quick start](#quick-start)
-- [Status: what works and what has been seen working](#status-what-works-and-what-has-been-seen-working)
 - [Features](#features)
+- [Status: what works and what has been seen working](#status-what-works-and-what-has-been-seen-working)
+- [How it works](#how-it-works)
 - [Security model](#security-model)
 - [Protocol support](#protocol-support)
 - [Platform support](#platform-support)
-- [Using OpenPlay](#using-openplay)
-- [Configuration](#configuration)
+- [Command line](#command-line) and [configuration](#configuration)
 - [Building from source](#building-from-source)
 - [Repository layout](#repository-layout)
 - [Testing](#testing)
 - [Documentation](#documentation)
 - [Contributing](#contributing)
-- [Credits](#credits) · [Licence](#licence)
+- [Credits](#credits) and [licence](#licence)
 
 ## What it is
 
-A computer installs one app that does both jobs. A smart board or a TV box installs only the receiver.
+A computer needs one app, which both shares and receives. A smart board or a TV box needs only the receiver.
 
 | Program | What it does |
 |---|---|
-| **`openplay`** | The PC app: a **Share** page, a **Receive** page and, under **More**, **Remote view** (see another computer over VNC, view only), the settings, a help page and an About page. Receiving is off until you press **Start receiving**. Also a command line (`list`, `cast`, `view`) and, on Linux, a status icon in the system tray. |
-| **`openplay-sender`** | Only the sending half: captures your screen and sends it to the receiver you pick. |
-| **`openplay-receiver`** | Only the receiving half, for boards and TVs: shows incoming casts, up to 5 senders at once, with fullscreen, touch control and drawing. |
+| **OpenPlay** (`openplay`) | The app for a computer. **Share** sends your screen, **Receive** shows somebody else's, and **More** has **Remote view** (see another computer over VNC, view only), the settings, help and an About page. |
+| **OpenPlay Receiver** (`openplay-receiver`) | Only receives, for boards and TV boxes: up to 5 senders at once, fullscreen, drawing over the picture. |
+| **OpenPlay for Android** | The phone app shares and receives. The board app only receives. |
 
-The sender finds receivers on the local network by itself (mDNS), and you can add any receiver by IP address. An OpenPlay receiver shows **Allow / Deny** for every cast, then a 6-digit code that you type on the sender. See the [security model](#security-model).
+There is also `openplay-sender`, with only the sharing half, mostly for development.
+
+## Download
+
+All files are on the [page of the latest release](https://github.com/Developer1010x/open-play/releases/latest), under **Assets**. `<version>` below stands for its number.
+
+> **Releases before 1.0.0 have only the `.deb` and the `.tar.gz` for Linux.** If the latest release has a lower number, the Flatpak and the files for macOS, Windows and Android are not there yet: use the tarball, or build from source.
+
+| System | File | Needs | How to install |
+|---|---|---|---|
+| **Linux**: Ubuntu | `openplay_<version>_amd64.deb` | 64-bit PC (x86_64); Ubuntu 24.04 or newer | `sudo apt install ./openplay_<version>_amd64.deb` |
+| **Linux**: any other | `OpenPlay-<version>.flatpak` | 64-bit PC (x86_64) with Flatpak | `flatpak install --user ./OpenPlay-<version>.flatpak` |
+| **macOS** | `OpenPlay-<version>-macos-arm64.dmg` | Apple Silicon (not Intel), macOS 13 or newer | Open it and drag OpenPlay to Applications |
+| **Windows** | `OpenPlay-<version>-windows-x64-setup.exe` | 64-bit Windows 10 or 11 | Run it and follow the steps |
+| **Android** phone or tablet | `OpenPlay-<version>-android-phone.apk` | Android 8.0 or newer | Open it, and allow your browser or file app to install apps when Android asks |
+| **Android** board or TV, receive only | `OpenPlay-<version>-android-board.apk` | Android 8.0 or newer | The same |
+
+There is also `openplay-<version>-linux-x86_64.tar.gz`, the bare Linux programs. It brings nothing else, so you install GStreamer yourself: see [docs/install.md](docs/install.md).
+
+An Android file whose name ends in `-debug.apk` is signed with a throwaway key. You may have to uninstall it before you can install a newer one.
+
+The Flatpak and the Windows installer are new and have been tried very little. [Tell us what you find](https://github.com/Developer1010x/open-play/issues/new/choose).
+
+### Check the file
+
+`SHA256SUMS`, on the same page, tells whether your file arrived whole. Put it in the same folder as your file, and open a terminal there.
+
+- **Linux:** `sha256sum --ignore-missing -c SHA256SUMS`
+- **macOS:** `shasum -a 256 --ignore-missing -c SHA256SUMS`
+
+  Both must print the name of your file and `OK`.
+- **Windows** (PowerShell): `Get-FileHash .\OpenPlay-<version>-windows-x64-setup.exe -Algorithm SHA256`
+
+  The long number must be the one beside that name in `SHA256SUMS`. Capital and small letters do not matter.
+
+### The first start on macOS and Windows
+
+The files are not signed with a paid certificate, so both systems warn you. Continue only if the file came from the release page above.
+
+- **macOS** blocks the first start. Open **System Settings > Privacy & Security**, scroll to Security, press **Open Anyway** beside the line about OpenPlay, and confirm with your password. The button is there only after the first blocked start. To do the same in Terminal: `xattr -dr com.apple.quarantine /Applications/OpenPlay.app`
+- **Windows** may say "Windows protected your PC". Choose **More info**, then **Run anyway**. In the installer, leave the firewall box ticked if this computer will receive. "Only for me" cannot set the firewall.
+
+## Quick start
+
+Install OpenPlay on both devices and put them on the same network.
+
+1. **On the device that will show the picture,** open OpenPlay, press **Receive** (or **Show another screen here**, the first time), then **Start receiving**. On Android, opening the app is enough.
+2. **On the computer that shares,** open OpenPlay and press **Share** (or **Share this screen**, the first time). Choose the other device in the list and press **Share to** with its name.
+3. **On the receiving device,** check the name and press **Allow**.
+4. **On the sharing computer,** type the 6-digit code that the receiving device shows.
+
+To end it, press **Stop sharing**.
+
+- The first time, your system asks too: Linux lets you pick the screen or window, and macOS wants **Screen Recording** switched on for OpenPlay in Privacy & Security (then close OpenPlay, open it again and share again), and may ask for access to your local network.
+- If you tick **Remember this device** at the question, the code is not asked next time. **Allow** always is.
+- Device not in the list? Press **Not listed?** and type the address the other device shows. Guest Wi-Fi often stops devices from finding each other. A firewall there must let port 7290 in.
+- From an Android phone, press **Share screen** and pick the computer.
+
+The [user guide](docs/user-guide.md) covers everything else, and [troubleshooting](docs/troubleshooting.md) helps when a cast fails.
+
+## Features
+
+[Status](#status-what-works-and-what-has-been-seen-working) says how far each one was tried.
+
+**Sharing**
+
+- **The whole screen**, or one window on Linux. You can also crop the edges.
+- **To up to 5 devices at once**, at most one AirPlay and one Miracast screen among them.
+- **Share sound too**: the computer's sound, never the microphone. From Linux and Windows, not from a Mac.
+- **Sound Only**: the sound without the screen, to a device with OpenPlay or an AirPlay speaker. From Linux.
+- **Second Screen**: the other device becomes an extra screen. From Linux with GNOME, or from a Mac (experimental).
+- **Quality**: Automatic, Smooth (60 frames a second), Balanced, Sharp, or Save data (720p). The picture adapts to a bad network. The hardware encoder is used when there is one.
+- **No time limit**, unless you tick "Stop by itself after a time". A lost cast connects again, and Allow is asked again.
+
+**More than a picture**
+
+- **Quick Send**: files and folders, during a cast or, between computers, without one.
+- **Shared Clipboard** and **Pick Up**: copied text, or one web link, during a cast.
+- **From an Android phone that shares its screen:** touch control of the computer, **Camera Link** (the phone as a webcam, Linux) and **Notice Sync** (its notifications on the computer).
+- **Play a file** on a DLNA TV, and **Remote view** of another computer over VNC, view only.
+- **Reach**: over the internet, through a relay that you run yourself. Experimental and off by default. See [docs/reach.md](docs/reach.md), also for a VPN.
+
+Between devices with OpenPlay, each of these asks a person at the other device first. Remote view and DLNA follow the rules of the other device.
+
+**Receiving**
+
+- **Up to 5 senders in a grid**, each with its own Allow and Stop (4 unless you set 5).
+- **For a board:** presenter control, drawing over the picture, large touch buttons, fullscreen, and a locked room mode with an admin PIN.
+- **From an iPhone, iPad or Mac** through their own screen mirroring. Off until you switch it on.
+
+**The app itself**
+
+- An icon in the Linux tray, the macOS menu bar or the Windows task bar. It never accepts a cast for you.
+- Three text sizes, keyboard shortcuts you can change, less motion, and colours that work with colour blindness.
+- A [command line](#command-line) for scripts.
+
+## Status: what works and what has been seen working
+
+**Wired** means the code path is there. **Verified** means somebody has watched it work on real hardware or on a second machine. These are not the same thing, and this table says which is which.
+
+| Area | State |
+|---|---|
+| Finding receivers (OpenPlay, AirPlay, Miracast over mDNS; Wi-Fi Direct on Linux), adding by IP | Built and tested. Wi-Fi Direct never used with a real screen |
+| **OpenPlay cast** (WebRTC), with Allow, code, remembered devices | Tested in one process, and **tried by hand between two machines** in December 2026: Linux to Windows, and on 31 December, on one network with Allow and the code, a Mac to a Linux laptop and a Mac to an Android tablet. **No run is fully recorded**, with the logs of both ends |
+| Screen or one window on Linux (XDG portal and PipeWire) | Works on the author's GNOME desktop |
+| Hardware H.264 (VA-API, NVENC, VideoToolbox, Media Foundation) with x264 fallback | Chosen at run time. Tested on Linux; not on record for the others |
+| **Share sound too** (OpenPlay, off by default) | Linux: tested in one process. Windows: built, never run. A Mac cannot |
+| **Sound Only** from Linux, to an OpenPlay receiver or to AirPlay speakers and TVs (classic RAOP) | Built. OpenPlay: tested in one process, never between two machines. AirPlay: **not tested on real AirPlay hardware** |
+| **Second Screen** (extend the desktop to the receiver; OpenPlay) | From Linux with GNOME: one hand run to an Android tablet ([#189](https://github.com/Developer1010x/open-play/issues/189), no photo). From a Mac, **experimental**: it uses a part of macOS that Apple does not document, and may stop working after a macOS update. On 31 December 2026 one Mac showed its extra screen on one Android tablet, started from the command line and from a test program, not from the app's window by a person. Never to a desktop receiver. Not on Windows |
+| **AirPlay sending** | Only to receivers that accept `POST /stream` without authentication. For others, pairing works (reported working against a Mac, [#27](https://github.com/Developer1010x/open-play/issues/27); not independently reproduced) but video over the encrypted channel is not built ([#66](https://github.com/Developer1010x/open-play/issues/66)). The receivers tested need FairPlay, which **will not be implemented** |
+| **Miracast sending** | RTSP M1 to M7, control channel and RTP/MPEG2-TS are connected. **Never verified against a real sink** |
+| Receiver: grid of up to 5 senders, presenter control, drawing, touch, room mode for boards | Unit-tested; not tried on a real board |
+| Linux tray icon, command line | Built. The tray menu was read back over D-Bus, never seen working by a person |
+| macOS menu bar icon, Windows task bar icon | macOS: its menu was driven by a script on one Mac, and the icon was not looked at by a person. Windows: compiled and unit tested only, never run |
+| Adapting to a bad network; pausing the computer's notifications while sharing (KDE, GNOME); text size, shortcuts and icon colours | Built and unit tested. Never tried on a real lossy network, nor by a person on a real desktop |
+| Play a file on a DLNA TV | Built; never tried on a real TV |
+| Receiving from iPhones and Macs (vendored UxPlay) | Built separately with `scripts/build-uxplay`; the receiver can start it (Linux only, off by default, a 4-digit PIN). Tried with one iPhone (16 and 22 December 2026): it paired and mirrored, a little laggy ([record](docs/uxplay-wiring.md)) |
+| Receiving from iPhones and Macs with OpenPlay's own receiver (Rust; behind Allow and a 4-digit code, off by default) | Tested over loopback. On the desktop **never tried with an Apple device**; in the Android app one Apple device has mirrored to one tablet, picture only ([record](docs/airplay-rust-receiver.md)) |
+| **Quick Send** (files) during an OpenPlay cast | Built and tested in one process; not confirmed between two machines |
+| **Shared Clipboard** during an OpenPlay cast | Tried once, between a Mac and an Android tablet (29 December 2026); never between two computers |
+| **Pick Up** (a web link to the other device) during an OpenPlay cast | Built and tested in one process; never between two running apps, and no real browser opened by it yet |
+| **Quick Send** with no cast running (desktop apps) | Tried by hand on 30 and 31 December 2026: Mac to Mac, Mac to Linux and back, and Linux to Linux, each file arriving with the same checksum ([record of the first runs](docs/evidence/quick-send-files-only/README.md)). Never on Windows |
+| Touch control, **Camera Link** and **Notice Sync** from an Android device | Touch control: on one Mac a tablet's swipes moved the pointer; never on Windows. Camera Link: tried with one tablet and a Linux computer. Notice Sync: never with a real phone |
+| Casting **over a VPN** | One try, a Mac on a phone hotspot to a Linux laptop at home over Tailscale: it connected and showed a picture, then dropped after about 55 seconds. A long cast between two networks has not been seen |
+| **Reach** (over the internet through your own relay) | Experimental, off by default. Tested in one computer only, never between two networks |
+| **Remote view** (see another computer over VNC, view only) | Built and tested in one process; never tried against a real VNC server |
+| **Print Inbox** (a page printed from a phone is saved as a file on the computer) | A library only: no app has it yet. **Never tried with a real phone** |
+| Android app: receive on a tablet or board, and share the device's screen | Tried on emulators and by hand on one tablet: casts to it, sharing its screen, and AirPlay receiving ([#188](https://github.com/Developer1010x/open-play/issues/188), [#190](https://github.com/Developer1010x/open-play/issues/190); no full log or photo kept). Never on a phone. See [android/README.md](android/README.md) |
+| Screen capture on macOS and Windows | macOS: used in the hand runs above, no recorded test. Windows: **never tried** |
+| The download files | The `.dmg`, the Windows installer and the Flatpak are built by GitHub Actions. The Windows installer was installed on one Windows 10 PC. Built is not the same as tried |
+
+The full table, with the files behind each row, is in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md). What comes next is in the [roadmap](docs/roadmap.md).
 
 ## How it works
 
@@ -86,112 +227,6 @@ sequenceDiagram
 5. Only then does the sender start capturing, encode H.264 (hardware if present, x264 otherwise) and send it over WebRTC.
 
 **AirPlay** and **Miracast** do not use this approval flow. They have their own rules, described in [docs/protocols.md](docs/protocols.md).
-
-## Quick start
-
-You need two computers on one network, both with the build prerequisites below (or the `.deb`, see [Packaging](#packaging)).
-
-```bash
-git clone https://github.com/Developer1010x/open-play.git
-cd open-play
-cargo build --release
-```
-
-**On the computer that will show the picture:**
-
-```bash
-./target/release/openplay-receiver          # or: openplay, then Receive > Start receiving
-```
-
-**On the computer whose screen you want to share:**
-
-```bash
-./target/release/openplay                   # or: openplay-sender
-```
-
-1. Choose the other screen in the list (or press **Not listed?**).
-2. Press **Share to** with its name. Quality, a time limit and the rest are under **More options**.
-3. On the receiver, press **Allow**.
-4. Type the 6-digit code shown there into the sender. A remembered device skips this step, never the Allow.
-
-Without a window:
-
-```bash
-./target/release/openplay list             # receivers found: name, protocol, address
-./target/release/openplay cast --to "Living Room" --minutes 30
-```
-
-> **The `nice` GStreamer plugin is a must for OpenPlay casts.** Without it `webrtcbin` starts and then refuses every pad request, so a cast fails with no useful error. `gst-inspect-1.0 nice` must print a plugin. See [Prerequisites](#prerequisites).
-
-### Install on Windows (untested)
-
-> **There is no Windows release.** An installer is built by a manual GitHub Actions dry run (`windows-installer.yml`) and **has had almost no testing on a real Windows machine**. It builds in CI, it is unsigned, and screen capture on Windows is untested. Do not expect a working cast. Details: [docs/packaging.md](docs/packaging.md#windows-installer-untested).
-
-If you have such an installer anyway, Windows SmartScreen will warn because it is unsigned:
-
-1. Download `OpenPlay-<version>-windows-x64-setup.exe` and check it against the `.sha256` file (`Get-FileHash <file> -Algorithm SHA256`).
-2. Run it. On "Windows protected your PC", choose **More info**, then **Run anyway**.
-3. Start **OpenPlay** or **OpenPlay Receiver** from the Start menu. Allow the firewall prompt on a private network if asked.
-
-## Status: what works and what has been seen working
-
-OpenPlay is under active development. **Wired** means the code path is there. **Verified** means somebody has watched it work on real hardware or on a second machine. These are not the same thing, and this page says which is which.
-
-| Area | State |
-|---|---|
-| Finding receivers (OpenPlay, AirPlay, Miracast over mDNS; Wi-Fi Direct on Linux), adding by IP | Built and tested on one machine |
-| **OpenPlay cast** (WebRTC), with Allow, code, remembered devices | Wired and tested in one process and on one machine. **No fully recorded cast between two machines**: hand runs in December 2026 connected and showed a picture (Linux to Windows, a Mac to an Android tablet), without logs from both ends |
-| Screen or one window on Linux (XDG portal and PipeWire) | Works on the author's GNOME desktop |
-| Hardware H.264 (VA-API, NVENC, VideoToolbox, Media Foundation) with x264 fallback | Probed at run time; only Linux paths exercised |
-| Sound from the computer (OpenPlay, Linux, off by default) | Wired, tested in one process |
-| **Sound Only** from Linux, to an OpenPlay receiver or to AirPlay speakers and TVs (classic RAOP) | Built. OpenPlay: tested in one process, never between two machines. AirPlay: **not tested on real AirPlay hardware** |
-| **Second Screen** (extend the desktop to the receiver; from Linux with GNOME, or from a Mac, experimental; OpenPlay) | Started: capture of a virtual monitor and a sender option exist. From Linux, one hand run to an Android tablet (25 December 2026, [#189](https://github.com/Developer1010x/open-play/issues/189), no photo); never cast to a desktop receiver. On a Mac it is EXPERIMENTAL: the extra display is made with classes of macOS that Apple does not document (`CGVirtualDisplay`), and may stop working after a macOS update. On 31 December 2026 one Mac (macOS 26.7.3) cast its extra display to one Android tablet (Lenovo TB-X304L), from the command line (`openplay cast --second-screen`) and from a test program with a window: the tablet's log counted 1280x720 pictures at 16 to 31 a second, and a screenshot of the tablet showed the extra desktop with a Finder window that had been moved onto it. The sender window itself was not used for it by a person after the fix, the delay was not measured and no log or photo is kept; never cast from a Mac to a desktop receiver. |
-| **AirPlay sending** | Only to receivers that accept `POST /stream` without authentication. For others, pairing works (reported working against a Mac, [#27](https://github.com/Developer1010x/open-play/issues/27); not independently reproduced) but video over the encrypted channel is not built ([#66](https://github.com/Developer1010x/open-play/issues/66)). The receivers tested need FairPlay, which **will not be implemented** |
-| **Miracast sending** | RTSP M1 to M7, control channel and RTP/MPEG2-TS are connected. **Never verified against a real sink** |
-| Receiver: grid of up to 5 senders, presenter control, drawing, touch, room mode for boards | Unit-tested; not tried on a real board |
-| Linux tray icon, command line | Built; the tray menu was read back over D-Bus, never seen working by a person |
-| macOS menu bar icon, Windows task bar icon | Built. macOS: on one Mac on 28 December 2026 the menu was read back, closing the window hid it, **Open OpenPlay** brought it back and **Quit** ended the app, all driven by a script; the picture of the icon was not looked at by a person. Windows: compiled and unit tested only, never run |
-| Play a file on a DLNA TV | Built; never tried on a real TV |
-| Receiving from iPhones and Macs (vendored UxPlay) | Built separately with `scripts/build-uxplay`; the receiver can start it (Linux only, off by default, a 4-digit PIN). Tried once with one iPhone (16 December 2026): it paired and mirrored, a little laggy ([record](docs/uxplay-wiring.md)) |
-| Receiving from iPhones and Macs with OpenPlay's own receiver (Rust; behind Allow and a 4-digit code, off by default) | Tested over loopback. On the desktop **never tried with an Apple device**; in the Android app one Apple device has mirrored to one tablet, picture only ([record](docs/airplay-rust-receiver.md)) |
-| **Quick Send** (files) and **Shared Clipboard** during an OpenPlay cast | Built and tested in one process; not confirmed between two machines |
-| **Pick Up** (a web link to the other device) during an OpenPlay cast | Built and tested in one process; never between two running apps, and no real browser opened by it yet |
-| **Quick Send** to a receiver with no cast running (desktop apps) | Built; tried by hand on 30 December 2026 on one Mac and between a Mac and a Linux laptop (`docs/evidence/quick-send-files-only/`); never on Windows |
-| **Remote view** (see another computer over VNC, view only) | Built and tested in one process; never tried against a real VNC server |
-| **Print Inbox** (the computer appears as a printer on the local network; a printed page is saved as a file after a person accepts) | A library only, no app calls it yet. Tested in one process; **never tried with a real phone**, and never built on Linux or Windows |
-| Android app (`android/`): receive on a phone, tablet or board, and share the phone's screen | Built; tried on an emulator, and by hand on one tablet: casts to it, the tablet sharing its screen, and AirPlay receiving ([#188](https://github.com/Developer1010x/open-play/issues/188), [#190](https://github.com/Developer1010x/open-play/issues/190); no full log or photo kept). Never on a phone. Not released. See [android/README.md](android/README.md) |
-| Screen capture on macOS and Windows | Written, **not tested** |
-
-The full table, with the files behind each row, is in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md). What comes next is in the [roadmap](docs/roadmap.md).
-
-## Features
-
-- **Find receivers by themselves.** mDNS for OpenPlay, AirPlay and Miracast, plus Wi-Fi Direct for Miracast on Linux. Names are cleaned, and an advertised address that cannot be reached (Docker bridges, loopback) is left out.
-- **Hardware encoding with automatic fallback.** VA-API (Intel/AMD) and NVENC on Linux, VideoToolbox on macOS, Media Foundation and NVENC on Windows, x264 everywhere.
-- **Quality presets**:
-
-  | Preset | Bitrate | Frames per second | Note |
-  |---|---|---|---|
-  | Automatic | from `config.toml` | from `config.toml` | default |
-  | Smooth | 5 Mbps | 60 | |
-  | Balanced | 6 Mbps | 30 | |
-  | Sharp | 15 Mbps | 30 | |
-  | Save data | 2 Mbps | 20 | also scales to 720p (OpenPlay only) |
-
-- **Adapts to the network.** The OpenPlay receiver reports loss and jitter and the sender changes the live encoder bitrate (never tried on a real lossy network).
-- **Share a part of the picture** by cropping pixels from the edges (OpenPlay only).
-- **Cast to up to 5 receivers at once** (only one AirPlay and one Miracast among them).
-- **Quick Send** and **Shared Clipboard** during an OpenPlay cast: send files or share the clipboard, each only after the person at the receiver allows it.
-- **Pick Up** during an OpenPlay cast: send one web link to the other device, either way. It is shown there with its full host and opens only when somebody presses **Open**.
-- **Remote view**: see another computer's screen over VNC, view only.
-- **Computer sound** as Opus, from the default output and not the microphone (from Linux; built for Windows but never run there; not from a Mac). Or **Sound Only**, without the screen, to an OpenPlay receiver or an AirPlay speaker (from Linux).
-- **No time limit** unless you tick "Stop by itself after a time". A lost OpenPlay cast reconnects until you press Stop (Allow is asked again); a Reach cast does not.
-- **Pauses the sender's notifications while casting** on KDE and GNOME, and restores them after (never tried on a real desktop).
-- **A better receiver for a board**: up to 5 senders in a grid, each with its own Allow and Disconnect; presenter control (spotlight one, swap, remove); drawing over the video with colours, undo and tidy shapes; touch-friendly buttons; fullscreen (F11) and a stats overlay (S); a locked **room mode** behind an admin PIN with a waiting page that dims when idle.
-- **Status icon** (Linux tray, macOS menu bar, Windows task bar) with the screens found on the network, Stop sharing to each screen and Stop all, Receive on/off, Disconnect each sender, Mute, quality, computer sound, pausing notifications, Settings, the shortcut list and Quit. The tray never accepts a cast for you.
-- **Keyboard shortcuts you can change** on the Settings page, an **app icon in seven colours**, a short **opening animation** (off with "Less motion"), and colours, ticks and crosses that work with colour blindness. Built and unit tested; not yet tried on a real screen.
-- **Command line** (`openplay list`, `openplay cast`, `openplay view`) for scripts and headless use.
-- **Lightweight egui windows**, no browser runtime.
 
 ## Security model
 
@@ -224,239 +259,79 @@ How the cryptography works, and what is not protected, is in [docs/crypto.md](do
 
 | Protocol | Direction | Video | Sound | State |
 |---|---|---|---|---|
-| OpenPlay (WebRTC) | Sender and receiver | Yes | Optional, or Sound Only, from Linux | Wired; no fully recorded cast between two machines |
+| OpenPlay (WebRTC) | Sender and receiver | Yes | Optional, or Sound Only | Tried by hand between two machines; no fully recorded run |
 | Miracast / Wi-Fi Display | Sender only | Yes | No | Wired; **never verified against a real sink** |
-| AirPlay | Sender only | Partly | Sound Only (RAOP, Linux) | Video only to receivers that need no authentication; video after pairing is not built ([#66](https://github.com/Developer1010x/open-play/issues/66)) |
+| AirPlay, sending | Sender only | Partly | Sound Only (RAOP, Linux) | Video only to receivers that need no authentication; video after pairing is not built ([#66](https://github.com/Developer1010x/open-play/issues/66)) |
+| AirPlay, receiving | Receiver only | Yes | Not with OpenPlay's own receiver | Tried with one iPhone on Linux (UxPlay) and one Apple device on an Android tablet |
 | DLNA | Sender only | A file | A file | Built; never tried on a real TV |
 
 ## Platform support
 
-| | Linux | macOS | Windows |
-|---|---|---|---|
-| Build and tests (CI) | Yes | Compile check only | Yes |
-| Screen capture | **Yes** (portal, PipeWire; GNOME on Wayland checked) | Written, untested | Written, untested |
-| Hardware encoding | VA-API, NVENC | VideoToolbox | Media Foundation, NVENC |
-| Status icon | Tray: yes (KDE; GNOME with the AppIndicator extension) | Menu bar: built, tried by script on one Mac | Task bar: built, never run |
-| Packages | `.deb` and tarball (v0.2.0); Flatpak manifest | Unsigned `.dmg` from a manual workflow, not released | Unsigned installer from a manual workflow, not released |
+| | Linux | macOS | Windows | Android |
+|---|---|---|---|---|
+| Runs on | x86_64; `.deb` for Ubuntu 24.04 or newer, Flatpak for others | 13 or newer, Apple Silicon | 10 or 11, 64-bit | 8.0 or newer |
+| Build in CI | Build and tests | Compile check | Build and tests | Build and tests |
+| Screen capture | **Yes** (portal and PipeWire; GNOME on Wayland checked) | Tried by hand | Never tried | Phone app only |
+| Hardware encoding | VA-API, NVENC | VideoToolbox | Media Foundation, NVENC | The device's own |
+| Status icon | Tray: KDE, and GNOME with the AppIndicator extension | Menu bar | Task bar, never run | None |
 
-On a Wayland session the window cannot be hidden and a minimised window cannot be brought back by the app, so closing the window quits even with the tray icon shown, and a tray click only flags the window.
+With the status icon shown, closing the window on macOS and Windows only hides it, and **Quit** in its menu ends the app. On a Wayland session, and wherever there is no icon, closing the window quits.
 
-## Using OpenPlay
+## Command line
 
-### The PC app
-
-```bash
-./target/release/openplay
-```
-
-The first time it asks what you want to do: share this screen, or show another screen here. After that it opens on the page you used last. **Share** lists the screens found and has one button for the chosen one; quality, Sound Only, Second Screen, a time limit, crop and sending files without sharing are under **More options**. **Receive** turns this computer into a receiver. **More** has **Remote view** (another computer's screen over VNC, view only), **Settings**, **Keyboard shortcuts**, **Help** and **About OpenPlay**, a page that says how a share goes, every way to connect, every feature with where it works, and what OpenPlay runs on. The receive-only app and the sender have the same page.
-
-It also puts an OpenPlay icon in the system tray on Linux (a StatusNotifierItem), in the menu bar on macOS and in the notification area of the task bar on Windows, with **Share to** (the screens found; picking one selects it in the window, where you press the button), **Stop sharing to** each screen and **Stop all**, **Receive** on/off, **Disconnect** each sender shown here, **Mute**, **Quality** and, where it can work, **Share sound too** (both for the next time while you share), **Pause notifications while sharing**, **Settings…**, **Keyboard shortcuts**, **Open OpenPlay** and **Quit**. Names from the network are cleaned, shortened and put in quotes. When someone asks to cast, the tray only opens the window with the real prompt; it never accepts, shows a code or answers a question.
-
-Every window has **Settings**: the text size (Normal, Large, Extra large; also Ctrl and +, - or 0), the app icon's colour (seven, shown as pictures with their names), "Less motion", and every keyboard shortcut with **Change**, **Reset** and **Reset all**. F1 lists the shortcuts. See [docs/configuration.md](docs/configuration.md#notes-on-individual-keys).
-
-- **KDE** shows the icon as it is.
-- **macOS:** a click on the menu bar icon opens the menu. Closing the window hides it; the app stays in the menu bar till **Quit**.
-- **Windows:** a left click opens the window, a right click the menu. Windows may put the icon behind the **^** arrow of the task bar. Never run on Windows yet.
-- **GNOME** shows it only with the AppIndicator extension (`gnome-shell-extension-appindicator`; Ubuntu has it on, Fedora does not). Without a tray host there is no icon, OpenPlay logs why at startup, and closing the window quits.
-
-### The separate programs
-
-For a smart board, a TV box or development:
+The `.deb` puts these on your path. With the Flatpak, write `flatpak run org.openplay.OpenPlay` in place of `openplay`. From a build they are in `target/release/`.
 
 ```bash
-./target/release/openplay-receiver          # shows the picture
-./target/release/openplay-sender            # captures and sends
+openplay list                                       # receivers found: name, protocol, address
+openplay cast --to "Living Room" --minutes 30       # cast without a window; Ctrl-C stops
+openplay view                                       # Remote view
+openplay-receiver --fullscreen                      # a board that only receives
 ```
 
-### Command line
-
-```
-openplay [--config <path>] [--name <name>] [--pick-screen]
-openplay list [--wait <seconds>]
-openplay cast --to <name or address> [--protocol openplay|airplay|miracast] [--minutes <n>] [--max-height <n>] [--second-screen]
-openplay view [<address>] [--allow-no-password]
-
-openplay-sender
-  --config <path>   Use a custom config file
-  --name <name>     Override the display name shown in the window and sent to AirPlay and OpenPlay receivers
-  --pick-screen     Forget the remembered screen; the next cast shows the picker again (Linux)
-
-openplay-receiver
-  --config <path>   Use a custom config file
-  --name <name>     Override the display name (shown in the window and advertised over mDNS)
-  --port <port>     Override the signaling port (default: 7290)
-  --fullscreen      Start in fullscreen
-```
-
-`openplay cast` asks for the 6-digit code on its input when the receiver wants one, so run it in a terminal.
+`openplay cast` asks for the 6-digit code on its input when the receiver wants one, so run it in a terminal. Every option is in [docs/configuration.md](docs/configuration.md#command-line-options).
 
 ## Configuration
 
-On first launch a config file is created at:
+Most settings are in the app, under **More**, **Settings**. The rest are in a file made at the first start:
 
 - Linux: `$XDG_CONFIG_HOME/openplay/config.toml` (usually `~/.config/openplay/config.toml`)
 - macOS: `~/Library/Application Support/org.openplay.OpenPlay/config.toml`
 - Windows: `%APPDATA%\openplay\OpenPlay\config\config.toml`
 
-The main keys (every key is in [docs/configuration.md](docs/configuration.md)):
-
-```toml
-display_name = "My Laptop"
-port = 7290
-max_bitrate_kbps = 6000
-framerate = 30
-force_sw_encode = false
-airplay_enabled = true
-miracast_enabled = true
-max_screens = 4
-```
-
-Values are checked on load: the name must not be empty, the port not zero, `max_bitrate_kbps` between 100 and 100000, `framerate` between 1 and 240, and `max_screens` (senders the receiver shows together) between 1 and 5. A board can also be locked with a system-wide `/etc/openplay/receiver.toml` (room mode). See [docs/configuration.md](docs/configuration.md).
+[docs/configuration.md](docs/configuration.md) has every key with its limits, and the system-wide file that locks a board (room mode).
 
 ## Building from source
 
-### Prerequisites
-
-- Rust 1.88 or later (`rust-version` in the root `Cargo.toml`, also checked by the `MSRV` CI job)
-- GStreamer 1.22 or later with `gst-plugins-base`, `gst-plugins-good`, `gst-plugins-bad` (`webrtcbin` and `h264parse`), `gst-plugins-ugly` (`x264enc`), and **the `nice` plugin from libnice**
-- For sound on Linux: PulseAudio, or PipeWire with `pipewire-pulse`, and the `pulsesrc`, `opusenc`, `opusdec` and `rtpopuspay`/`rtpopusdepay` elements
-- On Linux: PipeWire and XDG Desktop Portal with a backend such as `xdg-desktop-portal-gnome` or `xdg-desktop-portal-wlr`
-- For Miracast Wi-Fi Direct: `wpa_supplicant` with D-Bus support
-
-**Ubuntu / Debian:**
-
-```bash
-sudo apt install \
-  libgstreamer1.0-dev \
-  libgstreamer-plugins-base1.0-dev \
-  libgstreamer-plugins-bad1.0-dev \
-  gstreamer1.0-plugins-base \
-  gstreamer1.0-plugins-good \
-  gstreamer1.0-plugins-bad \
-  gstreamer1.0-plugins-ugly \
-  gstreamer1.0-nice \
-  gstreamer1.0-libav \
-  gstreamer1.0-pipewire \
-  libpipewire-0.3-dev
-```
-
-The `-dev` packages are for compiling. The plugin packages are needed at run time. See [docs/install.md](docs/install.md#ubuntu--debian) for what each one gives.
-
-**Fedora:**
-
-```bash
-sudo dnf install \
-  gstreamer1-devel \
-  gstreamer1-plugins-base-devel \
-  gstreamer1-plugins-bad-free-devel \
-  gstreamer1-plugins-base \
-  gstreamer1-plugins-bad-free \
-  gstreamer1-plugins-good \
-  gstreamer1-plugins-ugly-free \
-  libnice-gstreamer1 \
-  pipewire-gstreamer \
-  pipewire-devel \
-  xdg-desktop-portal
-```
-
-On Fedora the ICE plugin is `libnice-gstreamer1`. The software decoder `avdec_h264` is in `gstreamer1-libav` from RPM Fusion; see [docs/install.md](docs/install.md#fedora).
-
-**Arch:**
-
-```bash
-sudo pacman -S gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad \
-  gst-plugins-ugly gst-libav gst-plugin-pipewire libnice pipewire \
-  xdg-desktop-portal
-```
-
-On Arch the `nice` plugin is inside the `libnice` package.
-
-**macOS (Homebrew):**
-
-```bash
-brew install gstreamer
-```
-
-Check `gst-inspect-1.0 nice` after installing.
-
-### Compile
+You need Rust 1.88 or newer and GStreamer 1.22 or newer with its base, good, bad and ugly plugins and **the `nice` plugin from libnice**. Linux also needs PipeWire and XDG Desktop Portal. [docs/install.md](docs/install.md) has the one command that installs all of it on Ubuntu, Debian, Fedora, Arch and macOS.
 
 ```bash
 git clone https://github.com/Developer1010x/open-play.git
 cd open-play
 cargo build --release
+./target/release/openplay
 ```
 
-The programs are at `target/release/openplay` (PC app), `target/release/openplay-sender` and `target/release/openplay-receiver`.
+The other programs are `target/release/openplay-sender` and `target/release/openplay-receiver`.
 
-### Install on macOS
+> **`gst-inspect-1.0 nice` must print a plugin.** Without it a cast fails with no useful error, because `webrtcbin` starts and then refuses every connection. It is a package of its own on most systems.
 
-There is **no released macOS build.** A `.dmg` can be produced by the manual
-workflow `macos-dmg.yml` (`packaging/build-dmg.sh`), and it is **unsigned, not
-notarised, and has never been installed on a clean Mac by a person.** Whether it
-launches, finds screens or casts is unknown; screen capture on macOS is untested.
-
-If you build or are handed one, open the `.dmg` and drag OpenPlay to
-Applications. macOS refuses the first launch because the app is unsigned:
-
-1. Open **System Settings > Privacy & Security**, scroll to Security, and click
-   **Open Anyway** next to "OpenPlay was blocked", then confirm with your
-   password. This button appears only after the first blocked launch. (From
-   macOS 15, right-click > Open no longer bypasses the block.)
-2. Or, in Terminal: `xattr -dr com.apple.quarantine /Applications/OpenPlay.app`
-3. To share your screen, allow **Screen Recording** for OpenPlay in Privacy &
-   Security when macOS asks, and Local Network access if prompted.
-
-### Packaging
-
-On Linux, `scripts/check` builds a Debian package (`dist/openplay_<version>_amd64.deb`) through `packaging/build-deb.sh`, and `flatpak/org.openplay.OpenPlay.yml` is the Flatpak manifest. [v0.2.0](https://github.com/Developer1010x/open-play/releases/tag/v0.2.0) is the only release so far: a Linux `.deb` and a tarball. See [docs/packaging.md](docs/packaging.md).
+The Android app is built with Gradle: see [android/README.md](android/README.md). How the `.deb`, `.dmg`, installer and Flatpak are made is in [docs/packaging.md](docs/packaging.md).
 
 ## Repository layout
 
-A Cargo workspace of 27 crates (24 under `crates/`, grouped by layer, and 3 in `tools/`). The programs are `openplay`, `openplay-sender` and `openplay-receiver`; the rest are libraries, but for two programs in `tools/`.
+A Cargo workspace of 27 crates: 24 under `crates/`, grouped by layer, and 3 in `tools/`.
 
-```
-open-play/
-  crates/
-    core/        openplay-common       Configuration, logging, paths, constants
-                 openplay-protocol     OpenPlay message format and state machines
-                 openplay-crypto       TLS certificate, pairing (SPAKE2), remembered devices
-                 openplay-crypto-jni   The pairing code behind JNI, for the Android app
-    net/         openplay-signaling    TLS WebSocket signaling, client and server
-                 openplay-discovery    mDNS advertisement and browsing
-                 openplay-reach        Reach through a relay, client side (experimental)
-                 openplay-local-send   Quick Send for helper programs on the same computer
-    media/       openplay-capture      Screen capture (XDG Portal / PipeWire on Linux)
-                 openplay-pipeline     GStreamer pipelines, encoder probing, WebRTC
-                 openplay-captions     Live captions on the device (off by default)
-    protocols/   openplay-airplay      AirPlay: HAP pairing, NTP, mirror stream, RAOP sound
-                 openplay-miracast     Miracast: RTSP, WFD, Wi-Fi Direct (Linux)
-                 openplay-airplay-rx   OpenPlay's own AirPlay receiver, a port of UxPlay
-                 openplay-airplay-rx-jni  That receiver behind JNI, for the Android app
-                 openplay-dlna         Play a file on a UPnP/DLNA TV
-                 openplay-vnc          View-only VNC client, for Remote view
-                 openplay-airdrop      Receiving files over AirDrop (a library, used by no app yet)
-                 openplay-ipp          Print Inbox: a printer on the network (no app calls it yet)
-    abilities/   openplay-abilities    Abilities, grants, the consent model, OS service traits
-    ui/          openplay-ui           Theme and widgets shared by the windows
-    apps/        openplay-app          Program: PC app, share and receive, tray, command line
-                 openplay-sender       Program: sender window, receiver list, casting
-                 openplay-receiver     Program: receiver window, Allow and code gate, video
-  tools/         openplay-relay (the self-hosted Reach relay), openplay-nekodrop-plugin
-                 (a plugin for the Windows app NekoDrop, never run under it), uxplay-ref (test-only)
-  android/       The Android app (Kotlin; see android/README.md)
-  data/          Desktop entries, icon, AppStream metainfo, autostart entry, D-Bus policy file
-  docs/          Documentation (and docs/images for the pictures above)
-  flatpak/       Flatpak manifest
-  packaging/     .deb build, macOS .dmg build (untested)
-  scripts/       check (what CI runs), build-uxplay, two-machine-test
-  third_party/   UxPlay, vendored and unmodified (GPL-3.0)
-  patches/       The small patches OpenPlay builds UxPlay with
-  .github/       CI workflows
-```
+| Folder | What it holds |
+|---|---|
+| [`crates/`](crates/README.md) | The Rust code: `core/`, `net/`, `media/`, `protocols/`, `abilities/`, `ui/` and `apps/` |
+| [`tools/`](tools/README.md) | The self-hosted Reach relay, a plugin for the Windows app NekoDrop (never run under it), and a test-only crate |
+| [`android/`](android/README.md) | The Android app (Kotlin) |
+| [`docs/`](docs/README.md) | Documentation |
+| [`data/`](data/README.md), [`flatpak/`](flatpak/README.md), [`packaging/`](packaging/README.md) | Desktop entries and icon, the Flatpak manifest, and the scripts that build the other packages |
+| [`scripts/`](scripts/README.md) | Checks and builds, for instance `check` and `two-machine-test` |
+| [`third_party/`](third_party/README.md), [`patches/`](patches/uxplay/README.md) | UxPlay as upstream wrote it (GPL-3.0), and the patches OpenPlay builds it with |
 
-Most crates have their own `README.md`. The map from each feature to its crate is [docs/features-map.md](docs/features-map.md).
+The map from each feature to its crate is [docs/features-map.md](docs/features-map.md).
 
 ## Testing
 
@@ -465,17 +340,14 @@ cargo test --all            # unit and in-process tests
 scripts/check               # what CI runs: fmt, clippy, tests, release build, MSRV, dependency audit, .deb (Linux)
 ```
 
-There are four tiers, and each is said plainly in [docs/testing.md](docs/testing.md): unit, in-process loopback (two real peers in one process), a real desktop on one machine, and **two real machines, by hand**. That last tier is the one that has not been completed: the hand runs so far are in the [beta sheet](docs/qa/v0.3.0-beta-go-no-go.md). `scripts/two-machine-test` prints the report a tester should paste into the issue.
+There are four tiers, and each is said plainly in [docs/testing.md](docs/testing.md): unit, in-process loopback (two real peers in one process), a real desktop on one machine, and **two real machines, by hand**. That last tier has only been done in part: no run has the logs of both ends yet. `scripts/two-machine-test` prints the report a tester should paste into the issue.
 
 ## Documentation
 
-- [Requirements](docs/REQUIREMENTS.md): what the system should do, and how far it does
-- [Design](docs/DESIGN.md): overview and main decisions
-- [Architecture](docs/architecture.md), [Protocols](docs/protocols.md), [Crypto](docs/crypto.md)
-- [Install](docs/install.md), [Configuration](docs/configuration.md), [Troubleshooting](docs/troubleshooting.md)
-- [Testing](docs/testing.md) and the [two-machine test](docs/two-machine-test.md)
-- [Standards](docs/standards.md) and the [roadmap](docs/roadmap.md)
-- [All documentation](docs/README.md)
+- **Using it:** [User guide](docs/user-guide.md), [Install](docs/install.md), [Configuration](docs/configuration.md), [Troubleshooting](docs/troubleshooting.md), [Casting across networks](docs/reach.md)
+- **How it is made:** [Requirements](docs/REQUIREMENTS.md), [Design](docs/DESIGN.md), [Architecture](docs/architecture.md), [Protocols](docs/protocols.md), [Crypto](docs/crypto.md)
+- **Working on it:** [Contributing](docs/contributing.md), [Standards](docs/standards.md), [Testing](docs/testing.md), [Two-machine test](docs/two-machine-test.md), [Roadmap](docs/roadmap.md)
+- [All documentation](docs/README.md) and the [changelog](CHANGELOG.md)
 
 ## Contributing
 
@@ -485,10 +357,11 @@ Contributions are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md), or go 
 
 | Area | Difficulty |
 |---|---|
-| Running an OpenPlay cast between two real machines and reporting the result | Easy |
+| Running an OpenPlay cast between two real machines and reporting the result, with the logs of both | Easy |
 | Testing against real AirPlay / Miracast hardware | Easy |
 | Documentation corrections | Easy |
-| Verifying macOS and Windows capture | Medium |
+| Trying the Windows app and sharing a Windows screen | Easy |
+| Installing the `.dmg` or the Flatpak on a clean computer | Easy |
 | Sending AirPlay video over the encrypted channel | Medium |
 | Trying [iPhone and Mac receiving](docs/airplay-rust-receiver.md) with real Apple devices | Easy |
 

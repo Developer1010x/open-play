@@ -13,9 +13,11 @@ line as something a person who does not read the code can understand.
 
 ## [1.0.0] - 2026-12-31
 
-Everything below is on `master` and is **not in any release yet**. When the
-version is chosen, move these lines under `## [x.y.z] - date` (see
-`docs/releasing.md`).
+OpenPlay 1.0.0 comes with files for Linux, macOS, Windows and Android; the
+Windows installer is new. Many parts have been tried on one or two devices
+only, or in tests only: each entry below says how far it was tried. The
+README's Status table says, area by area, what has and has not been tried on
+real hardware.
 
 ### Added
 
@@ -35,7 +37,7 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 
 - **A library for receiving files from Apple devices over AirDrop (built; tested in one process only, never tried with an Apple device, and no OpenPlay app uses it yet).** The new crate `openplay-airdrop` is the receiving side in the open "Everyone" mode only. Nothing is saved until a person accepts the offer, no timer accepts, and every size and count a sender controls has a limit. An iPhone looks for receivers only over Apple's own radio link, which OpenPlay does not provide off macOS, so whether an iPhone lists it at all is unknown. A probe to try by hand: `cargo run -p openplay-airdrop --example airdrop_probe`.
 
-- **"Quick Send" without a cast (built; tried by hand on one Mac and between a Mac and a Linux laptop, never on Windows).** For an OpenPlay receiver you are not casting to, the sender now has "Send files..." and "Send a folder..." under "Quick Send". You choose the files first; then the receiver asks "Allow this device to connect to send files?", followed by the same code as for a cast (a remembered device skips the code, never Allow), and then the two file questions it already asked during a cast. Nothing from the screen and no sound is sent, and the receiver ends such a connection if it tries to send either. The connection is shown on the receiver as a card with Disconnect, and the sender closes it when the files are sent or are not going to be. An older receiver, and the Android app for now, answers that it cannot take files without a cast and shows no prompt. Not through a relay (Reach).
+- **"Quick Send" without a cast (built; tried by hand on one Mac, between a Mac and a Linux laptop, and from Linux to Linux, never on Windows).** For an OpenPlay receiver you are not casting to, the sender now has "Send files..." and "Send a folder..." under "Quick Send". You choose the files first; then the receiver asks "Allow this device to connect to send files?", followed by the same code as for a cast (a remembered device skips the code, never Allow), and then the two file questions it already asked during a cast. Nothing from the screen and no sound is sent, and the receiver ends such a connection if it tries to send either. The connection is shown on the receiver as a card with Stop, and the sender closes it when the files are sent or are not going to be. An older receiver, and the Android app for now, answers that it cannot take files without a cast and shows no prompt. Not through a relay (Reach).
 
 - **"Quick Send" from other programs on the same computer (built; tested in one process only, never with a real helper program, never run on Windows).** The PC app has a new switch in Settings, off by default: "Let programs on this computer ask to send files". A program you give the token to can then see the names of the OpenPlay receivers on your network and ask to send files to one. OpenPlay shows who gets which files and sends nothing until you press Send; there is no "always", no key that says yes, and no timer. The receiver asks its own user as before. The program never learns an address, and OpenPlay never opens a file the program names: it takes the bytes, and deletes its copies when the send is over. A program that runs as you, or an administrator, cannot be kept out this way. See `docs/local-send.md`.
 
@@ -47,7 +49,7 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 
 - **The sender keeps a Mac or a Windows computer awake while it casts**, as it already did on Linux. On macOS it runs the system's `caffeinate` for as long as a cast runs: seen on one Mac during a cast to a tablet, where the display and idle-sleep holds were listed by `pmset` and were gone after the cast and after the app was killed. On Windows it uses `SetThreadExecutionState`: a test in the Windows CI job makes the call, nobody has watched a Windows screen stay on.
 
-- **An OpenPlay icon in the macOS menu bar and the Windows task bar (built; tried by script on one Mac, never run on Windows).** It has the same menu as the Linux tray icon: the screens found, Stop casting, Receive on or off, Disconnect, Mute, quality, Settings and Quit. Closing the window now hides it while the icon is there; **Quit** in the menu ends the app. The icon never accepts a cast for you: a request only opens the window with the prompt.
+- **An OpenPlay icon in the macOS menu bar and the Windows task bar (built; tried by script on one Mac, never run on Windows).** It has the same menu as the Linux tray icon: the screens found, Stop sharing, Receive on or off, Disconnect, Mute, quality, Settings and Quit. Closing the window now hides it while the icon is there; **Quit** in the menu ends the app. The icon never accepts a cast for you: a request only opens the window with the prompt.
 
 - **macOS: "Send files..." and "Send a folder..." during a cast**, as on Linux
   and Windows. Until now files could only be dropped on the window there. The

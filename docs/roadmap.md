@@ -1,110 +1,95 @@
 # Roadmap
 
-Mostly planned, **not built**. "Second Screen" is partly built: capture of a
-virtual monitor and a sender option exist on Linux (GNOME) and, EXPERIMENTAL,
-on a Mac, for OpenPlay receivers. From Linux one hand run to an Android tablet
-is on record; from a Mac no cast has been made.
+What 1.0.0 has, and what is open after it. There are no dates here, and a line in
+the open list is not a promise. What was tried on real devices is in the
+[README](../README.md); where each
+feature's code lives is in [features-map.md](features-map.md).
 
-## Sound Only
+## Done
 
-Cast just the audio, with no screen capture. The sender pipeline needs a mode
-without a video track, and the receiver a page without video.
+*Built* means the code is in 1.0.0 and tested in one process. It does not mean that
+somebody has seen it work between two devices.
 
-## Second Screen
+| Feature | What it does | In 1.0.0 |
+|---|---|---|
+| Screen casting | Shows a screen on another device with OpenPlay, after Allow and the code | From Linux, macOS, Windows and the Android phone app |
+| Computer sound ("Share sound too") | Sound with the picture | From Linux and Windows |
+| "Sound Only" | The computer's sound without the screen | From Linux, to OpenPlay receivers and AirPlay speakers |
+| "Second Screen" | The other device becomes an extra screen | From Linux with GNOME; from a Mac, experimental |
+| "Quick Send" | Files and folders, during a cast or without one | All systems. Without a cast: between computers only |
+| "Shared Clipboard" | Sends copied text when a person presses the button | During a cast |
+| "Pick Up" | Sends one web link, which opens only when a person presses Open | During a cast |
+| Touch control | The Android phone app moves the pointer of a computer | To Linux, macOS and Windows |
+| "Camera Link" | A phone's camera as the computer's webcam | From the Android phone app to Linux |
+| "Notice Sync" | A phone's notifications on the computer | From the Android phone app |
+| "Remote view" | Shows another computer's screen over VNC, view only | In the PC app |
+| Android apps | The phone app shares and receives, the board app receives | Yes |
+| Receiving from an iPhone or a Mac | Screen mirroring over AirPlay | Off until turned on |
+| "Reach" | A cast between two networks through a relay you run | Experimental, off until turned on |
+| Installers | `.deb`, tarball, Flatpak, `.dmg`, Windows installer, `.apk` | Built by the release workflow, see [releasing.md](releasing.md) |
 
-Use another computer as an extra display, not a mirror. It needs a virtual
-monitor from the desktop (compositor specific), which is the hard part. A Mac
-has one only through classes Apple does not document (`CGVirtualDisplay`,
-used by `openplay-capture/src/virtual_display.rs`); Windows would need a
-display driver and has none.
-Remote input must wait till it has its own permission.
+## Open: asked for and not built
 
-## Shared Keyboard and Mouse
+These were requested by the project owner.
 
-Two computers running OpenPlay share one mouse and keyboard: move the pointer
-off the edge of one screen and it appears on the other, and typing goes to the
-computer the pointer is on. This is what Synergy and Input Leap do.
+- **"Second Screen" on Windows.** Windows makes an extra screen only through a
+  display driver, and OpenPlay has none.
+- **Computer sound from a Mac.** "Share sound too" is not offered there, because
+  nothing in OpenPlay captures a Mac's own sound yet.
+- **"Sound Only" from Windows, a Mac and Android.** The sender refuses it on every
+  system but Linux. Windows already captures sound for a cast. A Mac needs the point
+  above first.
 
-Rules it must follow, because it lets one computer type on another:
+## Open: built, and waiting for real devices
 
-- Its own permission, asked on the receiving computer with Allow and then the
-  6-digit code. Allowing a screen cast must never turn it on.
-- Off until the user turns it on, and one clear switch to stop it, on both sides.
-- Keys and clicks are never recorded or logged.
-- Linux needs a way to inject input (the portal's RemoteDesktop, or `uinput`),
-  which depends on the desktop. macOS and Windows each need their own.
+- A fully recorded cast between two computers, with the logs of both ends
+  ([two-machine-test.md](two-machine-test.md)).
+- A long cast between two networks, over a VPN and through the relay
+  ([reach.md](reach.md)).
+- Miracast to a real screen, AirPlay sound to a real speaker, a file to a real DLNA
+  TV, and Remote view of a real VNC server.
+- The Android app on a phone.
+- Receiving from Apple devices with OpenPlay's own receiver on a computer.
+- Touch and drawing on a real smart board.
 
-It pairs with Second Screen: the extra screen is where the pointer goes.
+## Open: not finished
 
-## Bigger plan: what Mac users get, for everyone else
+- AirPlay video to a receiver that asks for pairing
+  ([#66](https://github.com/Developer1010x/open-play/issues/66)). Receivers that
+  need FairPlay stay out of reach: OpenPlay does not send FairPlay
+  ([crypto.md](crypto.md)).
+- Sound with AirPlay and Miracast screen casts.
+- Receiving Miracast.
+- **Shared Keyboard and Mouse**, one keyboard and mouse for two computers. The rules
+  and the state machine are built, and touch control uses them. Reading the keyboard
+  and mouse of a computer is not built. It lets one computer type on another, so
+  these rules stand: its own permission on the receiving computer, with Allow and
+  then the 6-digit code; a screen cast never turns it on; off until a person turns it
+  on, and one clear switch to stop it on both sides; keys and clicks are never
+  recorded or logged.
+- Control in Remote view. Today it is view only.
+- Quick Send without a cast to the Android app, which refuses it today.
+- "Print Inbox" (`openplay-ipp`) and receiving over AirDrop (`openplay-airdrop`) are
+  libraries that no app uses yet.
+- Live captions in a release build ([live-captions-design.md](live-captions-design.md)).
+- Presenting from a web browser ([browser-sender.md](browser-sender.md)).
+- Choosing a part of the screen with the mouse. Today it is typed as pixel values.
+- Signed installers for macOS and Windows, and packages for Homebrew, Winget and AUR.
 
-Apple's devices work together out of the box. The plan is to give Linux users
-the same abilities, and Windows and Android users too, under OpenPlay's own
-names. **Do not use Apple's product names** (Sidecar, Handoff, AirDrop, Universal
-Control, Continuity); they are trademarks.
+## Left out on purpose
 
-| OpenPlay name | Does what | Mac name it matches | State |
-|---|---|---|---|
-| Second Screen | Use another device as an extra monitor | Sidecar | Capture and sender option built (Linux with GNOME; a Mac, experimental, through private Apple classes); from a Mac never cast to a receiver |
-| Shared Keyboard and Mouse | One mouse and keyboard across two computers | Universal Control | Planned (section above) |
-| Shared Clipboard | Copy on one device, paste on the other | Universal Clipboard | Planned |
-| Quick Send | Send files and folders to a nearby device | AirDrop | Planned |
-| Camera Link | Use a phone as the computer's webcam | Continuity Camera | Planned, needs the Android app |
-| Pick Up | Open the same link or page on the other device | Handoff | Built for a cast between the desktop apps, tested in one process; not tried between two devices |
-| Sound Only | Cast just the audio | AirPlay audio | Built for OpenPlay and AirPlay (Linux sender); never tried on two machines or real AirPlay hardware |
-| Notice Sync | Show phone notifications and calls on the computer | iPhone notifications and calls | Planned, needs the Android app |
-| Remote View | Look at and control another computer from afar | Screen Sharing | Later |
+- Unlocking a computer because a device is near.
+- Sharing a phone's mobile connection.
+- Anything that accepts a request without a person.
 
-Left out on purpose: automatic unlock by a nearby device (too risky to get
-wrong) and sharing a phone's mobile connection.
+## Rules for every feature
 
-### Rules for all of them
-
-- **One trust step.** Devices are paired once (Allow, then the 6-digit code, the
-  same as a cast), and the pairing is remembered, never the permission.
-- **A separate permission for each ability.** Allowing a screen cast never
-  turns on typing, the clipboard or files. Each is off until someone turns it on,
-  and each has one switch to stop it, on both devices.
-- **Private by default.** Nothing is recorded, logged or sent off the local
-  network. The clipboard can hold passwords, so it sends text only at first and
-  never sends a copy by itself without the switch being on.
-- **Linux first, honestly labelled.** Each feature says which desktops and
-  systems it has been tried on.
-
-### Be aware: KDE Connect already does some of this
-
-KDE Connect (and GSConnect on GNOME) already offers clipboard sharing, file
-sending, notifications and a shared keyboard and mouse between Linux and Android.
-OpenPlay should not copy all of it badly. Cast-related abilities (Second Screen,
-Sound Only, Shared Keyboard and Mouse with a screen) are where OpenPlay adds
-the most. For the rest, decide first whether to build, or to work alongside it.
-
-### Suggested order
-
-1. Finish Second Screen and prove it between two real machines.
-2. Shared Keyboard and Mouse, which goes with it.
-3. The common pairing and per-ability permission layer, used by everything after.
-4. Quick Send and Shared Clipboard (they share the same layer).
-5. Sound Only.
-6. Android app (needed for Camera Link and Notice Sync), then those two.
-7. Pick Up, then Remote View.
-
-## Smart boards, phones and tablets
-
-Computers get the PC app (`openplay`). Smart boards get only the receiver.
-
-| Target | State |
-|---|---|
-| Linux computer | Built and tested in-process |
-| Windows computer, smart board (`.exe`) | Not built or tested. Needs GStreamer bundled in an installer; the sender's screen capture is untried |
-| macOS computer | Not built or tested. Same, with a `.app` and screen recording permission |
-| Android smart board, receiver `.apk` | Not started. Needs the Android GStreamer SDK, an Android entry point for eframe, mDNS multicast permission and hardware decode |
-| Android phone and tablet, `.apk` | Not started. As above, and sharing the screen needs a MediaProjection capture source written in Java/Kotlin |
-
-Do the Android receiver first: it has no screen capture to write.
-
-## Also pending
-
-- Test between two real machines.
-- AirPlay video over the encrypted channel.
-- Region selection by mouse (today it is by pixel values).
+- **One trust step.** Devices are paired once, with Allow and the 6-digit code. The
+  pairing may be remembered, the permission is not.
+- **A separate permission for each ability.** Allowing a cast never turns on typing,
+  the clipboard or files. Each has its own question and its own way to stop it.
+- **Private by default.** What is typed, copied or sent is never logged. Nothing
+  leaves the local network unless a person turns Reach on or uses a VPN.
+- **Honest labels.** Each feature says on which systems it was tried.
+- **Our own names.** Apple's product names are trademarks and are not names of
+  OpenPlay's features.

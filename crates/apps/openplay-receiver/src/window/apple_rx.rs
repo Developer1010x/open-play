@@ -128,10 +128,7 @@ impl AppleRxPanel {
         let mut on = self.is_on();
         let switch = ui.add_enabled(
             !uxplay_on,
-            egui::Checkbox::new(
-                &mut on,
-                "Receive from iPhone, iPad or Mac with OpenPlay's own receiver (beta)",
-            ),
+            egui::Checkbox::new(&mut on, openplay_ui::APPLE_RX_SWITCH),
         );
         if switch.changed() {
             if on {

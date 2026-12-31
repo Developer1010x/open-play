@@ -1,6 +1,6 @@
 # docs/evidence/android-video
 
-Records of a Rust sender casting video to the Android receiver app. This folder has no notes file of its own; `android/README.md` refers to it as a Rust sender's offer going through the app's TLS server and gate on the emulator. What follows says only what each file is.
+Records of a Rust sender casting video to the Android receiver app. This folder has no notes file of its own; `docs/android-development.md` refers to it as the evidence of a cast on the emulator, from a Rust sender on the same laptop through `adb forward`. What follows says only what each file is.
 
 | File | What it is |
 |---|---|

@@ -13,7 +13,7 @@ mod shortcuts;
 mod size;
 mod splash;
 
-pub use about::{plain_text as about_text, Build as AboutBuild};
+pub use about::{plain_text as about_text, Build as AboutBuild, APPLE_RX_SWITCH};
 pub use clipboard_read::{
     request_copied_text, set_clipboard_reader, use_system_clipboard, CopiedText,
 };

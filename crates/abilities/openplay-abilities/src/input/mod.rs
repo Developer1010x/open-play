@@ -6,9 +6,14 @@
 //! a watchdog, take-back, cool-downs, the indicator text and the sending
 //! half's switch. All of it is driven with an injected clock and the fake
 //! injector. The messages on the `input` data channel are in `wire.rs`.
-//! Not built: a real injector or capture (RemoteDesktop and InputCapture
-//! portals), the apps' wiring of the channel, any UI. It has never run on a real
-//! desktop. See `docs/shared-input-threat-model.md`.
+//! Built since, outside this module: real injectors in `platform/` (the XDG
+//! RemoteDesktop portal on Linux, `CGEventPost` on macOS, `SendInput` on
+//! Windows) and the receiver's wiring of the channel for touch control from a
+//! phone (`openplay-receiver/src/net/input.rs`). On one Mac a tablet's swipes
+//! moved the pointer; nothing has been played on Windows.
+//! Not built: capture of a desktop's own keyboard and mouse (the InputCapture
+//! portal), so no desktop app calls the sending half.
+//! See `docs/shared-input-threat-model.md`.
 //!
 //! **Privacy:** nothing in this module writes anything anywhere, and no type
 //! prints a key, a delta or a name in `Debug`. A test scans these files.

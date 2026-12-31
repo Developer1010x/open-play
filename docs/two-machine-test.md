@@ -1,19 +1,21 @@
 # Testing an OpenPlay cast between two machines
 
-OpenPlay's OpenPlay (WebRTC) path has never been confirmed between two
-separate machines. The in-process tests (`openplay-signaling/tests/loopback.rs`,
+Casts over OpenPlay's own protocol (WebRTC) were made by hand between two machines in
+December 2026, and showed a picture. None is kept with the logs of both ends and a
+photo, so none counts as confirmed. The in-process tests (`openplay-signaling/tests/loopback.rs`,
 `openplay-pipeline/tests/webrtc_loopback.rs`) are tier 2: two real peers in one
 process. They cannot see a real network, a real capture device, two separate
 desktops, or mDNS between hosts. Issue
 [#55](https://github.com/Developer1010x/open-play/issues/55) is the call for a
-tier 4 run: two Linux machines, one cast, and a report either way.
+tier 4 run: two Linux machines, one cast, and a report either way. A report from any
+other pair of systems is as welcome.
 
 This page is the repeatable version of that issue. It adds nothing the issue
 does not ask for; it only keeps reports comparable.
 
 ## Before you start
 
-- Both machines must run the **same commit** of `master`. The protocol is
+- Both machines must run the **same commit** of `master`, or the same release. The protocol is
   versioned (`PROTOCOL_VERSION` in `crates/core/openplay-common/src/lib.rs`) and
   an older build is refused with a version mismatch. `scripts/two-machine-test`
   prints the commit on each machine; compare the two lines.
@@ -93,7 +95,8 @@ Discovery does not cross a VPN, but the connection does. Put both machines on
 Tailscale (or any WireGuard VPN), then on the sender use **Not listed?**
 with the receiver's VPN address (`100.x.y.z`) and port `7290`. The receiver is
 added without a pinned certificate, so the 6-digit code is what authenticates
-it. This path has never been reported working either.
+it. One such cast is noted in [reach.md](reach.md#results): it connected, showed a
+picture, and dropped after about 55 seconds.
 
 ## Runbook: Tailscale across two networks (#82, test T2)
 
@@ -103,10 +106,10 @@ VPN), and the code is what authenticates the receiver.
 
 1. **Both machines:** `tailscale up`, then `tailscale ip -4` (the `100.x` address).
    Same commit on both: `git pull --ff-only && cargo build --release`.
-2. **Receiver** (Bhavana): `scripts/two-machine-test --tailscale` for the machine
+2. **Receiver**: `scripts/two-machine-test --tailscale` for the machine
    block, then start the receiver with the log kept (see [Run it](#run-it)). Its
    waiting page shows, under **Not listed there?**, *"From another network: add 100.x.y.z, port 7290"*.
-3. **Sender** (Prajwall): `scripts/two-machine-test --peer 100.x.y.z:7290 --tailscale`.
+3. **Sender**: `scripts/two-machine-test --peer 100.x.y.z:7290 --tailscale`.
    It prints `Path to the peer: DIRECT` or `RELAYED (via DERP)`. Write that word
    down; the card asks for it. Then **Not listed?**, type the `100.x`
    address and port 7290, and cast.
@@ -133,10 +136,10 @@ needed: pick the receiver from the list. Use `--soak 10` as in step 5 and post
 both machine blocks on #55.
 
 **After a real, watched, successful run** (and only then) these are the places that
-say "never confirmed" and need updating, each in a PR that links the report:
-`README.md` (the Status and protocol table rows that say "no cast between two machines on record"),
-`CLAUDE.md` (the "has never been reported working" sentence under Project status),
-and this page's first paragraph. A failed run changes none of them; it gets a bug.
+say that no cast is fully recorded and need updating, each in a PR that links the
+report: `README.md` (what it says about the state of OpenPlay casts), `CLAUDE.md`
+(under Project status), [testing.md](testing.md), [architecture.md](architecture.md),
+[protocols.md](protocols.md) and this page's first paragraph. A failed run changes none of them; it gets a bug.
 
 ## Why there is no automated version
 

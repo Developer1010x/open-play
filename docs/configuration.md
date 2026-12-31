@@ -1,5 +1,18 @@
 # Configuration
 
+Most people never need this page: text size, icon colour, motion and shortcuts are
+in the app under **More**, **Settings**. Everything else is in one text file,
+`config.toml`. Close OpenPlay, change the file with a text editor, and open
+OpenPlay again.
+
+- [Where the file lives](#where-the-file-lives)
+- [Keys](#keys)
+- [Room mode](#room-mode)
+- [Validation](#validation)
+- [Command-line options](#command-line-options)
+- [Logging](#logging)
+- [Data directory](#data-directory)
+
 ## Where the file lives
 
 Written on first launch, in the platform config directory:
@@ -9,6 +22,10 @@ Written on first launch, in the platform config directory:
 | Linux | `$XDG_CONFIG_HOME/openplay/config.toml` (usually `~/.config/openplay/config.toml`) |
 | macOS | `~/Library/Application Support/org.openplay.OpenPlay/config.toml` |
 | Windows | `%APPDATA%\openplay\OpenPlay\config\config.toml` |
+| Flatpak | `~/.var/app/org.openplay.OpenPlay/config/openplay/config.toml` |
+
+**More**, **About OpenPlay** shows the file and the data folder this computer
+really uses. The Android apps have no such file.
 
 Paths come from the `directories` crate with qualifier `org`, organisation
 `openplay`, application `OpenPlay`, so the exact macOS and Windows layout
@@ -34,6 +51,10 @@ force_sw_encode  = false         # skip hardware encoder probing
 airplay_enabled  = true          # enable AirPlay support
 miracast_enabled = true          # enable Miracast support
 max_screens      = 4             # senders a receiver shows together
+room_mode        = false         # receiver: locked fullscreen for a board or meeting room
+room_admin_pin   = ""            # receiver: 4 to 12 digits that unlock room mode
+reach_relay      = ""            # filled in when Reach is opened
+reach_stun_server = ""           # filled in when Reach is opened
 do_not_disturb_while_casting = true  # sender: silence notifications during a cast
 local_send_enabled = false       # PC app: other programs here may ask to Quick Send
 local_send_port  = 7295          # the port for that, on 127.0.0.1 only
@@ -57,10 +78,10 @@ mute = "F9"
 | `max_screens` | integer | 4 | 1–5 |
 | `do_not_disturb_while_casting` | boolean | true | — (sender only; see the [sender README](../crates/apps/openplay-sender/README.md)) |
 | `compress_files` | boolean | false | — (sender only; see [compression](quick-send-compression.md)) |
-| `room_mode` | boolean | false | — (receiver only; see the receiver README) |
-| `room_admin_pin` | string | "" (not set) | empty, or 4–12 digits |
+| `room_mode` | boolean | false | — (`openplay-receiver` only; see [Room mode](#room-mode)) |
+| `room_admin_pin` | string | "" (not set) | empty, or 4–12 digits (`openplay-receiver` only) |
 | `reach_relay` | string | "" (none) | no spaces; a relay such as `relay.example.org:8443` |
-| `reach_stun_server` | string | "" (none) | empty, or `stun://host:port` |
+| `reach_stun_server` | string | "" (none) | empty, or `stun://host:port` (port 3478 if left out) |
 | `local_send_enabled` | boolean | false | — (PC app only; see [local-send.md](local-send.md)) |
 | `local_send_port` | integer | 7295 | 1–65535 (0 rejected); not the same as `port` |
 | `reduce_motion` | boolean | false | — |
@@ -79,8 +100,9 @@ unknown keys are ignored because it does not set `#[serde(deny_unknown_fields)]`
 
 `reduce_motion`, `icon_colour` and `shortcuts` only change the look and the
 keys, so a bad value there never stops the app: it is logged, shown at the top
-of the settings page, and the default is used. They are also the only keys the
-app writes itself, from its **Settings** page. It writes only what you changed
+of the settings page, and the default is used. These three and
+`local_send_enabled` are the only keys the app writes itself, from its
+**Settings** page. It writes only what you changed
 there in that session, so two OpenPlay programs open at once do not undo each
 other, and an entry it could not read stays as you wrote it. The rest of the
 file, comments too, is kept; a `--name` given on the command line is never
@@ -88,6 +110,10 @@ written. The file is replaced in one step (a new file beside it with the same
 permissions, renamed over it), and a `config.toml` that is a link stays a link.
 A key set in `/etc/openplay/receiver.toml` is shown on the receiver's settings
 page but cannot be changed there.
+
+What you tick under **More options** on the Share page (for example "Compress files
+while sending" or "Pause notifications while sharing") lasts until OpenPlay is
+closed. To change it for good, set the key here.
 
 ### Notes on individual keys
 
@@ -118,11 +144,10 @@ the OS, which makes a receiver effectively undiscoverable.
 
 **`max_bitrate_kbps` and `framerate`** are what the sender's "Automatic" quality
 preset uses. The other presets (Smooth, Balanced, Sharp, Save data) use their
-own values for that cast. Both keys are also read on the receiver of an OpenPlay
-session, but only the sender's values actually take effect. The receiver caps the
-sender's requested framerate at its own and returns both in `NegotiatedParams`;
-the sender logs the accepted codec and then builds its pipeline from its own
-config regardless. Negotiation is reported, not yet applied.
+own values for that cast. An OpenPlay receiver reads both keys too. Its
+`max_bitrate_kbps` is the most it asks a sender for when it adapts the bitrate to
+the network. Its `framerate` is told to the sender but not applied there: the
+sender keeps its own.
 
 **`max_bitrate_kbps`** has an upper bound of 100000 (100 Mbps) as a typo guard.
 A screen cast never needs that much, so a larger value almost always means bytes
@@ -188,6 +213,37 @@ fullscreen and ends a second screen. In the PC app the keys for the picture
 pressed in. A locked room screen keeps its own
 keys and lets through only mute, stats, drawing and the spotlight.
 
+## Room mode
+
+For a board or a meeting-room screen that guests use. Only `openplay-receiver` has
+it. The PC app does not lock its window, but with `room_mode = true` it refuses the
+same features (below). Not yet tried on a real board.
+
+```toml
+# /etc/openplay/receiver.toml on Linux, or config.toml
+display_name   = "Room 4.12"
+room_mode      = true
+room_admin_pin = "2468"
+```
+
+- The window starts in fullscreen. Leaving fullscreen or closing it asks for the
+  PIN. **Lock room mode** locks it again, and so does a screen left idle for five
+  minutes. After five wrong PINs the pad waits a minute.
+- Without a PIN, room mode stays off and the waiting page says why.
+- It never accepts a sender: **Allow** and the code work as always.
+- Shared Clipboard, Pick Up, touch control, Camera Link and Notice Sync are refused,
+  so that nothing of a guest stays on the board and nobody gets out of the locked
+  window.
+- The PIN is plain text in the file. Let only the receiver's user read it.
+- Keys of the desktop, such as Alt+Tab, are not blocked. Use a kiosk session for
+  that.
+- To start the receiver with the session, copy
+  `/usr/share/doc/openplay/examples/autostart/org.openplay.OpenPlay.Receiver.desktop`
+  (from the `.deb`) to `/etc/xdg/autostart/`.
+
+If the system file turns room mode on and sets no PIN, a PIN in the user's own file
+is not used.
+
 ## Validation
 
 Values are checked on load, and **again after command-line overrides are
@@ -226,6 +282,8 @@ openplay cast       Cast this screen without the window; Ctrl-C stops
 openplay view [address]   Open the Remote View window (VNC, view only)
   --allow-no-password     Tick "Allow a computer with no password" at the start
 
+(--config, --name and --pick-screen can also stand after list, cast and view.)
+
 openplay-sender
   --config <path>   Use a custom config file
   --name <name>     Override the display name shown in the window and sent to AirPlay and OpenPlay receivers
@@ -238,8 +296,9 @@ openplay-receiver
   --fullscreen      Start in fullscreen
 ```
 
-Overrides apply on top of the file and are validated; they are not persisted
-back to it.
+Every program also has `--help` and `--version`. Overrides apply on top of the file
+and are validated; they are not written back to it. The PC app has no `--port`:
+set `port` in the file.
 
 ## Logging
 
@@ -252,6 +311,11 @@ RUST_LOG=openplay_pipeline=debug,openplay_airplay=trace openplay-sender
 RUST_LOG=openplay_airplay=debug openplay-sender     # AirPlay handshake detail
 ```
 
+In PowerShell on Windows set it first: `$env:RUST_LOG = "debug"`. There is no log
+file: the log goes to the terminal, so
+[start OpenPlay from one](install.md#start-it-from-a-terminal). Setting `NO_COLOR`
+to anything turns the colours off.
+
 Target names use underscores, matching the crate names. One thing cannot be switched
 on: the WebSocket library's own messages below `info`, because they contain the Reach
 ID and the pairing messages.
@@ -262,13 +326,16 @@ This is separate from the config directory on Linux and Windows. On macOS the
 `directories` crate gives the same folder for both.
 
 - Linux: `$XDG_DATA_HOME/openplay/` (usually `~/.local/share/openplay/`)
-- macOS: the `directories` crate's data directory
+- macOS: `~/Library/Application Support/org.openplay.OpenPlay/`
 - Windows: `%APPDATA%\openplay\OpenPlay\data\`
+- Flatpak: `~/.var/app/org.openplay.OpenPlay/data/openplay/`
+
+Received files are not here. They go to your Downloads folder.
 
 "Owner only, 0600" below is the rule on Linux and macOS. On Windows the files
 get no access list of their own; they take the one of this folder, which a
 normal user profile limits to the user, SYSTEM and Administrators (see
-"Remembered devices" in `docs/crypto.md`).
+"Remembered devices" in [crypto.md](crypto.md)).
 
 | File | Written by | What it is |
 |---|---|---|

@@ -59,8 +59,10 @@ are known-broken and why, which will stop you debugging the wrong layer.
 
 Honest status lives in the [README](README.md#status-what-works-and-what-has-been-seen-working). The short version is that
 all three casting paths (AirPlay, Miracast and OpenPlay/WebRTC) are connected to
-the programs, none is finished, and none has been confirmed on the real hardware
-or on a second machine.
+the programs and none is finished. OpenPlay casts have been tried by hand
+between two machines in December 2026, none with the logs of both ends kept.
+Miracast has never been confirmed on a real screen, and AirPlay sending works
+only to a receiver that asks for no pairing.
 
 Areas where help goes furthest:
 

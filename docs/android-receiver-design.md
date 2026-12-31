@@ -216,8 +216,9 @@ certificate. The Rust equivalent is `SignalingServer` with
 `CertificateManager::server_config()` (`crates/core/openplay-crypto/src/tls.rs:37`).
 
 **Built (JVM only, #186):** `android/core-net` has the certificate, its `fp` and
-this server with every limit below; `android/README.md` lists where each is
-enforced, and `scripts/android-net-interop` runs the real Rust client against it
+this server with every limit below;
+[android-development.md](android-development.md#signaling-server-limits-core-net)
+lists where each is enforced, and `scripts/android-net-interop` runs the real Rust client against it
 over loopback (pinned connect works, a wrong fingerprint is refused). Not built:
 the `NsdManager` advertisement, and nothing has run on a phone.
 

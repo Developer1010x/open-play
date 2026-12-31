@@ -8,7 +8,7 @@ networks**, and no video has been sent this way. What was built, and where it
 differs from this note, is in [section 19](#19-the-relay-as-built) and
 [section 20](#20-reach-in-the-apps-as-built). Every number marked "proposed" is a
 choice, not a measurement. Background: [reach.md](reach.md), the R2 entry in
-[features-map.md](features-map.md) (lines 296-319), and
+[features-map.md](features-map.md#reach-across-networks) (section "Reach (across networks)"), and
 [crypto.md](crypto.md) ("The approval code"). Sections 1 to 18 were written
 before any code, as the card asks (`/op-threat-model` first).
 
@@ -46,7 +46,8 @@ documented default; C is deferred behind an owner decision; D is rejected.**
 - D lost because it forces video through TCP (head-of-line blocking on a lossy
   path), makes every cast cost the operator full bandwidth, and invites the
   relay to become a free video proxy. It also adds a second transport, which
-  `features-map.md` (line 291-292, Remote View) says must not happen.
+  `features-map.md` ("Rules that every feature shares", Transport: no second
+  socket protocol) says must not happen.
 - C lost *for now*, not for ever: it is the only thing that makes R2 work on
   strict NATs, but a TURN server is a bandwidth bill and an open-relay risk, and
   the project must not run one without a decision (sections 11 and 17).

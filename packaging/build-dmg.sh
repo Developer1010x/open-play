@@ -3,10 +3,9 @@
 # Build OpenPlay.app (GStreamer bundled inside) and an unsigned .dmg from an
 # already-compiled release tree. macOS only.
 #
-# UNTESTED: this was written on Linux, with no Mac, hdiutil, codesign or
-# install_name_tool to run it against. Its first run on a macOS runner
-# (.github/workflows/macos-dmg.yml) is the first test, and a person installing
-# the result on a clean Mac is the second. See docs/packaging.md.
+# STATUS: written on Linux, with no Mac to run it against; it now runs on a
+# macOS runner (.github/workflows/macos-dmg.yml), and the app it builds has been
+# used by hand on one Mac. See docs/packaging.md.
 #
 # Approach (and why): the Homebrew GStreamer that CI already installs is copied
 # into the bundle, and every dylib is found by walking `otool -L` recursively

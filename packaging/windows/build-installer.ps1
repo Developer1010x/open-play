@@ -4,7 +4,8 @@
   Stage OpenPlay plus a GStreamer runtime and build the Windows installer.
 
 .DESCRIPTION
-  UNTESTED on a real Windows machine. Expects `cargo build --locked --release`
+  Run by CI (.github/workflows/windows-installer.yml). The installer it makes
+  has been installed on one Windows 10 PC so far. Expects `cargo build --locked --release`
   to have produced openplay, openplay-sender and openplay-receiver, and a
   GStreamer MSVC x86_64 install (runtime is enough) at -GStreamerRoot.
 

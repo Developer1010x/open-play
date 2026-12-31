@@ -1,40 +1,253 @@
-# Installing and running
+# Installing OpenPlay
 
-v0.2.0 has a Linux x86_64 tarball and `.deb` on
-[GitHub Releases](https://github.com/Developer1010x/open-play/releases). The
-rest of this page is about building from source. CI also publishes Linux release
-binaries as build artifacts, but they are not signed and not a distribution
-channel.
+This page has two parts. The first installs the published files and is all most
+people need. The second, from [Building from source](#building-from-source), is
+for people who want to compile OpenPlay.
 
-## What works on which platform
+- [Which file do I need?](#which-file-do-i-need)
+- [Check the download](#check-the-download)
+- [Linux](#linux) · [macOS](#macos) · [Windows](#windows) · [Android](#android)
+- [Firewall](#firewall)
+- [Start it from a terminal](#start-it-from-a-terminal)
+- [Update](#update) · [Remove](#remove)
+- [Building from source](#building-from-source)
 
-Worth knowing before you spend time on the build:
+After installing, go on with [your first cast](user-guide.md#your-first-cast).
 
-| Platform | Sender | Receiver |
+## Which file do I need?
+
+All files are on the
+[page of the latest release](https://github.com/Developer1010x/open-play/releases/latest).
+The names below are those of version 1.0.0. A later version has another number in
+the name. A release older than 1.0.0 has only the `.deb` and the tarball for Linux.
+
+| Your device | File |
+|---|---|
+| Ubuntu 24.04 or newer, and Debian-based systems as new as that | `openplay_1.0.0_amd64.deb` |
+| Another Linux, 64-bit (x86_64) | `OpenPlay-1.0.0.flatpak` |
+| Linux, without a package | `openplay-1.0.0-linux-x86_64.tar.gz` |
+| Mac with Apple Silicon, macOS 13 or newer | `OpenPlay-1.0.0-macos-arm64.dmg` |
+| Windows 10 or 11, 64-bit | `OpenPlay-1.0.0-windows-x64-setup.exe` |
+| Android phone or tablet, Android 8.0 or newer | `OpenPlay-1.0.0-android-phone.apk` |
+| Android board or TV box that only receives | `OpenPlay-1.0.0-android-board.apk` |
+
+There is no file for a Mac with an Intel processor or for Linux on ARM.
+
+How far each one was tried:
+
+- **Linux** is tested most. The Flatpak is new.
+- **macOS:** casts and Quick Send were tried by hand from a Mac.
+- **Windows** is new. It was installed on one Windows 10 PC so far.
+- **Android** was tried on one tablet, never on a phone.
+
+An Android file whose name ends in `-debug.apk` is signed with a test key. It
+works, but a later version signed with the real key cannot be installed over it;
+see [Update](#update).
+
+## Check the download
+
+`SHA256SUMS` on the same page has the checksum of every file. Download it to the
+same folder. If the values differ, delete the file and download it again.
+
+```bash
+# Linux: prints "OK" after the name of each file you have
+sha256sum -c SHA256SUMS --ignore-missing
+
+# macOS: compare the result with the line in SHA256SUMS
+shasum -a 256 OpenPlay-1.0.0-macos-arm64.dmg
+```
+
+```powershell
+# Windows, in PowerShell: compare the result with the line in SHA256SUMS
+Get-FileHash OpenPlay-1.0.0-windows-x64-setup.exe -Algorithm SHA256
+```
+
+## Linux
+
+### The .deb
+
+```bash
+sudo apt install ./openplay_1.0.0_amd64.deb
+```
+
+Keep the `./`, so that apt takes the file and also installs what it needs. The
+menu then has **OpenPlay** and **OpenPlay Receiver**.
+
+Sharing the screen goes through your desktop's portal. If no window asks what to
+share, see [troubleshooting](troubleshooting.md#the-portal-dialog-never-appears-linux).
+
+### The Flatpak
+
+You need Flatpak and the Flathub remote, which has the system parts OpenPlay uses.
+
+```bash
+flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+flatpak install --user ./OpenPlay-1.0.0.flatpak
+flatpak run org.openplay.OpenPlay
+```
+
+Two limits of the Flatpak:
+
+- **Received files.** The package has no access to your Downloads folder, so files
+  from Quick Send may not be there. Give it access before you receive files:
+
+  ```bash
+  flatpak override --user --filesystem=xdg-download org.openplay.OpenPlay
+  ```
+
+- **Miracast over Wi-Fi Direct** does not work in it.
+
+### The tarball
+
+It has the three programs and no menu entries. It does not install the libraries
+they need, so install the plugin packages under [Prerequisites](#prerequisites)
+first. The programs are built on Ubuntu 24.04 and may not start on an older
+system.
+
+```bash
+tar -xzf openplay-1.0.0-linux-x86_64.tar.gz
+./openplay-1.0.0-linux-x86_64/openplay
+```
+
+## macOS
+
+1. Open the `.dmg` and drag OpenPlay to Applications.
+2. Open OpenPlay. macOS blocks it the first time, because it is not signed by
+   Apple.
+3. Open **System Settings**, **Privacy & Security**, scroll down to Security and
+   press **Open Anyway** next to the line about OpenPlay. The button is there only
+   after the first try. Confirm with your password.
+
+Do this only for a file from the release page whose checksum is right.
+
+OpenPlay needs these permissions. All are under **System Settings**, **Privacy &
+Security**:
+
+| Permission | Needed for | When |
 |---|---|---|
-| Linux | All three protocols wired, none complete (see the README Status section) | Advertises, asks Allow and a code, shows video and plays sound — no cross-machine run on record |
-| macOS | Capture untested; compile-checked by CI | Compile-checked by CI; untested |
-| Windows | Built and tested by CI; no cast between two machines on record | Built and tested by CI; no cast between two machines on record |
+| **Screen Recording** (newer macOS: Screen & System Audio Recording) | Sharing this screen | macOS asks at the first cast. Open OpenPlay again after you turn it on |
+| **Local Network** | Finding other devices | Say yes if macOS asks |
+| **Accessibility** | Letting a phone control this Mac. Nothing else needs it | OpenPlay never asks. Turn it on by hand, then open OpenPlay again |
 
-"Wired" means the call path exists. It does **not** mean anyone has reported a
-successful cast between two machines, or against a real receiver. If you run one,
-say so in an issue either way. [two-machine-test.md](two-machine-test.md) is the
-checklist for the Linux-to-Linux OpenPlay cast, and `scripts/two-machine-test`
-collects the report.
+If macOS asks whether OpenPlay may accept incoming connections, choose Allow. It
+is needed to receive.
 
-CI's `cross-platform-check` job checks the crates that need neither GStreamer nor
-PipeWire on macOS and Windows. On macOS it also installs GStreamer and runs
-`cargo check` on `openplay-pipeline`, `-sender`, `-receiver` and `-app`. On Windows the
-`Windows build and test` job builds every crate and runs all the tests. See
-[contributing.md](contributing.md#ci-jobs).
+After an update macOS can forget a permission, because the app is not signed. If
+sharing fails then, turn the permission off and on again.
 
-On macOS and Windows capture is left to GStreamer's own elements
-(`screencapturesrc`/`avfvideosrc` and `d3d11screencapturesrc`), and that path has
-never been verified. The display size is read with CoreGraphics on macOS and
-`GetSystemMetrics` on Windows, falling back to 1920x1080.
+## Windows
 
-See the README Status section for the current picture, and its Security model
-section before exposing a receiver to a network you do not control.
+1. Run the `.exe`. Windows says "Windows protected your PC", because the installer
+   is not signed. Choose **More info**, then **Run anyway**. Do this only for a
+   file from the release page whose checksum is right.
+2. The installer can install for everybody or only for you. Installing for
+   everybody needs an administrator.
+3. Leave **Allow OpenPlay through Windows Firewall on private networks (needed to
+   receive)** ticked. It is offered only when you install for everybody. Otherwise
+   Windows asks when you first receive: allow private networks.
+4. Start **OpenPlay** or **OpenPlay Receiver** from the Start menu.
+
+The firewall rule is for **private** networks. If Windows calls your home network
+public, other devices cannot reach this computer: change the network to private in
+the Windows network settings.
+
+## Android
+
+1. Download the `.apk` on the device and open it. Use the phone app for a phone or
+   tablet, and the board app for a board that only receives. Both can be installed
+   on one device.
+2. Android asks whether this app (your browser, for example) may install apps.
+   Allow it, and turn it off again afterwards if you like.
+3. Open **OpenPlay**. Receiving needs no permission.
+
+The phone app asks for a permission when a feature needs it: to capture the screen
+at each share, the microphone permission for **Share phone sound** (it takes what
+apps play, not the microphone), the camera for **Use as webcam**, and notification
+access for **Notice Sync**.
+
+## Firewall
+
+A device that only **shares** needs no change. A device that **receives** must let
+these in:
+
+| Port | For |
+|---|---|
+| TCP 7290 | OpenPlay connections. [`port`](configuration.md#keys) changes it |
+| UDP 5353 | Being found by name on the network |
+| UDP, ports chosen for each cast | The picture, sound and files. Often works without a rule |
+
+Allow them on your own network only, never from the internet. On Ubuntu with
+`ufw`, with your own network in place of `192.168.1.0/24`:
+
+```bash
+sudo ufw allow from 192.168.1.0/24 to any port 7290 proto tcp
+sudo ufw allow from 192.168.1.0/24 to any port 5353 proto udp
+```
+
+If a cast connects and no picture comes, allow UDP from the same network too:
+
+```bash
+sudo ufw allow from 192.168.1.0/24 proto udp
+```
+
+For Tailscale and other VPNs, see [reach.md](reach.md).
+
+Receiving from Apple devices uses other ports. OpenPlay's own receiver listens on
+TCP 7000, or on any free port when that one is taken. UxPlay uses TCP and UDP 47000
+to 47002.
+
+## Start it from a terminal
+
+Start OpenPlay from a terminal for the
+[command line](user-guide.md#the-command-line), or to read its log. There is no
+log file.
+
+| Installed from | Command |
+|---|---|
+| `.deb` | `openplay`, `openplay-receiver` or `openplay-sender` |
+| Flatpak | `flatpak run org.openplay.OpenPlay`. For the receiver: `flatpak run --command=openplay-receiver org.openplay.OpenPlay` |
+| Tarball | `./openplay` in its folder |
+| macOS | `/Applications/OpenPlay.app/Contents/MacOS/openplay` |
+| Windows | `& "C:\Program Files\OpenPlay\bin\openplay.exe"` in PowerShell, when it is installed for everybody. Installed only for you: right-click its Start menu entry and choose **Open file location** to find the folder |
+
+Add the command after it, for example `openplay list`.
+
+## Update
+
+OpenPlay does not look for updates. Download the new file from the
+[release page](https://github.com/Developer1010x/open-play/releases/latest) and
+close OpenPlay first. Update **both** devices: two versions that speak differently
+refuse each other and say so.
+
+| System | How |
+|---|---|
+| `.deb` | `sudo apt install ./` and the new file, as at first |
+| Flatpak | `flatpak uninstall --user org.openplay.OpenPlay`, then install the new file. Your settings stay |
+| Tarball | Unpack the new one and delete the old folder |
+| macOS | Drag the new OpenPlay to Applications and replace the old one. The first-start steps can come again |
+| Windows | Run the new installer |
+| Android | Open the new `.apk`. If Android refuses it because the signature is different, remove the old app first. Its settings and remembered devices are then lost |
+
+Settings and remembered devices are kept unless the table says otherwise.
+
+## Remove
+
+| System | How |
+|---|---|
+| `.deb` | `sudo apt remove openplay` |
+| Flatpak | `flatpak uninstall --user org.openplay.OpenPlay` (add `--delete-data` to delete its settings too) |
+| Tarball | Delete the folder |
+| macOS | Move OpenPlay from Applications to the Trash |
+| Windows | **Uninstall OpenPlay** in the Start menu. It removes the firewall rules too |
+| Android | Remove the app as any other. This deletes its settings |
+
+On a computer the settings and the remembered devices stay. To remove those as
+well, delete the [settings folder](configuration.md#where-the-file-lives) and the
+[data folder](configuration.md#data-directory).
+
+## Building from source
+
+You need this only to change OpenPlay, or for a system without a published file.
 
 ## Prerequisites
 
@@ -48,9 +261,10 @@ section before exposing a receiver to a network you do not control.
   (`xdg-desktop-portal-gnome`, `-kde` or `-wlr`)
 - Linux, for Miracast Wi-Fi Direct: `wpa_supplicant` with D-Bus support, **plus
   the D-Bus policy file from `data/dbus/` and membership of the `netdev` group** —
-  see [packaging.md](packaging.md#wi-fi-direct-needs-d-bus-permission). Without
+  see [packaging.md](packaging.md#wi-fi-direct-needs-d-bus-permission). The `.deb`
+  installs the policy file, not the membership. Without
   this, Wi-Fi Direct silently finds no peers
-- Linux, only for "Share sound too": PulseAudio, or PipeWire with
+- Linux, only for "Share sound too" and "Sound Only": PulseAudio, or PipeWire with
   `pipewire-pulse`. See [Sound](#sound)
 
 ### The `nice` plugin, specifically
@@ -167,7 +381,7 @@ sudo pacman -S gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad \
 On Arch the plugin is inside the base `libnice` package
 (`/usr/lib/gstreamer-1.0/libgstnice.so`) rather than a separate one.
 
-### macOS
+### macOS build packages
 
 ```bash
 brew install gstreamer
@@ -178,14 +392,16 @@ Homebrew folded `gst-plugins-base`, `gst-plugins-good`, `gst-plugins-bad`,
 formula, so those names now just resolve back to it — installing `gstreamer` is
 the whole list. That formula depends on `libnice`, but confirm with
 `gst-inspect-1.0 nice` rather than assuming, and confirm `x264enc` the same way.
-CI compile-checks this; capture is untested — see the table above.
 
 ### AirPlay receiving (UxPlay)
 
 Optional. Only needed to build the vendored UxPlay with `scripts/build-uxplay`
-(see `third_party/README.md`). The receiver offers "Receive from iPhone or Mac", under **More**, when it finds the binary (path in `OPENPLAY_UXPLAY`, next to the receiver, or `target/uxplay/uxplay`); see `docs/uxplay-wiring.md`. Package names
-are from UxPlay's own README (`third_party/uxplay/README.md`), plus the
-GStreamer plugins listed above.
+(see `third_party/README.md`). The receiver offers "Receive from iPhone or
+Mac (AirPlay)", under **More**, on Linux only and only when it finds the binary:
+the path in `OPENPLAY_UXPLAY`, next to the receiver, `/usr/lib/openplay/uxplay`, or
+`target/uxplay/uxplay`. The published files do not contain it. See
+[uxplay-wiring.md](uxplay-wiring.md). Package names are from UxPlay's own README
+(`third_party/uxplay/README.md`), plus the GStreamer plugins listed above.
 
 ```bash
 # Debian / Ubuntu
@@ -210,8 +426,9 @@ patches or the build script change.
 
 ### Sound
 
-Sound is optional, works with OpenPlay, and with AirPlay as Sound Only, and is
-captured only on Linux. OpenPlay needs these elements:
+Sound is optional. It goes to OpenPlay receivers, and to AirPlay ones as Sound
+Only. It is captured on Linux, and on Windows by code nobody has run on a Windows
+computer yet; not on macOS. On Linux OpenPlay needs these elements:
 
 | Element | Needed on | Ubuntu package |
 |---|---|---|
@@ -232,104 +449,66 @@ cd open-play
 cargo build --release
 ```
 
-Binaries land at `target/release/openplay-sender` and
-`target/release/openplay-receiver`, with the PC app at `target/release/openplay`.
-
-## Running
-
-On a computer, run the PC app, which shares and receives:
+The programs are then `target/release/openplay` (the PC app),
+`target/release/openplay-receiver` and `target/release/openplay-sender`. Start one
+of them:
 
 ```bash
 ./target/release/openplay
 ```
 
-A smart board needs only the receiver:
+On Windows, CI builds every crate and runs all the tests; its job "Windows build
+and test" in `.github/workflows/ci.yml` shows the set-up. The Android apps have
+their own steps in [android/README.md](../android/README.md).
+
+### Build options
+
+Live captions are off in a normal build. They need one feature, and CMake and
+libclang to compile the speech engine:
 
 ```bash
-./target/release/openplay-receiver
+cargo build --release -p openplay-app -p openplay-receiver \
+  --features openplay-app/captions-whisper,openplay-receiver/captions-whisper
 ```
 
-On first launch the receiver makes a TLS certificate in the data directory (see
-[configuration.md](configuration.md#data-directory)), advertises itself over
-mDNS, listens on the configured port and shows the waiting page.
+See [live-captions-design.md](live-captions-design.md).
 
-```bash
-./target/release/openplay-sender
-```
+### Check the encoder without a receiver
 
-The sender looks for receivers on the local network. Pick one from the list, or
-press **Not listed?** to type its address. Then press **Share to** with its name.
-
-On Linux the first cast opens the XDG Desktop Portal dialog, where you choose a
-screen or a single window (screens only on old portals). The choice is
-remembered. Press **Choose another screen or window** in the sender, or start it
-with `--pick-screen`, to choose again.
-
-For an OpenPlay receiver, somebody has to press **Allow** on it. Then type the
-6-digit code shown there into the sender. A remembered device does not need the
-code, but Allow is always needed. See the README's
-[Security model](../README.md#security-model).
-
-If mDNS registration fails, the receiver says so on screen and keeps listening.
-Add it on the sender by IP address and port.
-
-### Verifying your setup without a receiver
-
-The encoder is only probed once a cast starts, so you need something in the list
-first. Press **Not listed?**, open **More**, choose Miracast, add any reachable address, then:
+The encoder is chosen when a cast starts, so something must be in the list. Press
+**Not listed?**, open **More**, choose Miracast and add any reachable address.
+Then share to it from a program started like this:
 
 ```bash
 RUST_LOG=openplay_pipeline=debug ./target/release/openplay-sender
 ```
 
-The log reports the selected encoder on the first cast attempt:
+The log names the encoder at the first try:
 
 ```
 INFO openplay_pipeline::encoder: Selected encoder encoder=vah264enc label=... hw=true
 ```
 
-`hw=false` means it fell back to x264 — see
+`hw=false` means the software encoder; see
 [troubleshooting.md](troubleshooting.md#no-hardware-encoder-is-selected).
 
-## Debian package
+### Build the packages
 
 ```bash
 cargo build --release
 packaging/build-deb.sh          # writes dist/openplay_<version>_<arch>.deb
-sudo apt install ./dist/openplay_0.2.0_amd64.deb
 ```
 
-The script stages the three binaries (`openplay`, `openplay-sender` and
-`openplay-receiver`) plus everything under `data/` (desktop entry,
-AppStream metainfo, icon, and the D-Bus policy file Wi-Fi Direct needs), and
-computes the library `Depends` with `dpkg-shlibdeps` against the binaries it is
-about to ship, so that list cannot drift.
-
-Two sets of dependencies are listed by hand instead, because everything in them
-is dlopen'd and leaves no ELF `NEEDED` entry for shlibdeps to find: the
-**GStreamer plugin packages** (element factories, including `gstreamer1.0-nice`)
-and the **GUI libraries** eframe/winit/glutin open through `libloading`. Omitting
-either produces the same nasty shape of failure — a package that installs
-cleanly and then fails at runtime.
-
-**These lists and the ones above must stay in step.** If you change the plugin
-requirements here, change `packaging/build-deb.sh` to match, and vice versa:
+The `.deb` lists the GStreamer plugin packages and the GUI libraries by hand,
+because they are loaded at run time and `dpkg-shlibdeps` does not see them. **That
+list and the packages above must stay in step.** If you change one, change the
+other:
 
 ```bash
 grep -n 'gst_deps=\|gui_deps=' packaging/build-deb.sh
 ```
 
-CI builds this on every run in the `Build Release` job and attaches it as the
-`openplay-deb` artifact. It is not published to any apt repository.
-
-There is a manual, untested macOS `.dmg` workflow (`macos-dmg.yml`); see
-[packaging.md](packaging.md#macos-dmg-untested).
-
-## Flatpak
-
-A manifest exists at `flatpak/org.openplay.OpenPlay.yml`, along with a desktop
-entry, AppStream metainfo, D-Bus policy file under `data/`. CI builds a bundle
-from it (`.github/workflows/flatpak.yml`, with the crate sources made by
-`scripts/flatpak-sources`). **EXPERIMENTAL:** nobody has installed it on a clean
-machine, and it is not published to a remote. See
-[packaging.md](packaging.md#flatpak).
+The `.dmg` (`packaging/build-dmg.sh`), the Windows installer
+(`packaging/windows/build-installer.ps1`) and the Flatpak
+(`flatpak/org.openplay.OpenPlay.yml`) are described in
+[packaging.md](packaging.md).

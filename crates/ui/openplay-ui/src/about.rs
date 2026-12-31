@@ -142,11 +142,11 @@ const WAYS: [Row; 10] = [
     },
     Row {
         name: "From an iPhone or a Mac",
-        what: "Their screen mirroring can be shown on a receiving device. Turn on Receive from \
-               iPhone or Mac (AirPlay) there: it is off at every start and has a code of its \
-               own.",
-        note: "Tried with one iPhone on Linux, and with one device on an Android tablet. Never \
-               on a Mac or on Windows.",
+        what: "Their screen mirroring can be shown on a receiving computer. Turn on Receive from \
+               iPhone, iPad or Mac with OpenPlay's own receiver (beta) there. It is off at \
+               every start, and asks for Allow and then a 4-digit code.",
+        note: "Never tried with an iPhone, iPad or Mac on a computer. One has mirrored to an \
+               Android tablet.",
     },
     Row {
         name: "Remote view",
@@ -242,9 +242,14 @@ const SAFETY: [&str; 4] = [
     "The name on the question is chosen by the sender. Allow only a device you know.",
     "A remembered device skips the code, never Allow. Press Forget remembered devices on the \
      receiving device, and every device must type a code again.",
-    "One thing is different, and it says so where you switch it on: receiving from an iPhone \
-     or a Mac can ask for its code only.",
+    "One thing is different, and it says so where you switch it on: the UxPlay receiver for \
+     an iPhone or a Mac, on Linux and only where UxPlay is installed, asks for its code only.",
 ];
+
+/// The switch of OpenPlay's own receiver for Apple devices, on the receiver's
+/// waiting page under More. Here so that the window and this page use one text.
+pub const APPLE_RX_SWITCH: &str =
+    "Receive from iPhone, iPad or Mac with OpenPlay's own receiver (beta)";
 
 /// Where problems are reported. Plain text: the page calls nothing on the network.
 pub const PROJECT_PAGE: &str = "github.com/Developer1010x/open-play";
@@ -448,6 +453,19 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The page names the switch by the text the receiver's window shows.
+    #[test]
+    fn the_switch_for_apple_devices_is_named_as_the_window_names_it() {
+        let row = WAYS
+            .iter()
+            .find(|r| r.name == "From an iPhone or a Mac")
+            .unwrap();
+        assert!(row.what.contains(APPLE_RX_SWITCH), "{}", row.what);
+        assert!(row.what.contains("Allow and then a 4-digit code"));
+        // The switch of the UxPlay receiver is in no release file.
+        assert!(!whole().contains("Receive from iPhone or Mac (AirPlay)"));
     }
 
     #[test]

@@ -9,4 +9,4 @@ Touch control of the computer from the phone, the sending half: a port of `Sende
 - `build.gradle.kts`: The Gradle build of this module: its plugin, its dependencies and what its test task is given.
 - `src/`: Sources. The package folders, each with its own README, are [src/main/kotlin/org/openplay/core/input](src/main/kotlin/org/openplay/core/input/README.md) and [src/test/kotlin/org/openplay/core/input](src/test/kotlin/org/openplay/core/input/README.md).
 
-For status, build and usage see [android/README.md](../README.md).
+For status, build and usage see [android/README.md](../README.md). The rules and what the tests prove are in [docs/android-development.md](../../docs/android-development.md#touch-control-core-input).
