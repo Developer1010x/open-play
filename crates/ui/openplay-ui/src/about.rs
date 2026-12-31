@@ -41,8 +41,8 @@ pub const SYSTEMS: [System; 4] = [
         os: "macos",
         name: "macOS 13 or newer, Apple Silicon",
         package: "A .dmg with the app.",
-        tried: "Not signed by Apple, so macOS asks before the first start. Tried by hand on a \
-                few Macs.",
+        tried: "Not signed by Apple, so macOS asks before the first start. Casts and Quick Send \
+                were tried by hand from a Mac.",
     },
     System {
         os: "windows",
@@ -254,6 +254,9 @@ pub const PROJECT_PAGE: &str = "github.com/Developer1010x/open-play";
 pub struct Build {
     /// Whether this build has live captions.
     pub captions: bool,
+    /// Whether this program has a Help page under More. The receive-only one
+    /// has none.
+    pub help: bool,
     /// The settings file, as it may stand on a screen that others see.
     pub settings: String,
     /// The folder of the certificate and the remembered devices, likewise.
@@ -328,9 +331,11 @@ pub fn page(build: &Build, os: &str) -> Vec<Block> {
     texts(&mut out, &SAFETY);
 
     out.push(Block::Heading("Help"));
-    out.push(Block::Text(
-        "The Help page under More has the steps and the most common problems.".into(),
-    ));
+    if build.help {
+        out.push(Block::Text(
+            "The Help page under More has the steps and the most common problems.".into(),
+        ));
+    }
     out.push(Block::Row {
         name: "The log".into(),
         what: "OpenPlay keeps no log file. It prints its log in the terminal it is started \
@@ -376,6 +381,7 @@ mod tests {
     fn build() -> Build {
         Build {
             captions: true,
+            help: true,
             settings: "~/config.toml".into(),
             data: "~/data".into(),
         }
@@ -490,6 +496,17 @@ mod tests {
             ..build()
         };
         assert!(!plain_text(&without, "linux").contains(CAPTIONS.name));
+    }
+
+    #[test]
+    fn the_help_page_is_named_only_by_a_program_that_has_one() {
+        let line = "The Help page under More";
+        assert!(whole().contains(line));
+        let without = Build {
+            help: false,
+            ..build()
+        };
+        assert!(!plain_text(&without, "linux").contains(line));
     }
 
     #[test]

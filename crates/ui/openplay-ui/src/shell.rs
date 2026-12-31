@@ -445,6 +445,8 @@ impl Shell {
         let shown = |path: &std::path::Path| crate::for_details(&path.display().to_string());
         about::Build {
             captions: self.captions,
+            // The receive-only program has no line for Help under More.
+            help: self.host != Host::Receiver,
             settings: shown(&self.config_path),
             data: shown(&openplay_common::data_dir()),
         }
@@ -1437,7 +1439,8 @@ mod tests {
         let mut w = Window::new(Host::App);
         w.shell.captions = true;
         let build = w.shell.about_build();
-        assert!(!build.settings.is_empty() && !build.data.is_empty());
+        assert!(build.help && !build.settings.is_empty() && !build.data.is_empty());
+        assert!(!Window::new(Host::Receiver).shell.about_build().help);
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
