@@ -3,8 +3,9 @@
 The sender program. It finds receivers on the local network and casts the screen
 to one of them by OpenPlay (WebRTC), AirPlay or Miracast.
 
-> **Status:** all three paths are wired. None is confirmed on real hardware or on
-> a second machine. See the [README](../../../README.md#status-what-works-and-what-has-been-seen-working).
+> **Status:** all three paths are wired. OpenPlay casts have been tried by hand
+> between two machines, none with the logs of both ends; AirPlay and Miracast
+> are not confirmed on real hardware. See the [README](../../../README.md#status-what-works-and-what-has-been-seen-working).
 
 ## Running
 
@@ -39,7 +40,10 @@ cannot be used:
 - "Second Screen" (Linux, and EXPERIMENTAL on a Mac; OpenPlay only): an extra
   screen on the receiver. On a Mac the display is made with classes Apple
   does not document, in the size picked (1920 x 1080 for "Automatic"), and is
-  removed when the cast is over; never cast to a receiver from a Mac
+  removed when the cast is over. From a Mac one cast to one Android tablet is
+  on record (31 December 2026, started from the command line, not from the
+  window by a person); never to a
+  desktop receiver
 - "Send files..." and "Send a folder..." (Quick Send) with nothing shared
 - "Stop by itself after a time" (off by default, so casts have no time limit)
 - "Compress files while sending" (off by default, `compress_files`): Quick Send offers the receiver compressed files ([design](../../../docs/quick-send-compression.md)).
