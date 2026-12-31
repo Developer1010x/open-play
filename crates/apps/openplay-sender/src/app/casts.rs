@@ -8,7 +8,7 @@ use openplay_common::MAX_SCREENS;
 #[cfg(target_os = "linux")]
 use tracing::warn;
 
-use super::{Cast, SenderApp};
+use super::{errors, Cast, SenderApp};
 use crate::casting::{
     start_airplay_audio_cast, start_airplay_cast, start_miracast_cast, start_openplay_cast,
     AirPlayAudioTarget, CastRoute, CastSettings, OpenPlayTarget,
@@ -26,13 +26,13 @@ pub(super) fn why_not(
     protocol: Protocol,
 ) -> Option<&'static str> {
     if active.iter().any(|(k, _)| *k == key) {
-        return Some("Already casting or sending files to this receiver");
+        return Some("You are already sharing or sending files to this screen.");
     }
     if active.len() >= MAX_SCREENS as usize {
-        return Some("That is the most receivers at one time");
+        return Some("You cannot share to more screens at one time. Stop one of them first.");
     }
     if protocol != Protocol::OpenPlay && active.iter().any(|(_, p)| *p == protocol) {
-        return Some("Only one AirPlay and one Miracast cast can run at a time");
+        return Some("You can share to one TV of this kind at a time. Stop the other one first.");
     }
     None
 }
@@ -125,7 +125,10 @@ impl SenderApp {
         }
         for index in finished.into_iter().rev() {
             let cast = self.casts.remove(index);
-            self.status = format!("{}: {}", cast.name, cast.status);
+            match errors::over(&cast.name, &cast.status) {
+                errors::Over::News(news) => self.status = news,
+                errors::Over::Problem(problem) => self.tell(problem),
+            }
         }
         #[cfg(target_os = "linux")]
         if self.casts.is_empty() {
@@ -170,9 +173,8 @@ impl SenderApp {
     }
 
     pub(super) fn start_cast(&mut self, receiver: DiscoveredReceiver) {
-        if let Err(why) = self.start(receiver, None) {
-            self.status = why;
-        }
+        // A refusal is shown by the function itself.
+        let _ = self.start(receiver, None);
     }
 
     /// Quick Send without a cast: a session that carries only `paths`, and
@@ -185,17 +187,15 @@ impl SenderApp {
         receiver: DiscoveredReceiver,
         paths: Vec<PathBuf>,
     ) -> Result<CastControl, String> {
-        let started = if paths.is_empty() {
-            Err("There are no files to send".to_string())
+        let raw = if paths.is_empty() {
+            "There are no files to send"
         } else if !offers_quick_send(&receiver) {
-            Err("Files can be sent only to an OpenPlay receiver on this network".to_string())
+            "Files can be sent only to an OpenPlay receiver on this network"
         } else {
-            self.start(receiver, Some(paths))
+            return self.start(receiver, Some(paths));
         };
-        if let Err(why) = &started {
-            self.status.clone_from(why);
-        }
-        started
+        self.tell(errors::problem(receiver.display_name(), raw));
+        Err(raw.to_string())
     }
 
     /// The receivers a helper program on this computer may be told about: found
@@ -221,7 +221,8 @@ impl SenderApp {
     }
 
     /// Starts a cast, or with `files` a session for those files only. Returns
-    /// its handle, or a sentence on why it could not be started.
+    /// its handle, or why it could not be started, which is also shown in the
+    /// window.
     fn start(
         &mut self,
         receiver: DiscoveredReceiver,
@@ -242,6 +243,7 @@ impl SenderApp {
             .map(|c| (c.key.as_str(), c.protocol))
             .collect();
         if let Some(reason) = why_not(&active, &key, receiver.protocol()) {
+            self.status = reason.to_string();
             return Err(reason.to_string());
         }
 
@@ -252,7 +254,9 @@ impl SenderApp {
             framerate: fps,
             force_sw_encode: force_sw,
             display_name: self.config.display_name.clone(),
-            share_audio: self.share_audio,
+            // A shortcut can switch it on where the box is not shown. A cast with it
+            // would only fail there.
+            share_audio: self.share_audio && openplay_pipeline::system_audio_supported(),
             crop: self.crop,
             max_height: self.quality.max_height(),
             second_screen: self.second_screen,
@@ -297,6 +301,8 @@ impl SenderApp {
             files_only,
         });
         self.status.clear();
+        self.problem = None;
+        self.show_top = true;
 
         let status_cb = move |msg: &str| {
             let _ = tx.send(msg.to_string());
@@ -375,16 +381,22 @@ impl SenderApp {
         Ok(started)
     }
 
-    /// Drops the cast just added, which never got a thread. Returns the sentence
-    /// to show.
+    /// Shows what went wrong at the top of the page, till it is read.
+    pub(super) fn tell(&mut self, problem: openplay_ui::Problem) {
+        self.status.clear();
+        self.problem = Some(problem);
+        self.show_top = true;
+    }
+
+    /// Drops the cast just added, which never got a thread, and shows why. Returns
+    /// the reason too.
     ///
     /// Without this the window would show a cast which sends no status, with a
     /// Stop button which does nothing.
     fn fail_cast(&mut self, reason: &str) -> String {
-        let why = match self.casts.pop() {
-            Some(cast) => format!("{}: {reason}", cast.name),
-            None => reason.to_string(),
-        };
+        let name = self.casts.pop().map_or(String::new(), |cast| cast.name);
+        self.tell(errors::problem(&name, reason));
+        let why = format!("{name}: {reason}");
         #[cfg(target_os = "linux")]
         if self.casts.is_empty() {
             self.resume_p2p_discovery();

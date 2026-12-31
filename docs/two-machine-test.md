@@ -90,7 +90,7 @@ See [troubleshooting.md](troubleshooting.md) for the per-symptom details.
 ## Across networks
 
 Discovery does not cross a VPN, but the connection does. Put both machines on
-Tailscale (or any WireGuard VPN), then on the sender use **+ Add by address**
+Tailscale (or any WireGuard VPN), then on the sender use **Not listed?**
 with the receiver's VPN address (`100.x.y.z`) and port `7290`. The receiver is
 added without a pinned certificate, so the 6-digit code is what authenticates
 it. This path has never been reported working either.
@@ -108,7 +108,7 @@ VPN), and the code is what authenticates the receiver.
    waiting page shows, under **Not listed there?**, *"From another network: add 100.x.y.z, port 7290"*.
 3. **Sender** (Prajwall): `scripts/two-machine-test --peer 100.x.y.z:7290 --tailscale`.
    It prints `Path to the peer: DIRECT` or `RELAYED (via DERP)`. Write that word
-   down; the card asks for it. Then **+ Add by address**, type the `100.x`
+   down; the card asks for it. Then **Not listed?**, type the `100.x`
    address and port 7290, and cast.
 4. On the receiver press **Allow**, read the 6-digit code out on the call, and
    type it on the sender.
@@ -128,7 +128,7 @@ watched it; the script only keeps the record.
 
 ## Runbook: Linux to Linux, 10 minutes (#87)
 
-The same as above on one LAN, so discovery works and **+ Add by address** is not
+The same as above on one LAN, so discovery works and **Not listed?** is not
 needed: pick the receiver from the list. Use `--soak 10` as in step 5 and post
 both machine blocks on #55.
 

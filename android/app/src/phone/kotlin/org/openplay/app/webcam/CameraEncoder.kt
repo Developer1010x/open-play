@@ -133,6 +133,12 @@ class CameraEncoder(
             thread?.quitSafely()
             return
         }
+        // Checked in open() too, but this runs later and on another thread.
+        if (app.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            opening = false
+            failed("camera (no permission)")
+            return
+        }
         val id = wanted
         log("camera: opening number $id")
         try {

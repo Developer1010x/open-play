@@ -1,20 +1,21 @@
-//! "Reach ID": cast once to a receiver on another network. EXPERIMENTAL.
+//! The "Not listed?" dialog, second half: share once to a receiver on another
+//! network with a Reach ID. EXPERIMENTAL.
 
-use egui::{RichText, Vec2};
+use egui::RichText;
 use openplay_common::AppConfig;
 use openplay_reach::ReachId;
 use openplay_ui as theme;
 
-use super::SenderApp;
+use super::add_dialog::{field, way, TITLE};
+use super::{errors, SenderApp};
 use crate::casting::ReachTarget;
 use crate::receiver_list::DiscoveredReceiver;
 
 /// Read before every cast through a relay.
-const NOTICE: &str =
-    "For a screen on another network. This connects through a relay server you choose. It \
+const NOTICE: &str = "EXPERIMENTAL. This connects through a relay server you choose. It \
      will see your IP address, when you connect and how much data flows, but not what you \
-     cast. If you give a STUN server, that one will also see your IP address. You will need \
-     the code shown on the receiver, each time. It has not been tried across real networks.";
+     share. If you give a STUN server, that one will also see your IP address. You will need \
+     the code shown on the other screen, each time. It has not been tried across real networks.";
 
 const MISTYPED: &str = "This ID has a typing mistake";
 
@@ -41,37 +42,34 @@ impl ReachDialog {
         }
     }
 
+    pub(super) fn is_open(&self) -> bool {
+        self.shown
+    }
+
     /// Draws the dialog. Gives the target when the user has agreed and all is right.
-    fn show(&mut self, ctx: &egui::Context) -> Option<ReachTarget> {
+    /// `leave` is set when the other half of the dialog was asked for.
+    fn show(&mut self, ctx: &egui::Context, leave: &mut bool) -> Option<ReachTarget> {
         let mut open = self.shown;
-        let mut cast = false;
-        egui::Window::new("Cast with a Reach ID (EXPERIMENTAL)")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .open(&mut open)
-            .show(ctx, |ui| {
-                ui.set_max_width(400.0);
-                ui.label(RichText::new(NOTICE).small());
-                egui::Grid::new("reach").num_columns(2).show(ui, |ui| {
-                    let field = |ui: &mut egui::Ui, label: &str, text: &mut String, hint: &str| {
-                        ui.label(label);
-                        ui.add(egui::TextEdit::singleline(text).hint_text(hint));
-                        ui.end_row();
-                    };
-                    field(ui, "Reach ID", &mut self.id, "XXXX-XXXX-XXX");
-                    field(ui, "Relay address", &mut self.relay, "relay.example.org");
-                    field(ui, "STUN server", &mut self.stun, "none");
-                });
-                let problem = mistyped(&self.id).then_some(MISTYPED);
-                if let Some(error) = problem.or(self.error.as_deref()) {
-                    ui.label(RichText::new(error).color(theme::DANGER));
-                }
-                let size = theme::touch_size(ui, Vec2::new(160.0, 32.0));
-                let ready = !self.id.trim().is_empty() && problem.is_none();
-                cast = theme::primary_button(ui, "Cast once", theme::ACCENT, size, ready).clicked();
-            });
-        self.shown = open;
+        let mut entered = false;
+        let pressed = theme::dialog(ctx, TITLE, &mut open, "Share once", |ui| {
+            *leave = way(ui, true) == Some(false);
+            ui.label(NOTICE);
+            entered |= field(ui, "Reach ID", &mut self.id, "XXXX-XXXX-XXX");
+            entered |= field(ui, "Relay address", &mut self.relay, "relay.example.org");
+            entered |= field(ui, "STUN server", &mut self.stun, "none");
+            let problem = mistyped(&self.id).then_some(MISTYPED);
+            if let Some(error) = problem.or(self.error.as_deref()) {
+                ui.label(RichText::new(errors::line(error)).color(theme::DANGER));
+            }
+            let ready = !self.id.trim().is_empty() && problem.is_none();
+            entered &= ready;
+            ready
+        });
+        let cast = pressed || entered;
+        self.shown = open && !*leave;
+        if !self.shown {
+            self.id.clear();
+        }
         if !cast {
             return None;
         }
@@ -102,7 +100,10 @@ impl SenderApp {
         if !self.reach.shown {
             return;
         }
-        if let Some(target) = self.reach.show(ctx) {
+        let mut leave = false;
+        let target = self.reach.show(ctx, &mut leave);
+        self.show_add |= leave;
+        if let Some(target) = target {
             // Not into the list of receivers: the ID works for this cast only.
             self.start_cast(DiscoveredReceiver::reach(target));
         }
@@ -121,6 +122,56 @@ mod tests {
         for wrong in ["0000-0000-001", "0000-0000-0000", "UUUU-UUUU-UUU"] {
             assert!(mistyped(wrong), "{wrong:?}");
         }
+    }
+
+    /// An ID is as good as a key till it is used, so it does not wait in the box.
+    #[test]
+    fn closing_the_dialog_forgets_the_id_and_keeps_the_relay() {
+        let ctx = egui::Context::default();
+        let mut dialog = ReachDialog::default();
+        dialog.open(&AppConfig::default());
+        dialog.id = "0000-0000-000".into();
+        dialog.relay = "relay.example.org".into();
+        let mut close = egui::Pos2::ZERO;
+        let mut frame = |events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(480.0, 760.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                assert!(dialog.show(ctx, &mut false).is_none());
+            });
+            for shape in output.shapes {
+                if let egui::Shape::Text(t) = &shape.shape {
+                    if t.galley.text() == "Close" {
+                        close = t.visual_bounding_rect().center();
+                    }
+                }
+            }
+            close
+        };
+        for _ in 0..3 {
+            frame(vec![]);
+        }
+        let pos = frame(vec![]);
+        for pressed in [true, false] {
+            frame(vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+        }
+        assert!(!dialog.shown, "Close was not pressed");
+        assert_eq!(dialog.id, "");
+        assert_eq!(dialog.relay, "relay.example.org");
     }
 
     #[test]

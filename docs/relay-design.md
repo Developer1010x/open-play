@@ -521,7 +521,7 @@ mode, where a passer-by could press it.
   through the relay carries on, and the window says so.
 
 **Sender** (`crates/apps/openplay-sender/src/casting/openplay/reach.rs`,
-`app/reach_dialog.rs`). "Reach ID..." asks for the ID, the relay and optionally a
+`app/reach_dialog.rs`). "Not listed?", "On another network" asks for the ID, the relay and optionally a
 STUN server, and casts once. A typing mistake is found before anything is sent.
 
 - `CastRoute::Reach` is a type of its own, made only from typed text. It has no

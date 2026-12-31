@@ -3337,6 +3337,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "openplay-airdrop"
+version = "0.3.0-beta"
+dependencies = [
+ "flate2",
+ "httparse",
+ "if-addrs",
+ "libc",
+ "mdns-sd",
+ "openplay-abilities",
+ "openplay-crypto",
+ "openplay-protocol",
+ "plist",
+ "rand 0.8.8",
+ "rustls",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+]
+
+[[package]]
 name = "openplay-airplay"
 version = "0.3.0-beta"
 dependencies = [

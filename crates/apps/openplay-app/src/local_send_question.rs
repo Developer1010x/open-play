@@ -151,8 +151,8 @@ impl QuestionWindow {
         }
         ui.label(
             RichText::new(
-                "The program chose the files and their names. The receiver asks its own user \
-                 before anything is saved there.",
+                "The program chose the files and their names. The other screen asks its own \
+                 user before anything is saved there.",
             )
             .small()
             .color(theme::MUTED),
@@ -223,7 +223,7 @@ pub(crate) mod tests {
         )
     }
 
-    fn question(ticket: Ticket, files: usize) -> Question<DiscoveredReceiver> {
+    pub(crate) fn question(ticket: Ticket, files: usize) -> Question<DiscoveredReceiver> {
         let files: Vec<FileItem> = (0..files)
             .map(|n| FileItem {
                 name: format!("file-{n}.txt"),

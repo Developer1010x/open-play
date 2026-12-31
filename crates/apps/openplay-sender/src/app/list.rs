@@ -1,6 +1,8 @@
 //! The receiver list: takes in discovery events, keeps and removes receivers,
 //! and draws one row for each.
-use egui::{Color32, RichText};
+use std::time::{Duration, Instant};
+
+use egui::RichText;
 use openplay_discovery::DiscoveryEvent;
 use openplay_ui as theme;
 
@@ -12,6 +14,9 @@ use crate::receiver_list::{
 
 /// Most receivers kept in the list.
 const MAX_RECEIVERS: usize = 64;
+
+/// How long nothing may be found before the person is told what to look at.
+const HINT_AFTER: Duration = Duration::from_secs(8);
 
 /// Turns an mDNS Miracast result into a receiver, or `None` if it cannot be
 /// dialled. One without a usable address used to become `0.0.0.0`, which is this
@@ -81,15 +86,18 @@ impl SenderApp {
     ///
     /// The list is capped. Anybody on the network can announce receivers, and each
     /// one becomes a row. A key already in the list still updates.
-    pub(super) fn add_receiver(&mut self, r: DiscoveredReceiver) {
+    ///
+    /// Returns whether it is in the list now.
+    pub(super) fn add_receiver(&mut self, r: DiscoveredReceiver) -> bool {
         let key = r.key();
         if !self.receivers.contains_key(&key) {
             if self.receivers.len() >= MAX_RECEIVERS {
-                return;
+                return false;
             }
             self.receiver_keys.push(key.clone());
         }
         self.receivers.insert(key, r);
+        true
     }
 
     /// Writes the receivers added by address, so they survive a restart.
@@ -137,34 +145,39 @@ impl SenderApp {
     }
 
     pub(super) fn receiver_list(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Receivers").strong());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("+ Add by address").clicked() {
-                    self.show_add = true;
-                    self.add_error = None;
-                }
-                if ui.button("Reach ID...").clicked() {
-                    self.reach.open(&self.config);
-                }
-            });
-        });
+        let title = if self.is_casting() {
+            "Share to another screen too"
+        } else {
+            "Share to"
+        };
+        ui.label(RichText::new(title).size(22.0).strong());
 
         if self.receiver_keys.is_empty() && !self.media.has_renderers() {
+            let since = *self.empty_since.get_or_insert_with(Instant::now);
             theme::card(ui, |ui| {
-                ui.vertical_centered(|ui| {
-                    ui.spinner();
-                    ui.label("Looking for receivers on this network...");
-                    ui.label(
-                        RichText::new("OpenPlay, AirPlay and Miracast")
-                            .small()
-                            .color(theme::MUTED),
-                    );
+                ui.horizontal(|ui| {
+                    ui.add(egui::Spinner::new().size(20.0));
+                    ui.label("Looking for screens...");
                 });
+                if since.elapsed() >= HINT_AFTER {
+                    ui.label(
+                        "On the other device open OpenPlay and press Start receiving. Both \
+                         must be on the same Wi-Fi.",
+                    );
+                }
             });
-            return;
+        } else {
+            self.empty_since = None;
+            self.receiver_rows(ui);
+            self.media_rows(ui);
         }
+        if ui.button("Not listed?").clicked() {
+            self.show_add = true;
+            self.add_error = None;
+        }
+    }
 
+    fn receiver_rows(&mut self, ui: &mut egui::Ui) {
         let shown: Vec<(&String, &DiscoveredReceiver)> = self
             .receiver_keys
             .iter()
@@ -172,26 +185,21 @@ impl SenderApp {
             .collect();
         let names: Vec<&str> = shown.iter().map(|(_, r)| r.display_name()).collect();
         let labels = display_labels(&names);
+        // With one kind only, saying it on every row tells nobody anything.
+        let mixed = shown
+            .iter()
+            .any(|(_, r)| r.protocol() != shown[0].1.protocol());
         let mut clicked = None;
         let mut forget = None;
         for ((key, receiver), label) in shown.into_iter().zip(&labels) {
             let selected = self.selected_key.as_deref() == Some(key.as_str());
-            if receiver_row(ui, receiver, label, selected) {
+            if receiver_row(ui, receiver, label, selected, mixed) {
                 clicked = Some(key.clone());
             }
             // Only what the user added by address can be removed; the rest is
             // found on the network and comes back by itself.
-            if receiver.is_manual() {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    // A full size button: a small one is too small for a finger.
-                    if ui
-                        .button("Remove")
-                        .on_hover_text("Forget this receiver")
-                        .clicked()
-                    {
-                        forget = Some(key.clone());
-                    }
-                });
+            if selected && receiver.is_manual() && ui.button("Remove from the list").clicked() {
+                forget = Some(key.clone());
             }
         }
         if let Some(key) = forget {
@@ -200,24 +208,29 @@ impl SenderApp {
         }
         if clicked.is_some() {
             self.selected_key = clicked;
+            // The next thing to press is the main button, so Enter does it.
+            self.focus_main = true;
+            ui.ctx().request_repaint();
         }
-        self.media_rows(ui);
     }
 }
 
-/// One row in the receiver list. Returns `true` if clicked.
+/// One row in the receiver list. Returns `true` if clicked. `mixed` is whether
+/// the list has more than one kind of device.
 fn receiver_row(
     ui: &mut egui::Ui,
     receiver: &DiscoveredReceiver,
     label_text: &str,
     selected: bool,
+    mixed: bool,
 ) -> bool {
-    let (label, colour) = protocol_badge(receiver.protocol());
     let (fill, border) = if selected {
         (theme::ACCENT.gamma_multiply(0.22), theme::ACCENT)
     } else {
         (theme::SURFACE, theme::BORDER)
     };
+    let about = receiver_subtitle(receiver, mixed);
+    const TICK: f32 = 18.0;
 
     let row = egui::Frame::none()
         .fill(fill)
@@ -231,23 +244,26 @@ fn receiver_row(
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
+                    // The same place for the text whether or not it is ticked.
+                    ui.set_width(ui.available_width() - TICK - ui.spacing().item_spacing.x);
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.label(RichText::new(label_text).strong());
-                    ui.label(
-                        RichText::new(receiver_subtitle(receiver))
-                            .small()
-                            .color(theme::MUTED),
-                    );
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    theme::badge(ui, label, colour);
-                    if selected {
-                        theme::badge(ui, "Selected", theme::TEXT);
+                    if about.is_empty() {
+                        // A name alone stands in the middle of a row for a finger.
+                        let line = ui.fonts(|f| f.row_height(&egui::FontId::proportional(18.0)));
+                        ui.add_space(((ui.spacing().interact_size.y - line) / 2.0).max(0.0));
                     }
-                    if via_vpn(receiver) {
-                        theme::badge(ui, "via VPN", theme::MUTED);
+                    ui.label(RichText::new(label_text).size(18.0).strong());
+                    if !about.is_empty() {
+                        ui.label(RichText::new(&about).color(theme::MUTED));
                     }
                 });
+                // Drawn in no colour on the others, so that all rows are as high.
+                let tick = if selected {
+                    theme::TEXT
+                } else {
+                    egui::Color32::TRANSPARENT
+                };
+                theme::show_mark(ui, theme::Mark::Check, TICK, tick);
             });
         });
 
@@ -256,10 +272,15 @@ fn receiver_row(
     let id = row.response.id.with("pick");
     let row = ui
         .interact(row.response.rect, id, egui::Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(receiver_kind(receiver));
     // A frame says nothing to a screen reader, and shows no keyboard focus.
     row.widget_info(|| {
-        let text = format!("{label_text}, {}", receiver_subtitle(receiver));
+        let text = if about.is_empty() {
+            label_text.to_string()
+        } else {
+            format!("{label_text}, {about}")
+        };
         egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, text)
     });
     if row.has_focus() {
@@ -269,7 +290,7 @@ fn receiver_row(
     row.clicked()
 }
 
-/// Whether the row gets a "via VPN" label: the address the sender dials first is
+/// Whether the row says "over a VPN": the address the sender dials first is
 /// in Tailscale's range. Only `addr()` counts, not every advertised address — a
 /// LAN receiver that also runs Tailscale may advertise its `100.x` address too,
 /// but it is reached over the LAN.
@@ -279,32 +300,44 @@ fn via_vpn(receiver: &DiscoveredReceiver) -> bool {
         .is_some_and(|a| openplay_common::is_tailscale_range(&a.ip()))
 }
 
-fn protocol_badge(protocol: Protocol) -> (&'static str, Color32) {
-    let color = match protocol {
-        Protocol::OpenPlay => Color32::from_rgb(112, 164, 255),
-        Protocol::AirPlay => Color32::from_rgb(190, 235, 225),
-        Protocol::Miracast => Color32::from_rgb(255, 160, 60),
+/// The line under a receiver's name: its kind if the list has several (`mixed`), and
+/// what is special about it. Never an address or a port: people pick a screen by its
+/// name, and a number tells them nothing. (The address is still in the log for
+/// anyone who needs it.)
+fn receiver_subtitle(receiver: &DiscoveredReceiver, mixed: bool) -> String {
+    let kind = match receiver.protocol() {
+        Protocol::OpenPlay => "Device with OpenPlay",
+        Protocol::AirPlay => "Apple TV or AirPlay screen",
+        Protocol::Miracast => "Miracast screen",
     };
-    (protocol.label(), color)
-}
-
-/// The grey line under a receiver's name. Never an address or a port: people
-/// pick a screen by its name, and a number tells them nothing. (The address is
-/// still in the log for anyone who needs it.)
-fn receiver_subtitle(receiver: &DiscoveredReceiver) -> String {
+    let mut about: Vec<&str> = Vec::new();
+    about.extend(mixed.then_some(kind));
     match receiver {
-        DiscoveredReceiver::ManualOpenPlay { .. } => "Added by hand".to_string(),
-        DiscoveredReceiver::ReachOpenPlay { .. } => "Through a relay".to_string(),
-        DiscoveredReceiver::OpenPlay(_) => "OpenPlay screen".to_string(),
-        DiscoveredReceiver::AirPlay(r) if r.model == "Manual" => "Added by hand".to_string(),
-        DiscoveredReceiver::AirPlay(r) if plain_model(&r.model) => r.model.clone(),
-        DiscoveredReceiver::AirPlay(_) => "AirPlay screen".to_string(),
-        DiscoveredReceiver::Miracast(r) => match &r.mode {
-            MiracastMode::Infrastructure { .. } => "Miracast screen".to_string(),
-            MiracastMode::WifiDirect { .. } => "Nearby over Wi-Fi Direct".to_string(),
-        },
+        DiscoveredReceiver::ReachOpenPlay { .. } => about.push("on another network"),
+        r if r.is_manual() => about.push("added by hand"),
+        _ => {}
+    }
+    if via_vpn(receiver) {
+        about.push("over a VPN");
+    }
+    let about = about.join(", ");
+    let mut letters = about.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => about,
     }
 }
+
+/// What kind of device it is, for those who ask by pointing at it.
+fn receiver_kind(receiver: &DiscoveredReceiver) -> String {
+    match receiver {
+        DiscoveredReceiver::AirPlay(r) if r.model != "Manual" && plain_model(&r.model) => {
+            format!("AirPlay, {}", r.model)
+        }
+        other => other.protocol().label().to_string(),
+    }
+}
+
 /// The model string is written by the receiver itself, so show it only when it is
 /// short, printable and does not look like an address.
 fn plain_model(model: &str) -> bool {
@@ -347,7 +380,7 @@ mod tests {
             };
             let output = ctx.run(input, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    picked |= receiver_row(ui, &receiver, "Board", false);
+                    picked |= receiver_row(ui, &receiver, "Board", false, false);
                 });
             });
             let events = output.platform_output.events;
@@ -400,7 +433,11 @@ mod tests {
             }),
         ];
         for receiver in &all {
-            let line = receiver_subtitle(receiver);
+            let line = format!(
+                "{} {}",
+                receiver_subtitle(receiver, true),
+                receiver_kind(receiver)
+            );
             // The name is shown in the list as well, so it is checked also.
             let name = receiver.display_name();
             for banned in ["192.168", "7290", "7000", "7236", "aa:bb", ":"] {
@@ -414,16 +451,14 @@ mod tests {
                 );
             }
         }
+        assert_eq!(receiver_kind(&airplay("10.0.0.5 box")), "AirPlay");
+        assert_eq!(receiver_kind(&airplay("a\u{202E}b")), "AirPlay");
+        assert_eq!(receiver_kind(&airplay(&"m".repeat(33))), "AirPlay");
+        assert_eq!(receiver_kind(&airplay("AppleTV6,2")), "AirPlay, AppleTV6,2");
         assert_eq!(
-            receiver_subtitle(&airplay("10.0.0.5 box")),
-            "AirPlay screen"
+            receiver_subtitle(&airplay("Manual"), false),
+            "Added by hand"
         );
-        assert_eq!(receiver_subtitle(&airplay("a\u{202E}b")), "AirPlay screen");
-        assert_eq!(
-            receiver_subtitle(&airplay(&"m".repeat(33))),
-            "AirPlay screen"
-        );
-        assert_eq!(receiver_subtitle(&airplay("AppleTV6,2")), "AppleTV6,2");
     }
 
     #[test]
@@ -434,6 +469,7 @@ mod tests {
         };
         for ip in ["100.64.0.1", "100.127.255.254", "fd7a:115c:a1e0::1234"] {
             assert!(via_vpn(&manual(ip)), "{ip} should be labelled");
+            assert!(receiver_subtitle(&manual(ip), false).ends_with("over a VPN"));
         }
         for ip in [
             "100.63.255.255",
