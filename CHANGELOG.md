@@ -84,6 +84,7 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 
 ### Fixed
 
+- **Android: Reach says in plain words why it could not reach a relay (built and unit tested).** It showed a programming name such as "ConnectException". It now names the relay you typed, says what went wrong and asks you to check the address and that the relay is running.
 - **Android: the files question now says where files really go (built and unit tested).** On Android 8 and 9 it said "Downloads", but the files are saved in the app's own folder.
 - **Android: the buttons under the picture of a cast ("Stop files", "Send clipboard" and the links) are no longer under the system navigation bar (built).**
 - **Android: a request to cast is now shown on every page of the app (built and unit tested).** On "Share screen", "Notice Sync", "Receive from Apple devices" and the other pages, a waiting request was on the main page only, so the computer waited and the device showed nothing. A box now names the sender and offers "Show request", which goes to the Allow question, or "Deny". It cannot allow anything. With the app in the background, nothing is announced, as before.

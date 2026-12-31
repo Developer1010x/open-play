@@ -1,5 +1,10 @@
 package org.openplay.core.reach
 
+import javax.net.ssl.SSLHandshakeException
+import java.net.UnknownHostException
+import java.net.SocketTimeoutException
+import java.net.NoRouteToHostException
+import java.net.ConnectException
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -156,6 +161,25 @@ class ReachClientTest {
         val port = java.net.ServerSocket(0).use { it.localPort }
         val e = assertThrows(ReachException::class.java) { ReachClient(RelayAddress.parse("ws://127.0.0.1:$port")).park() }
         assertEquals(ReachError.UNREACHABLE, e.error)
-        assertTrue(e.message!!.startsWith("Could not reach the relay: "), e.message)
+        assertEquals(
+            "Could not reach the relay at ws://127.0.0.1:$port: the connection was refused. " +
+                "Check the address and that the relay is running",
+            e.message,
+        )
+    }
+
+    @Test
+    fun `each way of not reaching a relay is plain words, never a class name`() {
+        val secret = "text from elsewhere"
+        val cases = listOf(
+            ConnectException("Connection refused") to "the connection was refused",
+            ConnectException("Network is unreachable") to "the connection did not work",
+            SocketTimeoutException(secret) to "it did not answer in time",
+            UnknownHostException(secret) to "there is no such name",
+            NoRouteToHostException(secret) to "there is no network route to it",
+            SSLHandshakeException(secret) to "a secure connection could not be made",
+            IOException(secret) to "the connection did not work",
+        )
+        for ((failure, words) in cases) assertEquals(words, ReachClient.why(failure), failure.javaClass.simpleName)
     }
 }

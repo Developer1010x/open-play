@@ -5,7 +5,7 @@ import java.io.IOException
 /** What can go wrong at the relay: `ReachError` in `client.rs`, with the same texts for the user. */
 enum class ReachError(private val text: String) {
     BAD_ADDRESS("Not a relay address: %s"),
-    UNREACHABLE("Could not reach the relay: %s"),
+    UNREACHABLE("Could not reach the relay at %s"),
     TIMEOUT("The relay did not answer in time"),
 
     /** Wrong, used or expired ID. The relay does not say which. */
