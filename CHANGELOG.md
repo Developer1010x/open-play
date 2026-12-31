@@ -11,10 +11,6 @@ line as something a person who does not read the code can understand.
 
 ## [Unreleased]
 
-### Fixed
-
-- **Windows: a closed window can come back from the status icon.** After the window was closed with its X, a click on the icon in the task bar did nothing, and OpenPlay used most of a processor core until it was ended. If the screen was being shared, it stayed shared. The window is now hidden in another way, in which OpenPlay goes on reading the icon. Tried on one Windows 10 computer, also while sharing: a click brings the window back, and hidden it used 1% of a core, before it was about 90%. The menu of the icon was not tried.
-
 ## [1.0.0] - 2026-12-31
 
 OpenPlay 1.0.0 comes with files for Linux, macOS, Windows and Android; the
@@ -97,6 +93,7 @@ real hardware.
 
 ### Fixed
 
+- **Windows: a closed window can come back from the status icon.** After the window was closed with its X, a click on the icon in the task bar did nothing, and OpenPlay used most of a processor core until it was ended. If the screen was being shared, it stayed shared. The window is now hidden in another way, in which OpenPlay goes on reading the icon. Tried on one Windows 10 computer, also while sharing: a click brings the window back, and hidden it used 1% of a core, before it was about 90%. The menu of the icon was not tried.
 - **The Flatpak can save received files.** The package had no access to the Downloads folder, so a file from "Quick Send" would have been written inside the package's own storage, where nobody looks. It may now write to Downloads and to no other folder. Not yet tried with an installed Flatpak.
 
 - **Android: a link typed for "Pick Up" can be sent from the keyboard (built).** The keyboard covered "Send link"; its action key is now "Send".
