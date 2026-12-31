@@ -25,7 +25,7 @@ use thiserror::Error;
 
 use super::block::{BlockJob, PackedBlock, Work, BLOCK_BYTES, COMPRESSION_NAME};
 use super::frame::{Control, FailCode, FileEntry, Frame, FRAME_VERSION, MAX_DATA_BYTES};
-use super::name::sanitize_file_name;
+use super::name::{sanitize_file_name, NameError};
 use super::transfer::Limits;
 
 /// Most file bytes sent and not yet confirmed. 32 full data frames: under the
@@ -36,15 +36,50 @@ pub const WINDOW_BYTES: u64 = 512 * 1024;
 /// did, the rest of the file goes without trying.
 const PROBE_BLOCKS: u32 = 4;
 
-/// Why a list of files could not be prepared. Never holds a name or a path.
+/// What is wrong with a name that cannot be sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameProblem {
+    /// The name is not text (not valid UTF-8), or the path has no last name.
+    NotText,
+    /// The receiver would have to change it: a space at the start, or a
+    /// space or a dot at the end.
+    Ends,
+    /// A rule of [`sanitize_file_name`] refuses it.
+    Rule(NameError),
+}
+
+/// A file or folder name that cannot be sent, and why. The name is for the
+/// person who chose it, on this device only.
+#[derive(Clone, PartialEq, Eq)]
+pub struct BadName {
+    /// The name as it is on disk, with what is not text replaced.
+    pub name: String,
+    pub problem: NameProblem,
+}
+
+// By hand: the name must never reach a log.
+impl std::fmt::Debug for BadName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BadName")
+            .field("problem", &self.problem)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Why a list of files could not be prepared. Its text and its `Debug` never
+/// hold a name or a path; [`BadName::name`] is the only name in it.
 #[derive(Debug, Error)]
 pub enum PlanError {
     #[error("nothing to send")]
     Empty,
+    /// Nothing to send, and links or special files were left out: what was
+    /// chosen holds nothing else.
+    #[error("nothing to send: only links or special files, which are skipped")]
+    OnlySkipped,
     /// A file or folder name the receiver would refuse. Refused here first,
     /// before anything is hashed or offered.
     #[error("a file or folder has a name that cannot be sent")]
-    BadName,
+    BadName(BadName),
     #[error("too many folders inside each other")]
     TooDeep,
     /// More files than [`Limits::max_files`].
@@ -239,7 +274,11 @@ impl<'a> Walk<'a> {
             walk.add(path, vec![name])?;
         }
         if walk.found.is_empty() {
-            return Err(PlanError::Empty);
+            return Err(if walk.skipped > 0 {
+                PlanError::OnlySkipped
+            } else {
+                PlanError::Empty
+            });
         }
         Ok(walk)
     }
@@ -289,15 +328,28 @@ impl<'a> Walk<'a> {
 
     /// The last name of `path`, if the receiver would take it as it is.
     fn name_of(&self, path: &Path) -> Result<String, PlanError> {
-        let name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or(PlanError::BadName)?;
+        let bad = |name: &std::ffi::OsStr, problem| {
+            PlanError::BadName(BadName {
+                name: name.to_string_lossy().into_owned(),
+                problem,
+            })
+        };
+        let Some(on_disk) = path.file_name() else {
+            return Err(bad(path.as_os_str(), NameProblem::NotText));
+        };
+        let Some(name) = on_disk.to_str() else {
+            return Err(bad(on_disk, NameProblem::NotText));
+        };
         // The receiver refuses a name it would have to change. Find out now.
-        match sanitize_file_name(name) {
-            Ok(clean) if clean == name && clean.len() <= self.limits.max_name_bytes => Ok(clean),
-            _ => Err(PlanError::BadName),
-        }
+        let problem = match sanitize_file_name(name) {
+            Err(rule) => NameProblem::Rule(rule),
+            Ok(clean) if clean != name => NameProblem::Ends,
+            Ok(clean) if clean.len() > self.limits.max_name_bytes => {
+                NameProblem::Rule(NameError::TooLong)
+            }
+            Ok(clean) => return Ok(clean),
+        };
+        Err(bad(on_disk, problem))
     }
 }
 

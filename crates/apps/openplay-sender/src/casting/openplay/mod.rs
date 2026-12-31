@@ -190,8 +190,8 @@ pub async fn start_openplay_cast(
 
     // Files that cannot be sent are refused before the receiver asks anyone.
     if settings.files_only {
+        // `why` may name a file: it is shown, and `check_queued` has logged.
         if let Err(why) = files::check_queued(&control).await {
-            info!(%why, "Quick Send did not start");
             status_callback(&if control.is_stopped() {
                 "Quick Send stopped".to_string()
             } else {

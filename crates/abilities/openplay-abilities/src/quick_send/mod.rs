@@ -48,7 +48,9 @@ pub use frame::{
 };
 pub use name::{sanitize_file_name, NameError, MAX_NAME_BYTES};
 pub use receive::{Receiver, ReceiverEvent, ACK_EVERY_BYTES, MAX_OFFER_BYTES};
-pub use send::{PlanError, SendError, SendPlan, Sender, SenderEvent, WINDOW_BYTES};
+pub use send::{
+    BadName, NameProblem, PlanError, SendError, SendPlan, Sender, SenderEvent, WINDOW_BYTES,
+};
 pub use transfer::{
     Decision, FailReason, FileOffer, IncomingOffer, Limits, OfferError, QuickSend, ReceiveError,
     StartedFile, TransferId, TransferState, VerifiedFile,

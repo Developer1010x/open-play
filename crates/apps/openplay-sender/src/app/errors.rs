@@ -38,6 +38,7 @@ const SHARE_AGAIN: &str = "Share again.";
 const TRY_AGAIN: &str = "Try again.";
 const RESTART: &str = "Share again. If it happens again, close OpenPlay and open it again.";
 const FILES_AGAIN: &str = "Send the files again.";
+const RENAME: &str = "Rename it, then send the files again.";
 const FEWER_FILES: &str = "Send fewer files at a time.";
 const INSTALL: &str = "Install OpenPlay again with all its parts. The installing page of its \
                        documentation lists them.";
@@ -306,9 +307,8 @@ static TABLE: &[Row] = &[
     ),
     row(
         "has a name that cannot be sent",
-        "A file or folder has a name that cannot be sent, for example with ':' or a space at \
-         the end.",
-        "Rename it, then send it again.",
+        "A file or folder has a name that cannot be sent. Nothing was sent.",
+        RENAME,
     ),
     row(
         "too many folders inside each other",
@@ -685,9 +685,21 @@ fn wait(who: &str, raw: &str) -> Option<(String, &'static str)> {
     ))
 }
 
+/// The words for a file whose name cannot be sent: the sentence of the
+/// casting code itself, which names the file and says what is wrong with its
+/// name, and what to do. `None` for any other text. The name is not in
+/// [`TABLE`], whose words are fixed.
+fn bad_name(raw: &str) -> Option<(String, &'static str)> {
+    let start = raw.find('"')?;
+    let end = raw.find(" Rename it and try again.")?;
+    let told = raw.get(start..end)?;
+    told.contains("has a name that cannot be sent: ")
+        .then(|| (told.to_string(), RENAME))
+}
+
 /// The words for `raw`, with `raw` itself under "Details".
 pub(super) fn problem(name: &str, raw: &str) -> Problem {
-    if let Some((what, next)) = wait(name, raw) {
+    if let Some((what, next)) = wait(name, raw).or_else(|| bad_name(raw)) {
         return Problem::new(what, next).with_details(raw);
     }
     let row = find(raw);
@@ -700,7 +712,7 @@ pub(super) fn problem(name: &str, raw: &str) -> Problem {
 
 /// The words for `raw` on one line, for a place with no room for "Details".
 pub(super) fn line(raw: &str) -> String {
-    if let Some((what, next)) = wait("That screen", raw) {
+    if let Some((what, next)) = wait("That screen", raw).or_else(|| bad_name(raw)) {
         return format!("{what} {next}");
     }
     let row = find(raw);
@@ -1109,5 +1121,21 @@ mod tests {
             live(&control, false, "Connection lost — reconnecting...").0,
             "Connecting to"
         );
+    }
+
+    /// A file whose name cannot be sent is named in the window, with the
+    /// reason for that name, and not only under "Details".
+    #[test]
+    fn a_file_with_a_bad_name_is_named_with_its_reason() {
+        let raw = "Quick Send failed: \"a:b.txt\" has a name that cannot be sent: it has ':' in \
+                   it. Nothing was sent. Rename it and try again.";
+        let told =
+            "\"a:b.txt\" has a name that cannot be sent: it has ':' in it. Nothing was sent.";
+        let p = problem("TV", raw);
+        assert_eq!((p.what.as_str(), p.next.as_str()), (told, RENAME));
+        assert_eq!(line(raw), format!("{told} {RENAME}"));
+        // The sentence with no name in it keeps the fixed words.
+        let p = problem("TV", "has a name that cannot be sent");
+        assert!(p.what.contains("Nothing was sent"), "{p:?}");
     }
 }
