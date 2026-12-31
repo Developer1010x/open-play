@@ -206,7 +206,7 @@ impl Sender {
 
     async fn expect_refusal(&mut self, wanted: RejectReason) {
         match self.next().await {
-            Some(SignalingMessage::SessionReject { reason }) => assert_eq!(reason, wanted),
+            Some(SignalingMessage::SessionReject { reason, .. }) => assert_eq!(reason, wanted),
             other => panic!("expected {wanted:?}, got {other:?}"),
         }
         assert!(self.next().await.is_none(), "the connection stays open");

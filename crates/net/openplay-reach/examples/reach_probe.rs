@@ -135,6 +135,7 @@ async fn receiver(relay: &str) -> Result<(), Failure> {
     // Where the real receiver's gate would take over; this probe only says Busy.
     let reply = SignalingMessage::SessionReject {
         reason: RejectReason::Busy,
+        wait_secs: None,
     };
     println!("SENT {}", serde_json::to_string(&reply)?);
     incoming.reply.send(reply);

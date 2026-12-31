@@ -227,14 +227,19 @@ fixed with keepalive pings; if you see it, check that both ends are new builds.
   `rtpopusdepay` on the receiver.
 - On the receiver, check the default output device and its volume.
 
-### "The receiver cannot take this cast right now"
+### "The receiver cannot take this cast right now", or "asks you to wait"
 
 Older builds say "Receiver is already showing another device" for all of these.
-The receiver answers `Busy` and does not say which cause it was:
+The receiver answers `Busy`. Only for the first cause does it say more:
 
 - **You were refused a moment ago** (a wrong code, a Deny, or a pairing which did
   not match). The receiver makes that address wait 10 seconds, doubling on each
-  repeat up to 2 minutes. Wait, then cast again.
+  repeat up to 2 minutes. Wait, then cast again. A receiver with this change says
+  how long is left, and the sender then shows "... asks you to wait 40 seconds
+  after a refused try. Then share again." (the number is from the moment of the
+  try and does not count down). An older receiver does not say, and the sender
+  shows the older words. The receiver's log has a line "Turning a request away"
+  with the seconds for each such try.
 - **The screen is full**, with as many senders as `max_screens` allows (4 by
   default, 5 at most). Stop one.
 - **Another prompt or code is waiting for an answer**, or an Apple device has the

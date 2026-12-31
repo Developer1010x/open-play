@@ -79,6 +79,7 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 
 ### Changed
 
+- **After a Deny or a wrong code, the sender now says how long to wait (built and unit tested; not yet tried between two machines).** A screen that refused a device makes it wait before it may ask again: 10 seconds at first, up to 2 minutes. A try during the wait used to get only "That screen is busy, or it makes you wait after a refused try." Now the screen tells the waiting device how many seconds are left, and the sender shows, for example, "Living Room asks you to wait 40 seconds after a refused try. Then share again." The number is from the moment of the try and does not count down in the window. The command line, Quick Send and the Android app say the same. The wait itself did not change, a try during it still brings up no question on the screen, and the screen's log now has a line for each such try. With an older OpenPlay on either side the older words are shown.
 - **For contributors: pull requests now go straight into `master`.** There is one long-lived branch. The `dev` and `testing` branches, the promotion scripts and the "Promotion path" check are no longer used. Releases are still cut from `master`.
 
 ### Fixed

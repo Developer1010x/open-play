@@ -42,7 +42,7 @@ use openplay_pipeline::{
     VideoFrame, WebRtcEvent, WebRtcPeer,
 };
 use openplay_protocol::{
-    Capabilities, NegotiatedParams, RejectReason, SessionEndReason, SignalingMessage,
+    Capabilities, NegotiatedParams, RejectReason, SessionEndReason, SignalingMessage, MAX_WAIT_SECS,
 };
 use openplay_signaling::{ConnectionHandle, ConnectionId, IncomingMessage, SignalingServer};
 use tokio::sync::mpsc;

@@ -1,5 +1,6 @@
 package org.openplay.core.sender
 
+import org.openplay.core.protocol.MAX_WAIT_SECS
 import org.openplay.core.protocol.NegotiatedParams
 import org.openplay.core.protocol.RejectReason
 import org.openplay.core.protocol.SignalingMessage
@@ -190,7 +191,11 @@ class SenderHandshake(
                         return Admission.Accepted(message.receiverId, message.negotiated, message.dataChannels)
                     }
                     is SignalingMessage.SessionReject -> {
-                        if (message.reason == RejectReason.BUSY) return Admission.NotNow(describe(RejectReason.BUSY))
+                        if (message.reason == RejectReason.BUSY) {
+                            // No wait of 0 s: that is no wait, and the old words fit.
+                            val wait = message.waitSecs?.takeIf { it > 0u }
+                            return Admission.NotNow(wait?.let(::describeWait) ?: describe(RejectReason.BUSY))
+                        }
                         // The secret is useless now. The next share will ask for a code.
                         if (message.reason == RejectReason.NOT_PAIRED) {
                             try {
@@ -216,9 +221,21 @@ class SenderHandshake(
         const val STATUS_ENTER_CODE = "Type the code shown on the receiver"
         const val STATUS_CHECKING_CODE = "Checking the code..."
 
+        /**
+         * `describe_wait` (handshake.rs): the receiver makes this device wait after a
+         * refused try and says for how long. The number is the receiver's, so it is cut
+         * to the longest wait a receiver gives. It is only shown, never acted on.
+         */
+        fun describeWait(secs: UInt): String {
+            val shown = minOf(secs, MAX_WAIT_SECS.toUInt())
+            val unit = if (shown == 1u) "second" else "seconds"
+            return "The receiver asks you to wait $shown $unit after a refused try. Then share again"
+        }
+
         /** `describe_rejection` (handshake.rs). */
         fun describe(reason: RejectReason): String = when (reason) {
-            // Also the answer while a refused sender has to wait, and it does not say which.
+            // Also the answer while a refused sender has to wait. A newer receiver gives the
+            // seconds then ([describeWait]); an older one does not say which.
             RejectReason.BUSY -> "The receiver cannot take this right now. It may be busy with another device, " +
                 "or making you wait after a refused try. Wait a little and share again"
             RejectReason.VERSION_MISMATCH -> "Receiver runs a different OpenPlay version — update both ends"

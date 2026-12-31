@@ -373,8 +373,10 @@ class Gate(
             return
         }
 
-        if (inCooldown(peer)) {
-            deliver(connection, SignalingMessage.SessionReject(RejectReason.BUSY))
+        // A source which was just refused gets no prompt. The reply says how long
+        // is left, to the address that has to wait and about its own wait only.
+        cooldownLeft(peer)?.let { waitSecs ->
+            deliver(connection, SignalingMessage.SessionReject(RejectReason.BUSY, waitSecs))
             closeQuietly(connection)
             return
         }
@@ -568,7 +570,12 @@ class Gate(
         }
     }
 
-    private fun inCooldown(ip: InetAddress): Boolean = cooldowns[ip]?.let { clock() < it.until } ?: false
+    /** The whole seconds, rounded up, that [ip] still has to wait after a refusal; null when it need not wait. */
+    private fun cooldownLeft(ip: InetAddress): UInt? {
+        val left = (cooldowns[ip] ?: return null).until - clock()
+        if (left <= 0) return null
+        return minOf((left + 999) / 1000, MAX_WAIT_SECS.toLong()).toUInt()
+    }
 
     /** 10 s, doubling on each repeat up to 2 min; forgotten after 10 min; at most 64 entries. */
     private fun startCooldown(ip: InetAddress) {
@@ -664,7 +671,7 @@ class Gate(
 
     private companion object {
         const val FIRST_COOLDOWN_MS = 10_000L
-        const val MAX_COOLDOWN_MS = 120_000L
+        const val MAX_COOLDOWN_MS = MAX_WAIT_SECS * 1000L
         const val FORGET_AFTER_MS = 600_000L
         const val MAX_COOLDOWNS = 64
     }

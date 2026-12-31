@@ -39,11 +39,73 @@ fn session_reject_all_reasons() {
         RejectReason::NotPaired,
         RejectReason::Denied,
     ] {
-        let msg = SignalingMessage::SessionReject { reason };
+        let msg = SignalingMessage::SessionReject {
+            reason,
+            wait_secs: None,
+        };
         let json = serde_json::to_string(&msg).unwrap();
         let back: SignalingMessage = serde_json::from_str(&json).unwrap();
         assert_eq!(msg, back);
     }
+}
+
+/// A refusal with no wait is the same bytes as before the field, and a
+/// refusal from a receiver without the field still parses.
+#[test]
+fn a_reject_without_a_wait_does_not_mention_it() {
+    let msg = SignalingMessage::SessionReject {
+        reason: RejectReason::Busy,
+        wait_secs: None,
+    };
+    let json = serde_json::to_string(&msg).unwrap();
+    assert_eq!(json, r#"{"type":"session_reject","reason":"busy"}"#);
+    let back: SignalingMessage = serde_json::from_str(&json).unwrap();
+    assert_eq!(msg, back);
+}
+
+#[test]
+fn a_reject_with_a_wait_round_trips() {
+    let msg = SignalingMessage::SessionReject {
+        reason: RejectReason::Busy,
+        wait_secs: Some(40),
+    };
+    let json = serde_json::to_string(&msg).unwrap();
+    assert_eq!(
+        json,
+        r#"{"type":"session_reject","reason":"busy","wait_secs":40}"#
+    );
+    let back: SignalingMessage = serde_json::from_str(&json).unwrap();
+    assert_eq!(msg, back);
+    assert!(back.validate().is_ok());
+}
+
+/// What a sender from before the field makes of the new refusal: the same
+/// message shape without `wait_secs`, which reads the reason and passes over
+/// the rest.
+#[test]
+fn a_reader_without_the_field_still_reads_the_reason() {
+    #[derive(serde::Deserialize)]
+    #[serde(tag = "type", rename_all = "snake_case")]
+    enum Before {
+        SessionReject { reason: RejectReason },
+    }
+    let json = r#"{"type":"session_reject","reason":"busy","wait_secs":40}"#;
+    let Before::SessionReject { reason } = serde_json::from_str(json).unwrap();
+    assert_eq!(reason, RejectReason::Busy);
+}
+
+/// The sender caps what it shows, so a number no receiver gives is only read.
+#[test]
+fn a_wait_too_large_for_any_receiver_is_still_read() {
+    let json = r#"{"type":"session_reject","reason":"busy","wait_secs":4294967295}"#;
+    let back: SignalingMessage = serde_json::from_str(json).unwrap();
+    assert_eq!(
+        back,
+        SignalingMessage::SessionReject {
+            reason: RejectReason::Busy,
+            wait_secs: Some(u32::MAX),
+        }
+    );
 }
 
 #[test]
@@ -566,6 +628,7 @@ fn validate_passes_messages_that_carry_no_unbounded_fields() {
         },
         SignalingMessage::SessionReject {
             reason: RejectReason::Busy,
+            wait_secs: None,
         },
     ] {
         assert!(msg.validate().is_ok(), "{msg:?} should validate");

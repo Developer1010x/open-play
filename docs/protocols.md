@@ -300,6 +300,14 @@ to a files-only request that cannot be served), `Busy`,
 `Denied`, `WrongCode`, and `NotPaired` (the remembered secret did not match; the
 sender forgets it and asks for a code next time).
 
+`Busy` has several causes. For one of them, an address that was refused a moment
+ago and has to wait, the receiver adds `wait_secs`: the seconds left, rounded up,
+told to the waiting address about its own wait only. The sender shows the number
+(at most `MAX_WAIT_SECS`, 120) and does nothing else with it. A receiver from
+before the field sends none, and a sender from before it passes over it, so
+`PROTOCOL_VERSION` did not change. The wait itself is as before, and a try
+during it still gets no prompt.
+
 A refusal by the person (`Denied`, `WrongCode`) is final and the sender does not
 retry it. `Busy` or a dropped link may be retried while reconnecting.
 
@@ -315,7 +323,8 @@ WebSocket.
 - `SessionRequest { sender_id, display_name, protocol_version, capabilities, paired, files_only }`
   (`files_only` is left out when false; a request with it names no codec)
 - `SessionAccept { receiver_id, negotiated, data_channels }`
-- `SessionReject { reason }`
+- `SessionReject { reason, wait_secs }` (`wait_secs` is optional and left out
+  when there is none: see below)
 
 **Approval code** (new device)
 - `PairingChallenge { receiver_pub_ecdh }`

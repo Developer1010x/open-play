@@ -261,10 +261,10 @@ async fn main() -> ExitCode {
                 receiver_takes_data = data_channels;
                 break;
             }
-            SignalingMessage::SessionReject { reason } => {
+            SignalingMessage::SessionReject { reason, wait_secs } => {
                 println!(
                     "REJECTED {}",
-                    serde_json::to_string(&SignalingMessage::SessionReject { reason })
+                    serde_json::to_string(&SignalingMessage::SessionReject { reason, wait_secs })
                         .expect("a message serialises")
                 );
                 return ExitCode::from(5);

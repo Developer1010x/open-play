@@ -115,6 +115,7 @@ impl Receiver {
         if !key.verify(Side::Sender, &pin_proof) {
             request.reply.send(SignalingMessage::SessionReject {
                 reason: RejectReason::WrongCode,
+                wait_secs: None,
             });
             return;
         }
@@ -165,6 +166,7 @@ async fn deny_is_final() {
         let request = receiver.next().await;
         request.reply.send(SignalingMessage::SessionReject {
             reason: RejectReason::Denied,
+            wait_secs: None,
         });
     };
     let (admission, ()) = tokio::join!(cast(&target, CODE), deny);

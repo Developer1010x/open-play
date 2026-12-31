@@ -41,8 +41,14 @@ sealed interface SignalingMessage {
         val dataChannels: Boolean = false,
     ) : SignalingMessage
 
-    /** The receiver refuses the request; [reason] says why. */
-    data class SessionReject(val reason: RejectReason) : SignalingMessage
+    /**
+     * The receiver refuses the request; [reason] says why. With `BUSY`, when the
+     * receiver makes this sender's address wait after a refused try, [waitSecs]
+     * is the seconds left, rounded up. It is missing otherwise, and from a
+     * receiver from before the field. The sender shows it, at most
+     * [MAX_WAIT_SECS], and never acts on it.
+     */
+    data class SessionReject(val reason: RejectReason, val waitSecs: UInt? = null) : SignalingMessage
 
     // ── Pairing: the approval code. SPAKE2 messages go in the `*PubEcdh` fields. ──
     /** Receiver to sender: the receiver's message of the code exchange. */
