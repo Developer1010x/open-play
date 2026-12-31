@@ -3,7 +3,7 @@
 //! See `docs/live-captions-design.md`. This crate holds the parts that need no
 //! GStreamer, no model and no UI: the [`CaptionEngine`] trait and a
 //! [`FakeEngine`], the pinned-model check ([`model`]), the caption text
-//! sanitiser ([`text`]), the bounded drop-oldest audio queue ([`queue`]) and
+//! sanitiser ([`text`]), the page-by-page showing of long text ([`pager`]), the bounded drop-oldest audio queue ([`queue`]) and
 //! the realtime-factor watchdog ([`watchdog`]).
 //!
 //! Network code exists only in `download`, behind the `download` feature (off
@@ -20,6 +20,7 @@ pub mod commit;
 pub mod download;
 pub mod engine;
 pub mod model;
+pub mod pager;
 pub mod queue;
 pub mod text;
 pub mod watchdog;
@@ -31,6 +32,7 @@ pub use commit::Committer;
 pub use download::{download_model, model_url, DownloadError};
 pub use engine::{CaptionEngine, EngineError, FakeEngine, Segment};
 pub use model::{verify_model, ModelError, ModelSpec, VerifiedModel, MODELS};
+pub use pager::Pager;
 pub use queue::{is_silent, AudioQueue, QueueStats};
 pub use text::{sanitise_caption, CaptionLimits, CaptionText};
 pub use watchdog::{RtfWatchdog, Verdict};

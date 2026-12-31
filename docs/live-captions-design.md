@@ -601,6 +601,12 @@ first build of `whisper-rs-sys` takes about two minutes.
   `Committer`, to `sanitise_caption`, to the band. A window whose RMS is below
   0.005 is a hard gate: it never reaches the engine. The numbers are the slice 0
   measurements, not tuned on real meeting audio.
+- **Long text goes up a page at a time** (`Pager`, 31 December 2026). One window
+  of fast speech wraps to three lines and the band holds two, so the first two
+  are shown at once and the rest up to 2 s later; at most four lines wait.
+  Before, only the newest two were kept and the start of the sentence was never
+  shown. Run on one Mac with two clips of a synthetic voice only: no real cast,
+  no person speaking.
 - **Watchdog.** Three decodes judged together, limit 0.7, sustained for three
   judged decodes. The rate is decode seconds per second of **new** audio (the
   hop), because that is what decides whether the queue grows; at the hop of 4 s,

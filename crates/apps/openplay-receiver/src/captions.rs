@@ -28,8 +28,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use openplay_captions::{
-    is_silent, sanitise_caption, AudioQueue, CaptionEngine, CaptionLimits, Committer, RtfWatchdog,
-    Segment, Verdict, SAMPLE_RATE,
+    is_silent, AudioQueue, CaptionEngine, CaptionLimits, Committer, Pager, RtfWatchdog, Segment,
+    Verdict, SAMPLE_RATE,
 };
 use openplay_pipeline::{AudioControl, CaptionTap};
 use openplay_signaling::ConnectionId;
@@ -202,14 +202,33 @@ impl Shared {
         }
     }
 
+    /// Puts the page that is due on the band and keeps the newest lines.
+    fn turn_page(&self, pager: &mut Pager, limits: CaptionLimits) {
+        let fresh = pager.due(Instant::now());
+        if fresh.is_empty() {
+            return;
+        }
+        *lock(&self.shown_at) = Some(Instant::now());
+        self.update(|state| {
+            let mut all: VecDeque<String> = std::mem::take(&mut state.lines).into();
+            all.extend(fresh);
+            while all.len() > limits.max_lines.max(1) {
+                all.pop_front();
+            }
+            state.lines = all.into();
+        });
+    }
+
     /// Blocks until `need` samples are queued and takes them (the oldest
-    /// first), or returns `None` on stop. Clears stale lines while it waits.
-    fn next_samples(&self, need: usize, cfg: &RunnerConfig) -> Option<Vec<f32>> {
+    /// first), or returns `None` on stop. While it waits it shows the lines
+    /// still waiting in `pager` and clears stale ones.
+    fn next_samples(&self, need: usize, cfg: &RunnerConfig, pager: &mut Pager) -> Option<Vec<f32>> {
         let mut queue = lock(&self.queue);
         loop {
             if self.stopped() {
                 return None;
             }
+            self.turn_page(pager, cfg.limits);
             self.expire(cfg);
             if queue.len() >= need {
                 return Some(queue.pop(need));
@@ -338,12 +357,13 @@ fn work(shared: &Shared, provider: &dyn CaptionProvider, cfg: &RunnerConfig) -> 
     shared.update(|state| state.phase = Phase::On);
     let mut watchdog = RtfWatchdog::new(cfg.watchdog_window, cfg.rtf_limit, cfg.watchdog_sustain);
     let mut committer = Committer::new();
+    let mut pager = Pager::new(cfg.limits);
     let hop = cfg.hop_samples.clamp(1, cfg.window_samples);
     // The last `window - hop` samples of the previous window, which the next
     // window starts with.
     let mut carry: Vec<f32> = Vec::new();
     loop {
-        let fresh = shared.next_samples(cfg.window_samples - carry.len(), cfg)?;
+        let fresh = shared.next_samples(cfg.window_samples - carry.len(), cfg, &mut pager)?;
         if shared.expired.swap(false, Ordering::SeqCst) {
             committer.reset();
         }
@@ -365,7 +385,8 @@ fn work(shared: &Shared, provider: &dyn CaptionProvider, cfg: &RunnerConfig) -> 
             Err(_) => return Some(Notice::EngineProblem),
         };
         let took = began.elapsed();
-        show(shared, &mut committer, &segments, cfg.limits);
+        pager.add(&new_words(&mut committer, &segments));
+        shared.turn_page(&mut pager, cfg.limits);
         match watchdog.record(took, fresh.len()) {
             Verdict::Ok => {}
             Verdict::DropOldest => {
@@ -378,27 +399,14 @@ fn work(shared: &Shared, provider: &dyn CaptionProvider, cfg: &RunnerConfig) -> 
     }
 }
 
-/// Drops the words already shown, sanitises the rest and keeps the newest lines.
-fn show(shared: &Shared, committer: &mut Committer, segments: &[Segment], limits: CaptionLimits) {
+/// The words of one decode that were not shown yet, not sanitised.
+fn new_words(committer: &mut Committer, segments: &[Segment]) -> String {
     let said = segments
         .iter()
         .map(Segment::text)
         .collect::<Vec<_>>()
         .join(" ");
-    let new = committer.commit(&said);
-    let Some(text) = sanitise_caption(&new, limits) else {
-        return;
-    };
-    let fresh = text.lines().to_vec();
-    *lock(&shared.shown_at) = Some(Instant::now());
-    shared.update(|state| {
-        let mut all: VecDeque<String> = std::mem::take(&mut state.lines).into();
-        all.extend(fresh);
-        while all.len() > limits.max_lines.max(1) {
-            all.pop_front();
-        }
-        state.lines = all.into();
-    });
+    committer.commit(&said)
 }
 
 /// Why captions could not be turned on for a tile.
@@ -923,6 +931,126 @@ mod tests {
         tap(&loud(WINDOW, WINDOW));
         wait_for("second", || r.calls.load(Ordering::SeqCst) == 2);
         wait_for("both", || runner.state().lines.len() == 2);
+    }
+
+    const SPEECH: &str = "And so, my fellow Americans, ask not what your country can do \
+                          for you. Ask what you can do for your country.";
+
+    /// Hears the words of [`SPEECH`] spread evenly over `speech` samples. Every
+    /// sample holds its own position, so the engine knows which part of the
+    /// speech it was given and answers with the words wholly inside it.
+    struct Listener {
+        speech: usize,
+    }
+
+    const STEP: f32 = 1e-6;
+
+    fn spoken(speech: usize) -> Vec<f32> {
+        (0..speech).map(|i| 0.1 + i as f32 * STEP).collect()
+    }
+
+    impl CaptionEngine for Listener {
+        fn transcribe(&mut self, pcm: &[f32]) -> Result<Vec<Segment>, EngineError> {
+            let at = |s: &f32| ((s - 0.1) / STEP).round() as usize;
+            let mut heard = pcm.iter().filter(|s| **s > 0.0).map(at);
+            let Some(from) = heard.next() else {
+                return Ok(Vec::new());
+            };
+            let to = heard.next_back().unwrap_or(from) + 1;
+            let words: Vec<&str> = SPEECH.split_whitespace().collect();
+            let n = words.len();
+            let inside: Vec<&str> = (0..n)
+                .filter(|i| i * self.speech / n >= from && (i + 1) * self.speech / n <= to)
+                .map(|i| words[i])
+                .collect();
+            Ok(vec![Segment::new(inside.join(" "))])
+        }
+    }
+
+    /// Runs `pcm` through a runner with the real window sizes and returns every
+    /// line the band ever showed, in order, once `done` says so or after 5 s.
+    fn every_line_shown(speech: usize, pcm: &[f32], done: impl Fn(&str) -> bool) -> String {
+        let provider = Arc::new(TestProvider {
+            make: Box::new(move || Ok(Box::new(Listener { speech }))),
+            starts: AtomicUsize::new(0),
+        });
+        // The repaint hook runs on the engine thread after every change, so no
+        // state of the band is missed, however short.
+        let band: Arc<std::sync::OnceLock<std::sync::Weak<Shared>>> = Arc::default();
+        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let (b, s) = (Arc::clone(&band), Arc::clone(&seen));
+        let repaint: Repaint = Arc::new(move || {
+            let Some(shared) = b.get().and_then(std::sync::Weak::upgrade) else {
+                return;
+            };
+            let lines = lock(&shared.state).lines.clone();
+            assert!(lines.len() <= CaptionLimits::default().max_lines);
+            let mut seen = lock(&s);
+            for line in lines {
+                if !seen.contains(&line) {
+                    seen.push(line);
+                }
+            }
+        });
+        let runner = Runner::start(provider, RunnerConfig::default(), repaint);
+        band.set(Arc::downgrade(&runner.shared)).unwrap();
+        runner.tap()(pcm);
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end && !done(&lock(&seen).join(" ")) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Time for a repeat to show up, if there is one.
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(runner.state().notice.is_none());
+        let all = lock(&seen).join(" ");
+        all
+    }
+
+    /// Speech then silence, the speech reaching 0.3 to 3 s into the second
+    /// window: every word is on the band once, first and last ones included.
+    #[test]
+    fn every_word_is_shown_once_wherever_the_speech_ends() {
+        let mut wrong = Vec::new();
+        for tenths in [3, 10, 20, 30] {
+            let speech = 4 * SAMPLE_RATE + tenths * SAMPLE_RATE / 10;
+            let mut pcm = spoken(speech);
+            pcm.resize(9 * SAMPLE_RATE, 0.0);
+            let shown = every_line_shown(speech, &pcm, |s| s == SPEECH);
+            if shown != SPEECH {
+                wrong.push(format!("speech ends {tenths}/10 s in: {shown:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// Text longer than the band: its last lines wait, and neither turning
+    /// captions off nor the clearing time leaves any of it behind.
+    #[test]
+    fn waiting_lines_are_shown_then_cleared_and_dropped_on_stop() {
+        let long = "word ".repeat(20) + "last";
+        let r = rig(
+            move || FakeEngine::new().on_samples(WINDOW, &[long.as_str()]),
+            Duration::ZERO,
+        );
+        let config = RunnerConfig {
+            clear_after: Duration::from_millis(2_500),
+            ..cfg()
+        };
+        let has_last = |r: &Runner| r.state().lines.iter().any(|l| l.ends_with("last"));
+
+        let runner = Runner::start(r.provider.clone(), config, quiet_repaint());
+        runner.tap()(&loud(0, WINDOW));
+        wait_for("the first page", || runner.state().lines.len() == 2);
+        assert!(!has_last(&runner), "the end waits for the beginning");
+        wait_for("the last line", || has_last(&runner));
+        wait_for("the band to empty", || runner.state().lines.is_empty());
+
+        let runner = Runner::start(r.provider.clone(), config, quiet_repaint());
+        runner.tap()(&loud(0, WINDOW));
+        wait_for("the first page", || runner.state().lines.len() == 2);
+        runner.stop();
+        std::thread::sleep(Duration::from_millis(2_300));
+        assert!(runner.state().lines.is_empty());
     }
 
     /// Sustained overload first drops the oldest queued audio, and only then
