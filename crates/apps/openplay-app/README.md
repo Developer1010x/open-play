@@ -6,7 +6,7 @@ page used last. The window has:
 
 - **Share** — the sender (`openplay-sender` library): cast to up to 5 receivers.
 - **Receive** — the receiver (`openplay-receiver` library): show up to 5 senders.
-- **More** — Remote view, Settings, Keyboard shortcuts and Help. Remote view is view-only VNC (`openplay-vnc`), never tried against a real
+- **More** — Remote view, Settings, Keyboard shortcuts, Help and About OpenPlay (what it is, the ways to connect, the features and where each works; the text is in `openplay-ui`). Remote view is view-only VNC (`openplay-vnc`), never tried against a real
   server ([design note](../../../docs/vnc-design.md)).
 
 Receiving is off till you press **Start receiving**, so a computer is not visible

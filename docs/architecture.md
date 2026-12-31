@@ -51,7 +51,7 @@ The two sides are not the same. Only the sender depends on `openplay-capture`,
 | `openplay-app` | Program `openplay`. The PC app: Share and Receive pages in one window. Also the switch and the question for `openplay-local-send` |
 | `openplay-sender` | Program and library. egui UI, receiver list, `casting/` for all three protocols (one file each; `openplay/` split by concern), `control.rs` (stop, time limit, code, live numbers) |
 | `openplay-receiver` | Program and library. egui window (waiting, prompt, code, video) plus `net/` — advertisement, signalling server, session loop |
-| `openplay-ui` | Theme and widgets of the windows, shortcuts, settings page, opening animation and app icon. egui and `openplay-common` |
+| `openplay-ui` | Theme and widgets of the windows, shortcuts, the settings, help and About pages (one About text for all three programs, `src/about.rs`), opening animation and app icon. egui and `openplay-common` |
 | `openplay-airplay` | AirPlay: HAP pairing, SRP, NTP, mirror stream, TLV8. Also `fairplay.rs`, which has no callers |
 | `openplay-airplay-rx` | OpenPlay's own AirPlay *receiver* (iPhones and Macs cast to OpenPlay): a Rust port of UxPlay 1.73.7, FairPlay included (maintainer decision of 22 Dec 2026 in `docs/crypto.md`). Wired into the receiver behind its own switch, off at every start; one real Apple device has mirrored through it on Android (`docs/evidence/android-airplay/`), never on the desktop receiver. See `docs/airplay-rust-receiver.md` |
 | `openplay-airplay-rx-jni` | JNI facade of `openplay-airplay-rx` for the Android app |
