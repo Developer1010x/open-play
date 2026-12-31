@@ -18,6 +18,7 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 ### Added
 
 - **"About OpenPlay" in every desktop app (built; looked at as a picture on one Mac, never opened on Linux or Windows by a person).** Under "More" in the PC app and the sender, and under "More" in the receive-only app, a page now says in plain words what OpenPlay is, the four steps of a share, every way to connect (same network, by address, over a VPN, Reach, AirPlay, Miracast and DLNA screens, receiving from an iPhone or a Mac, Remote view), every feature with where it works and how far it was tried, the systems it runs on, the rules of Allow and the code, and where the settings file and the log are. The text is the same in all three apps and on every system, and calls nothing on the network. The arrow keys, Page Up, Page Down, Home and End move the page. `openplay about` on the command line is not built.
+- **Android: an "About OpenPlay" page in the phone and board apps.** The last button on the main screen opens a page that says what OpenPlay is, how to connect (same Wi-Fi, by address, over a VPN, Reach, an iPhone, iPad or Mac), what this app can do and what was never tried, what it runs on, and how Allow and the code protect you. The board's page lists only what the board does.
 
 - **`openplay cast --second-screen`**: "Second Screen" from the command line, to an OpenPlay receiver, from a Linux computer or a Mac. The size of the extra screen is the automatic one. Tried from one Mac to one Android tablet on 31 December 2026; never from Linux.
 

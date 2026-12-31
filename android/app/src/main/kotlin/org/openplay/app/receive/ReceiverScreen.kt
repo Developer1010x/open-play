@@ -15,6 +15,8 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import org.openplay.BuildConfig
+import org.openplay.app.about.AboutActivity
+import org.openplay.app.about.AboutText
 import org.openplay.app.receive.captions.CaptionsControls
 import org.openplay.app.receive.links.AbilityQuestion
 import org.openplay.app.receive.links.AndroidLinks
@@ -457,7 +459,8 @@ class ReceiverScreen(
                     state.reachNote?.let { text(it) },
                 ) +
                 forgetNodes() +
-                listOfNotNull(note?.let { text(it) }),
+                listOfNotNull(note?.let { text(it) }) +
+                Node.Action(AboutText.TITLE) { AboutActivity.open(activity) },
         )
         val details = Node.Group(
             Node.Kind.CARD,
