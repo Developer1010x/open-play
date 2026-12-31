@@ -1,0 +1,26 @@
+[package]
+name = "openplay-ipp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "Print Inbox for OpenPlay: poses as a driverless IPP printer and hands each job to the caller as a question"
+
+[dependencies]
+thiserror = { workspace = true }
+tracing = { workspace = true }
+tokio = { workspace = true }
+# The HTTP request head. Everything after the head is read by http.rs itself.
+httparse = { workspace = true }
+mdns-sd = { workspace = true }
+# Quick Send's rules for a name from the network and for saving without ever
+# overwriting: `sanitize_file_name`, `install`.
+openplay-abilities = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+# `test-util`: the head and idle timeouts are tested with a paused clock.
+tokio = { workspace = true, features = ["test-util"] }
+# The probe's printer UUID.
+rand = { workspace = true }
