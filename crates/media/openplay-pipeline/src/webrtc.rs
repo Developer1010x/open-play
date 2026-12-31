@@ -262,6 +262,14 @@ impl WebRtcPeer {
                     }
                 };
 
+                // `webrtcbin` ends its candidates with an empty one. The other
+                // end is told with `IceGatheringComplete`, and an empty candidate
+                // is not a valid signaling message: it was refused with a warning
+                // in every cast.
+                if candidate.is_empty() {
+                    debug!(sdp_mline_index, "End of local ICE candidates");
+                    return None;
+                }
                 debug!(sdp_mline_index, %candidate, "Local ICE candidate");
                 let _ = events.send(WebRtcEvent::IceCandidate {
                     sdp_mline_index,

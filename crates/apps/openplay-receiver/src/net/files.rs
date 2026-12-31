@@ -671,6 +671,10 @@ impl Transfer {
                             receiver.decide(transfers, &grants, allow, now)
                         });
                         if allow && !receiver.is_over() {
+                            info!(
+                                compression_agreed = receiver.compression_agreed(),
+                                "The files were accepted"
+                            );
                             self.show(TransferStage::Receiving { written: 0, total });
                         }
                         event

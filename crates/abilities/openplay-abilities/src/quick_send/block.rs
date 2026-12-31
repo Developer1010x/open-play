@@ -198,3 +198,24 @@ impl Assembly {
         Ok(Some((plain_len, &self.packed)))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The pinned compressor, built as this crate builds it, on what it is
+    /// for: a full block of one repeated line goes out as one small frame.
+    #[test]
+    fn a_block_of_repeated_text_shrinks_to_one_small_frame() {
+        let line = b"The quick brown fox jumps over the lazy dog, and again: 0123456789\n";
+        let mut work = Work::new();
+        work.plain = line.iter().copied().cycle().take(BLOCK_BYTES).collect();
+
+        let (frames, shrank) = BlockJob(work).compress().frames();
+
+        assert!(shrank);
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0][0], BLOCK_FRAME_TYPE);
+        assert!(frames[0].len() < BLOCK_BYTES / 100, "{}", frames[0].len());
+    }
+}

@@ -97,7 +97,23 @@ pub struct CaptureConfig {
 /// this in software or on a phone is what makes a cast lag.
 const TALLEST_SENT: u32 = 1200;
 
+/// The screen taken for a receiver that does not say its own (a desktop
+/// receiver, whose window can be any size, and older ones). Every H.264
+/// decoder in use takes this size, and a laptop's whole Retina screen
+/// (3420x2224) sent as it is was four times the pixels: one keyframe of it was
+/// hundreds of packets, and a receiver that lost part of each showed no
+/// picture at all.
+const UNSAID_SCREEN: (u32, u32) = (1920, 1080);
+
 impl CaptureConfig {
+    /// Fits the picture inside [`UNSAID_SCREEN`], for a receiver that did not
+    /// say its screen. Never enlarges, and a smaller `max_height` asked by the
+    /// user stays. A Second Screen is left alone: its size is asked of the
+    /// source (see `source_size_filter`), not scaled.
+    pub fn fit_unsaid_screen(&mut self) {
+        self.fit_screen(UNSAID_SCREEN, false);
+    }
+
     /// Fits the picture to a receiver's `screen` (pixels, held sideways), so
     /// that nothing is sent which the receiver would only scale down again.
     ///
@@ -231,6 +247,36 @@ mod tests {
                 );
                 assert!(h % 2 == 0, "{from:?} on {to:?} is {w}x{h}");
             }
+        }
+    }
+
+    /// A receiver that does not say its screen (the desktop one) must not be
+    /// sent a whole 3420x2224 screen: the laptop that got one showed green.
+    #[test]
+    fn a_receiver_that_says_no_screen_gets_at_most_1920_by_1080() {
+        let sent = |from: (u32, u32), asked: Option<u32>| {
+            let mut c = screen(from.0, from.1);
+            c.max_height = asked;
+            c.fit_unsaid_screen();
+            scaled_size(from.0, from.1, c.max_height.unwrap()).unwrap_or(from)
+        };
+        assert_eq!(sent((3420, 2224), None), (1660, 1080));
+        assert_eq!(sent((3840, 2160), None), (1920, 1080));
+        assert_eq!(sent((2560, 1600), None), (1728, 1080));
+        // Wider than 16:9: the width is what limits it.
+        assert_eq!(sent((3440, 1440), None), (1914, 802));
+        // Never enlarged, and nothing changes for a screen that fits.
+        assert_eq!(sent((1920, 1080), None), (1920, 1080));
+        assert_eq!(sent((1366, 768), None), (1366, 768));
+        // An upright picture keeps its long side as the height.
+        assert_eq!(sent((1080, 2400), None), (864, 1920));
+        // What the user asked for stays if it is smaller, and only then.
+        assert_eq!(sent((3420, 2224), Some(720)), (1106, 720));
+        assert_eq!(sent((3420, 2224), Some(2224)), (1660, 1080));
+        for from in [(3420, 2224), (5120, 2880), (2880, 1800), (1080, 2400)] {
+            let (w, h) = sent(from, None);
+            assert!(w.max(h) <= 1920 && w.min(h) <= 1080, "{from:?}: {w}x{h}");
+            assert!(w % 2 == 0 && h % 2 == 0, "{from:?}: {w}x{h}");
         }
     }
 
