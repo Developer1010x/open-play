@@ -595,6 +595,9 @@ object ReceiverController {
     fun sendClipboard(connection: ConnectionId, clip: AndroidLinks.LocalClip) =
         onLinks { links?.sendClipboard(connection, clip.text, clip.sensitive) }
 
+    /** "Send link" was pressed with [typed] in the box (phone build). */
+    fun sendLink(connection: ConnectionId, typed: String) = onLinks { links?.sendLink(connection, typed) }
+
     /** Open or Dismiss on a link. */
     fun decideLink(id: LinkPromptId, open: Boolean) = onLinks { links?.decideLink(id, open) }
 

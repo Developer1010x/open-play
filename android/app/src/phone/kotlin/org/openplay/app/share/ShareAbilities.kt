@@ -9,6 +9,7 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import org.openplay.app.notices.Notices
+import org.openplay.app.receive.links.AndroidLinks
 import org.openplay.core.abilities.Ability
 import org.openplay.core.camera.CameraCapture
 import org.openplay.core.camera.CameraChannel
@@ -23,15 +24,17 @@ import org.openplay.core.input.InputWire
 import org.openplay.core.input.Touch
 import org.openplay.core.input.TouchControl
 import org.openplay.core.links.DataChannel
+import org.openplay.core.links.pickup.LinkPromptId
 import org.openplay.core.notices.NoticeWire
 import org.openplay.core.protocol.AbilityDenyReason
 import org.openplay.core.protocol.AbilityMessage
 import org.openplay.core.protocol.SignalingMessage
 import org.openplay.core.sender.AbilityClient
+import org.openplay.core.sender.PickUpShare
 
 /**
- * Touch control (#199), Camera Link (#191) and Notice Sync (#198) during one
- * share: the phone asks the computer with the v3 `ability` message, and opens
+ * Touch control (#199), Camera Link (#191), Notice Sync (#198) and Pick Up
+ * (#197) during one share: the phone asks the computer with the v3 `ability` message, and opens
  * the ability's data channel on the share's peer connection only after the
  * computer granted it ([AbilityClient]). A deny, the computer's stop, the
  * channel closing, the page being left and the share ending each close it.
@@ -39,7 +42,7 @@ import org.openplay.core.sender.AbilityClient
  * Everything runs on one thread of its own ([thread]); the pages and the
  * share's signaling loop post to it. A 16 ms timer drives the channels'
  * heartbeats, queues and watchdogs. Logs name steps and kinds, never an
- * event, a frame or a notification.
+ * event, a frame, a notification or a link.
  */
 class ShareAbilities(
     context: Context,
@@ -47,6 +50,8 @@ class ShareAbilities(
     signaling: (SignalingMessage) -> Boolean,
     private val peer: SenderPeer,
     private val log: (String) -> Unit,
+    /** The share goes through a relay: the Pick Up pages say "over the internet". */
+    viaRelay: Boolean,
 ) {
     private val app = context.applicationContext
     private val thread: ScheduledExecutorService =
@@ -54,7 +59,7 @@ class ShareAbilities(
 
     private val client = AbilityClient(
         dataChannels = dataChannels,
-        kinds = setOf(InputWire.LABEL, CameraWire.LABEL, NoticeWire.LABEL),
+        kinds = setOf(InputWire.LABEL, CameraWire.LABEL, NoticeWire.LABEL, PickUpShare.KIND),
         send = signaling,
         open = { label -> peer.openChannel(label, thread) { ch -> closedUnder(ch) } },
         listener = object : AbilityClient.Listener {
@@ -64,6 +69,21 @@ class ShareAbilities(
 
             override fun onEnded(kind: String, byComputer: Boolean) = ended(kind, byComputer)
         },
+        closeAfterComputer = { kind, channel ->
+            if (kind == PickUpShare.KIND) {
+                thread.schedule({ guarded { channel.close() } }, PickUpShare.ENDING_WAIT_MS, TimeUnit.MILLISECONDS)
+            } else {
+                channel.close()
+            }
+        },
+    )
+
+    private val pickUp: PickUpShare = PickUpShare(
+        clock = { now() },
+        opener = AndroidLinks.platform(app, log).opener,
+        ask = { ask(PickUpShare.KIND) },
+        giveUp = { client.stop(PickUpShare.KIND) },
+        onChange = { view -> AbilitiesState.update { it.copy(links = view) } },
     )
 
     private class TouchRun(val channel: InputChannel, val control: TouchControl)
@@ -80,7 +100,7 @@ class ShareAbilities(
     private var noticesOpen: DataChannel? = null
 
     init {
-        AbilitiesState.publish(AbilitiesState.View(available = dataChannels))
+        AbilitiesState.publish(AbilitiesState.View(available = dataChannels, viaRelay = viaRelay))
         thread.scheduleWithFixedDelay({ guarded(::tick) }, TICK_MS, TICK_MS, TimeUnit.MILLISECONDS)
     }
 
@@ -172,6 +192,18 @@ class ShareAbilities(
     /** Stops Notice Sync. */
     fun stopNotices() = post { client.stop(NoticeWire.LABEL) }
 
+    /** "Pick Up": asks the computer to send links both ways. */
+    fun askLinks() = post { pickUp.start() }
+
+    /** Cancels the request, or stops Pick Up. */
+    fun stopLinks() = post { pickUp.stop() }
+
+    /** "Send link" was pressed with [typed] in the box. */
+    fun sendLink(typed: String) = post { pickUp.send(typed) }
+
+    /** Open or Dismiss on the computer's link. */
+    fun decideLink(id: LinkPromptId, open: Boolean) = post { pickUp.decide(id, open) }
+
     // ── On the abilities thread ──────────────────────────────────────────────
 
     private fun ask(kind: String): AbilityClient.AskResult {
@@ -190,6 +222,7 @@ class ShareAbilities(
         log("ability $kind: granted, channel opened")
         val now = now()
         when (kind) {
+            PickUpShare.KIND -> pickUp.opened(channel)
             InputWire.LABEL -> {
                 val input = InputChannel(channel, now) { post { client.channelClosed(kind, channel) } }
                 val control = TouchControl(input, pad)
@@ -236,6 +269,7 @@ class ShareAbilities(
 
     private fun denied(kind: String, reason: AbilityDenyReason) {
         log("ability $kind: denied (${reason.wire})")
+        if (kind == PickUpShare.KIND) return pickUp.denied(reason)
         if (kind == CameraWire.LABEL) {
             camera?.share?.onAnswer(false)
             camera = null
@@ -252,6 +286,7 @@ class ShareAbilities(
     /** Called before the channel is closed, so a last release can still go. */
     private fun ended(kind: String, byComputer: Boolean) {
         log("ability $kind: ended${if (byComputer) " by the computer" else ""}")
+        if (kind == PickUpShare.KIND) return pickUp.ended(byComputer)
         when (kind) {
             InputWire.LABEL -> touch?.let { run ->
                 touch = null
@@ -290,6 +325,7 @@ class ShareAbilities(
             run.channel.tick(now)
         }
         camera?.channel?.pump()
+        pickUp.tick()
         if (noticesOpen != null) Notices.relay(app).flushChannel()
     }
 
@@ -331,8 +367,9 @@ class ShareAbilities(
 }
 
 /**
- * What the pages show about the three abilities. Main-thread listeners, like
- * [ShareState]. Holds no event, frame or notification.
+ * What the pages show about the abilities. Main-thread listeners, like
+ * [ShareState]. Holds no event, frame or notification; a link from the computer
+ * is in it, in memory only, while it waits for Open or Dismiss.
  */
 object AbilitiesState {
     /** An ability is off, asked for and waiting for the computer, or on. */
@@ -351,6 +388,10 @@ object AbilitiesState {
         /** The camera is open: the page must show it. */
         val cameraOn: Boolean = false,
         val note: String? = null,
+        /** Pick Up with the computer. */
+        val links: PickUpShare.View = PickUpShare.View(),
+        /** The share goes through a relay. */
+        val viaRelay: Boolean = false,
     )
 
     private val main = Handler(Looper.getMainLooper())

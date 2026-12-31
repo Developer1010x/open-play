@@ -31,7 +31,10 @@ class ReceiverActivityHelper(
     }
 
     /** From `onStart`: the pages follow the receiver's state from now on. */
-    fun onStart() = ReceiverController.observe(screen.listener)
+    fun onStart() {
+        screen.attach()
+        ReceiverController.observe(screen.listener)
+    }
 
     /**
      * From `onStop`: the pages stop following the state and let go of the video

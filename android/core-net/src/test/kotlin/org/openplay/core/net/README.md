@@ -2,6 +2,7 @@
 
 Tests of the receiver's network side.
 
+- `ArmedKeyTest.kt`: A question is disarmed when new and again when the page comes back.
 - `QuestionSlotTest.kt`: The cases of the Rust `question.rs` tests, for the prompt and the code.
 - `ReceiverIdentityTest.kt`: Fingerprints against the shared vectors, and the generated, saved and loaded identity.
 - `ReceiverSessionTest.kt`: `ReceiverSession` over the real server and a hand-written TLS client, with a stand-in pairing engine.

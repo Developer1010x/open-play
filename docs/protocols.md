@@ -414,7 +414,8 @@ WebRTC **data channel** on the peer connection the cast already has
 loopback). **Six abilities use them: `files` (Quick Send), `clipboard`
 (Shared Clipboard), `link` (Pick Up), `input` (touch control),
 `camera` (Camera Link) and `notices` (Notice Sync).** The desktop sender asks
-for the first three; the Android app asks for the other three (their messages are in
+for the first three; the Android app, while it shares its screen, asks for `link`
+and for the other three (the messages of those three are in
 [architecture.md](architecture.md#ability-data-channels-input-camera-notices)).
 During a cast, or in a files-only session, the
 sender asks for `files`; the receiver asks its user, answers `grant` or `deny`,
@@ -456,8 +457,10 @@ channel, with a `stop` on signaling. So do three links in a row that the person
 dismissed; the receiver then answers `denied` for the rest of the cast. A host
 name over 253 characters is refused. A receiver in room mode answers
 `unsupported`, since a browser would be a way out of the locked window. It has
-run only in tests, in one process. The Android app reads the same channel, with
-a stricter check: it refuses `xn--` hosts, for example.
+run only in tests, in one process. The Android app speaks the same channel in
+both roles (receiving a cast; the phone also while sharing its screen), with a
+stricter check: it refuses `xn--` hosts, for example. It has run only in unit
+tests for sending, and on an emulator with the Rust sender example for receiving.
 
 A device that takes its open `files`, `clipboard` or `link` question back (`stop` before
 a person answered) three times in one cast is answered `denied` from then on.

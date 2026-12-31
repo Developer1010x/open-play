@@ -272,7 +272,7 @@ class AirPlayActivity : Activity(), AirPlayReceiver.Listener, SurfaceHolder.Call
                     if (known) null else Node.Check("Remember this device (no code next time)", remember, s.ticket) { remember = it },
                     Node.Group(
                         Node.Kind.ROW,
-                        Node.Action("Allow", ButtonStyle.PRIMARY, armed) { answer(s.ticket, true) },
+                        Node.Action("Allow", ButtonStyle.PRIMARY, armed, guarded = true) { answer(s.ticket, true) },
                         Node.Action("Deny", enabled = armed) { answer(s.ticket, false) },
                     ),
                 )

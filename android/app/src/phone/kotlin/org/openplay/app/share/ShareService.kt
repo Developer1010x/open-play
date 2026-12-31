@@ -218,7 +218,7 @@ class ShareService : Service() {
         )
         // Touch control, Camera Link and Notice Sync ride on this session: asked
         // for after SessionAccept, each channel opened only after its grant.
-        val abilities = ShareAbilities(this, open.accepted.dataChannels, { connection.send(it) }, peer, ::log)
+        val abilities = ShareAbilities(this, open.accepted.dataChannels, { connection.send(it) }, peer, ::log, relayed)
         ShareAbilities.current = abilities
         ShareState.update { it.copy(phase = ShareState.Phase.SHARING, status = "Starting the video to $name...", wantsCode = false) }
         try {

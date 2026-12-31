@@ -59,6 +59,13 @@ class ShareDataChannel(
         })
     }
 
+    override val isOpen: Boolean
+        get() = !closed.get() && try {
+            rtc.state() == RtcChannel.State.OPEN
+        } catch (_: IllegalStateException) {
+            false
+        }
+
     override fun send(message: ByteArray): SendResult {
         if (closed.get()) return SendResult.CLOSED
         return try {

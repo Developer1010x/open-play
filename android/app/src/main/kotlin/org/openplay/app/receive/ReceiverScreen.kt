@@ -18,6 +18,9 @@ import org.openplay.BuildConfig
 import org.openplay.app.receive.captions.CaptionsControls
 import org.openplay.app.receive.links.AbilityQuestion
 import org.openplay.app.receive.links.AndroidLinks
+import org.openplay.app.receive.links.GrantView
+import org.openplay.app.ui.LinkEntry
+import org.openplay.app.ui.RecentsPicture
 import org.openplay.app.receive.links.LinkView
 import org.openplay.app.receive.links.LinksView
 import org.openplay.app.receive.links.TransferStage
@@ -29,6 +32,7 @@ import org.openplay.app.ui.TextStyle
 import org.openplay.app.ui.show
 import org.openplay.core.abilities.Ability
 import org.openplay.R
+import org.openplay.core.net.ArmedKey
 import org.openplay.core.net.QuestionSlot
 import org.openplay.core.protocol.GateStatus
 import org.openplay.core.protocol.ReachText
@@ -60,6 +64,8 @@ class ReceiverScreen(
     private val main = Handler(Looper.getMainLooper())
     private val slot = QuestionSlot()
     private val kit = Kit(activity)
+    /** The recents picture is stored by Android: off while a link is on this page or in a box. */
+    private val recents = RecentsPicture.of(activity)
     private val content = kit.column().apply { gravity = Gravity.CENTER_VERTICAL }
     private val pages: View = kit.page(content)
 
@@ -79,7 +85,7 @@ class ReceiverScreen(
     }
     private var castEnd: () -> Unit = {}
     /** Live captions of the cast on screen (#194). A notice brings the bars up. */
-    private val captions: CaptionsControls = CaptionsControls(activity, kit) { showBars(true) }
+    private val captions: CaptionsControls = CaptionsControls(activity, kit, recents) { showBars(true) }
     private val castBar = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
         setBackgroundColor(Color.argb(0x99, 0, 0, 0))
@@ -152,9 +158,14 @@ class ReceiverScreen(
         addView(castLayer, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
 
-    /** The links question on screen and since when: its buttons work only after [QuestionSlot.ARM_AFTER_MS]. */
-    private var linksQuestion: Any? = null
-    private var linksSince = 0L
+    /** The links question on screen: its buttons work only after [QuestionSlot.ARM_AFTER_MS]. */
+    private val linksArm = ArmedKey()
+
+    /** Only the phone sends links; the board shows the ones it gets. */
+    private val sendsLinks = BuildConfig.FLAVOR == "phone"
+
+    /** The "Send link" box of each sender Pick Up is on with: it keeps what is typed while pages change. */
+    private val linkEntries = HashMap<Long, LinkEntry>()
 
     private var remember = false
     private var rememberFor: QuestionSlot.Question? = null
@@ -163,6 +174,12 @@ class ReceiverScreen(
     private val rearm = Runnable { render(last) }
 
     val listener: (ReceiverController.State) -> Unit = { render(it) }
+
+    /** The activity is coming to the front again: a question that waited is disarmed. */
+    fun attach() {
+        slot.rearm()
+        linksArm.rearm()
+    }
 
     /** The activity stopped: let go of the video view (it is made again on the next state). */
     fun detach() {
@@ -176,6 +193,8 @@ class ReceiverScreen(
         last = state
         main.removeCallbacks(rearm)
         val running = state as? ReceiverController.State.Running
+        forgetLinks(running?.links?.grants.orEmpty())
+        recents.hold(RecentsPicture.Reason.LINK_QUESTION, running?.links?.link != null)
         val cast = running?.casts?.firstOrNull()
         // A prompt or code for another sender, or a links question, always comes first: it needs the person.
         val shown = cast != null && running.egl != null && running.status == GateStatus.Waiting && !running.links.asks
@@ -211,6 +230,15 @@ class ReceiverScreen(
         kit.show(content, nodes + muted("${activity.getString(R.string.app_name)} ${BuildConfig.VERSION_NAME} ($role)"))
     }
 
+    /** A box whose Pick Up stopped is emptied and dropped: a link typed for one grant is not kept for the next. */
+    private fun forgetLinks(grants: List<GrantView>) {
+        val on = grants.filter { it.ability == Ability.LINK && it.connected }.map { it.connection }.toSet()
+        linkEntries.keys.filter { it !in on }.forEach { linkEntries.remove(it)?.forget() }
+        holdForBoxes()
+    }
+
+    private fun holdForBoxes() = recents.hold(RecentsPicture.Reason.LINK_BOX, linkEntries.values.any { it.holdsText() })
+
     private fun running(state: ReceiverController.State.Running) {
         val question = slot.show(state.status)
         if (question != rememberFor) {
@@ -227,10 +255,7 @@ class ReceiverScreen(
             links.link != null -> links.link.id
             else -> null
         }
-        if (linksKey != linksQuestion) {
-            linksQuestion = linksKey
-            linksSince = now()
-        }
+        linksArm.show(linksKey)
         when (val status = state.status) {
             is GateStatus.PendingConsent -> prompt(status, question)
             is GateStatus.ShowingCode -> code(status)
@@ -243,21 +268,17 @@ class ReceiverScreen(
             }
         }
         if (question != null && !slot.armed(question)) main.postDelayed(rearm, slot.msUntilArmed() + 20)
-        if (linksKey != null && !linksArmed(linksKey)) main.postDelayed(rearm, linksMsUntilArmed() + 20)
+        if (linksKey != null && !linksArmed(linksKey)) main.postDelayed(rearm, linksArm.msUntilArmed() + 20)
         // The countdown on the Reach card.
         if (state.reach is ReachView.Ready || state.reach is ReachView.Pause) main.postDelayed(rearm, 1_000)
     }
 
-    private fun now() = System.nanoTime() / 1_000_000
-
-    private fun linksArmed(key: Any?) = key != null && key == linksQuestion && now() - linksSince >= QuestionSlot.ARM_AFTER_MS
-
-    private fun linksMsUntilArmed() = (QuestionSlot.ARM_AFTER_MS - (now() - linksSince)).coerceAtLeast(0)
+    private fun linksArmed(key: Any?) = linksArm.armed(key)
 
     /** A tap counts only for the question on screen, once its buttons are armed. */
     private fun linksAnswer(key: Any?, action: () -> Unit) {
         if (!linksArmed(key)) return
-        linksQuestion = null
+        linksArm.answered()
         action()
     }
 
@@ -270,7 +291,7 @@ class ReceiverScreen(
                 when (q.ability) {
                     Ability.FILES -> "Allow files from this device?"
                     Ability.CLIPBOARD -> "Share clipboards with this device?"
-                    Ability.LINK -> "Allow this device to send links?"
+                    Ability.LINK -> if (sendsLinks) "Send web links to and from this device?" else "Allow this device to send links?"
                     else -> "Allow this?"
                 },
             ),
@@ -307,13 +328,17 @@ class ReceiverScreen(
     private fun linkQuestion(l: LinkView) = page(
         "link" to l.id,
         title("Open this link?"),
-        name(l.text),
-        Node.Text(TextStyle.MONO, l.url),
+        muted("From ${l.sender} (name chosen by the sender)"),
+        name(l.host),
+        Node.Text(TextStyle.LINK, l.shownUrl),
         if (l.lookAlike) Node.Text(TextStyle.WARNING, "Careful: this address may imitate another one.") else null,
-        if (l.localNetwork) text("This address is on this device or your local network.") else null,
+        if (l.localNetwork) Node.Text(TextStyle.WARNING, "This address may be on this device or your local network.") else null,
         text("Nothing opens unless you press Open."),
         overInternet(l.viaRelay),
-        yesNo("Open", "Dismiss", linksArmed(l.id)) { yes -> linksAnswer(l.id) { ReceiverController.decideLink(l.id, yes) } },
+        // Right above the buttons, so that Open is never on screen without the host.
+        Node.Text(TextStyle.HOST_AT_ANSWER, l.host),
+        // Dismiss first, so that the first button in focus order opens nothing.
+        yesNo("Open", "Dismiss", linksArmed(l.id), noFirst = true) { yes -> linksAnswer(l.id) { ReceiverController.decideLink(l.id, yes) } },
     )
 
     /** The warning on a question from a sender that came through a relay. */
@@ -328,6 +353,22 @@ class ReceiverScreen(
     private fun linksControls(links: LinksView): List<Node> {
         val out = mutableListOf<Node>()
         fun buttons(vararg b: Node) = out.add(Node.Group(Node.Kind.ROW, *b))
+        // First, so that a box being typed in does not move when other lines come and go.
+        if (sendsLinks) {
+            for (g in links.grants.filter { it.ability == Ability.LINK }) {
+                if (!g.connected) {
+                    out += text("Pick Up allowed for ${g.sender}. Waiting for it to connect.")
+                    continue
+                }
+                out += text("Send a link to ${g.sender}")
+                val entry = linkEntries.getOrPut(g.connection) {
+                    LinkEntry(activity, kit, { holdForBoxes() }) { typed -> ReceiverController.sendLink(g.connection, typed) }
+                }
+                // Keyed by the box itself: a new grant's box never leaves the old one in its place.
+                out += Node.Custom(entry) { entry.view }
+                if (g.viaRelay) out += Node.Text(TextStyle.WARNING, "${ReachWording.VIA_INTERNET} Links cross the internet.")
+            }
+        }
         links.transfer?.let { t ->
             fun ok() = Node.Action("OK", key = "transfer") { ReceiverController.dismissTransfer() }
             when (val stage = t.stage) {
@@ -352,7 +393,7 @@ class ReceiverScreen(
             when (g.ability) {
                 Ability.CLIPBOARD -> {
                     out += text(if (g.connected) "Clipboard shared with ${g.sender}" else "Clipboard sharing with ${g.sender} is starting…")
-                    val send = Node.Action("Send clipboard", key = g.connection, viewId = SEND_CLIPBOARD_VIEW_ID) {
+                    val send = Node.Action("Send clipboard", key = g.connection, viewId = SEND_CLIPBOARD_VIEW_ID, guarded = true) {
                         // Read on the press: Android allows it only while this app is on screen.
                         ReceiverController.sendClipboard(g.connection, AndroidLinks.readClipboard(activity))
                     }
@@ -593,11 +634,11 @@ class ReceiverScreen(
 
     private fun section(s: String) = Node.Text(TextStyle.SECTION, s)
 
-    private fun yesNo(yes: String, no: String, armed: Boolean, answer: (Boolean) -> Unit) = Node.Group(
-        Node.Kind.ROW,
-        Node.Action(yes, ButtonStyle.PRIMARY, armed) { answer(true) },
-        Node.Action(no, enabled = armed) { answer(false) },
-    )
+    private fun yesNo(yes: String, no: String, armed: Boolean, noFirst: Boolean = false, answer: (Boolean) -> Unit): Node {
+        val grant = Node.Action(yes, ButtonStyle.PRIMARY, armed, guarded = true) { answer(true) }
+        val refuse = Node.Action(no, enabled = armed) { answer(false) }
+        return Node.Group(Node.Kind.ROW, if (noFirst) listOf(refuse, grant) else listOf(grant, refuse))
+    }
 
     private fun dp(v: Int) = (v * activity.resources.displayMetrics.density).toInt()
 
