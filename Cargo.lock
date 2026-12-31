@@ -3319,7 +3319,7 @@ checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
 
 [[package]]
 name = "openplay-abilities"
-version = "0.3.0-beta"
+version = "1.0.0"
 dependencies = [
  "ashpd",
  "core-graphics",
@@ -3339,7 +3339,7 @@ dependencies = [
 
 [[package]]
 name = "openplay-airdrop"
-version = "0.3.0-beta"
+version = "1.0.0"
 dependencies = [
  "flate2",
  "httparse",
@@ -3360,7 +3360,7 @@ dependencies = [
 
 [[package]]
 name = "openplay-airplay"
-version = "0.3.0-beta"
+version = "1.0.0"
 dependencies = [
  "aes",
  "anyhow",
@@ -3388,7 +3388,7 @@ dependencies = [
 
 [[package]]
 name = "openplay-airplay-rx"
-version = "0.3.0-beta"
+version = "1.0.0"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -3411,7 +3411,7 @@ dependencies = [
 
 [[package]]
 name = "openplay-airplay-rx-jni"
-version = "0.3.0-beta"
+version = "1.0.0"
 dependencies = [
  "jni",
  "openplay-airplay-rx",
@@ -3420,7 +3420,7 @@ dependencies = [
 
 [[package]]
 name = "openplay-app"
-version = "0.3.0-beta"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3445,7 +3445,7 @@ dependencies = [
 
 [[package]]
 name = "openplay-captions"
-version = "0.3.0-beta"
+version = "1.0.0"
 dependencies = [
  "openplay-protocol",
  "rustls",
@@ -3460,7 +3460,7 @@ dependencies = [
 
 [[package]]
 name = "openplay-capture"
-version = "0.3.0-beta"
+version = "1.0.0"
 dependencies = [
  "ashpd",
  "block2 0.6.2",
@@ -3475,7 +3475,7 @@ dependencies = [
 
 [[package]]
 name = "openplay-common"
-version = "0.3.0-beta"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "directories",
@@ -3492,7 +3492,7 @@ dependencies = [
 
 [[package]]
 name = "openplay-crypto"
-version = "0.3.0-beta"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "hmac",
@@ -3510,7 +3510,7 @@ dependencies = [
 
 [[package]]
 name = "openplay-crypto-jni"
-version = "0.3.0-beta"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "hmac",
@@ -3527,7 +3527,7 @@ dependencies = [
 
 [[package]]
 name = "openplay-discovery"
-version = "0.3.0-beta"
+version = "1.0.0"
 dependencies = [
  "hostname",
  "mdns-sd",
@@ -3538,7 +3538,7 @@ dependencies = [
 
 [[package]]
 name = "openplay-dlna"
-version = "0.3.0-beta"
+version = "1.0.0"
 dependencies = [
  "quick-xml 0.42.0",
  "rand 0.8.8",
@@ -3551,7 +3551,7 @@ dependencies = [
 
 [[package]]
 name = "openplay-ipp"
-version = "0.3.0-beta"
+version = "1.0.0"
 dependencies = [
  "httparse",
  "mdns-sd",
@@ -3565,7 +3565,7 @@ dependencies = [
 
 [[package]]
 name = "openplay-local-send"
-version = "0.3.0-beta"
+version = "1.0.0"
 dependencies = [
  "openplay-abilities",
  "openplay-common",
@@ -3581,7 +3581,7 @@ dependencies = [
 
 [[package]]
 name = "openplay-miracast"
-version = "0.3.0-beta"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -3594,7 +3594,7 @@ dependencies = [
 
 [[package]]
 name = "openplay-nekodrop-plugin"
-version = "0.3.0-beta"
+version = "1.0.0"
 dependencies = [
  "libc",
  "openplay-abilities",
@@ -3607,7 +3607,7 @@ dependencies = [
 
 [[package]]
 name = "openplay-pipeline"
-version = "0.3.0-beta"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "gstreamer",
@@ -3631,7 +3631,7 @@ dependencies = [
 
 [[package]]
 name = "openplay-protocol"
-version = "0.3.0-beta"
+version = "1.0.0"
 dependencies = [
  "openplay-common",
  "serde",
@@ -3642,7 +3642,7 @@ dependencies = [
 
 [[package]]
 name = "openplay-reach"
-version = "0.3.0-beta"
+version = "1.0.0"
 dependencies = [
  "futures-util",
  "openplay-crypto",
@@ -3662,7 +3662,7 @@ dependencies = [
 
 [[package]]
 name = "openplay-receiver"
-version = "0.3.0-beta"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3692,7 +3692,7 @@ dependencies = [
 
 [[package]]
 name = "openplay-relay"
-version = "0.3.0-beta"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3714,7 +3714,7 @@ dependencies = [
 
 [[package]]
 name = "openplay-sender"
-version = "0.3.0-beta"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "ashpd",
@@ -3754,7 +3754,7 @@ dependencies = [
 
 [[package]]
 name = "openplay-signaling"
-version = "0.3.0-beta"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -3774,7 +3774,7 @@ dependencies = [
 
 [[package]]
 name = "openplay-ui"
-version = "0.3.0-beta"
+version = "1.0.0"
 dependencies = [
  "arboard",
  "egui",
@@ -3786,7 +3786,7 @@ dependencies = [
 
 [[package]]
 name = "openplay-vnc"
-version = "0.3.0-beta"
+version = "1.0.0"
 dependencies = [
  "thiserror 2.0.21",
  "tokio",
@@ -5479,7 +5479,7 @@ dependencies = [
 
 [[package]]
 name = "uxplay-ref"
-version = "0.3.0-beta"
+version = "1.0.0"
 dependencies = [
  "cc",
  "pkg-config",

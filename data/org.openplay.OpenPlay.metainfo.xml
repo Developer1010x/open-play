@@ -50,6 +50,11 @@
   </supports>
 
   <releases>
+    <release version="1.0.0" type="stable" date="2026-12-31">
+      <description>
+        <p>About pages in every app, Quick Send without a cast, Second Screen from a Mac (experimental), and many fixes from two-machine test runs.</p>
+      </description>
+    </release>
     <release version="0.3.0~beta" type="development" date="2026-12-27">
       <description>
         <p>A beta. See the changelog for what is new in this release.</p>
