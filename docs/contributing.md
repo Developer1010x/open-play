@@ -31,11 +31,14 @@ install `gstreamer1.0-nice` (Debian/Ubuntu), `libnice-gstreamer1` (Fedora) or
 
 ## The commands CI runs
 
-`scripts/check` runs all of this in CI's order; `scripts/check <crate>` checks one crate and its dependents (see [features-map.md](features-map.md#how-to-change-one-module-without-breaking-the-rest)).
+Run `scripts/check` before you push. It runs CI's main steps in CI's order, says
+which ones your machine has to skip, and stops at the first failure.
+`scripts/check <crate>` runs fmt, clippy and tests for one crate and everything that
+depends on it (see
+[features-map.md](features-map.md#how-to-change-one-module-without-breaking-the-rest)).
 
-Run these before pushing. CI runs the same commands (adding `--locked`), split across jobs:
-`fmt --check` then `clippy` in one job (a fmt failure stops clippy), `cargo test
---all` in a separate job, and the release build gated on both.
+By hand, the main steps are these. CI adds `--locked`, so commit `Cargo.lock` when a
+manifest changes.
 
 ```bash
 cargo fmt --all -- --check
@@ -43,7 +46,13 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all
 cargo build --release
 sh scripts/check-docs        # a README.md in every folder, a //! header on every Rust file
+sh scripts/check-agents      # the agent and skill definitions
 ```
+
+CI also runs four quick checks that `scripts/check` does not: `sh
+scripts/check-beta-labels`, `sh scripts/regression --list`, `sh
+scripts/test-two-machine-test` and `sh scripts/test-only-unstarted-jobs`. The test job
+runs `scripts/gen-playfair-tables --check` and `scripts/gen-srp-group --check` too.
 
 Two notes worth knowing:
 
@@ -66,9 +75,8 @@ cargo test -p openplay-protocol test_serialize_session_request   # single test
 cargo clippy -p openplay-miracast --all-targets --all-features -- -D warnings
 ```
 
-The two integration tests that cover the OpenPlay path end to end are worth
-knowing by name, because they are the only thing standing in for a second
-machine:
+Two integration tests cover the OpenPlay path end to end in one process, and stand
+in for a second machine:
 
 ```bash
 cargo test -p openplay-signaling --test loopback      # TLS + WebSocket + keepalive
@@ -89,13 +97,20 @@ into `master` and for a push to `master`.
 
 | Job | Runs on | Covers |
 |---|---|---|
-| `Check & Lint` | ubuntu-24.04 | `fmt --check`, then `clippy -D warnings` |
-| `Test (ubuntu-24.04)` | ubuntu-24.04 | `cargo test --all` |
+| `Check & Lint` | ubuntu-24.04 | `fmt --check`, then `clippy -D warnings`, then the repository's own checks: agents, docs, beta labels, the regression list, and the self-tests of the scripts |
+| `Test (ubuntu-24.04)` | ubuntu-24.04 | the generated AirPlay constants against UxPlay's C, then `cargo test --all` |
 | `Cross-platform check (macos-15 / windows-2022)` | macos-15, windows-2022 | `cargo check --locked --all-targets` on the portable crates; macOS also checks `-pipeline`, `-sender`, `-receiver` and `-app` |
-| `Windows build and test` | windows-2022 | `clippy -D warnings` and `cargo test --all` on every crate, with the GStreamer version the Windows installer ships |
+| `Windows build and test` | windows-2022 | `clippy -D warnings` and `cargo test --all` on every crate, with the GStreamer version the Windows installer ships; packs the NekoDrop plugin |
 | `MSRV (1.88.0)` | ubuntu-24.04 | `cargo check --locked --all-targets` on the same crates, on the oldest toolchain that can build them |
 | `Dependency audit (advisories / bans licenses sources)` | ubuntu-24.04 | `cargo deny check` against [`deny.toml`](../deny.toml) |
-| `Build Release` | ubuntu-24.04 | `cargo build --release`, uploads binaries and the `.deb` |
+| `Build Release` | ubuntu-24.04 | `cargo build --release`, uploads binaries and the `.deb`; runs only after `Check & Lint` and `Test` pass |
+
+These are the jobs of `ci.yml`. `pr-body.yml` fails a pull request whose body misses a
+heading of the template, and `android-core.yml` and `android-app.yml` run when their
+files change. Every workflow is described in
+[`.github/workflows/README.md`](../.github/workflows/README.md). The checks a pull
+request must pass before `scripts/merge-green` or branch protection lets it in are
+listed in `scripts/required-checks`.
 
 CI also runs every Monday, because a new advisory or a new stable Rust can break
 `master` without a commit. If `Dependency audit (advisories)` fails on a pull
@@ -211,9 +226,12 @@ implementation, do not invent one. Leave it unimplemented with a warning.
 ## Areas where help is useful
 
 The single most valuable contribution right now needs no Rust at all: **run a
-cast and report what happened.** Every protocol path in this repository is connected and none has a confirmed success between real devices.
+cast and report what happened.** Every protocol path is connected, and none has a
+full record from real devices.
 
-- Running an OpenPlay cast between two real machines and reporting the result
+- Running an OpenPlay cast between two real machines, or on an Android phone, and
+  reporting the result with the logs of both ends
+  ([two-machine-test.md](two-machine-test.md))
 - Sending AirPlay video over the encrypted channel, see
   [#66](https://github.com/Developer1010x/open-play/issues/66) (pairing itself is
   reported working against a Mac in [#27](https://github.com/Developer1010x/open-play/issues/27))
@@ -224,13 +242,15 @@ cast and report what happened.** Every protocol path in this repository is conne
 - Wiring `SenderStateMachine` and `ReceiverStateMachine` into the two session
   loops, which currently enforce ordering by hand
 - Sound with AirPlay or Miracast screen casts
-- "Second Screen" (extend the desktop) is partly built; "Sound Only" is built but
-  never tried between two machines. See [roadmap.md](roadmap.md)
-- macOS and Windows screen capture backends. GStreamer's capture elements are already used there but have never been verified
+- "Second Screen" on Windows, computer sound from a Mac, and "Sound Only" from
+  Windows, a Mac and Android. See [roadmap.md](roadmap.md)
+- Trying screen capture on Windows. GStreamer's own element is used and no test covers
+  it
 - Miracast receiver support
 - Testing AirPlay receiving with real Apple devices (see
   [airplay-rust-receiver.md](airplay-rust-receiver.md))
-- Packaging (Flatpak, Homebrew, Winget, AUR)
+- Trying the Flatpak, the `.dmg` and the Windows installer on clean machines, and
+  packages for Homebrew, Winget and AUR
 
 FairPlay is ported from UxPlay for the Rust AirPlay receiver only (decision of
 22 December 2026 in [crypto.md](crypto.md)). Every value must match UxPlay's C

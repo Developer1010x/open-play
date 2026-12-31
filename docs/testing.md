@@ -3,11 +3,13 @@
 Four tiers. A green run of an upper tier means less than it sounds like, so
 each is said plainly.
 
-**Nothing has been verified between two real machines for OpenPlay (WebRTC).**
-Every OpenPlay test runs inside one process or on one machine. The same holds
-for Miracast. For AirPlay, transient pairing was reported working against a Mac
-in issue #27 (not independently reproduced); no AirPlay or Miracast video has
-been confirmed on real hardware.
+**No cast between two computers is fully recorded.** Casts were made by hand in
+December 2026: from Linux to Windows and to an Android tablet, and from a Mac to a
+Linux laptop and to the tablet. They connected and showed a picture, but no run is
+kept with the logs of both ends. Quick Send without a cast is recorded
+(`docs/evidence/quick-send-files-only/`). No Miracast cast to a real device is on
+record. For AirPlay, transient pairing was reported working against a Mac in issue #27
+(not independently reproduced), and no AirPlay video has been confirmed.
 
 ## 1. Unit
 
@@ -35,6 +37,10 @@ Two real peers in one process.
   real `files` data channel, checked byte for byte; and a channel that closes
   in the middle of a file, after which no half file is left. One process, one
   machine.
+- `crates/media/openplay-pipeline/tests/data_only_loopback.rs`: a session with data
+  channels only, as Quick Send without a cast uses it.
+- `tools/openplay-relay/tests/`: the relay itself, and the
+  signaling, Allow and the code of an OpenPlay session through it. No video.
 - `crates/net/openplay-local-send/src/tests.rs`: Quick Send for helper programs,
   over real sockets on 127.0.0.1: who gets in, what goes out, the bytes and
   their copies. No helper program, no window and no receiver takes part.
@@ -101,6 +107,21 @@ cargo test -p openplay-pipeline --test camera_link_pipeline -- --ignored
 # A longer picture-quality table, to compare two builds. A measurement, not a check
 cargo test -p openplay-pipeline --test picture -- --ignored --nocapture
 
+# Stops hundreds of casts with open channels, a minute each: the crash of #228
+cargo test -p openplay-pipeline --test quick_send_loopback -- --ignored many_casts
+cargo test -p openplay-pipeline --test quick_send_loopback -- --ignored casts_stopped_together
+
+# macOS: adds a real, empty display for 3 seconds, then also takes pictures of it
+# (the second needs the Screen Recording permission)
+cargo test -p openplay-capture -- --ignored --nocapture a_real_extra_screen
+cargo test -p openplay-pipeline --lib -- --ignored --nocapture a_real_second_screen
+
+# macOS: shows two real notifications, as Notice Sync does
+cargo test -p openplay-abilities -- --ignored real_notice
+
+# "Print Inbox" is announced on the real network, and gone when it stops
+cargo test -p openplay-ipp -- --ignored
+
 # Downloads the real default captions model (78 MB, uses the network)
 cargo test -p openplay-captions --features download -- --ignored real_download
 
@@ -116,13 +137,16 @@ Add each new `#[ignore]` test to this list with its command and what it proves.
 ## 4. Two real machines, by hand
 
 Run the receiver on one machine and the sender on another, on one LAN, and
-cast. This is a manual checklist, nothing automates it, and it has never been
-done for any protocol. Report what happened in an issue.
+cast. This is a manual checklist and nothing automates it: follow
+[two-machine-test.md](two-machine-test.md) and report what happened in an issue. A
+run counts as this tier only with the logs of both machines and a photo.
 
 ## Before pushing: `scripts/check`
 
-Runs what CI runs, in CI's order (fmt, clippy with `-D warnings`, test, release
-build), so passing here means passing in CI.
+Runs CI's main steps in CI's order: fmt, clippy with `-D warnings`, the agent and
+docs checks, the tests, and a release build. What your machine cannot run is printed
+as SKIPPED. The few checks only CI runs are named in
+[contributing.md](contributing.md#the-commands-ci-runs).
 
 ```bash
 scripts/check              # everything
@@ -137,6 +161,21 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all
 cargo build --release
 ```
+
+## The Android app
+
+The plain Kotlin modules need Java 17 and no Android SDK. The interop scripts run the
+Kotlin code against the Rust code on one machine and also need cargo.
+
+```bash
+./android/gradlew -p android test
+scripts/android-net-interop
+scripts/android-pairing-interop
+scripts/android-reach-interop
+scripts/android-share-interop
+```
+
+More is in [android/README.md](../android/README.md).
 
 ## Regression tests by name: `scripts/regression`
 
