@@ -15,6 +15,7 @@ use tracing::{debug, error, info, trace, warn};
 
 use crate::bitrate::NetworkSample;
 use crate::encoder::build_decoder_element;
+use crate::frame_dump::FrameDump;
 use crate::stats::StreamCounters;
 use crate::webrtc::stop_pipeline;
 use crate::PipelineError;
@@ -605,6 +606,9 @@ impl ReceiverPipeline {
             .sync(false)
             .build();
 
+        let dump = FrameDump::from_env();
+        // The size of the picture, said once and again when it changes.
+        let size_said = Mutex::new((0u32, 0u32));
         appsink.set_callbacks(
             gst_app::AppSinkCallbacks::builder()
                 .new_sample(move |sink| {
@@ -612,6 +616,19 @@ impl ReceiverPipeline {
                     match Self::frame_from_sample(&sample) {
                         Some(frame) => {
                             trace!(width = frame.width, height = frame.height, "Decoded frame");
+                            let mut said = size_said.lock().unwrap_or_else(|e| e.into_inner());
+                            if *said != (frame.width, frame.height) {
+                                *said = (frame.width, frame.height);
+                                info!(
+                                    width = frame.width,
+                                    height = frame.height,
+                                    "Picture decoded"
+                                );
+                            }
+                            drop(said);
+                            if let Some(dump) = &dump {
+                                dump.offer(&frame);
+                            }
                             on_frame(frame);
                         }
                         None => {

@@ -22,6 +22,7 @@ The source of `openplay-pipeline`: one file for each pipeline, plus the parts th
 | `bitrate.rs` | Adaptive bitrate: `BitrateController`, the receiver's decision of what the sender should encode at. |
 | `pace.rs` | Spreads the packets of a large frame over a few milliseconds. |
 | `steady.rs` | Makes a constant frame rate from a screen source that sends only what changed. |
+| `frame_dump.rs` | A debugging aid of the receiver: with `OPENPLAY_DUMP_FRAME=<file>` it measures one decoded frame every two seconds, logs it and writes it small as a PPM. |
 | `stats.rs` | `StreamCounters`: counters of frames and bytes, read for live stats. |
 
 Status and usage: [the crate README](../README.md).

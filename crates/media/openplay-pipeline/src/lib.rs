@@ -27,6 +27,7 @@ mod capture_config;
 mod data_channel;
 mod data_only_pipeline;
 mod encoder;
+mod frame_dump;
 mod miracast_sender_pipeline;
 mod pace;
 mod quick_send_channel;
@@ -54,6 +55,7 @@ pub use data_channel::{
 };
 pub use data_only_pipeline::DataOnlyPipeline;
 pub use encoder::{probe_best_encoder, set_encoder_bitrate, EncoderType};
+pub use frame_dump::{FrameColours, DUMP_FRAME_ENV};
 pub use miracast_sender_pipeline::MiracastSenderPipeline;
 pub use receiver_pipeline::{
     AudioControl, CaptionTap, FrameHandler, ReceiverPipeline, VideoFrame, CAPTION_SAMPLE_RATE,
