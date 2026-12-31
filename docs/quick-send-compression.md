@@ -13,14 +13,18 @@ gone compressed between two machines, and nothing about speed or ratio has
 been measured: the stop rule (section 6) and the default (section 9) are
 still proposals for B18.
 
-One run between two machines is on record, and it did not show compression:
-on 31 December 2026 a Mac sent a 67 MB file of one repeated line and 20 MiB
-of random bytes to a Linux laptop with the setting on. Both arrived with
-equal SHA-256, and 97.6 MB left the Mac's network interface, against 96.6 MB
-with the setting off. Neither end logged whether compression was agreed, so
-the cause is UNKNOWN; the same file sent through each app's code in one
-process takes under 1% of its size on the channel (section 11). Both ends
-now log it (`compression_offered` and `compression_agreed` on the sender,
+Two runs between two machines are on record, both on 31 December 2026, a
+Mac sending a 67 MB file of one repeated line and 20 MiB of random bytes to
+a Linux laptop with the setting on. In the first the laptop's receiver was a
+build from before compression existed, so the files went plain, as designed
+for an older peer: equal SHA-256, 97.6 MB on the Mac's network interface
+against 96.6 MB with the setting off. In the second the receiver was built
+from the same tree as the sender: both ends logged `compression_agreed=true`,
+both files arrived with equal SHA-256 and no `.part` file, and the time from
+Accept to saved was 46 s against 84 s plain. Bytes on the wire were not
+measured in that run (a cast was using the same interface), so the ratio
+between two machines is still not on record. Both ends log the agreement
+(`compression_offered` and `compression_agreed` on the sender,
 `compression_agreed` on the receiver), and
 `quick_send_probe --compress` repeats the run.
 
