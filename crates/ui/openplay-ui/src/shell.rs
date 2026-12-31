@@ -1,5 +1,5 @@
 //! What every OpenPlay window has around its own pages: the shortcuts, the
-//! settings and help pages, the text size and the opening animation.
+//! settings, help and about pages, the text size and the opening animation.
 //!
 //! A window calls [`Shell::actions`] at the start of a frame and [`Shell::show`]
 //! at its end.
@@ -16,7 +16,7 @@ use crate::remembered::Remembered;
 use crate::shortcuts::{record, set_current, Action, Host, Recorded, Shortcuts};
 use crate::size::{zoom_for, TextSize};
 use crate::splash::Splash;
-use crate::{help, Mark, ACCENT, DANGER, MUTED, OUTLINE, SURFACE, TEXT, WARNING};
+use crate::{about, help, Mark, ACCENT, DANGER, MUTED, OUTLINE, SURFACE, TEXT, WARNING};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Panel {
@@ -24,6 +24,7 @@ enum Panel {
     Settings,
     Shortcuts,
     Help,
+    About,
 }
 
 /// Told to the user on the settings page after a change.
@@ -72,6 +73,8 @@ pub struct Shell {
     notes: Vec<Note>,
     /// What was wrong in the config file.
     problems: Vec<String>,
+    /// Whether this build has live captions, for the About page.
+    captions: bool,
 }
 
 /// The icon colour in `config`, the default one if its name is not known.
@@ -127,6 +130,7 @@ impl Shell {
             confirm_reset: false,
             notes: Vec::new(),
             problems,
+            captions: false,
         }
     }
 
@@ -134,6 +138,13 @@ impl Shell {
     /// `AppConfig::with_system_overlay`). They are shown and cannot be changed.
     pub fn with_locked(mut self, keys: Vec<String>) -> Self {
         self.locked = keys;
+        self
+    }
+
+    /// Says on the About page that this build has live captions. Only a build
+    /// with the speech engine calls it.
+    pub fn with_live_captions(mut self) -> Self {
+        self.captions = true;
         self
     }
 
@@ -163,6 +174,12 @@ impl Shell {
         self.recording = None;
     }
 
+    pub fn open_about(&mut self) {
+        self.panel = Panel::About;
+        self.drawn = false;
+        self.recording = None;
+    }
+
     /// Whether one of the shell's pages lies over the window.
     pub fn is_open(&self) -> bool {
         self.panel != Panel::Closed
@@ -174,6 +191,7 @@ impl Shell {
             ("Settings", Self::open_settings as fn(&mut Self)),
             ("Keyboard shortcuts", Self::open_shortcuts),
             ("Help", Self::open_help),
+            (ABOUT, Self::open_about),
         ] {
             if ui.button(label).clicked() {
                 open(self);
@@ -414,9 +432,22 @@ impl Shell {
                 }
                 Panel::Shortcuts => self.page(ctx, "Keyboard shortcuts", Self::shortcut_list),
                 Panel::Help => self.page(ctx, "Help", |_, ui| help_page(ui)),
+                Panel::About => self.page(ctx, ABOUT, |shell, ui| {
+                    about_page(ui, &shell.about_build());
+                }),
             }
         }
         self.splash.show(ctx, self.icon, waiting);
+    }
+
+    /// What the About page says of this program and this computer.
+    fn about_build(&self) -> about::Build {
+        let shown = |path: &std::path::Path| crate::for_details(&path.display().to_string());
+        about::Build {
+            captions: self.captions,
+            settings: shown(&self.config_path),
+            data: shown(&openplay_common::data_dir()),
+        }
     }
 
     fn page(
@@ -621,6 +652,56 @@ fn help_page(ui: &mut egui::Ui) {
     for (problem, fix) in help::PROBLEMS {
         ui.label(RichText::new(problem).strong());
         ui.label(RichText::new(fix).color(MUTED));
+    }
+}
+
+/// The title of the About page, and its line in a menu.
+pub const ABOUT: &str = "About OpenPlay";
+
+fn about_page(ui: &mut egui::Ui, build: &about::Build) {
+    // The page is text only, so Tab has nothing on it to move to: these keys
+    // move it instead.
+    let page = ui.clip_rect().height() * 0.8;
+    let moved = ui.input(|i| {
+        [
+            (egui::Key::ArrowDown, -40.0),
+            (egui::Key::ArrowUp, 40.0),
+            (egui::Key::PageDown, -page),
+            (egui::Key::PageUp, page),
+            (egui::Key::End, f32::NEG_INFINITY),
+            (egui::Key::Home, f32::INFINITY),
+        ]
+        .into_iter()
+        .filter(|(key, _)| i.key_pressed(*key))
+        .map(|(_, by)| by)
+        .sum::<f32>()
+    });
+    if moved != 0.0 && !moved.is_nan() {
+        ui.scroll_with_delta(Vec2::new(0.0, moved));
+    }
+    let mut first = true;
+    for block in about::page(build, std::env::consts::OS) {
+        match block {
+            about::Block::Heading(title) => {
+                if !std::mem::take(&mut first) {
+                    ui.separator();
+                }
+                ui.label(RichText::new(title).size(18.0).strong());
+            }
+            about::Block::Text(words) => {
+                first = false;
+                ui.label(words);
+            }
+            about::Block::Step(n, step) => {
+                ui.label(format!("{n}. {step}"));
+            }
+            about::Block::Row { name, what, note } => {
+                ui.add_space(4.0);
+                ui.label(RichText::new(name).strong());
+                ui.label(what);
+                ui.label(RichText::new(note).color(MUTED));
+            }
+        }
     }
 }
 
@@ -1321,6 +1402,7 @@ mod tests {
             Shell::open_settings,
             Shell::open_shortcuts,
             Shell::open_help,
+            Shell::open_about,
         ] {
             let mut w = Window::new(Host::App);
             let under = egui::Id::new("under");
@@ -1345,12 +1427,113 @@ mod tests {
         }
     }
 
+    /// Every word of the page is drawn, and no line is wider than the page of
+    /// the smallest window. Larger text is a zoom that never leaves a window
+    /// fewer points than that (`LEAST_PAGE`), so this holds for every text size.
+    #[test]
+    fn about_draws_its_whole_text_inside_the_smallest_page() {
+        // What `dialog` gives its contents in a window of the least width.
+        let width = crate::LEAST_PAGE.x - 60.0;
+        let mut w = Window::new(Host::App);
+        w.shell.captions = true;
+        let build = w.shell.about_build();
+        assert!(!build.settings.is_empty() && !build.data.is_empty());
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(width, 20_000.0),
+            )),
+            ..Default::default()
+        };
+        let out = w.ctx.run(input, |ctx| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::none())
+                .show(ctx, |ui| about_page(ui, &build));
+        });
+        let mut drawn = Vec::new();
+        for s in &out.shapes {
+            if let egui::Shape::Text(t) = &s.shape {
+                drawn.push((t.galley.text().to_string(), t.visual_bounding_rect()));
+            }
+        }
+        for block in about::page(&build, std::env::consts::OS) {
+            let wanted = match block {
+                about::Block::Heading(title) => vec![title.to_string()],
+                about::Block::Text(words) => vec![words],
+                about::Block::Step(n, step) => vec![format!("{n}. {step}")],
+                about::Block::Row { name, what, note } => vec![name, what.to_string(), note],
+            };
+            for text in wanted {
+                assert!(
+                    drawn.iter().any(|(t, _)| *t == text),
+                    "{text:?} is not drawn"
+                );
+            }
+        }
+        for (text, rect) in &drawn {
+            assert!(
+                // A letter may lean a point over the edge of its own box.
+                rect.left() >= -1.5 && rect.right() <= width + 1.5,
+                "{text:?} at {rect:?} leaves the page of {width} points"
+            );
+        }
+    }
+
+    #[test]
+    fn the_about_page_opens_with_its_title_and_first_part() {
+        let mut w = Window::new(Host::Receiver);
+        w.shell.open_about();
+        let texts: Vec<String> = w.texts().into_iter().map(|(t, _)| t).collect();
+        for wanted in [ABOUT, "What OpenPlay is", "How it works", "Close"] {
+            assert!(texts.iter().any(|t| t == wanted), "{wanted}: {texts:?}");
+        }
+        assert!(texts.contains(&about::version_line()));
+    }
+
+    /// The page has nothing for Tab to stop at, so the keys must move it.
+    #[test]
+    fn the_keyboard_moves_the_about_page_to_its_end_and_back() {
+        let mut w = Window::new(Host::App);
+        w.shell.open_about();
+        let shown = |w: &mut Window, text: &str| w.texts().iter().any(|(t, _)| t == text);
+        assert!(shown(&mut w, "What OpenPlay is") && !shown(&mut w, "Report a problem"));
+        for _ in 0..40 {
+            w.press(Key::PageDown, Modifiers::NONE);
+        }
+        assert!(shown(&mut w, "Report a problem") && !shown(&mut w, "What OpenPlay is"));
+        w.press(Key::Home, Modifiers::NONE);
+        assert!(shown(&mut w, "What OpenPlay is"));
+        w.press(Key::End, Modifiers::NONE);
+        assert!(shown(&mut w, "Report a problem"));
+        for _ in 0..200 {
+            w.press(Key::ArrowUp, Modifiers::NONE);
+        }
+        assert!(shown(&mut w, "What OpenPlay is"));
+    }
+
+    #[test]
+    fn the_menu_has_a_line_for_each_page() {
+        let mut w = Window::new(Host::Sender);
+        let shell = &mut w.shell;
+        let out = w.ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| shell.menu_items(ui));
+        });
+        let mut labels = Vec::new();
+        for s in &out.shapes {
+            if let egui::Shape::Text(t) = &s.shape {
+                labels.push(t.galley.text().to_string());
+            }
+        }
+        assert_eq!(labels, ["Settings", "Keyboard shortcuts", "Help", ABOUT]);
+    }
+
     #[test]
     fn the_close_button_closes_each_page() {
         for open in [
             Shell::open_settings,
             Shell::open_shortcuts,
             Shell::open_help,
+            Shell::open_about,
         ] {
             let mut w = Window::new(Host::App);
             open(&mut w.shell);
