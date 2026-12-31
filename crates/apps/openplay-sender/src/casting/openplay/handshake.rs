@@ -264,7 +264,8 @@ fn describe_rejection(reason: &RejectReason, files_only: bool) -> String {
         // requests sees only that, and one without data channels answers the
         // same way: neither can take files on their own.
         RejectReason::NoCompatibleCodecs if files_only => {
-            "This receiver cannot take files without a cast. It may need a newer OpenPlay"
+            "This receiver cannot take files without a cast. Cast to it first and send them \
+             during the cast, or update OpenPlay there if it is a computer"
                 .to_string()
         }
         RejectReason::Denied if files_only => {
@@ -339,7 +340,10 @@ mod tests {
             .expect_err("a refusal is final")
             .to_string();
         assert!(text.contains("cannot take files without a cast"), "{text}");
-        assert!(text.contains("newer OpenPlay"), "{text}");
+        // What to do, for a tablet (which never takes files alone) and for a
+        // computer with an older OpenPlay.
+        assert!(text.contains("Cast to it first"), "{text}");
+        assert!(text.contains("update OpenPlay there if it is a computer"), "{text}");
         assert!(!text.contains("H.264"), "{text}");
 
         // A cast is told what it was told before.
