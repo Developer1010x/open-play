@@ -117,6 +117,12 @@ class ReceiverScreen(
         orientation = LinearLayout.VERTICAL
         addView(captions.band, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         addView(linksBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        // As the top bar: clear of the system bars, which are at the bottom here.
+        setOnApplyWindowInsetsListener { v, insets ->
+            @Suppress("DEPRECATION")
+            v.setPadding(insets.systemWindowInsetLeft, 0, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+            insets
+        }
     }
     private val castLayer = FrameLayout(activity).apply {
         setBackgroundColor(Color.BLACK)
