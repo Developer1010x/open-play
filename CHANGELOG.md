@@ -84,6 +84,7 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 
 ### Fixed
 
+- **Android: "Forget remembered devices" now asks first (built).** One tap acted at once. It now asks "Forget all remembered devices? Each one will need the code again." with Forget and Cancel, on the phone and the board. The same button for Apple devices still acts at once.
 - **Android: Reach says in plain words why it could not reach a relay (built and unit tested).** It showed a programming name such as "ConnectException". It now names the relay you typed, says what went wrong and asks you to check the address and that the relay is running.
 - **Android: the files question now says where files really go (built and unit tested).** On Android 8 and 9 it said "Downloads", but the files are saved in the app's own folder.
 - **Android: the buttons under the picture of a cast ("Stop files", "Send clipboard" and the links) are no longer under the system navigation bar (built).**
