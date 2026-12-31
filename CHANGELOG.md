@@ -84,6 +84,9 @@ version is chosen, move these lines under `## [x.y.z] - date` (see
 
 ### Fixed
 
+- **A green picture on a computer that receives a cast from a Mac (tried between one Mac and one Linux laptop on 31 December 2026; see the limits below).** Three things were wrong together. A desktop receiver does not say how big its screen is, so the Mac sent its whole Retina screen, 3420 x 2224, four times the pixels of a 1080p picture; packets of it were lost on the Wi-Fi in every cast. And when a packet was lost for good, the receiver went on decoding pictures built on the missing one, which a hardware decoder paints green or smeared. Now a receiver that does not say its screen gets a picture of at most 1920 x 1080 (the shape is kept, nothing is enlarged, and a smaller "Light" quality still applies), and after a lost packet the receiver keeps the last good picture on the screen and asks for a new full picture every half second until one arrives whole. Nothing to set. Not done: the size is not yet made smaller again when packets keep getting lost at the lowest bitrate, and a desktop receiver still does not tell its real screen size. A new switch for testers, `OPENPLAY_DUMP_FRAME=<file>` on the receiver, logs and writes what was really decoded.
+- **A warning in the log of every cast** ("candidate must start with ...") is gone. It was the empty line that ends the list of network addresses, never a real address.
+
 - **Live captions lost the start of a long sentence** (part of #117; captions
   are still in no release build). When five seconds of speech filled more than
   the two lines of the caption band, only the last two lines were ever shown.
