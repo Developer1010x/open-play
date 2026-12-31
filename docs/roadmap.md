@@ -62,7 +62,11 @@ These were requested by the project owner.
 - Receiving Miracast.
 - **Shared Keyboard and Mouse**, one keyboard and mouse for two computers. The rules
   and the state machine are built, and touch control uses them. Reading the keyboard
-  and mouse of a computer is not built.
+  and mouse of a computer is not built. It lets one computer type on another, so
+  these rules stand: its own permission on the receiving computer, with Allow and
+  then the 6-digit code; a screen cast never turns it on; off until a person turns it
+  on, and one clear switch to stop it on both sides; keys and clicks are never
+  recorded or logged.
 - Control in Remote view. Today it is view only.
 - Quick Send without a cast to the Android app, which refuses it today.
 - "Print Inbox" (`openplay-ipp`) and receiving over AirDrop (`openplay-airdrop`) are
