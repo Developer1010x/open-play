@@ -265,7 +265,9 @@ jobs:
             echo "---"
             echo "Built by CI from tag $TAG. Check the files with \`sha256sum -c SHA256SUMS\`."
             echo "What has and has not been tried on real hardware is in the README's Status table."
-            echo "The macOS .dmg and the Windows installer are unsigned and untested on a real machine;"
+            echo "The macOS .dmg and the Windows installer are not signed with a paid certificate, so"
+            echo "macOS and Windows warn at the first start. The Mac build has been used by hand on one"
+            echo "Mac, and the Windows installer has been installed on one Windows 10 PC."
             echo "Android APKs whose names end in -debug are debug-signed and not for distribution."
           } >> notes.md
 
