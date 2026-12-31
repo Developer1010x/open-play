@@ -89,6 +89,12 @@ pub struct CastArgs {
     /// screen or a slow decoder (720 suits most phones and tablets).
     #[arg(long, value_parser = clap::value_parser!(u32).range(144..=4320))]
     pub max_height: Option<u32>,
+
+    /// "Second Screen": show an extra, empty screen on the receiver instead of
+    /// a copy of this one. Only to an OpenPlay receiver, from a Linux computer
+    /// or a Mac. The size of the extra screen is the automatic one.
+    #[arg(long)]
+    pub second_screen: bool,
 }
 
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -368,6 +374,18 @@ fn target_for_receiver(r: &DiscoveredReceiver) -> anyhow::Result<Target> {
 
 // ─── Casting ───────────────────────────────────────────────────────────────────
 
+/// Why `--second-screen` cannot be used, by the same rules as the window's
+/// "Second Screen" option. `None` when it can.
+fn why_no_second_screen(openplay: bool, linux_or_mac: bool) -> Option<&'static str> {
+    if !linux_or_mac {
+        Some("Second Screen works from a Linux computer or a Mac so far")
+    } else if !openplay {
+        Some("Second Screen is only for a device with OpenPlay")
+    } else {
+        None
+    }
+}
+
 /// The window takes any status with one of these words as the end of the cast.
 /// The command line uses the same rule.
 fn is_final(status: &str) -> bool {
@@ -435,6 +453,15 @@ fn cast(rt: &tokio::runtime::Runtime, config: &AppConfig, args: CastArgs) -> any
         }
     };
 
+    if args.second_screen {
+        if let Some(why) = why_no_second_screen(
+            matches!(target, Target::OpenPlay(_)),
+            cfg!(any(target_os = "linux", target_os = "macos")),
+        ) {
+            bail!(why);
+        }
+    }
+
     let settings = CastSettings {
         bitrate_kbps: config.max_bitrate_kbps,
         framerate: config.framerate,
@@ -444,7 +471,8 @@ fn cast(rt: &tokio::runtime::Runtime, config: &AppConfig, args: CastArgs) -> any
         share_audio: false,
         crop: Crop::default(),
         max_height: args.max_height,
-        second_screen: false,
+        second_screen: args.second_screen,
+        // Automatic, as in the window when no size is picked.
         second_screen_size: None,
         sound_only: false,
         files_only: false,
@@ -631,6 +659,7 @@ mod tests {
                 protocol: Some(ProtocolArg::Airplay),
                 minutes: Some(30),
                 max_height: None,
+                second_screen: false,
             }))
         );
         assert_eq!(
@@ -640,6 +669,7 @@ mod tests {
                 protocol: None,
                 minutes: None,
                 max_height: None,
+                second_screen: false,
             }))
         );
         assert_eq!(
@@ -649,10 +679,36 @@ mod tests {
                 protocol: None,
                 minutes: None,
                 max_height: Some(720),
+                second_screen: false,
             }))
         );
         // Too small to be a picture.
         assert!(parse(&["cast", "--to", "tablet", "--max-height", "0"]).is_err());
+    }
+
+    #[test]
+    fn cast_takes_second_screen_and_it_is_off_without_it() {
+        let Some(Command::Cast(args)) =
+            parse(&["cast", "--to", "tablet", "--second-screen"]).unwrap()
+        else {
+            panic!("not a cast");
+        };
+        assert!(args.second_screen);
+        // A switch, not an option with a value.
+        assert!(parse(&["cast", "--to", "tablet", "--second-screen", "yes"]).is_err());
+    }
+
+    #[test]
+    fn second_screen_is_only_for_openplay_from_linux_or_a_mac() {
+        assert_eq!(why_no_second_screen(true, true), None);
+        let not_openplay = why_no_second_screen(false, true).unwrap();
+        assert!(not_openplay.contains("OpenPlay"), "{not_openplay}");
+        let windows = why_no_second_screen(true, false).unwrap();
+        assert!(windows.contains("Linux"), "{windows}");
+        // The feature's name, exactly.
+        for why in [not_openplay, windows] {
+            assert!(why.starts_with("Second Screen "), "{why}");
+        }
     }
 
     #[test]

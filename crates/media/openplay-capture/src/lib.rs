@@ -7,13 +7,15 @@
 //! After that the choice is remembered across runs (see
 //! [`forget_screen_choice`] to get the dialog back).
 //!
-//! **On macOS and Windows this crate does not capture anything itself.**
+//! **On macOS and Windows this crate does not capture the main screen itself.**
 //! [`CaptureSession`] only reports the display size, and the capture is done by
 //! GStreamer's own elements. This path is not tested.
 //!
 //! On macOS a "Second Screen" session also adds an extra, empty display for
 //! as long as it lives (EXPERIMENTAL, through classes Apple does not
-//! document: see `virtual_display.rs`).
+//! document: see `virtual_display.rs`). That display's pictures come from
+//! this crate, as GStreamer's element gets none of them in a program with a
+//! window ([`DisplayFrames`], `display_stream.rs`).
 
 /// Capture code for each platform.
 #[cfg(target_os = "linux")]
@@ -27,6 +29,12 @@ mod desktop;
 
 #[cfg(target_os = "macos")]
 mod virtual_display;
+
+#[cfg(target_os = "macos")]
+mod display_stream;
+
+#[cfg(target_os = "macos")]
+pub use display_stream::{DisplayFrame, DisplayFrames};
 
 // Re-export CaptureSession and helpers for the current platform.
 #[cfg(target_os = "linux")]

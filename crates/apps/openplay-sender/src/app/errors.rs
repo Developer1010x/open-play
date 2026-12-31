@@ -773,6 +773,10 @@ const LIVE: &[(&str, &str)] = &[
     ("Type the code", "Type the code the other screen shows."),
     ("Checking the code", "Checking the code..."),
     (
+        "No picture",
+        "This computer gives no picture of its screen yet. You can wait, or stop and try again.",
+    ),
+    (
         "Connection lost",
         "The connection was lost. Trying again. The other screen may ask for Allow again.",
     ),

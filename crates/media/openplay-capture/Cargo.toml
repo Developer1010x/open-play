@@ -30,3 +30,6 @@ windows = { workspace = true }
 # "Second Screen" (src/virtual_display.rs) — macOS only. Already in the tree.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { workspace = true }
+# The handler block of the display stream that gives the extra display's
+# pictures (src/display_stream.rs). Already in the tree.
+block2 = { workspace = true }

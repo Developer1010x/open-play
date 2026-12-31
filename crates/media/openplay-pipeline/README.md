@@ -47,7 +47,7 @@ Carries the platform-specific capture parameters into pipeline constructors.
 - Linux: `pw_fd` (PipeWire file descriptor), `node_id`, width, height, framerate
 - `crop` and `max_height` (used by the OpenPlay pipeline only)
 - Windows/macOS: no `pw_fd` or `node_id` (GStreamer elements handle capture internally)
-- macOS: `screen_index`, the place of the screen to capture in `[NSScreen screens]`, given to `avfvideosrc` as `device-index`. `None` is the main display; a "Second Screen" sets it to its extra display
+- macOS: `display_id`, the `CGDirectDisplayID` of the display to capture. `None` is the main display, read by GStreamer's own element; a "Second Screen" sets it to its extra display, which `display_source.rs` reads through `openplay-capture` (an `appsrc`; pictures only when the screen changes, so the OpenPlay pipeline repeats the last one with `steady.rs`)
 
 ## Initialisation
 
