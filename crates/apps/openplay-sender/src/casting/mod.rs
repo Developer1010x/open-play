@@ -37,7 +37,7 @@ use openplay_pipeline::{
 use openplay_protocol::{
     Capabilities, RejectReason, Resolution, SessionEndReason, SignalingMessage, MAX_WAIT_SECS,
 };
-use openplay_signaling::SignalingClient;
+use openplay_signaling::{SignalingClient, SignalingError};
 use url::Url;
 
 use crate::control::{CastControl, CastStats, FileSend};

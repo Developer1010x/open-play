@@ -591,6 +591,18 @@ static TABLE: &[Row] = &[
         ANSWERS_NOT,
     ),
     row(
+        "closed the connection before it began",
+        "The other device closed the connection before it began. It may be handling too many \
+         connections from this computer.",
+        "Wait a few seconds, then try again.",
+    ),
+    row(
+        "Check the address and port",
+        "The address you typed did not answer.",
+        "Check the address and port, that OpenPlay is open on the other computer, and that \
+         its firewall lets this port in. Then try again.",
+    ),
+    row(
         "Could not reach the receiver on any advertised address",
         "The other device did not answer.",
         ANSWERS_NOT,
