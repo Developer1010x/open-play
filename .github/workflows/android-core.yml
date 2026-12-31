@@ -42,6 +42,13 @@ on:
       - "crates/net/openplay-reach/**"
       - "tools/openplay-relay/**"
       - "scripts/android-reach-interop"
+      # Kotlin tests read the desktop's wording out of these Rust sources.
+      - "crates/apps/openplay-receiver/src/window/reach.rs"
+      - "crates/apps/openplay-receiver/src/window/clipboard.rs"
+      - "crates/apps/openplay-receiver/src/window/prompt.rs"
+      - "crates/apps/openplay-receiver/src/net/reach.rs"
+      - "crates/apps/openplay-sender/src/app/reach_dialog.rs"
+      - "crates/apps/openplay-sender/src/casting/openplay/reach.rs"
   pull_request:
     paths:
       - "android/**"
@@ -67,6 +74,13 @@ on:
       - "crates/net/openplay-reach/**"
       - "tools/openplay-relay/**"
       - "scripts/android-reach-interop"
+      # Kotlin tests read the desktop's wording out of these Rust sources.
+      - "crates/apps/openplay-receiver/src/window/reach.rs"
+      - "crates/apps/openplay-receiver/src/window/clipboard.rs"
+      - "crates/apps/openplay-receiver/src/window/prompt.rs"
+      - "crates/apps/openplay-receiver/src/net/reach.rs"
+      - "crates/apps/openplay-sender/src/app/reach_dialog.rs"
+      - "crates/apps/openplay-sender/src/casting/openplay/reach.rs"
 
 permissions:
   contents: read

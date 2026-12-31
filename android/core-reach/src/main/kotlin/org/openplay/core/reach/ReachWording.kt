@@ -17,10 +17,10 @@ object ReachWording {
 
     /** Read before a cast through a relay. */
     const val SENDER_NOTICE =
-        "For a screen on another network. This connects through a relay server you choose. It " +
+        "EXPERIMENTAL. This connects through a relay server you choose. It " +
             "will see your IP address, when you connect and how much data flows, but not what you " +
-            "cast. If you give a STUN server, that one will also see your IP address. You will need " +
-            "the code shown on the receiver, each time. It has not been tried across real networks."
+            "share. If you give a STUN server, that one will also see your IP address. You will need " +
+            "the code shown on the other screen, each time. It has not been tried across real networks."
 
     const val NO_STUN =
         "Without a STUN server the cast connects only if the two computers can already reach each other."
