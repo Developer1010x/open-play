@@ -22,6 +22,9 @@ finish-args:
   # Keeps the idle lock off while casting (crates/apps/openplay-sender/src/awake.rs);
   # without it the sandbox drops the call and GNOME locks, stopping capture.
   - --talk-name=org.freedesktop.ScreenSaver
+  # Where "Quick Send" saves received files (`downloads_dir` in
+  # crates/core/openplay-common/src/paths.rs). Only this folder: no home access.
+  - --filesystem=xdg-download
   #
   # No --talk-name=org.freedesktop.portal.* either: every portal name is already
   # reachable from inside a sandbox by default, so those lines granted nothing.

@@ -86,14 +86,11 @@ flatpak install --user ./OpenPlay-1.0.0.flatpak
 flatpak run org.openplay.OpenPlay
 ```
 
-Two limits of the Flatpak:
+Two things to know about the Flatpak:
 
-- **Received files.** The package has no access to your Downloads folder, so files
-  from Quick Send may not be there. Give it access before you receive files:
-
-  ```bash
-  flatpak override --user --filesystem=xdg-download org.openplay.OpenPlay
-  ```
+- **Received files.** From version 1.0.0 the package may write to your Downloads
+  folder, and to no other folder of yours, so files from Quick Send land there.
+  Not yet tried with an installed Flatpak.
 
 - **Miracast over Wi-Fi Direct** does not work in it.
 

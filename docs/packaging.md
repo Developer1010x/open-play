@@ -145,6 +145,10 @@ used outside the sandbox. The manifest asks for no
 `--talk-name=org.freedesktop.portal.*`, because those names are already
 reachable by default.
 
+The manifest requests `--filesystem=xdg-download`, the one folder of the user it
+may write to, because "Quick Send" saves received files there (`downloads_dir`
+in `openplay-common`). Not yet tried with an installed bundle.
+
 The manifest requests `--socket=pulseaudio`, for sharing and playing computer
 sound. No run of the Flatpak with sound is on record.
 
