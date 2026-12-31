@@ -140,7 +140,8 @@ class ConnectionHandle internal constructor(
  *
  * Plain blocking sockets: one thread accepts, and each connection has a reader
  * and a writer thread, so at most `2 * maxConnections + 2` threads. Where each
- * limit is enforced is listed in android/README.md.
+ * limit is enforced is listed in docs/android-development.md, under
+ * "Signaling server limits (core-net)".
  *
  * Every deadline is an alarm on one timer thread that closes the connection's
  * **raw TCP socket** with an RST. It never closes the `SSLSocket`: that takes the
