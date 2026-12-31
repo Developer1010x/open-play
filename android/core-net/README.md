@@ -9,4 +9,4 @@ The receiver's network side: its certificate and fingerprint, the TLS WebSocket 
 - `build.gradle.kts`: The Gradle build of this module: its plugin, its dependencies and what its test task is given.
 - `src/`: Sources. The package folders, each with its own README, are [src/main/kotlin/org/openplay/core/net](src/main/kotlin/org/openplay/core/net/README.md) and [src/test/kotlin/org/openplay/core/net](src/test/kotlin/org/openplay/core/net/README.md).
 
-For status, build and usage see [android/README.md](../README.md).
+For status, build and usage see [android/README.md](../README.md). The rules and what the tests prove are in [docs/android-development.md](../../docs/android-development.md#signaling-server-limits-core-net).
