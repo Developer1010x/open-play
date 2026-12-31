@@ -275,6 +275,21 @@ fn default_port(protocol: Protocol) -> u16 {
     }
 }
 
+/// Whether `--to` is an address with a port that no computer has: `IP:port`
+/// or `[IPv6]:port` where the port is not a number from 1 to 65535. Such a
+/// text is not a receiver's name, and looking for one by that name only ends
+/// in "No receiver named ...".
+fn has_bad_port(to: &str) -> bool {
+    let Some((host, port)) = to.trim().rsplit_once(':') else {
+        return false;
+    };
+    let is_address = match host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
+        Some(v6) => v6.parse::<std::net::Ipv6Addr>().is_ok(),
+        None => host.parse::<std::net::Ipv4Addr>().is_ok(),
+    };
+    is_address && !matches!(port.parse::<u16>(), Ok(1..))
+}
+
 /// Reads `--to` as an address: `IP`, `IP:port`, `[IPv6]` or `[IPv6]:port`.
 /// Anything else is a receiver name.
 fn parse_address(to: &str, protocol: Protocol) -> Option<SocketAddr> {
@@ -437,6 +452,12 @@ fn read_code(control: CastControl, done: std_mpsc::Sender<Result<(), String>>) {
 
 fn cast(rt: &tokio::runtime::Runtime, config: &AppConfig, args: CastArgs) -> anyhow::Result<()> {
     let protocol = args.protocol.map(Protocol::from);
+    if has_bad_port(&args.to) {
+        bail!(
+            "The port in {:?} is not valid. A port is a number from 1 to 65535",
+            args.to
+        );
+    }
     let (name, target) = match parse_address(&args.to, protocol.unwrap_or(Protocol::OpenPlay)) {
         Some(addr) => (
             addr.to_string(),
@@ -540,8 +561,12 @@ fn cast(rt: &tokio::runtime::Runtime, config: &AppConfig, args: CastArgs) -> any
     loop {
         match status_rx.recv_timeout(Duration::from_millis(200)) {
             Ok(status) => {
-                println!("{status}");
                 let done = is_final(&status);
+                // A cast that failed says why once, on stderr: this text is
+                // returned as the error below. Every other status is output.
+                if !(done && is_failure(&status)) {
+                    println!("{status}");
+                }
                 last = status;
                 if done {
                     break;
@@ -577,11 +602,17 @@ fn cast(rt: &tokio::runtime::Runtime, config: &AppConfig, args: CastArgs) -> any
         println!("Casting ended: time limit reached");
         return Ok(());
     }
-    let lower = last.to_lowercase();
-    if lower.contains("failed") || lower.contains("error") {
+    if is_failure(&last) {
         bail!("{last}");
     }
     Ok(())
+}
+
+/// Whether a final status is a cast that went wrong, which is an error of
+/// the command and not a line of its output.
+fn is_failure(status: &str) -> bool {
+    let lower = status.to_lowercase();
+    lower.contains("failed") || lower.contains("error")
 }
 
 #[cfg(test)]
@@ -851,6 +882,50 @@ mod tests {
         assert_eq!(parse_code("1234567"), None);
         assert_eq!(parse_code("12a456"), None);
         assert_eq!(parse_code(""), None);
+    }
+
+    /// A port outside 1 to 65535 is told as that, and not looked for as a name.
+    #[test]
+    fn an_address_with_a_port_no_computer_has_is_refused_as_that() {
+        for bad in [
+            "192.168.1.11:99999",
+            "192.168.1.11:0",
+            "192.168.1.11:",
+            "192.168.1.11:port",
+            "192.168.1.11:-1",
+            "[fe80::1]:65536",
+            " 10.0.0.1:70000 ",
+        ] {
+            assert!(has_bad_port(bad), "{bad}");
+        }
+        for fine in [
+            "192.168.1.11:1",
+            "192.168.1.11:65535",
+            "192.168.1.11",
+            "[fe80::1]:7290",
+            "fe80::1",
+            "::1",
+            "Living Room",
+            "Room: 2",
+            "Projector:99999",
+        ] {
+            assert!(!has_bad_port(fine), "{fine}");
+        }
+    }
+
+    /// A failed cast is the command's error, printed once on stderr by
+    /// `main`. Every other final status is a line of output.
+    #[test]
+    fn only_a_cast_that_went_wrong_is_an_error_of_the_command() {
+        assert!(is_failure("Casting failed: Could not reach 10.0.0.1:7290."));
+        assert!(is_failure("Casting error: internal"));
+        for fine in [
+            "Casting stopped",
+            "Casting ended",
+            "The receiver ended the cast",
+        ] {
+            assert!(is_final(fine) && !is_failure(fine), "{fine}");
+        }
     }
 
     #[test]

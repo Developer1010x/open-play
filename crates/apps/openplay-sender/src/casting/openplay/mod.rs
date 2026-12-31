@@ -349,9 +349,12 @@ pub async fn start_openplay_cast(
         status_callback(&files_final_status(&result, &control.file_send()));
         return;
     }
+    // The reason is the last status, which the window and the command line
+    // show to the person. Here it is only kept for the log, as the other two
+    // protocols do: at "error" the command line printed it a second time.
     if let Err(e) = &result {
         if !e.to_string().contains("stopped by user") {
-            error!(%e, "OpenPlay casting failed");
+            info!(%e, "OpenPlay casting failed");
         }
     }
     status_callback(&cast_final_status(&result));
