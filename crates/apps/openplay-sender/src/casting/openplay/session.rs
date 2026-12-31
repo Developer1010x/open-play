@@ -51,7 +51,8 @@ pub(super) async fn run_openplay_pipeline(
         ));
     }
 
-    let _ = status.send(STATUS_AWAITING_CONSENT);
+    // "Waiting for Allow" is said by the handshake, once the receiver has
+    // been quiet for a moment: a refusal that comes at once is told first.
     let handshake = Handshake {
         fingerprint: &connection.fingerprint,
         secret,

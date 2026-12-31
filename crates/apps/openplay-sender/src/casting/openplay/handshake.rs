@@ -50,6 +50,11 @@ enum Proof {
     Verified,
 }
 
+/// How often Stop and the typed code are looked at while the receiver is
+/// quiet, and how long it must be quiet before the person is told to press
+/// Allow there. Nothing is given up or accepted when it passes.
+const QUIET: std::time::Duration = std::time::Duration::from_millis(200);
+
 /// Runs the approval till the receiver accepts or the user gives up.
 ///
 /// A "no" from the person at the receiver, or a wrong code, is an error and not
@@ -71,6 +76,12 @@ pub(super) async fn wait_for_session_accept(
         files_only,
     } = handshake;
     let mut proof = Proof::NotAsked;
+    // The receiver sends nothing while its prompt is up, and nothing that
+    // says the prompt is up. So "Waiting for Allow" is said once it has been
+    // quiet for one look ([`QUIET`]): a refusal that needs no person (busy, a
+    // wait after a refused try, files it cannot take) comes sooner than that
+    // on a local network, and is then not told after a line about Allow.
+    let mut told_waiting = false;
     let closed = || {
         Ok(Admission::NotNow(
             "Receiver closed the connection".to_string(),
@@ -105,7 +116,13 @@ pub(super) async fn wait_for_session_accept(
             },
             // Receiver is silent while its prompt is up, so Stop and the typed code
             // have to be checked on a timer also.
-            _ = tokio::time::sleep(std::time::Duration::from_millis(200)) => continue,
+            _ = tokio::time::sleep(QUIET) => {
+                if !told_waiting && matches!(proof, Proof::NotAsked) {
+                    told_waiting = true;
+                    let _ = status.send(STATUS_AWAITING_CONSENT);
+                }
+                continue;
+            }
         };
 
         match message {
@@ -321,6 +338,57 @@ mod tests {
         wait_for_session_accept(&outgoing, &mut rx, handshake).await
     }
 
+    /// A refusal that comes at once is not told after "Waiting for Allow":
+    /// nobody was asked. A receiver that stays quiet is waiting for a
+    /// person, and only then is the line about Allow shown, once.
+    #[tokio::test]
+    async fn waiting_for_allow_is_said_only_once_the_receiver_is_quiet() {
+        async fn statuses(reply: Option<SignalingMessage>, files_only: bool) -> Vec<&'static str> {
+            let (tx, mut rx) = mpsc::channel(4);
+            let (outgoing, _sent) = mpsc::channel(4);
+            let (status, mut told) = mpsc::unbounded_channel();
+            let control = CastControl::new(None);
+            let handshake = Handshake {
+                fingerprint: "aabb",
+                secret: None,
+                store: None,
+                control: &control,
+                status: &status,
+                files_only,
+            };
+            match reply {
+                Some(reply) => {
+                    tx.send(reply).await.expect("queue the reply");
+                    let _ = wait_for_session_accept(&outgoing, &mut rx, handshake).await;
+                }
+                // Quiet for three looks, as a receiver with its prompt up.
+                None => {
+                    let quiet = wait_for_session_accept(&outgoing, &mut rx, handshake);
+                    assert!(tokio::time::timeout(QUIET * 3 + QUIET / 2, quiet)
+                        .await
+                        .is_err());
+                }
+            }
+            drop(status);
+            let mut all = Vec::new();
+            while let Some(line) = told.recv().await {
+                all.push(line);
+            }
+            all
+        }
+        let refusal = |reason, wait_secs| SignalingMessage::SessionReject { reason, wait_secs };
+
+        // The wait after a refused try, and a receiver that takes no files alone.
+        let busy = statuses(Some(refusal(RejectReason::Busy, Some(20))), false).await;
+        assert!(busy.is_empty(), "{busy:?}");
+        let no_files = refusal(RejectReason::NoCompatibleCodecs, None);
+        let no_files = statuses(Some(no_files), true).await;
+        assert!(no_files.is_empty(), "{no_files:?}");
+
+        let quiet = statuses(None, false).await;
+        assert_eq!(quiet, [STATUS_AWAITING_CONSENT]);
+    }
+
     async fn admission_for(replies: Vec<SignalingMessage>) -> anyhow::Result<Admission> {
         admission(replies, false).await
     }
@@ -343,7 +411,10 @@ mod tests {
         // What to do, for a tablet (which never takes files alone) and for a
         // computer with an older OpenPlay.
         assert!(text.contains("Cast to it first"), "{text}");
-        assert!(text.contains("update OpenPlay there if it is a computer"), "{text}");
+        assert!(
+            text.contains("update OpenPlay there if it is a computer"),
+            "{text}"
+        );
         assert!(!text.contains("H.264"), "{text}");
 
         // A cast is told what it was told before.
