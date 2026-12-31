@@ -644,8 +644,13 @@ picture or sound over Reach, a real STUN server, a real network, a phone, API 26
 - Every question's buttons are off for 800 ms after it appears, and again when
   the app comes back to the front with it still up (`core-net`'s `QuestionSlot`
   and `ArmedKey`).
+- `RequestAlerts`: while a request waits for Allow and another page of the app is
+  on screen, a box over that page names the sender, with "Show request" (opens the
+  receiving activity, closing the pages above it) and "Deny", never Allow. A
+  phone that is sharing its own screen is not busy to the gate, so it is asked
+  too. With no page of the app on screen nothing is announced.
 - `ReceiverScreen`: waiting page (name, addresses, short fingerprint, "Forget
-  remembered devices"), the prompt (the sender's name, "The name is chosen by
+  remembered devices", which asks once more before it forgets), the prompt (the sender's name, "The name is chosen by
   the sender", "Remember this device" unticked each time, Allow and Deny off for
   800 ms by `core-net`'s `QuestionSlot`, a port of `window/question.rs`), the code
   page (Cancel always works, as on the desktop) and the cast. The display name

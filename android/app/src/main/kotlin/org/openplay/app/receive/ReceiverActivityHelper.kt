@@ -28,6 +28,8 @@ class ReceiverActivityHelper(
         activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         activity.setContentView(screen.view)
         ReceiverController.start(activity)
+        // A request must reach the person on the other pages too.
+        RequestAlerts.register(activity.application, activity.javaClass)
     }
 
     /** From `onStart`: the pages follow the receiver's state from now on. */

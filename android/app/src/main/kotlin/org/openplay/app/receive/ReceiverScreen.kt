@@ -117,6 +117,12 @@ class ReceiverScreen(
         orientation = LinearLayout.VERTICAL
         addView(captions.band, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         addView(linksBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        // As the top bar: clear of the system bars, which are at the bottom here.
+        setOnApplyWindowInsetsListener { v, insets ->
+            @Suppress("DEPRECATION")
+            v.setPadding(insets.systemWindowInsetLeft, 0, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+            insets
+        }
     }
     private val castLayer = FrameLayout(activity).apply {
         setBackgroundColor(Color.BLACK)
@@ -158,6 +164,9 @@ class ReceiverScreen(
         addView(castLayer, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
 
+    /** Where the saving code puts received files on this device. */
+    private val filesSavedIn by lazy { AndroidLinks.exporter(activity).where }
+
     /** The links question on screen: its buttons work only after [QuestionSlot.ARM_AFTER_MS]. */
     private val linksArm = ArmedKey()
 
@@ -170,6 +179,9 @@ class ReceiverScreen(
     private var remember = false
     private var rememberFor: QuestionSlot.Question? = null
     private var note: String? = null
+
+    /** "Forget remembered devices" was pressed and its question is on the waiting page. */
+    private var confirmForget = false
     private var last: ReceiverController.State = ReceiverController.State.Starting
     private val rearm = Runnable { render(last) }
 
@@ -187,6 +199,7 @@ class ReceiverScreen(
         // Leaving the screen turns captions off and lets the recogniser go.
         captions.leave()
         hideCast()
+        confirmForget = false
     }
 
     private fun render(state: ReceiverController.State) {
@@ -256,6 +269,8 @@ class ReceiverScreen(
             else -> null
         }
         linksArm.show(linksKey)
+        // A question about forgetting does not wait behind another page.
+        if (state.status != GateStatus.Waiting || linksKey != null || state.admitted.isNotEmpty()) confirmForget = false
         when (val status = state.status) {
             is GateStatus.PendingConsent -> prompt(status, question)
             is GateStatus.ShowingCode -> code(status)
@@ -298,7 +313,7 @@ class ReceiverScreen(
             name(q.text),
             text("The name is chosen by the sender. This lasts until the cast ends."),
             when (q.ability) {
-                Ability.FILES -> text("Each transfer still asks you first. Files go to Downloads and are never opened.")
+                Ability.FILES -> text(AndroidLinks.filesQuestion(filesSavedIn))
                 Ability.CLIPBOARD -> text(
                     "Text it sends goes on this device's clipboard. Android lets an app read the clipboard only while it is on " +
                         "screen, so text from here goes only when you press Send clipboard.",
@@ -441,12 +456,7 @@ class ReceiverScreen(
                     },
                     state.reachNote?.let { text(it) },
                 ) +
-                Node.Action("Forget remembered devices") {
-                    ReceiverController.forgetRemembered { ok ->
-                        note = if (ok) "Remembered devices forgotten: each one needs the code again." else "Could not forget remembered devices."
-                        render(last)
-                    }
-                } +
+                forgetNodes() +
                 listOfNotNull(note?.let { text(it) }),
         )
         val details = Node.Group(
@@ -465,6 +475,31 @@ class ReceiverScreen(
                 listOfNotNull(ready, reach, actions, details)
             },
             twoColumns = kit.wide,
+        )
+    }
+
+    /** The button, or once pressed the question with Forget and Cancel: one more press forgets. */
+    private fun forgetNodes(): List<Node> {
+        fun ask(on: Boolean) {
+            confirmForget = on
+            note = null
+            render(last)
+        }
+        if (!confirmForget) return listOf(Node.Action(ForgetWording.BUTTON) { ask(true) })
+        return listOf(
+            text(ForgetWording.QUESTION),
+            Node.Group(
+                Node.Kind.ROW,
+                // Cancel first, so that the first button in focus order forgets nothing.
+                Node.Action(ForgetWording.CANCEL) { ask(false) },
+                Node.Action(ForgetWording.FORGET, ButtonStyle.DANGER) {
+                    ask(false)
+                    ReceiverController.forgetRemembered { ok ->
+                        note = if (ok) ForgetWording.DONE else ForgetWording.FAILED
+                        render(last)
+                    }
+                },
+            ),
         )
     }
 
