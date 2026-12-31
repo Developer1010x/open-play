@@ -37,6 +37,14 @@ pub enum SignalingMessage {
     },
     SessionReject {
         reason: RejectReason,
+        /// With `Busy`, when the receiver makes this sender's address wait
+        /// after a refused try: the seconds left, rounded up. It tells the
+        /// asking address about its own wait only. Left out otherwise, and by
+        /// a receiver from before this field, so the sender cannot take its
+        /// absence to mean anything. The sender shows it and never acts on
+        /// it; it caps what it shows at [`MAX_WAIT_SECS`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wait_secs: Option<u32>,
     },
 
     // ── Pairing: the approval code ──
@@ -130,6 +138,10 @@ pub const MAX_ABILITY_KIND_BYTES: usize = 32;
 
 /// Maximum number of codec names in one capability list.
 pub const MAX_CODECS: usize = 16;
+
+/// The longest wait a receiver gives after a refused try, in seconds, and so
+/// the most a sender shows for `wait_secs` of a `SessionReject`.
+pub const MAX_WAIT_SECS: u32 = 120;
 
 /// Maximum length of a codec name, in characters.
 pub const MAX_CODEC_CHARS: usize = 32;
@@ -635,6 +647,11 @@ mod tests {
         let messages = vec![
             SignalingMessage::SessionReject {
                 reason: RejectReason::Busy,
+                wait_secs: None,
+            },
+            SignalingMessage::SessionReject {
+                reason: RejectReason::Busy,
+                wait_secs: Some(40),
             },
             SignalingMessage::PairingChallenge {
                 receiver_pub_ecdh: "key".to_string(),

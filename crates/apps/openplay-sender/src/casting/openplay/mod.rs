@@ -26,6 +26,7 @@ use super::*;
 
 use session::run_openplay_pipeline;
 
+pub(crate) use handshake::told_wait;
 pub use reach::{CastRoute, ReachTarget};
 
 // ─── OpenPlay (WebRTC) ────────────────────────────────────────────────────────

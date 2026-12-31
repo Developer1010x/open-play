@@ -190,13 +190,16 @@ pub(super) async fn wait_for_session_accept(
             }
             SignalingMessage::SessionReject {
                 reason: RejectReason::Busy,
+                wait_secs,
             } => {
-                return Ok(Admission::NotNow(describe_rejection(
-                    &RejectReason::Busy,
-                    files_only,
-                )))
+                let text = match wait_secs {
+                    // No wait of 0 s: that is no wait, and the old words fit.
+                    Some(secs) if secs > 0 => describe_wait(secs, files_only),
+                    _ => describe_rejection(&RejectReason::Busy, files_only),
+                };
+                return Ok(Admission::NotNow(text));
             }
-            SignalingMessage::SessionReject { reason } => {
+            SignalingMessage::SessionReject { reason, .. } => {
                 // The secret is useless now. Next cast will ask for a code.
                 if let (RejectReason::NotPaired, Some(store)) = (&reason, store) {
                     if let Err(e) = store.forget(fingerprint) {
@@ -213,6 +216,33 @@ pub(super) async fn wait_for_session_accept(
             }
         }
     }
+}
+
+/// The words before the seconds in [`describe_wait`], by which [`told_wait`]
+/// finds them again.
+const WAIT_BEFORE: &str = "The receiver asks you to wait ";
+
+/// The message for a receiver that makes this device wait after a refused try,
+/// and says for how long. The number is the receiver's, so it is cut to the
+/// longest wait a receiver gives: it is only ever shown, never acted on.
+fn describe_wait(secs: u32, files_only: bool) -> String {
+    let secs = secs.min(MAX_WAIT_SECS);
+    let unit = if secs == 1 { "second" } else { "seconds" };
+    let again = if files_only {
+        "Then send the files again"
+    } else {
+        "Then cast again"
+    };
+    format!("{WAIT_BEFORE}{secs} {unit} after a refused try. {again}")
+}
+
+/// The seconds a text of [`describe_wait`] names, for the window, which puts
+/// them in words of its own.
+pub(crate) fn told_wait(raw: &str) -> Option<u32> {
+    let after = &raw[raw.find(WAIT_BEFORE)? + WAIT_BEFORE.len()..];
+    let digits = after.split(' ').next()?;
+    let secs: u32 = digits.parse().ok()?;
+    Some(secs.clamp(1, MAX_WAIT_SECS))
 }
 
 /// Converts a rejection into a message for the user. `files_only` is whether
@@ -240,9 +270,11 @@ fn describe_rejection(reason: &RejectReason, files_only: bool) -> String {
         RejectReason::Denied if files_only => {
             "The person at the receiver declined the files".to_string()
         }
-        // The receiver answers `Busy` for several causes and does not say which:
-        // another device has the screen or the prompt, or this one was refused a
-        // moment ago and has to wait. So the text names both.
+        // The receiver answers `Busy` for several causes: another device has the
+        // screen or the prompt, or this one was refused a moment ago and has to
+        // wait. A newer receiver gives the seconds with the wait
+        // ([`describe_wait`]); an older one gives nothing in either case, so with
+        // no seconds the text still names both.
         RejectReason::Busy => "The receiver cannot take this cast right now. \
              It may be busy with another device, \
              or making you wait after a refused try. \
@@ -299,6 +331,7 @@ mod tests {
         let no_codecs = || {
             vec![SignalingMessage::SessionReject {
                 reason: RejectReason::NoCompatibleCodecs,
+                wait_secs: None,
             }]
         };
         let text = admission(no_codecs(), true)
@@ -318,6 +351,7 @@ mod tests {
 
         let denied = vec![SignalingMessage::SessionReject {
             reason: RejectReason::Denied,
+            wait_secs: None,
         }];
         let text = admission(denied, true).await.unwrap_err().to_string();
         assert!(!text.contains("cast"), "{text}");
@@ -345,8 +379,14 @@ mod tests {
             RejectReason::VersionMismatch,
             RejectReason::WrongCode,
         ] {
-            let reply = SignalingMessage::SessionReject { reason };
-            assert!(admission_for(vec![reply]).await.is_err());
+            // A wait with another reason changes nothing: it is still a "no".
+            for wait_secs in [None, Some(40)] {
+                let reply = SignalingMessage::SessionReject {
+                    reason: reason.clone(),
+                    wait_secs,
+                };
+                assert!(admission_for(vec![reply]).await.is_err());
+            }
         }
     }
 
@@ -354,6 +394,7 @@ mod tests {
     async fn a_busy_receiver_or_dropped_link_may_be_retried() {
         let busy = SignalingMessage::SessionReject {
             reason: RejectReason::Busy,
+            wait_secs: None,
         };
         for replies in [vec![busy], vec![]] {
             assert!(matches!(
@@ -369,6 +410,7 @@ mod tests {
     async fn the_busy_text_also_covers_the_wait_after_a_refusal() {
         let busy = SignalingMessage::SessionReject {
             reason: RejectReason::Busy,
+            wait_secs: None,
         };
         let Ok(Admission::NotNow(text)) = admission_for(vec![busy]).await else {
             panic!("Busy is a temporary refusal");
@@ -376,6 +418,73 @@ mod tests {
         assert!(!text.contains("already showing"), "{text}");
         assert!(text.contains("another device"), "{text}");
         assert!(text.contains("wait after a refused try"), "{text}");
+    }
+
+    async fn busy_text(wait_secs: Option<u32>, files_only: bool) -> String {
+        let busy = SignalingMessage::SessionReject {
+            reason: RejectReason::Busy,
+            wait_secs,
+        };
+        match admission(vec![busy], files_only).await {
+            Ok(Admission::NotNow(text)) => text,
+            other => panic!("Busy is a temporary refusal, got {other:?}"),
+        }
+    }
+
+    /// A receiver that says how long the wait is has its number shown, and the
+    /// guess about another device is left out: this receiver has said why.
+    #[tokio::test]
+    async fn a_told_wait_is_shown_in_seconds() {
+        let text = busy_text(Some(40), false).await;
+        assert_eq!(
+            text,
+            "The receiver asks you to wait 40 seconds after a refused try. Then cast again"
+        );
+        assert_eq!(told_wait(&text), Some(40));
+        assert_eq!(
+            busy_text(Some(1), false).await,
+            "The receiver asks you to wait 1 second after a refused try. Then cast again"
+        );
+        assert_eq!(
+            busy_text(Some(40), true).await,
+            "The receiver asks you to wait 40 seconds after a refused try. \
+             Then send the files again"
+        );
+    }
+
+    /// The number is the receiver's own. One that no receiver gives is cut to
+    /// the longest real wait, so a hostile receiver cannot show a wait of years.
+    #[tokio::test]
+    async fn a_told_wait_is_cut_to_the_longest_real_one() {
+        assert_eq!(MAX_WAIT_SECS, 120);
+        for secs in [120, 121, 86_400, u32::MAX] {
+            let text = busy_text(Some(secs), false).await;
+            assert!(text.contains("wait 120 seconds"), "{text}");
+            assert_eq!(told_wait(&text), Some(120));
+        }
+        // Also for a text which did not come through `describe_wait`.
+        assert_eq!(
+            told_wait("The receiver asks you to wait 4000000000 seconds after"),
+            Some(120)
+        );
+        assert_eq!(
+            told_wait("The receiver asks you to wait 99999999999 s"),
+            None
+        );
+        assert_eq!(told_wait("The receiver asks you to wait -5 seconds"), None);
+        assert_eq!(told_wait("Wait a little and cast again"), None);
+    }
+
+    /// A wait of 0 s, or none (an older receiver, or one busy with another
+    /// device), keeps the words that name both causes.
+    #[tokio::test]
+    async fn no_told_wait_keeps_the_old_words() {
+        for wait_secs in [None, Some(0)] {
+            let text = busy_text(wait_secs, false).await;
+            assert!(text.contains("another device"), "{text}");
+            assert!(text.contains("wait after a refused try"), "{text}");
+            assert_eq!(told_wait(&text), None);
+        }
     }
 
     /// A fake receiver which skips the code must not get the screen.

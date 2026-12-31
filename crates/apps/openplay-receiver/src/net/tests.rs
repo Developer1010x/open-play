@@ -83,7 +83,8 @@ fn a_second_sender_cannot_replace_the_prompt_on_screen() {
     assert!(matches!(
         second_rx.try_recv(),
         Ok(SignalingMessage::SessionReject {
-            reason: RejectReason::Busy
+            reason: RejectReason::Busy,
+            wait_secs: None,
         })
     ));
     assert!(!session.pending.contains_key(&second_id));
@@ -251,7 +252,8 @@ fn a_wrong_code_ends_the_request() {
     assert!(matches!(
         rx.try_recv(),
         Ok(SignalingMessage::SessionReject {
-            reason: RejectReason::WrongCode
+            reason: RejectReason::WrongCode,
+            wait_secs: None,
         })
     ));
     assert!(session.active.is_empty());
@@ -389,7 +391,8 @@ fn several_senders_share_the_screen_up_to_the_limit() {
     assert!(matches!(
         rx.try_recv(),
         Ok(SignalingMessage::SessionReject {
-            reason: RejectReason::Busy
+            reason: RejectReason::Busy,
+            wait_secs: None,
         })
     ));
     assert_eq!(status_of(&session), Status::Waiting);
@@ -468,7 +471,7 @@ fn remembered_request() -> SignalingMessage {
 }
 
 fn is_reject(rx: &mut mpsc::Receiver<SignalingMessage>, expected: RejectReason) -> bool {
-    matches!(rx.try_recv(), Ok(SignalingMessage::SessionReject { reason }) if reason == expected)
+    matches!(rx.try_recv(), Ok(SignalingMessage::SessionReject { reason, .. }) if reason == expected)
 }
 
 #[test]
@@ -543,6 +546,77 @@ fn deny_closes_the_connection_and_the_source_waits() {
     assert!(again.close_requested());
     assert!(session.pending.is_empty(), "no prompt may appear");
     assert_eq!(status_of(&session), Status::Waiting);
+}
+
+/// A try during the wait is told how long is left, in whole seconds rounded up,
+/// and still gets no prompt. The wait itself is not changed by the try.
+#[test]
+fn a_try_during_the_wait_is_told_how_long_and_gets_no_prompt() {
+    use std::time::{Duration, Instant};
+    let mut session = loop_under_test();
+    let (_reply, mut rx) = request_from(&mut session, CONNECTION, request("Alice"));
+    session.handle_decision(Decision {
+        connection: ConnectionId::for_test(CONNECTION),
+        accept: false,
+        remember: false,
+    });
+    assert!(is_reject(&mut rx, RejectReason::Denied));
+    let ip = *session.cooldowns.keys().next().expect("the source waits");
+    let until = session.cooldowns[&ip].until;
+
+    // The first wait is 10 s, and a little of it is gone: 9.9 s is told as 10.
+    let (again, mut again_rx) = request_from(&mut session, 8, request("Alice"));
+    assert_eq!(
+        again_rx.try_recv().ok(),
+        Some(SignalingMessage::SessionReject {
+            reason: RejectReason::Busy,
+            wait_secs: Some(10),
+        })
+    );
+    assert!(again.close_requested());
+    assert!(session.pending.is_empty(), "no prompt may appear");
+    assert_eq!(status_of(&session), Status::Waiting);
+    assert_eq!(
+        session.cooldowns[&ip].until, until,
+        "asking changes no wait"
+    );
+    assert_eq!(session.cooldowns[&ip].delay.as_secs(), 10);
+
+    // 39.2 s left is told as 40, never as 39.
+    session.cooldowns.get_mut(&ip).unwrap().until = Instant::now() + Duration::from_millis(39_200);
+    let (_reply, mut rx) = request_from(&mut session, 9, request("Alice"));
+    assert_eq!(
+        rx.try_recv().ok(),
+        Some(SignalingMessage::SessionReject {
+            reason: RejectReason::Busy,
+            wait_secs: Some(40),
+        })
+    );
+    assert!(session.pending.is_empty(), "no prompt may appear");
+}
+
+/// Only the address that waits is told a number, and only about itself.
+#[test]
+fn the_wait_is_told_to_nobody_else_and_not_after_it_is_over() {
+    use std::time::{Duration, Instant};
+    let mut session = loop_under_test();
+    let waiting: IpAddr = "192.0.2.1".parse().unwrap();
+    let other: IpAddr = "192.0.2.2".parse().unwrap();
+    session.start_cooldown(waiting);
+    assert_eq!(session.cooldown_left(waiting), Some(10));
+    assert_eq!(session.cooldown_left(other), None);
+
+    // The longest wait is told whole, and is the most a sender shows.
+    for _ in 0..10 {
+        session.start_cooldown(waiting);
+    }
+    assert_eq!(session.cooldown_left(waiting), Some(MAX_WAIT_SECS));
+
+    // A wait that is over is not a wait of 0 s.
+    if let Some(past) = Instant::now().checked_sub(Duration::from_millis(1)) {
+        session.cooldowns.get_mut(&waiting).unwrap().until = past;
+        assert_eq!(session.cooldown_left(waiting), None);
+    }
 }
 
 #[test]
@@ -3172,7 +3246,8 @@ fn an_apple_device_on_screen_makes_a_sender_busy() {
     assert!(matches!(
         rx.try_recv(),
         Ok(SignalingMessage::SessionReject {
-            reason: RejectReason::Busy
+            reason: RejectReason::Busy,
+            wait_secs: None,
         })
     ));
     assert!(!session.pending.contains_key(&id));
