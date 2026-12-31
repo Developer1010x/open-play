@@ -142,7 +142,11 @@ impl CaptureSession {
     /// Only some desktops can do this (GNOME can). Where the portal does not
     /// offer a virtual monitor this fails with [`CaptureError::Portal`] and
     /// nothing is captured. The choice is not remembered between runs.
-    pub async fn start_second_screen() -> Result<Self, CaptureError> {
+    ///
+    /// `_size` is not used here: a portal's virtual monitor takes the size
+    /// its PipeWire consumer asks for (`CaptureConfig::virtual_size` in
+    /// `openplay-pipeline`). macOS needs it to make the display.
+    pub async fn start_second_screen(_size: Option<(u32, u32)>) -> Result<Self, CaptureError> {
         Self::start_for(true).await
     }
 

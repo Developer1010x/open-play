@@ -112,11 +112,14 @@ impl CastSettings {
 }
 
 /// Starts capturing the screen, or a new virtual monitor for a second screen.
+/// `second_screen_size` is the size picked for it, which a Mac makes its extra
+/// display in (Linux sets the size later, through the pipeline).
 async fn start_capture(
     second_screen: bool,
+    second_screen_size: Option<(u32, u32)>,
 ) -> Result<CaptureSession, openplay_capture::CaptureError> {
     if second_screen {
-        CaptureSession::start_second_screen().await
+        CaptureSession::start_second_screen(second_screen_size).await
     } else {
         CaptureSession::start().await
     }
@@ -132,7 +135,7 @@ async fn start_capture_or_report(
     status_callback: &impl Fn(&str),
 ) -> Option<(CaptureSession, CaptureConfig)> {
     status_callback("Starting screen capture...");
-    match start_capture(false).await {
+    match start_capture(false, None).await {
         Ok(capture) => {
             let config = make_capture_config(&capture, framerate);
             Some((capture, config))

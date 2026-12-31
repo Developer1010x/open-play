@@ -205,7 +205,12 @@ pub async fn start_openplay_cast(
     } else {
         status_callback("Starting screen capture...");
         // The dialog can stay open for ever, so Stop must work there too.
-        match unless_stopped(&control, start_capture(settings.second_screen)).await {
+        match unless_stopped(
+            &control,
+            start_capture(settings.second_screen, settings.virtual_size()),
+        )
+        .await
+        {
             Ok(Ok(c)) => Some(c),
             Ok(Err(e)) => {
                 error!(%e, "Screen capture failed");
@@ -231,7 +236,12 @@ pub async fn start_openplay_cast(
         };
         capture_config.crop = settings.crop;
         capture_config.max_height = settings.max_height;
-        capture_config.virtual_size = settings.virtual_size();
+        // On a Mac the extra display was already made in that size, so there
+        // is nothing to ask of the source.
+        #[cfg(not(target_os = "macos"))]
+        {
+            capture_config.virtual_size = settings.virtual_size();
+        }
         if capture.is_some() {
             info!(
                 width = capture_config.width,
@@ -301,8 +311,17 @@ pub async fn start_openplay_cast(
         // One PipeWire connection of the portal serves only one pipeline, so take
         // a new one if it was used. The portal remembers the chosen screen, so
         // normally it does not ask again.
+        // A Mac's Second Screen keeps its display: a new one would throw the
+        // windows on it back to the main screen at every reconnect.
+        #[cfg(target_os = "macos")]
+        let capture_used = capture_used && !settings.second_screen;
         if capture_used && capture.is_some() {
-            capture = match unless_stopped(&control, start_capture(settings.second_screen)).await {
+            capture = match unless_stopped(
+                &control,
+                start_capture(settings.second_screen, settings.virtual_size()),
+            )
+            .await
+            {
                 Ok(Ok(c)) => Some(c),
                 Ok(Err(e)) => break Err(anyhow::anyhow!("Screen capture: {e}")),
                 Err(stopped) => break Err(stopped),
