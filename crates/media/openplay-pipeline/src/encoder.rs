@@ -289,27 +289,18 @@ pub fn set_encoder_bitrate(
     true
 }
 
-/// The `device-index` of `avfvideosrc` for a screen. When it captures a screen
-/// the index is the screen's place in `[NSScreen screens]`, and -1, the
-/// element's default, is the main display.
-#[cfg(target_os = "macos")]
-fn avf_device_index(screen_index: Option<u32>) -> i32 {
-    screen_index
-        .and_then(|index| i32::try_from(index).ok())
-        .unwrap_or(-1)
-}
-
 /// Makes the screen capture source element for this platform.
 ///
 /// - **Linux**: `pipewiresrc` with the PipeWire fd and node_id from XDG portal.
 /// - **Windows**: `d3d11screencapturesrc` (GStreamer Windows plugin).
-/// - **macOS**: `screencapturesrc` if GStreamer has it, else `avfvideosrc`.
-///   `screen_index` picks the screen (see [`avf_device_index`]); with one
-///   set, only `avfvideosrc` is used, as it is the one known to take it.
+/// - **macOS**: `screencapturesrc` if GStreamer has it, else `avfvideosrc`,
+///   for the main display. A display chosen by `capture.display_id` (the
+///   extra one of a Second Screen) is read by `display_source.rs` instead:
+///   `avfvideosrc` gets no picture of it in a program with a window.
 pub fn build_capture_element(
     #[cfg(target_os = "linux")] pw_fd: i32,
     #[cfg(target_os = "linux")] node_id: u32,
-    #[cfg(target_os = "macos")] screen_index: Option<u32>,
+    #[cfg(target_os = "macos")] capture: &crate::CaptureConfig,
 ) -> Result<gst::Element, PipelineError> {
     #[cfg(target_os = "linux")]
     {
@@ -340,20 +331,24 @@ pub fn build_capture_element(
 
     #[cfg(target_os = "macos")]
     {
+        // A chosen display never falls back to the main one.
+        if let Some(display) = capture.display_id {
+            return crate::display_source::display_source(
+                display,
+                (capture.width, capture.height),
+                capture.framerate,
+            );
+        }
         // First try screencapturesrc (GStreamer 1.22+), else use avfvideosrc.
-        // Never for a chosen screen: it must not fall back to the main one.
-        if screen_index.is_none() {
-            if let Ok(elem) = gst::ElementFactory::make("screencapturesrc")
-                .property("show-cursor", true)
-                .build()
-            {
-                return Ok(elem);
-            }
+        if let Ok(elem) = gst::ElementFactory::make("screencapturesrc")
+            .property("show-cursor", true)
+            .build()
+        {
+            return Ok(elem);
         }
         gst::ElementFactory::make("avfvideosrc")
             .property("capture-screen", true)
             .property("capture-screen-cursor", true)
-            .property("device-index", avf_device_index(screen_index))
             .build()
             .map_err(|e| PipelineError::MissingElement(format!("avfvideosrc: {e}")))
     }
@@ -419,28 +414,36 @@ mod tests {
     /// renamed element or property would otherwise show only when a person casts.
     #[cfg(target_os = "macos")]
     #[test]
-    fn a_chosen_screen_is_the_device_index_and_none_is_the_main_display() {
-        assert_eq!(avf_device_index(None), -1);
-        assert_eq!(avf_device_index(Some(0)), 0);
-        assert_eq!(avf_device_index(Some(1)), 1);
-        // No screen has such a place: the main display, not a wrapped number.
-        assert_eq!(avf_device_index(Some(u32::MAX)), -1);
+    fn a_chosen_display_is_read_by_our_own_source_and_never_by_avfvideosrc() {
+        gst::init().unwrap();
+        // Building the element opens nothing: no screen is captured here.
+        let mut capture = crate::CaptureConfig::new(1280, 720, 30);
+        capture.display_id = Some(7);
+        let src = build_capture_element(&capture).unwrap();
+        assert!(src.is::<gstreamer_app::AppSrc>());
+        assert_eq!(src.name(), "display_src");
     }
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn the_capture_source_of_a_chosen_screen_is_set_to_that_screen() {
+    fn the_main_display_is_read_by_gstreamers_own_element() {
         gst::init().unwrap();
         if gst::ElementFactory::find("avfvideosrc").is_none() {
             eprintln!("SKIP: GStreamer element `avfvideosrc` is not installed");
             return;
         }
-        // Building the element opens nothing: no screen is captured here.
-        let src = build_capture_element(Some(1)).unwrap();
-        assert_eq!(src.factory().unwrap().name(), "avfvideosrc");
-        assert_eq!(src.property::<i32>("device-index"), 1);
-        assert!(src.property::<bool>("capture-screen"));
-        assert!(src.property::<bool>("capture-screen-cursor"));
+        let src = build_capture_element(&crate::CaptureConfig::new(1280, 720, 30)).unwrap();
+        let factory = src.factory().unwrap().name();
+        assert!(
+            factory == "screencapturesrc" || factory == "avfvideosrc",
+            "{factory}"
+        );
+        if factory == "avfvideosrc" {
+            // The element's default: the main display.
+            assert_eq!(src.property::<i32>("device-index"), -1);
+            assert!(src.property::<bool>("capture-screen"));
+            assert!(src.property::<bool>("capture-screen-cursor"));
+        }
     }
 
     /// Really adds a display to this Mac and captures it for 3 seconds.
@@ -463,17 +466,19 @@ mod tests {
                 (1280, 720),
             )))
             .expect("the extra screen");
-        let screen_index = session.screen_index();
+        let display = session.display_id();
         println!(
-            "extra screen: place {screen_index:?}, {}x{}",
+            "extra screen: display {display:?}, {}x{}",
             session.width(),
             session.height()
         );
-        assert!(screen_index.is_some());
+        assert!(display.is_some());
 
         // The source as a cast builds it, then a filter only the extra screen's
         // size passes: a picture of a screen of another size fails here.
-        let src = build_capture_element(screen_index).unwrap();
+        let mut capture = crate::CaptureConfig::new(session.width(), session.height(), 30);
+        capture.display_id = display;
+        let src = build_capture_element(&capture).unwrap();
         let size = gst::ElementFactory::make("capsfilter")
             .property(
                 "caps",

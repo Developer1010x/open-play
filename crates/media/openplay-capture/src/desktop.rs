@@ -1,6 +1,7 @@
 //! Capture session for Windows and macOS: it only reads the primary display's size.
 //! GStreamer's own capture elements do the capture itself. On macOS it can also
-//! hold the extra display of a "Second Screen" (`virtual_display.rs`).
+//! hold the extra display of a "Second Screen" (`virtual_display.rs`), whose
+//! pictures are taken with `display_stream.rs`.
 // Capture support for non-Linux platforms.
 //
 // On Windows and macOS, GStreamer's capture elements do the actual screen capture
@@ -9,7 +10,7 @@
 // be configured correctly before capture starts.
 
 #[cfg(target_os = "macos")]
-use crate::virtual_display::{DisplaySpec, VirtualDisplay, CANNOT};
+use crate::virtual_display::{DisplaySpec, VirtualDisplay};
 use crate::CaptureError;
 use tracing::info;
 
@@ -66,13 +67,7 @@ impl CaptureSession {
     #[cfg(target_os = "macos")]
     pub async fn start_second_screen(size: Option<(u32, u32)>) -> Result<Self, CaptureError> {
         let screen = VirtualDisplay::create(&DisplaySpec::for_size(size))?;
-        // Without its place among the screens only the main display could be
-        // captured, which would be a mirror. `screen` is dropped, and the
-        // new screen with it.
-        let display_index = screen.screen_index().ok_or_else(|| {
-            tracing::warn!(id = screen.id(), "AppKit does not list the extra screen");
-            CaptureError::SecondScreen(CANNOT.to_string())
-        })?;
+        let display_index = screen.place();
         let (width, height) = screen.size();
         info!(
             id = screen.id(),
@@ -88,13 +83,11 @@ impl CaptureSession {
         })
     }
 
-    /// For a Second Screen: the place of its display in `[NSScreen screens]`,
-    /// which is the `device-index` of GStreamer's `avfvideosrc`. `None` for a
-    /// plain capture, which takes the main display.
+    /// For a Second Screen: the `CGDirectDisplayID` of its display, to take
+    /// its pictures with [`crate::DisplayFrames`]. `None` for a plain capture.
     #[cfg(target_os = "macos")]
-    pub fn screen_index(&self) -> Option<u32> {
-        self.second_screen.as_ref()?;
-        self.primary_source().map(|s| s.display_index)
+    pub fn display_id(&self) -> Option<u32> {
+        self.second_screen.as_ref().map(VirtualDisplay::id)
     }
 
     /// Starts a session by reading the primary display resolution.

@@ -26,6 +26,8 @@ mod camera_link_pipeline;
 mod capture_config;
 mod data_channel;
 mod data_only_pipeline;
+#[cfg(target_os = "macos")]
+mod display_source;
 mod encoder;
 mod miracast_sender_pipeline;
 mod pace;
