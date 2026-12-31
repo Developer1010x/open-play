@@ -81,6 +81,7 @@ elsewhere, or the store pages.
 | Room mode | (none) | `crates/apps/openplay-receiver/src/window/room.rs`; `openplay-common` config | tier 1 for the logic, then tier 3 on a board |
 | Command line | (none) | `crates/apps/openplay-app/src/cli.rs` | tier 1, then 4 |
 | Play a file on a TV | (none) | `crates/protocols/openplay-dlna` + `crates/apps/openplay-sender/src/app/media.rs` | tier 2, then a real TV |
+| Print Inbox | AirPrint | `crates/protocols/openplay-ipp` (a library; no app calls it yet) | tier 2 done (`tests/loopback.rs`); a real phone not tried |
 
 ### Second Screen
 
@@ -498,6 +499,8 @@ target-specific ones):
 | `openplay-ui` | none | `-sender`, `-receiver`, `-app` |
 | `openplay-miracast` | none | `-sender`, `-app` |
 | `openplay-dlna` | none | `-sender`, `-app` |
+| `openplay-airdrop` | `-abilities`, `-protocol` (`-crypto` dev only) | none |
+| `openplay-ipp` | `-abilities` | none |
 | `openplay-capture` | `-common` (Linux only) | `-sender`, `-app` |
 | `openplay-airplay` | `-common` | `-sender`, `-app` |
 | `openplay-signaling` | `-protocol` (`-crypto` dev only) | `-sender`, `-receiver`, `-app` |
@@ -506,7 +509,7 @@ target-specific ones):
 | `openplay-app` | `-capture`, `-common`, `-crypto`, `-discovery`, `-pipeline`, `-receiver`, `-sender`, `-ui` | none |
 | `openplay-sender` | `-airplay`, `-capture`, `-common`, `-crypto`, `-discovery`, `-dlna`, `-miracast`, `-pipeline`, `-protocol`, `-signaling`, `-ui` | `-app` |
 | `openplay-app` | `-capture`, `-common`, `-pipeline`, `-receiver`, `-sender`, `-ui` | none |
-| `openplay-abilities` | `-crypto`, `-protocol` | none yet |
+| `openplay-abilities` | `-crypto`, `-protocol` | `-ipp`, `-local-send`, `-pipeline`, `-sender`, `-receiver`, `-app`, `openplay-nekodrop-plugin` |
 
 Re-derive it with
 `cargo tree -i <crate> --workspace -e normal,build,dev --prefix none` (add

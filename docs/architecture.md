@@ -1,10 +1,11 @@
 # Architecture
 
-OpenPlay is a flat Cargo workspace of twenty-five crates. Five are programs (two of
+OpenPlay is a flat Cargo workspace of twenty-seven crates. Five are programs (two of
 them are in `tools/`: `openplay-relay`, a relay you host yourself, and
 `openplay-nekodrop-plugin`, which the Windows app NekoDrop runs) and each
 library is used by at least one of them, except `openplay-crypto-jni` and
-`openplay-airplay-rx-jni`, which are for the Android app, and
+`openplay-airplay-rx-jni`, which are for the Android app,
+`openplay-airdrop` and `openplay-ipp` ("Print Inbox"), which no program calls yet, and
 `uxplay-ref` in `tools/`, which only tests compile. `openplay-app` (binary `openplay`, the PC
 app) uses `openplay-sender` and `openplay-receiver` as libraries.
 
@@ -55,10 +56,12 @@ The two sides are not the same. Only the sender depends on `openplay-capture`,
 | `openplay-airplay-rx` | OpenPlay's own AirPlay *receiver* (iPhones and Macs cast to OpenPlay): a Rust port of UxPlay 1.73.7, FairPlay included (maintainer decision of 22 Dec 2026 in `docs/crypto.md`). Wired into the receiver behind its own switch, off at every start; one real Apple device has mirrored through it on Android (`docs/evidence/android-airplay/`), never on the desktop receiver. See `docs/airplay-rust-receiver.md` |
 | `openplay-airplay-rx-jni` | JNI facade of `openplay-airplay-rx` for the Android app |
 | `openplay-vnc` | View-only VNC client core, used by the PC app's Remote View window; never tried against a real VNC server |
+| `openplay-ipp` | "Print Inbox": a driverless IPP printer on the local network that hands each printed job to its caller as a question; only the caller's accept saves the file, and no timer accepts. No program calls it yet; tested in one process only, never tried with a real phone. See its [README](../crates/protocols/openplay-ipp/README.md) |
 | `openplay-captions` | On-device live captions core; receiver feature `captions`, off by default |
 | `uxplay-ref` | In `tools/`, test-only: UxPlay's C compiled so the Rust port can be compared with it byte for byte. Never linked into a program |
 | `openplay-miracast` | Miracast/WFD: RTSP, WFD params, Wi-Fi Direct (Linux) |
 | `openplay-dlna` | Play a file on a UPnP/DLNA TV: SSDP search, device description, AVTransport SOAP, and a one-file HTTP server with Range support. Used by the sender's `app/media.rs`. Not tried on a real TV |
+| `openplay-airdrop` | Receiving files from Apple devices over AirDrop, above the radio link, "Everyone" mode only: mDNS on one named interface, HTTPS, bounded readers, a one-question consent gate. A library and a hand-run example; used by no program. Tested in one process only, never tried with an Apple device. See its [README](../crates/protocols/openplay-airdrop/README.md) |
 | `openplay-pipeline` | GStreamer pipeline construction, encoder probing, and `webrtc.rs` — SDP and trickle ICE over `webrtcbin` |
 | `openplay-signaling` | TLS WebSocket signalling client and server |
 | `openplay-reach` | Reach (EXPERIMENTAL): pairing with a receiver on another network through a relay. Reach ID, relay messages, `ReachClient` |

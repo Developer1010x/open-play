@@ -158,6 +158,7 @@ OpenPlay is under active development. **Wired** means the code path is there. **
 | **Pick Up** (a web link to the other device) during an OpenPlay cast | Built and tested in one process; never between two running apps, and no real browser opened by it yet |
 | **Quick Send** to a receiver with no cast running (desktop apps) | Built; tried by hand on 30 December 2026 on one Mac and between a Mac and a Linux laptop (`docs/evidence/quick-send-files-only/`); never on Windows |
 | **Remote view** (see another computer over VNC, view only) | Built and tested in one process; never tried against a real VNC server |
+| **Print Inbox** (the computer appears as a printer on the local network; a printed page is saved as a file after a person accepts) | A library only, no app calls it yet. Tested in one process; **never tried with a real phone**, and never built on Linux or Windows |
 | Android app (`android/`): receive on a phone, tablet or board, and share the phone's screen | Built; tried on an emulator, and by hand on one tablet: casts to it, the tablet sharing its screen, and AirPlay receiving ([#188](https://github.com/Developer1010x/open-play/issues/188), [#190](https://github.com/Developer1010x/open-play/issues/190); no full log or photo kept). Never on a phone. Not released. See [android/README.md](android/README.md) |
 | Screen capture on macOS and Windows | Written, **not tested** |
 
@@ -413,7 +414,7 @@ On Linux, `scripts/check` builds a Debian package (`dist/openplay_<version>_amd6
 
 ## Repository layout
 
-A Cargo workspace of 25 crates (22 under `crates/`, grouped by layer, and 3 in `tools/`). The programs are `openplay`, `openplay-sender` and `openplay-receiver`; the rest are libraries, but for two programs in `tools/`.
+A Cargo workspace of 27 crates (24 under `crates/`, grouped by layer, and 3 in `tools/`). The programs are `openplay`, `openplay-sender` and `openplay-receiver`; the rest are libraries, but for two programs in `tools/`.
 
 ```
 open-play/
@@ -435,6 +436,8 @@ open-play/
                  openplay-airplay-rx-jni  That receiver behind JNI, for the Android app
                  openplay-dlna         Play a file on a UPnP/DLNA TV
                  openplay-vnc          View-only VNC client, for Remote view
+                 openplay-airdrop      Receiving files over AirDrop (a library, used by no app yet)
+                 openplay-ipp          Print Inbox: a printer on the network (no app calls it yet)
     abilities/   openplay-abilities    Abilities, grants, the consent model, OS service traits
     ui/          openplay-ui           Theme and widgets shared by the windows
     apps/        openplay-app          Program: PC app, share and receive, tray, command line
