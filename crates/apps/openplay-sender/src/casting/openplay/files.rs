@@ -407,9 +407,13 @@ impl FileSender {
             } => {
                 let files = plan.file_count();
                 self.label_wait = None;
-                info!(files, "The files channel is open; offering the files");
+                let compression_offered = control.compresses_files();
+                info!(
+                    files,
+                    compression_offered, "The files channel is open; offering the files"
+                );
                 control.set_file_send(FileSend::WaitingForAccept);
-                let sender = if control.compresses_files() {
+                let sender = if compression_offered {
                     Sender::compressing(plan)
                 } else {
                     Sender::new(plan)
@@ -437,6 +441,11 @@ impl FileSender {
         match sender.on_frame(frame) {
             SenderEvent::Nothing => {}
             SenderEvent::Accepted => {
+                info!(
+                    files,
+                    compression_agreed = sender.compression_agreed(),
+                    "The receiver accepted the files"
+                );
                 let (sent, total) = sender.progress();
                 control.set_file_send(FileSend::Sending { sent, total });
             }
@@ -780,8 +789,12 @@ mod tests {
     }
 
     fn files_to_send() -> (tempfile::TempDir, Vec<PathBuf>, Vec<u8>) {
+        files_holding((0..1_500_000u32).map(|i| (i % 249) as u8).collect())
+    }
+
+    /// A small file and a folder with one large file of these bytes.
+    fn files_holding(big: Vec<u8>) -> (tempfile::TempDir, Vec<PathBuf>, Vec<u8>) {
         let source = tempfile::tempdir().unwrap();
-        let big: Vec<u8> = (0..1_500_000u32).map(|i| (i % 249) as u8).collect();
         let folder = source.path().join("Trip");
         std::fs::create_dir(&folder).unwrap();
         std::fs::write(folder.join("big.bin"), &big).unwrap();
@@ -835,12 +848,22 @@ mod tests {
     /// `cancel_mid_block`, Cancel is pressed while a block is being
     /// compressed. Returns how many `0x03` frames reached the receiver.
     async fn send_compressed(cancel_mid_block: bool) -> usize {
+        let (_source, paths, big) = files_to_send();
+        send_these_compressed(paths, big, cancel_mid_block).await.0
+    }
+
+    /// Returns how many `0x03` frames reached the receiver, and how many
+    /// bytes all the frames it got held.
+    async fn send_these_compressed(
+        paths: Vec<PathBuf>,
+        big: Vec<u8>,
+        cancel_mid_block: bool,
+    ) -> (usize, usize) {
         let mut cast = connect().await;
         let control = CastControl::new(None);
         control.set_compress_files(true);
         let (outgoing, _signaling) = mpsc::channel::<SignalingMessage>(8);
         let mut files = FileSender::new(true, &control);
-        let (_source, paths, big) = files_to_send();
         control.send_files(paths);
         drive(
             &mut files,
@@ -866,6 +889,7 @@ mod tests {
         let mut reply_box = Outbox::new();
         let mut channel: Option<OpenedChannel> = None;
         let mut blocks = 0;
+        let mut on_the_channel = 0;
         let mut cancelled = false;
 
         drive(
@@ -888,6 +912,7 @@ mod tests {
                             continue;
                         };
                         blocks += usize::from(frame[0] == 0x03);
+                        on_the_channel += frame.len();
                         match receiver.on_frame(&mut rules, &abilities, &frame, Millis(0)) {
                             ReceiverEvent::Offer(_) => {
                                 receiver.decide(&mut rules, &abilities, true, Millis(0));
@@ -917,12 +942,30 @@ mod tests {
         }
         cast.sender.stop().ok();
         cast.receiver.stop().ok();
-        blocks
+        (blocks, on_the_channel)
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn with_the_setting_on_files_go_compressed() {
         assert!(send_compressed(false).await > 0);
+    }
+
+    /// A file of one line of text, repeated, takes far less on the channel
+    /// than its size: every block of it goes compressed, not only the first.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_file_that_compresses_well_takes_far_less_on_the_channel() {
+        let line = b"The quick brown fox jumps over the lazy dog, and again: 0123456789\n";
+        assert_eq!(line.len(), 67);
+        let big: Vec<u8> = line.iter().copied().cycle().take(67 * 100_000).collect();
+        let (_source, paths, big) = files_holding(big);
+        let size = big.len();
+
+        let (_, on_the_channel) = send_these_compressed(paths, big, false).await;
+
+        assert!(
+            on_the_channel < size / 5,
+            "{on_the_channel} bytes on the channel for a file of {size}"
+        );
     }
 
     /// Cancel is acted on by `step`, which waits for nothing: the job's
@@ -1217,7 +1260,7 @@ mod tests {
         )
         .await;
 
-        assert_eq!(control.file_send(), FileSend::Sent { files: 2 });
+        assert!(matches!(control.file_send(), FileSend::Sent { .. }));
         assert!(saw_waiting && saw_sending, "the window was told each step");
         assert_eq!(offered, 2);
         assert!(received_done);

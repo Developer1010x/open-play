@@ -1342,6 +1342,8 @@ struct Bench {
     commands: Option<mpsc::UnboundedSender<TransferCommand>>,
     closed: Arc<std::sync::atomic::AtomicBool>,
     task: tokio::task::JoinHandle<()>,
+    /// The bytes of every frame `carry` gave the receiver.
+    carried: usize,
 }
 
 fn bench(granted: bool) -> Bench {
@@ -1385,6 +1387,7 @@ fn bench(granted: bool) -> Bench {
         commands: Some(commands),
         closed,
         task,
+        carried: 0,
     }
 }
 
@@ -1437,9 +1440,17 @@ impl Bench {
                 "timed out at {:?}",
                 self.stage()
             );
-            while let Some(frame) = sender.next_frame().unwrap() {
-                if let Some(wire) = &self.to_receiver {
-                    let _ = wire.send(frame);
+            loop {
+                while let Some(frame) = sender.next_frame().unwrap() {
+                    self.carried += frame.len();
+                    if let Some(wire) = &self.to_receiver {
+                        let _ = wire.send(frame);
+                    }
+                }
+                // A sender that compresses hands out one block at a time.
+                match sender.take_block() {
+                    Some(block) => sender.block_ready(block.compress()),
+                    None => break,
                 }
             }
             while let Ok(frame) = self.from_receiver.try_recv() {
@@ -1528,6 +1539,39 @@ async fn an_accepted_transfer_is_saved_and_shown_step_by_step() {
     bench.to_receiver = None;
     (&mut bench.task).await.unwrap();
     assert!(matches!(bench.stage(), Some(TransferStage::Saved { .. })));
+}
+
+/// The receiver app agrees to compression when it is offered: a file of one
+/// repeated line arrives whole from far fewer bytes than its size.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_compressed_transfer_is_agreed_and_takes_far_less_on_the_channel() {
+    let mut bench = bench(true);
+    let source = tempfile::tempdir().unwrap();
+    let line = b"The quick brown fox jumps over the lazy dog, and again: 0123456789\n";
+    let text: Vec<u8> = line.iter().copied().cycle().take(67 * 100_000).collect();
+    std::fs::write(source.path().join("lines.txt"), &text).unwrap();
+    let plan = SendPlan::from_paths(&[source.path().join("lines.txt")]).unwrap();
+    let mut sender = Sender::compressing(plan);
+
+    bench
+        .carry(&mut sender, |b, _| {
+            matches!(b.stage(), Some(TransferStage::Offered { .. }))
+        })
+        .await;
+    bench.answer(true);
+    let events = bench
+        .carry(&mut sender, |_, events| events.contains(&SenderEvent::Done))
+        .await;
+
+    assert_eq!(events, [SenderEvent::Accepted, SenderEvent::Done]);
+    let folder = bench.downloads.path().join("Downloads");
+    assert!(std::fs::read(folder.join("lines.txt")).unwrap() == text);
+    assert!(
+        bench.carried < text.len() / 5,
+        "{} bytes on the channel for a file of {}",
+        bench.carried,
+        text.len()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
