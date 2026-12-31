@@ -8,9 +8,9 @@ says what the code does. It was grounded in open-presser at `4465283` and
 updated for format version 2 (open-presser PR #10, `c2d6327`). The build
 pins `1b77d25` (section 10).
 
-Tested in one process only, including over a real data channel. No file has
-gone compressed between two machines, and nothing about speed or ratio has
-been measured: the stop rule (section 6) and the default (section 9) are
+Tested in one process, including over a real data channel, and once
+between two machines (below). The ratio on the wire between two machines has
+not been measured: the stop rule (section 6) and the default (section 9) are
 still proposals for B18.
 
 Two runs between two machines are on record, both on 31 December 2026, a
