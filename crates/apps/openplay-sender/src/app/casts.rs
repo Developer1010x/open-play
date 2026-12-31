@@ -283,6 +283,7 @@ impl SenderApp {
         if let Some(paths) = files {
             control.queue_files(paths);
         }
+        control.set_compress_files(self.config.compress_files);
         // Unbounded, so a cast thread never waits for the window to be drawn.
         let (tx, status_rx) = std_mpsc::channel::<String>();
         self.casts.push(Cast {

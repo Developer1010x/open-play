@@ -37,6 +37,7 @@ max_screens      = 4             # senders a receiver shows together
 do_not_disturb_while_casting = true  # sender: silence notifications during a cast
 local_send_enabled = false       # PC app: other programs here may ask to Quick Send
 local_send_port  = 7295          # the port for that, on 127.0.0.1 only
+compress_files = false           # sender: compress Quick Send files if the receiver can
 reduce_motion    = false         # no opening animation
 icon_colour      = "indigo"      # colour of the app icon
 
@@ -55,6 +56,7 @@ mute = "F9"
 | `miracast_enabled` | boolean | true | — |
 | `max_screens` | integer | 4 | 1–5 |
 | `do_not_disturb_while_casting` | boolean | true | — (sender only; see the [sender README](../crates/apps/openplay-sender/README.md)) |
+| `compress_files` | boolean | false | — (sender only; see [compression](quick-send-compression.md)) |
 | `room_mode` | boolean | false | — (receiver only; see the receiver README) |
 | `room_admin_pin` | string | "" (not set) | empty, or 4–12 digits |
 | `reach_relay` | string | "" (none) | no spaces; a relay such as `relay.example.org:8443` |

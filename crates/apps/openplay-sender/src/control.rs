@@ -80,6 +80,8 @@ struct Files {
     queued: Option<Vec<PathBuf>>,
     cancel: bool,
     status: FileSend,
+    /// Offer the receiver compressed files, from the next transfer on.
+    compress: bool,
     /// The cast is live and both ends carry data channels.
     possible: bool,
 }
@@ -330,6 +332,16 @@ impl CastControl {
     /// Files chosen before the session are still waiting for its link.
     pub fn files_queued(&self) -> bool {
         self.live().files.queued.is_some()
+    }
+
+    /// Set by the window: whether the next transfer offers compression.
+    pub fn set_compress_files(&self, compress: bool) {
+        self.live().files.compress = compress;
+    }
+
+    /// Whether the next transfer offers compression.
+    pub fn compresses_files(&self) -> bool {
+        self.live().files.compress
     }
 
     /// Gives the chosen files to the cast, only once.

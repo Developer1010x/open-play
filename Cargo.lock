@@ -3326,6 +3326,7 @@ dependencies = [
  "libc",
  "openplay-crypto",
  "openplay-protocol",
+ "openpresser",
  "serde",
  "serde_json",
  "sha2",
@@ -3617,6 +3618,7 @@ dependencies = [
  "openplay-protocol",
  "openplay-signaling",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -3786,6 +3788,14 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "vnc-rs",
+]
+
+[[package]]
+name = "openpresser"
+version = "0.1.0"
+source = "git+https://github.com/Developer1010x/open-presser?rev=1b77d25d9a0912ba89dbc47631a7b337f1fe6158#1b77d25d9a0912ba89dbc47631a7b337f1fe6158"
+dependencies = [
+ "thiserror 1.0.69",
 ]
 
 [[package]]

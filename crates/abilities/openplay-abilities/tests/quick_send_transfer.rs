@@ -123,6 +123,7 @@ impl Desk {
             sha256,
         };
         let part = control(Control::OfferPart {
+            z: Vec::new(),
             v: FRAME_VERSION,
             seq: 0,
             files: vec![entry],
@@ -134,7 +135,10 @@ impl Desk {
         });
         assert!(matches!(self.feed(receiver, &end), ReceiverEvent::Offer(_)));
         assert_eq!(self.decide(receiver, true), ReceiverEvent::Nothing);
-        assert_eq!(decode(&receiver.take_outgoing()[0]), Control::Accept);
+        assert_eq!(
+            decode(&receiver.take_outgoing()[0]),
+            Control::Accept { z: None }
+        );
     }
 
     fn files(&self) -> Vec<String> {
@@ -279,7 +283,7 @@ fn the_sender_never_runs_ahead_of_the_receiver() {
     let mut sender = Sender::new(plan);
     while sender.next_frame().unwrap().is_some() {}
     assert_eq!(
-        sender.on_frame(&control(Control::Accept)),
+        sender.on_frame(&control(Control::Accept { z: None })),
         SenderEvent::Accepted
     );
     let mut sent = 0u64;
@@ -406,6 +410,7 @@ fn a_hostile_file_name_is_refused_and_nothing_is_written() {
         };
         let mut receiver = desk.receiver();
         let part = control(Control::OfferPart {
+            z: Vec::new(),
             v: FRAME_VERSION,
             seq: 0,
             files: vec![good, bad],
@@ -605,6 +610,7 @@ fn an_offer_waits_for_a_person_however_long() {
     desk.feed(
         &mut receiver,
         &control(Control::OfferPart {
+            z: Vec::new(),
             v: FRAME_VERSION,
             seq: 0,
             files: vec![entry],
@@ -731,6 +737,7 @@ fn a_second_offer_while_one_is_open_is_told_busy() {
     desk.feed(
         &mut second,
         &control(Control::OfferPart {
+            z: Vec::new(),
             v: FRAME_VERSION,
             seq: 0,
             files: vec![entry],
@@ -764,6 +771,7 @@ fn an_offer_from_a_device_without_the_grant_is_refused() {
     desk.feed(
         &mut receiver,
         &control(Control::OfferPart {
+            z: Vec::new(),
             v: FRAME_VERSION,
             seq: 0,
             files: vec![entry],
@@ -791,6 +799,7 @@ fn file_bytes_before_a_person_accepted_are_never_written() {
     desk.feed(
         &mut receiver,
         &control(Control::OfferPart {
+            z: Vec::new(),
             v: FRAME_VERSION,
             seq: 0,
             files: vec![entry],
@@ -822,7 +831,7 @@ fn the_receiver_closes_the_channel_on_anything_that_is_not_the_protocol() {
         b"\x01not json".to_vec(),
         b"\x01{\"t\":\"reboot\"}".to_vec(),
         // Messages only a receiver sends.
-        control(Control::Accept),
+        control(Control::Accept { z: None }),
         control(Control::Ack { bytes: 1 }),
         control(Control::Done),
         control(Control::Fail {
@@ -830,6 +839,7 @@ fn the_receiver_closes_the_channel_on_anything_that_is_not_the_protocol() {
         }),
         // An offer part out of order.
         control(Control::OfferPart {
+            z: Vec::new(),
             v: FRAME_VERSION,
             seq: 1,
             files: vec![],
@@ -865,6 +875,7 @@ fn an_offer_that_does_not_add_up_or_is_too_large_is_refused() {
         desk.feed(
             &mut receiver,
             &control(Control::OfferPart {
+                z: Vec::new(),
                 v: FRAME_VERSION,
                 seq: 0,
                 files: vec![entry(0)],
@@ -883,6 +894,7 @@ fn an_offer_that_does_not_add_up_or_is_too_large_is_refused() {
     let mut receiver = desk.receiver();
     let part = |seq: u32| {
         control(Control::OfferPart {
+            z: Vec::new(),
             v: FRAME_VERSION,
             seq,
             files: (0..100).map(entry).collect(),
@@ -915,7 +927,7 @@ fn the_sender_closes_the_channel_on_anything_that_is_not_the_protocol() {
     };
     let accepted = || {
         let (mut sender, source) = fresh();
-        sender.on_frame(&control(Control::Accept));
+        sender.on_frame(&control(Control::Accept { z: None }));
         while sender.next_frame().unwrap().is_some() {}
         (sender, source)
     };
@@ -942,7 +954,7 @@ fn the_sender_closes_the_channel_on_anything_that_is_not_the_protocol() {
         // "Done" before the file was confirmed.
         control(Control::Done),
         // A second accept.
-        control(Control::Accept),
+        control(Control::Accept { z: None }),
         // Something only a sender says.
         control(Control::FileBegin { index: 0 }),
     ] {
@@ -988,7 +1000,7 @@ fn a_file_that_changed_after_it_was_hashed_is_not_sent() {
     let plan = SendPlan::from_paths(std::slice::from_ref(&path)).unwrap();
     let mut sender = Sender::new(plan);
     while sender.next_frame().unwrap().is_some() {}
-    sender.on_frame(&control(Control::Accept));
+    sender.on_frame(&control(Control::Accept { z: None }));
 
     fs::write(&path, b"shorter now").unwrap();
     assert!(matches!(sender.next_frame(), Err(SendError::SourceChanged)));
@@ -1015,7 +1027,7 @@ fn nothing_to_send_is_an_error() {
 fn accepted(sender: &mut Sender) {
     while sender.next_frame().unwrap().is_some() {}
     assert_eq!(
-        sender.on_frame(&control(Control::Accept)),
+        sender.on_frame(&control(Control::Accept { z: None })),
         SenderEvent::Accepted
     );
 }
@@ -1318,7 +1330,7 @@ fn a_changed_file_is_reported_and_the_cancel_is_still_sent() {
     channel.room.set(100);
     let mut outbox = Outbox::new();
     assert_eq!(outbox.pump_sender(&mut sender, &channel), Ok(Flush::Sent));
-    sender.on_frame(&control(Control::Accept));
+    sender.on_frame(&control(Control::Accept { z: None }));
     channel.take();
 
     fs::write(&path, b"shorter now").unwrap();

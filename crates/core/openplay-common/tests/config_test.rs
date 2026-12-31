@@ -33,6 +33,7 @@ fn save_and_load_roundtrip() {
         airplay_enabled: false,
         miracast_enabled: false,
         do_not_disturb_while_casting: false,
+        compress_files: true,
         room_mode: true,
         room_admin_pin: "2468".to_string(),
         reach_relay: "relay.example.org".into(),

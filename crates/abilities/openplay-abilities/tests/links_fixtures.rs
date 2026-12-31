@@ -19,8 +19,9 @@ use openplay_abilities::clipboard::{
 use openplay_abilities::input::Millis;
 use openplay_abilities::quick_send::{
     sanitize_file_name, Control, FailCode, FileEntry, Frame, Limits, QuickSend, Receiver,
-    ReceiverEvent, SendPlan, Sender, SenderEvent, ACK_EVERY_BYTES, FILES_CHANNEL_LABEL,
-    FRAME_VERSION, MAX_DATA_BYTES, MAX_FRAME_BYTES, MAX_NAME_BYTES, MAX_OFFER_BYTES, WINDOW_BYTES,
+    ReceiverEvent, SendPlan, Sender, SenderEvent, ACK_EVERY_BYTES, BLOCK_BYTES, BLOCK_FRAME_TYPE,
+    COMPRESSION_NAME, FILES_CHANNEL_LABEL, FRAME_VERSION, MAX_DATA_BYTES, MAX_FRAME_BYTES,
+    MAX_NAME_BYTES, MAX_OFFER_BYTES, WINDOW_BYTES,
 };
 use openplay_abilities::{Abilities, Ability, Scope};
 use openplay_crypto::pairing::PairedStore;
@@ -868,6 +869,7 @@ fn files_frame_fixtures() {
         (
             "offer_part",
             Control::OfferPart {
+                z: Vec::new(),
                 v: FRAME_VERSION,
                 seq: 0,
                 files: vec![
@@ -879,6 +881,7 @@ fn files_frame_fixtures() {
         (
             "offer_part_empty",
             Control::OfferPart {
+                z: Vec::new(),
                 v: FRAME_VERSION,
                 seq: 7,
                 files: vec![],
@@ -887,6 +890,7 @@ fn files_frame_fixtures() {
         (
             "offer_part_escapes",
             Control::OfferPart {
+                z: Vec::new(),
                 v: FRAME_VERSION,
                 seq: u32::MAX,
                 files: vec![entry(
@@ -904,7 +908,7 @@ fn files_frame_fixtures() {
                 total: u64::MAX,
             },
         ),
-        ("accept", Control::Accept),
+        ("accept", Control::Accept { z: None }),
         ("decline", Control::Decline),
         ("file_begin", Control::FileBegin { index: 3 }),
         ("file_end", Control::FileEnd { index: 0 }),
@@ -1282,6 +1286,7 @@ fn files_frame_fixtures() {
 
     // Writing: what cannot be written.
     let many = Control::OfferPart {
+        z: Vec::new(),
         v: FRAME_VERSION,
         seq: 0,
         files: (0..400)
@@ -1808,6 +1813,7 @@ fn sha(bytes: &[u8]) -> [u8; 32] {
 fn one_file_offer(path: &[&str], content: &[u8]) -> Vec<Step> {
     vec![
         Step::Frame(control(Control::OfferPart {
+            z: Vec::new(),
             v: FRAME_VERSION,
             seq: 0,
             files: vec![FileEntry {
@@ -2024,6 +2030,7 @@ fn files_transfer_fixtures() {
         receiver_script(
             "empty_path",
             vec![Step::Frame(control(Control::OfferPart {
+                z: Vec::new(),
                 v: FRAME_VERSION,
                 seq: 0,
                 files: vec![FileEntry {
@@ -2037,6 +2044,7 @@ fn files_transfer_fixtures() {
             "count_mismatch",
             vec![
                 Step::Frame(control(Control::OfferPart {
+                    z: Vec::new(),
                     v: FRAME_VERSION,
                     seq: 0,
                     files: vec![entry_for("a", 5)],
@@ -2048,6 +2056,7 @@ fn files_transfer_fixtures() {
             "total_mismatch",
             vec![
                 Step::Frame(control(Control::OfferPart {
+                    z: Vec::new(),
                     v: FRAME_VERSION,
                     seq: 0,
                     files: vec![entry_for("a", 5)],
@@ -2059,6 +2068,7 @@ fn files_transfer_fixtures() {
             "total_overflow",
             vec![
                 Step::Frame(control(Control::OfferPart {
+                    z: Vec::new(),
                     v: FRAME_VERSION,
                     seq: 0,
                     files: vec![entry_for("a", u64::MAX), entry_for("b", 1)],
@@ -2076,6 +2086,7 @@ fn files_transfer_fixtures() {
         receiver_script(
             "seq_skipped",
             vec![Step::Frame(control(Control::OfferPart {
+                z: Vec::new(),
                 v: FRAME_VERSION,
                 seq: 1,
                 files: vec![entry_for("a", 5)],
@@ -2086,6 +2097,7 @@ fn files_transfer_fixtures() {
             with(
                 one_file_offer(&["a.txt"], content),
                 vec![Step::Frame(control(Control::OfferPart {
+                    z: Vec::new(),
                     v: FRAME_VERSION,
                     seq: 1,
                     files: vec![],
@@ -2094,7 +2106,7 @@ fn files_transfer_fixtures() {
         ),
         receiver_script(
             "sender_sends_accept",
-            vec![Step::Frame(control(Control::Accept))],
+            vec![Step::Frame(control(Control::Accept { z: None }))],
         ),
         receiver_script(
             "sender_sends_fail",
@@ -2212,4 +2224,85 @@ fn blob_round_trips() {
     ] {
         assert_eq!(unblob(&blob(&bytes)), bytes);
     }
+}
+
+/// The compressed format (`docs/quick-send-compression.md`): what a
+/// compressing `Sender` writes for one small block, and what a `Receiver`
+/// does with frames it must refuse. In its own file: the Kotlin port does not
+/// read it until it can unpack.
+#[test]
+fn compressed_block_fixtures() {
+    let plain: Vec<u8> = b"the quick brown fox jumps over the lazy dog\n".repeat(20);
+    let source = tempfile::tempdir().unwrap();
+    let file = source.path().join("a.txt");
+    fs::write(&file, &plain).unwrap();
+    let mut sender = Sender::compressing(SendPlan::from_paths(&[file]).unwrap());
+    let mut offer = Vec::new();
+    while let Some(frame) = sender.next_frame().unwrap() {
+        offer.push(frame);
+    }
+    let accept = Frame::Control(Control::Accept {
+        z: Some(COMPRESSION_NAME.into()),
+    })
+    .encode()
+    .unwrap();
+    assert_eq!(sender.on_frame(&accept), SenderEvent::Accepted);
+    let begin = sender.next_frame().unwrap().unwrap();
+    assert!(sender.next_frame().unwrap().is_none());
+    let job = sender.take_block().unwrap();
+    sender.block_ready(job.compress());
+    let block = sender.next_frame().unwrap().unwrap();
+    assert_eq!(block[0], BLOCK_FRAME_TYPE);
+
+    // What a receiver that agreed, or did not, does with one frame.
+    let answer = |agreed: bool, frame: &[u8]| -> String {
+        let dir = tempfile::tempdir().unwrap();
+        let abilities = grants(Some(Ability::Files));
+        let mut rules = QuickSend::new(Limits::default());
+        let mut receiver = Receiver::new(dir.path(), DEVICE, NAME);
+        for part in &offer {
+            let mut part = part.clone();
+            if !agreed {
+                let text = String::from_utf8(part).unwrap();
+                part = text.replace(r#","z":["ppmo2"]"#, "").into_bytes();
+            }
+            receiver.on_frame(&mut rules, &abilities, &part, Millis(0));
+        }
+        receiver.decide(&mut rules, &abilities, true, Millis(0));
+        receiver.on_frame(&mut rules, &abilities, &begin, Millis(0));
+        let event = receiver.on_frame(&mut rules, &abilities, frame, Millis(0));
+        format!("{event:?}")
+    };
+    let changed = |at: usize, value: u8| {
+        let mut frame = block.clone();
+        frame[at] = value;
+        frame
+    };
+    let cases = [
+        ("whole", true, block.clone()),
+        ("not_agreed", false, block.clone()),
+        ("unknown_kind", true, changed(1, 2)),
+        ("plain_len_over_the_file", true, changed(5, 4)),
+        ("cut_short", true, block[..block.len() - 1].to_vec()),
+        ("damaged", true, changed(10, !block[10])),
+    ];
+    let cases: Vec<Value> = cases
+        .iter()
+        .map(|(name, agreed, frame)| {
+            json!({ "name": name, "agreed": agreed, "frame": hex(frame), "event": answer(*agreed, frame) })
+        })
+        .collect();
+
+    write_or_compare(
+        "files_blocks.json",
+        json!({
+            "name": COMPRESSION_NAME,
+            "frame_type": BLOCK_FRAME_TYPE,
+            "block_bytes": BLOCK_BYTES,
+            "offer": offer.iter().map(|f| hex(f)).collect::<Vec<_>>(),
+            "accept": hex(&accept),
+            "plain": blob(&plain),
+            "cases": cases,
+        }),
+    );
 }

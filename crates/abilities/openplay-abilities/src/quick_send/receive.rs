@@ -17,8 +17,12 @@
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Write;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
+use openpresser::{BlockKind, Decoder};
+
+use super::block::{Assembly, BLOCK_FRAME_TYPE, COMPRESSION_NAME};
 use super::dest::{create_folder_root, create_temp, ensure_subdir, install};
 use super::frame::{Control, FailCode, FileEntry, Frame};
 use super::transfer::{
@@ -78,6 +82,40 @@ struct OpenFile {
     folder: PathBuf,
     temp: PathBuf,
     file: File,
+    /// The compressed block being put together, freed with the file.
+    block: Assembly,
+}
+
+/// What restoring compressed blocks takes, kept from one block to the next.
+#[derive(Default)]
+struct Unpacker {
+    decoder: Decoder,
+    plain: Vec<u8>,
+    /// Makes the next block panic where the decoder runs.
+    #[cfg(test)]
+    panics: bool,
+}
+
+impl Unpacker {
+    /// Restores one block into `plain`. False if it cannot be restored.
+    ///
+    /// A panic in the decoder counts as that too: the caller holds the lock
+    /// on the transfer rules, and a panic passing through it would poison the
+    /// lock and end Quick Send until the app starts again. No input is known
+    /// to make the decoder panic. After `false` this must not be used again.
+    fn restore(&mut self, packed: &[u8], plain_len: usize) -> bool {
+        let Unpacker { decoder, plain, .. } = self;
+        #[cfg(test)]
+        let panics = self.panics;
+        catch_unwind(AssertUnwindSafe(|| {
+            #[cfg(test)]
+            assert!(!panics, "a decoder panic, made by a test");
+            decoder
+                .decompress_block(BlockKind::Packed, packed, plain_len, plain)
+                .is_ok()
+        }))
+        .unwrap_or(false)
+    }
 }
 
 /// One incoming transfer on one `files` channel.
@@ -93,6 +131,10 @@ pub struct Receiver {
     acked: u64,
     saved: usize,
     outbox: Vec<Vec<u8>>,
+    /// The sender offered a compressed format this build reads.
+    offered_compression: bool,
+    /// Set once that was accepted; only then is `0x03` read.
+    unpacker: Option<Box<Unpacker>>,
 }
 
 // By hand: the fields hold paths and names chosen by the sender.
@@ -122,6 +164,8 @@ impl Receiver {
             acked: 0,
             saved: 0,
             outbox: Vec::new(),
+            offered_compression: false,
+            unpacker: None,
         }
     }
 
@@ -148,12 +192,18 @@ impl Receiver {
         message: &[u8],
         now: Millis,
     ) -> ReceiverEvent {
+        if message.first() == Some(&BLOCK_FRAME_TYPE) {
+            return self.on_block(rules, message, now);
+        }
         let Ok(frame) = Frame::decode(message) else {
             return self.close(rules);
         };
         match frame {
             Frame::Data(bytes) => self.on_data(rules, bytes, now),
-            Frame::Control(Control::OfferPart { seq, files, .. }) => {
+            Frame::Control(Control::OfferPart { seq, files, z, .. }) => {
+                if seq == 0 && matches!(self.stage, Stage::Collecting { .. }) {
+                    self.offered_compression = z.iter().any(|name| name == COMPRESSION_NAME);
+                }
                 self.on_offer_part(rules, seq, files, message.len())
             }
             Frame::Control(Control::OfferEnd { count, total }) => {
@@ -170,7 +220,7 @@ impl Receiver {
             }
             // Only a receiver sends these. From a sender they are not protocol.
             Frame::Control(
-                Control::Accept
+                Control::Accept { .. }
                 | Control::Decline
                 | Control::Ack { .. }
                 | Control::FileOk { .. }
@@ -194,7 +244,11 @@ impl Receiver {
         match rules.decide(abilities, id, allow, now) {
             Decision::Accepted => {
                 self.stage = Stage::Receiving(id);
-                self.send(Control::Accept);
+                let z = self.offered_compression.then(|| {
+                    self.unpacker = Some(Box::default());
+                    COMPRESSION_NAME.to_string()
+                });
+                self.send(Control::Accept { z });
                 ReceiverEvent::Nothing
             }
             Decision::Declined | Decision::Stale => {
@@ -327,6 +381,7 @@ impl Receiver {
                     folder,
                     temp,
                     file,
+                    block: Assembly::default(),
                 });
                 ReceiverEvent::Nothing
             }
@@ -338,9 +393,59 @@ impl Receiver {
         let Stage::Receiving(id) = self.stage else {
             return self.close(rules);
         };
-        if self.open.is_none() {
+        let Some(open) = &self.open else {
             return self.fail(rules, FailCode::Protocol);
+        };
+        // Plain bytes in the middle of a block would be out of order.
+        if open.block.is_pending() {
+            return self.close(rules);
         }
+        self.take_bytes(rules, id, bytes, now)
+    }
+
+    /// A `0x03` frame. Only the whole block counts as progress: its bytes go
+    /// to the rules once it is restored.
+    fn on_block(&mut self, rules: &mut QuickSend, message: &[u8], now: Millis) -> ReceiverEvent {
+        let (Stage::Receiving(id), Some(_)) = (&self.stage, &self.unpacker) else {
+            return self.close(rules);
+        };
+        let id = *id;
+        let owed = rules.bytes_owed_for_current_file(id);
+        let (Some(open), Some(owed)) = (self.open.as_mut(), owed) else {
+            return self.fail(rules, FailCode::Protocol);
+        };
+        // Taken out so that the plain bytes can be handed on; `abandon` then
+        // has nothing left of it to free.
+        let Some(mut unpacker) = self.unpacker.take() else {
+            return self.close(rules);
+        };
+        let restored = match open.block.push(message, owed) {
+            Err(_) => return self.close(rules),
+            Ok(None) => {
+                self.unpacker = Some(unpacker);
+                return ReceiverEvent::Nothing;
+            }
+            Ok(Some((plain_len, packed))) => unpacker.restore(packed, plain_len),
+        };
+        if !restored {
+            // The unpacker is dropped here, whatever state it is in.
+            return self.fail(rules, FailCode::BadCompressedBlock);
+        }
+        let event = self.take_bytes(rules, id, &unpacker.plain, now);
+        if !self.is_over() {
+            self.unpacker = Some(unpacker);
+        }
+        event
+    }
+
+    /// Checks, writes and counts plain bytes of the file in progress.
+    fn take_bytes(
+        &mut self,
+        rules: &mut QuickSend,
+        id: TransferId,
+        bytes: &[u8],
+        now: Millis,
+    ) -> ReceiverEvent {
         // The rules first: a byte over the announced size is never written.
         if let Err(e) = rules.chunk(id, bytes, now) {
             return self.receive_error(rules, e);
@@ -363,6 +468,13 @@ impl Receiver {
         let Stage::Receiving(id) = self.stage else {
             return self.close(rules);
         };
+        if self
+            .open
+            .as_ref()
+            .is_some_and(|open| open.block.is_pending())
+        {
+            return self.close(rules);
+        }
         let Some(open) = self.open.take() else {
             return self.fail(rules, FailCode::Protocol);
         };
@@ -454,6 +566,7 @@ impl Receiver {
             rules.cancel(id);
         }
         self.stage = Stage::Over;
+        self.unpacker = None;
         if let Some(open) = self.open.take() {
             drop(open.file);
             let _ = fs::remove_file(&open.temp);
@@ -493,5 +606,90 @@ impl Receiver {
     /// The top folders made for this transfer, one per folder that was sent.
     pub fn folders_made(&self) -> impl Iterator<Item = &Path> {
         self.roots.values().map(PathBuf::as_path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use openpresser::Encoder;
+
+    use super::*;
+    use crate::quick_send::{Limits, FRAME_VERSION};
+    use crate::{Ability, Scope};
+    use openplay_crypto::pairing::PairedStore;
+
+    /// A decoder that panics fails the transfer like any block that cannot be
+    /// restored, and the lock the caller holds meanwhile stays usable.
+    #[test]
+    fn a_panic_in_the_decoder_fails_the_transfer_and_poisons_no_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut abilities =
+            Abilities::new(PairedStore::new(PathBuf::from("/nonexistent/paired.json")));
+        let prompt = abilities
+            .request("dev", "Laptop", Ability::Files, Scope::Session)
+            .unwrap()
+            .id();
+        abilities.decide(prompt, true);
+        // As the receiver app holds the rules: behind a lock, for each frame.
+        let rules = Mutex::new(QuickSend::new(Limits::default()));
+        let mut receiver = Receiver::new(dir.path(), "dev", "Laptop");
+        let control = |control| Frame::Control(control).encode().unwrap();
+        let plain = b"the quick brown fox ".repeat(100);
+        for frame in [
+            control(Control::OfferPart {
+                v: FRAME_VERSION,
+                seq: 0,
+                files: vec![FileEntry {
+                    path: vec!["a.txt".into()],
+                    size: plain.len() as u64,
+                    sha256: [0; 32],
+                }],
+                z: vec![COMPRESSION_NAME.to_string()],
+            }),
+            control(Control::OfferEnd {
+                count: 1,
+                total: plain.len() as u64,
+            }),
+        ] {
+            receiver.on_frame(&mut rules.lock().unwrap(), &abilities, &frame, Millis(0));
+        }
+        receiver.decide(&mut rules.lock().unwrap(), &abilities, true, Millis(0));
+        let begin = control(Control::FileBegin { index: 0 });
+        receiver.on_frame(&mut rules.lock().unwrap(), &abilities, &begin, Millis(0));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1, "a half file");
+        receiver.take_outgoing();
+
+        // A good block, to a decoder that panics.
+        let mut packed = Vec::new();
+        assert_eq!(
+            Encoder::new(32).compress_block(&plain, &mut packed),
+            BlockKind::Packed
+        );
+        let mut block = vec![BLOCK_FRAME_TYPE, BlockKind::Packed.byte()];
+        block.extend_from_slice(&(plain.len() as u32).to_le_bytes());
+        block.extend_from_slice(&(packed.len() as u32).to_le_bytes());
+        block.extend_from_slice(&packed);
+        receiver
+            .unpacker
+            .as_mut()
+            .expect("compression agreed")
+            .panics = true;
+        let event = receiver.on_frame(&mut rules.lock().unwrap(), &abilities, &block, Millis(0));
+
+        assert_eq!(event, ReceiverEvent::Failed(FailCode::BadCompressedBlock));
+        assert!(!rules.is_poisoned(), "the rules lock is poisoned");
+        assert!(!rules.lock().unwrap().is_busy());
+        assert!(receiver.is_over() && receiver.unpacker.is_none());
+        assert_eq!(receiver.written(), 0);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0, "a half file");
+        let told = receiver.take_outgoing();
+        assert_eq!(
+            Frame::decode(told.last().unwrap()),
+            Ok(Frame::Control(Control::Fail {
+                reason: FailCode::BadCompressedBlock
+            }))
+        );
     }
 }

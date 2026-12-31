@@ -40,6 +40,7 @@ cannot be used:
   never tried with a real cast
 - "Send files..." and "Send a folder..." (Quick Send) with nothing shared
 - "Stop by itself after a time" (off by default, so casts have no time limit)
+- "Compress files while sending" (off by default, `compress_files`): Quick Send offers the receiver compressed files ([design](../../../docs/quick-send-compression.md)).
 - "Pause notifications while sharing" (on by default, `do_not_disturb_while_casting`):
   KDE Plasma and GNOME only, restored when the last cast ends or the window
   closes. Not yet tried on a real desktop

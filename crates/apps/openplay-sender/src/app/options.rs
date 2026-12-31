@@ -245,6 +245,19 @@ impl SenderApp {
         }
         ui.separator();
 
+        let compress = self.config.compress_files;
+        option(
+            ui,
+            (!openplay).then_some("Files can be sent only to a device with OpenPlay."),
+            &mut self.config.compress_files,
+            "Compress files while sending",
+            "Used only if the other device can unpack them.",
+        );
+        if self.config.compress_files != compress {
+            for cast in &self.casts {
+                cast.control.set_compress_files(self.config.compress_files);
+            }
+        }
         self.pause_option(ui);
         ui.horizontal_wrapped(|ui| {
             let limit = ui.checkbox(&mut self.limit_enabled, "Stop by itself after a time");

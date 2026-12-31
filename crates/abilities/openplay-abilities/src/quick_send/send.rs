@@ -23,6 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+use super::block::{BlockJob, PackedBlock, Work, BLOCK_BYTES, COMPRESSION_NAME};
 use super::frame::{Control, FailCode, FileEntry, Frame, FRAME_VERSION, MAX_DATA_BYTES};
 use super::name::sanitize_file_name;
 use super::transfer::Limits;
@@ -30,6 +31,10 @@ use super::transfer::Limits;
 /// Most file bytes sent and not yet confirmed. 32 full data frames: under the
 /// receiver's unread limit of 1 MiB, with room left for control frames.
 pub const WINDOW_BYTES: u64 = 512 * 1024;
+
+/// After this many blocks of one file that did not shrink, with none that
+/// did, the rest of the file goes without trying.
+const PROBE_BLOCKS: u32 = 4;
 
 /// Why a list of files could not be prepared. Never holds a name or a path.
 #[derive(Debug, Error)]
@@ -374,6 +379,18 @@ enum Stage {
     Over,
 }
 
+/// Where compressing stands.
+enum Packer {
+    /// Not agreed: every byte goes plain.
+    Off,
+    /// Agreed, and no block in hand.
+    Free(Box<Work>),
+    /// A block is read and waits for [`Sender::take_block`].
+    Waiting(Box<Work>),
+    /// The block is with the caller; nothing more is read until it is back.
+    Out,
+}
+
 /// One outgoing transfer on one `files` channel.
 pub struct Sender {
     plan: SendPlan,
@@ -386,6 +403,12 @@ pub struct Sender {
     acked: u64,
     /// How many `file_ok` have arrived.
     confirmed: usize,
+    /// The offer names a compressed format.
+    offers_compression: bool,
+    packer: Packer,
+    /// Blocks of this file that were compressed, and whether one shrank.
+    tried: u32,
+    shrank: bool,
 }
 
 // By hand: the plan holds the user's paths.
@@ -398,7 +421,18 @@ impl std::fmt::Debug for Sender {
 impl Sender {
     /// Starts a transfer. The offer goes out first.
     pub fn new(plan: SendPlan) -> Self {
-        let mut queue = offer_frames(&plan);
+        Self::with(plan, false)
+    }
+
+    /// As [`Sender::new`], and offers to send compressed. It does so only if
+    /// the receiver agrees. The caller must then carry out every
+    /// [`Sender::take_block`].
+    pub fn compressing(plan: SendPlan) -> Self {
+        Self::with(plan, true)
+    }
+
+    fn with(plan: SendPlan, offers_compression: bool) -> Self {
+        let mut queue = offer_frames(&plan, offers_compression);
         queue.reverse();
         Self {
             plan,
@@ -408,6 +442,10 @@ impl Sender {
             sent: 0,
             acked: 0,
             confirmed: 0,
+            offers_compression,
+            packer: Packer::Off,
+            tried: 0,
+            shrank: false,
         }
     }
 
@@ -448,6 +486,7 @@ impl Sender {
                     return self.source_changed();
                 };
                 let left = planned.entry.size;
+                (self.tried, self.shrank) = (0, false);
                 self.stage = if left == 0 {
                     Stage::End
                 } else {
@@ -458,9 +497,33 @@ impl Sender {
                 })))
             }
             Stage::Data { file, left } => {
+                // A block in hand goes first, whatever the window says.
+                if matches!(self.packer, Packer::Waiting(_) | Packer::Out) {
+                    return Ok(None);
+                }
                 let room = WINDOW_BYTES.saturating_sub(self.sent - self.acked);
                 if room == 0 {
                     return Ok(None);
+                }
+                if self.tried < PROBE_BLOCKS || self.shrank {
+                    match std::mem::replace(&mut self.packer, Packer::Out) {
+                        Packer::Free(mut work) => {
+                            // Only a whole block, once the window has room.
+                            let want = (*left).min(BLOCK_BYTES as u64);
+                            if room < want {
+                                self.packer = Packer::Free(work);
+                                return Ok(None);
+                            }
+                            work.plain.resize(want as usize, 0);
+                            if file.read_exact(&mut work.plain).is_err() {
+                                return self.source_changed();
+                            }
+                            *left -= want;
+                            self.packer = Packer::Waiting(work);
+                            return Ok(None);
+                        }
+                        other => self.packer = other,
+                    }
                 }
                 let want = (*left).min(room).min(MAX_DATA_BYTES as u64) as usize;
                 let mut buffer = vec![0u8; want];
@@ -490,6 +553,45 @@ impl Sender {
         }
     }
 
+    /// A block to compress, if one is waiting. Ask after sending what
+    /// [`Sender::next_frame`] had. Compress it away from the task that
+    /// carries the channel and give it back to [`Sender::block_ready`].
+    pub fn take_block(&mut self) -> Option<BlockJob> {
+        if !matches!(self.stage, Stage::Data { .. }) {
+            return None;
+        }
+        match std::mem::replace(&mut self.packer, Packer::Out) {
+            Packer::Waiting(work) => Some(BlockJob(work)),
+            other => {
+                self.packer = other;
+                None
+            }
+        }
+    }
+
+    /// The block from [`Sender::take_block`] is compressed: its frames go
+    /// next. Nothing happens if the transfer ended meanwhile.
+    pub fn block_ready(&mut self, block: PackedBlock) {
+        let Stage::Data { left, .. } = &self.stage else {
+            return;
+        };
+        if !matches!(self.packer, Packer::Out) {
+            return;
+        }
+        let finished = *left == 0;
+        let (mut frames, shrank) = block.frames();
+        frames.reverse();
+        // Empty while a block was out: `next_frame` gave nothing.
+        self.queue = frames;
+        self.sent += block.work.plain.len() as u64;
+        self.tried = self.tried.saturating_add(1);
+        self.shrank |= shrank;
+        self.packer = Packer::Free(block.work);
+        if finished {
+            self.stage = Stage::End;
+        }
+    }
+
     /// One message arrived from the receiver.
     pub fn on_frame(&mut self, message: &[u8]) -> SenderEvent {
         if matches!(self.stage, Stage::Over) {
@@ -500,7 +602,15 @@ impl Sender {
             return self.stop(SenderEvent::CloseChannel);
         };
         match control {
-            Control::Accept if matches!(self.stage, Stage::AwaitingDecision) => {
+            Control::Accept { z } if matches!(self.stage, Stage::AwaitingDecision) => {
+                match z.as_deref() {
+                    None => {}
+                    Some(COMPRESSION_NAME) if self.offers_compression => {
+                        self.packer = Packer::Free(Work::new());
+                    }
+                    // A format that was not offered.
+                    Some(_) => return self.stop(SenderEvent::CloseChannel),
+                }
                 self.stage = Stage::Begin;
                 SenderEvent::Accepted
             }
@@ -567,15 +677,20 @@ impl Sender {
 
 /// The offer as frames: as many `offer_part`s as it takes, each as full as
 /// one frame allows, then `offer_end`.
-fn offer_frames(plan: &SendPlan) -> Vec<Vec<u8>> {
+fn offer_frames(plan: &SendPlan, compression: bool) -> Vec<Vec<u8>> {
     let mut frames = Vec::new();
     let mut part: Vec<FileEntry> = Vec::new();
     let mut seq = 0u32;
     let encode = |seq: u32, files: Vec<FileEntry>| {
+        let z = (compression && seq == 0)
+            .then(|| COMPRESSION_NAME.to_string())
+            .into_iter()
+            .collect();
         Frame::Control(Control::OfferPart {
             v: FRAME_VERSION,
             seq,
             files,
+            z,
         })
         .encode()
     };

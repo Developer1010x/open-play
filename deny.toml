@@ -93,3 +93,6 @@ deny = [
 # Only crates.io. A git dependency can change without a version change.
 unknown-registry = "deny"
 unknown-git = "deny"
+# openpresser (Quick Send compression), pinned to one revision in Cargo.toml.
+# Remove this when it is published and becomes a crates.io version.
+allow-git = ["https://github.com/Developer1010x/open-presser"]

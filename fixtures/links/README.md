@@ -8,6 +8,7 @@ Test vectors for Shared Clipboard, Quick Send and Pick Up. Written by `links_fix
 | `files_frames.json` | Quick Send frames on the `files` channel: every control frame written, and decoding of good and bad frames with the error. |
 | `file_names.json` | `sanitize_file_name` cases and `QuickSend::offer` with the default limits. |
 | `files_transfer.json` | Whole transfers between a sender and a receiver, every frame both ways and the files saved, plus receiver scripts. |
+| `files_blocks.json` | Quick Send compression (`0x03`): the offer and accept that agree on it, one small block, and what a receiver does with it whole, damaged or unasked. Not replayed in Kotlin yet (B17). |
 | `pickup.json` | Pick Up: `validate_link` for many inputs, each accepted with its normalised form or refused with the error, and scripted runs of `LinkPrompt`. |
 
 The Rust test writes these files; never edit them by hand. Regenerate with:

@@ -9,6 +9,7 @@ Integration tests of `openplay-abilities`. The `*_fixtures.rs` files build the s
 | `consent.rs` | The ability consent rules, with the fake platform. |
 | `link.rs` | Pick Up: link validation and the one-at-a-time link prompt. |
 | `quick_send_transfer.rs` | Quick Send: both ends against each other with no network, and one end driven by hand with frames a well-behaved peer would not send. |
+| `quick_send_compression.rs` | Quick Send compression: agreeing on it, whole transfers both ways, and hand-made `0x03` frames. |
 | `shared_input.rs` | Shared Keyboard and Mouse: the pure logic with a fake injector and an injected clock. |
 | `shared_input_hygiene.rs` | A scan of the Shared Keyboard and Mouse source for text that must not be in it. |
 | `fixtures.rs` | Vectors in `fixtures/abilities/`: the grant and prompt rules. |

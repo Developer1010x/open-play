@@ -18,12 +18,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use openplay_abilities::quick_send::{
-    FailCode, Flush, Limits, Outbox, PlanError, SendPlan, Sender, SenderEvent, FILES_CHANNEL_LABEL,
+    FailCode, Flush, Limits, Outbox, PackedBlock, PlanError, SendPlan, Sender, SenderEvent,
+    FILES_CHANNEL_LABEL,
 };
 use openplay_pipeline::{DataChannel, DataChannelEvent, DataChannelEvents};
 use openplay_protocol::{AbilityAction, AbilityDenyReason, AbilityMessage, SignalingMessage};
 use tokio::sync::mpsc;
-use tokio::task::JoinHandle;
+use tokio::task::{JoinError, JoinHandle};
 use tracing::{info, warn};
 
 use crate::control::{CastControl, FileSend};
@@ -73,6 +74,9 @@ enum Stage {
         events: DataChannelEvents,
         files: usize,
         busy: bool,
+        /// The block being compressed, one at a time. Dropped with the
+        /// stage, so a result never reaches another transfer.
+        job: Option<JoinHandle<PackedBlock>>,
     },
     /// The receiver stopped files and is closing the channel. Only one end
     /// may start a close: two closes that cross can leave the channel half
@@ -100,6 +104,17 @@ impl Drop for StopOnDrop {
 pub(super) enum FileEvent {
     Planned(Result<SendPlan, PlanError>),
     Channel(Option<DataChannelEvent>),
+    Compressed(Result<PackedBlock, JoinError>),
+}
+
+/// Waits for the compression job, if there is one.
+async fn compressed(job: &mut Option<JoinHandle<PackedBlock>>) -> Result<PackedBlock, JoinError> {
+    let Some(task) = job else {
+        return std::future::pending().await;
+    };
+    let done = task.await;
+    *job = None;
+    done
 }
 
 /// The sending side of Quick Send for one session.
@@ -140,9 +155,13 @@ impl FileSender {
                 let planned = task.await.unwrap_or(Err(PlanError::Empty));
                 FileEvent::Planned(planned)
             }
-            Stage::Opening { events, .. }
-            | Stage::Running { events, .. }
-            | Stage::Ending { events, .. } => FileEvent::Channel(events.recv().await),
+            Stage::Running { events, job, .. } => tokio::select! {
+                event = events.recv() => FileEvent::Channel(event),
+                done = compressed(job) => FileEvent::Compressed(done),
+            },
+            Stage::Opening { events, .. } | Stage::Ending { events, .. } => {
+                FileEvent::Channel(events.recv().await)
+            }
             Stage::Idle | Stage::AwaitingGrant(_) => std::future::pending().await,
         }
     }
@@ -207,6 +226,18 @@ impl FileSender {
         webrtcbin: &gstreamer::Element,
     ) {
         match event {
+            FileEvent::Compressed(Ok(block)) => {
+                if let Stage::Running { sender, .. } = &mut self.stage {
+                    sender.block_ready(block);
+                    self.pump(control);
+                }
+            }
+            FileEvent::Compressed(Err(_)) => {
+                self.finish(
+                    control,
+                    "Compressing the files failed. Nothing more was sent.",
+                );
+            }
             FileEvent::Planned(Ok(plan)) => {
                 if self.granted {
                     self.stage = Stage::AwaitingGrant(plan);
@@ -378,13 +409,19 @@ impl FileSender {
                 self.label_wait = None;
                 info!(files, "The files channel is open; offering the files");
                 control.set_file_send(FileSend::WaitingForAccept);
+                let sender = if control.compresses_files() {
+                    Sender::compressing(plan)
+                } else {
+                    Sender::new(plan)
+                };
                 self.stage = Stage::Running {
-                    sender: Sender::new(plan),
+                    sender,
                     outbox: Outbox::new(),
                     channel,
                     events,
                     files,
                     busy: false,
+                    job: None,
                 };
                 self.pump(control);
             }
@@ -429,12 +466,19 @@ impl FileSender {
             outbox,
             channel,
             busy,
+            job,
             ..
         } = &mut self.stage
         else {
             return;
         };
         let flushed = outbox.pump_sender(sender, channel);
+        // Compression is CPU work: never on the task that pumps the channel.
+        if job.is_none() {
+            *job = sender
+                .take_block()
+                .map(|block| tokio::task::spawn_blocking(move || block.compress()));
+        }
         *busy = matches!(flushed, Ok(Flush::Busy));
         let (sent, total) = sender.progress();
         match flushed {
@@ -595,6 +639,7 @@ fn failure_text(code: FailCode) -> &'static str {
         }
         FailCode::Stalled => "The receiver stopped waiting for the files.",
         FailCode::Disk => "The receiver could not save a file. Its disk may be full.",
+        FailCode::BadCompressedBlock => "The receiver could not unpack a file.",
         FailCode::Protocol | FailCode::Other => {
             "The receiver stopped the transfer because of an error."
         }
@@ -613,7 +658,9 @@ mod tests {
     use gstreamer as gst;
     use gstreamer::prelude::*;
     use openplay_abilities::input::Millis;
-    use openplay_abilities::quick_send::{Limits, QuickSend, Receiver, ReceiverEvent};
+    use openplay_abilities::quick_send::{
+        Control, Frame, Limits, QuickSend, Receiver, ReceiverEvent,
+    };
     use openplay_abilities::{Abilities, Ability, Scope};
     use openplay_crypto::pairing::PairedStore;
     use openplay_pipeline::{
@@ -782,6 +829,294 @@ mod tests {
         timeout(DEADLINE, closing)
             .await
             .expect("the receiver's end of `files` never closed");
+    }
+
+    /// The same road with "Compress files while sending" on. With
+    /// `cancel_mid_block`, Cancel is pressed while a block is being
+    /// compressed. Returns how many `0x03` frames reached the receiver.
+    async fn send_compressed(cancel_mid_block: bool) -> usize {
+        let mut cast = connect().await;
+        let control = CastControl::new(None);
+        control.set_compress_files(true);
+        let (outgoing, _signaling) = mpsc::channel::<SignalingMessage>(8);
+        let mut files = FileSender::new(true, &control);
+        let (_source, paths, big) = files_to_send();
+        control.send_files(paths);
+        drive(
+            &mut files,
+            &control,
+            &outgoing,
+            cast.sender.webrtcbin(),
+            |_| control.file_send() == FileSend::AskingReceiver,
+        )
+        .await;
+        cast.files_allowed.store(true, Ordering::SeqCst);
+        files.on_ability(&AbilityAction::Grant, &control);
+
+        let downloads = tempfile::tempdir().unwrap();
+        let mut abilities =
+            Abilities::new(PairedStore::new(PathBuf::from("/nonexistent/paired.json")));
+        let prompt = abilities
+            .request("dev", "Laptop", Ability::Files, Scope::Session)
+            .unwrap()
+            .id();
+        abilities.decide(prompt, true);
+        let mut rules = QuickSend::new(Limits::default());
+        let mut receiver = Receiver::new(downloads.path(), "dev", "Laptop");
+        let mut reply_box = Outbox::new();
+        let mut channel: Option<OpenedChannel> = None;
+        let mut blocks = 0;
+        let mut cancelled = false;
+
+        drive(
+            &mut files,
+            &control,
+            &outgoing,
+            cast.sender.webrtcbin(),
+            |files| {
+                let compressing = matches!(files.stage, Stage::Running { job: Some(_), .. });
+                if cancel_mid_block && compressing && !cancelled {
+                    control.cancel_files();
+                    cancelled = true;
+                }
+                if channel.is_none() {
+                    channel = cast.incoming.try_recv().ok();
+                }
+                if let Some((data, events)) = &mut channel {
+                    while let Some(event) = events.try_recv() {
+                        let DataChannelEvent::Message(frame) = event else {
+                            continue;
+                        };
+                        blocks += usize::from(frame[0] == 0x03);
+                        match receiver.on_frame(&mut rules, &abilities, &frame, Millis(0)) {
+                            ReceiverEvent::Offer(_) => {
+                                receiver.decide(&mut rules, &abilities, true, Millis(0));
+                            }
+                            ReceiverEvent::Failed(code) => panic!("receiver: {code:?}"),
+                            _ => {}
+                        }
+                    }
+                    reply_box.flush_receiver(&mut receiver, data);
+                }
+                matches!(
+                    control.file_send(),
+                    FileSend::Sent { .. } | FileSend::NotSent(_)
+                )
+            },
+        )
+        .await;
+
+        if cancel_mid_block {
+            assert!(cancelled, "no block was ever being compressed");
+            assert!(matches!(control.file_send(), FileSend::NotSent(_)));
+            assert!(matches!(files.stage, Stage::Idle));
+        } else {
+            assert_eq!(control.file_send(), FileSend::Sent { files: 2 });
+            let saved = std::fs::read(downloads.path().join("Trip/big.bin")).unwrap();
+            assert!(saved == big, "the large file differs");
+        }
+        cast.sender.stop().ok();
+        cast.receiver.stop().ok();
+        blocks
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn with_the_setting_on_files_go_compressed() {
+        assert!(send_compressed(false).await > 0);
+    }
+
+    /// Cancel is acted on by `step`, which waits for nothing: the job's
+    /// handle is dropped with the stage, so its block has nowhere to go.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn cancel_while_a_block_is_compressed_ends_at_once_and_sends_no_block() {
+        assert_eq!(send_compressed(true).await, 0);
+    }
+
+    /// What the receiver does while Cancel is pressed here.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Peer {
+        /// It reads and confirms what arrives.
+        Answering,
+        /// It accepted, and has read nothing and said nothing since.
+        Silent,
+    }
+
+    /// Whether any file is left in `folder` or below it.
+    fn holds_a_file(folder: &std::path::Path) -> bool {
+        std::fs::read_dir(folder).unwrap().any(|entry| {
+            let path = entry.unwrap().path();
+            !path.is_dir() || holds_a_file(&path)
+        })
+    }
+
+    /// Cancel pressed here while file bytes are going out, over a real
+    /// channel. The transfer ends here within a second whatever the receiver
+    /// does; the receiver gets one `cancel` and nothing after it, also not a
+    /// block that was still being compressed; and it keeps no half file.
+    async fn cancel_while_sending(compress: bool, peer: Peer) {
+        let mut cast = connect().await;
+        let control = CastControl::new(None);
+        control.set_compress_files(compress);
+        let (outgoing, _signaling) = mpsc::channel::<SignalingMessage>(8);
+        let mut files = FileSender::new(true, &control);
+        // One large file: every byte that goes is a byte of a half file.
+        let (source, _, _) = files_to_send();
+        control.send_files(vec![source.path().join("Trip")]);
+        drive(
+            &mut files,
+            &control,
+            &outgoing,
+            cast.sender.webrtcbin(),
+            |_| control.file_send() == FileSend::AskingReceiver,
+        )
+        .await;
+        cast.files_allowed.store(true, Ordering::SeqCst);
+        files.on_ability(&AbilityAction::Grant, &control);
+
+        let downloads = tempfile::tempdir().unwrap();
+        let mut abilities =
+            Abilities::new(PairedStore::new(PathBuf::from("/nonexistent/paired.json")));
+        let prompt = abilities
+            .request("dev", "Laptop", Ability::Files, Scope::Session)
+            .unwrap()
+            .id();
+        abilities.decide(prompt, true);
+        let mut rules = QuickSend::new(Limits::default());
+        let mut receiver = Receiver::new(downloads.path(), "dev", "Laptop");
+        let mut reply_box = Outbox::new();
+        let mut channel: Option<OpenedChannel> = None;
+        let mut accepted: Option<Instant> = None;
+        let mut pressed: Option<Instant> = None;
+
+        // 1. The transfer runs until Cancel is pressed, and ends.
+        drive(
+            &mut files,
+            &control,
+            &outgoing,
+            cast.sender.webrtcbin(),
+            |files| {
+                // Over here: what is on its way is read below, in step 2.
+                if !control.file_send().is_active() {
+                    return true;
+                }
+                if channel.is_none() {
+                    channel = cast.incoming.try_recv().ok();
+                }
+                if let Some((data, events)) = &mut channel {
+                    while peer == Peer::Answering || accepted.is_none() {
+                        let Some(event) = events.try_recv() else {
+                            break;
+                        };
+                        let DataChannelEvent::Message(frame) = event else {
+                            continue;
+                        };
+                        match receiver.on_frame(&mut rules, &abilities, &frame, Millis(0)) {
+                            ReceiverEvent::Offer(_) => {
+                                receiver.decide(&mut rules, &abilities, true, Millis(0));
+                                accepted = Some(Instant::now());
+                            }
+                            ReceiverEvent::Nothing => {}
+                            other => panic!("receiver: {other:?}"),
+                        }
+                    }
+                    reply_box.flush_receiver(&mut receiver, data);
+                }
+                let compressing = matches!(files.stage, Stage::Running { job: Some(_), .. });
+                let press = match (control.file_send(), peer) {
+                    // Some of the file is confirmed, and more is on its way.
+                    (FileSend::Sending { sent, .. }, Peer::Answering) => {
+                        sent > 0 && compressing == compress
+                    }
+                    // Compressing its first block; or, sending plain, stuck
+                    // with a full window that nobody confirms.
+                    (FileSend::Sending { .. }, Peer::Silent) if compress => compressing,
+                    (FileSend::Sending { .. }, Peer::Silent) => {
+                        accepted.is_some_and(|at| at.elapsed() >= Duration::from_millis(300))
+                    }
+                    _ => false,
+                };
+                if press && pressed.is_none() {
+                    control.cancel_files();
+                    pressed = Some(Instant::now());
+                }
+                false
+            },
+        )
+        .await;
+        let took = pressed.expect("Cancel was never pressed").elapsed();
+        assert_eq!(control.file_send(), FileSend::NotSent("Cancelled.".into()));
+        assert!(matches!(files.stage, Stage::Idle));
+        assert!(took < Duration::from_secs(1), "Cancel took {took:?}");
+
+        // 2. The receiver reads what was sent, to the close. The sender is
+        //    driven on meanwhile, for longer than a block takes to compress.
+        let (data, mut events) = channel.take().expect("the receiver had `files`");
+        let mut cancels = 0;
+        let mut after_cancel = 0;
+        let mut told = false;
+        drive(
+            &mut files,
+            &control,
+            &outgoing,
+            cast.sender.webrtcbin(),
+            |_| {
+                let mut closed = false;
+                while let Some(event) = events.try_recv() {
+                    let frame = match event {
+                        DataChannelEvent::Message(frame) => frame,
+                        DataChannelEvent::Closed => {
+                            closed = true;
+                            continue;
+                        }
+                        _ => continue,
+                    };
+                    after_cancel += usize::from(cancels > 0);
+                    cancels += usize::from(matches!(
+                        Frame::decode(&frame),
+                        Ok(Frame::Control(Control::Cancel))
+                    ));
+                    match receiver.on_frame(&mut rules, &abilities, &frame, Millis(0)) {
+                        ReceiverEvent::Cancelled => told = true,
+                        ReceiverEvent::Nothing => {}
+                        other => panic!("receiver: {other:?}"),
+                    }
+                }
+                reply_box.flush_receiver(&mut receiver, &data);
+                closed
+            },
+        )
+        .await;
+        receiver.end(&mut rules);
+
+        assert_eq!(cancels, 1, "one `cancel` frame");
+        assert_eq!(after_cancel, 0, "nothing is sent after `cancel`");
+        assert!(told, "the receiver was not told");
+        assert!(!rules.is_busy(), "the receiver's slot is not free");
+        assert!(!holds_a_file(downloads.path()), "a half file was left");
+        assert!(matches!(files.stage, Stage::Idle));
+        assert_eq!(control.file_send(), FileSend::NotSent("Cancelled.".into()));
+        cast.sender.stop().ok();
+        cast.receiver.stop().ok();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn cancel_in_the_middle_of_a_compressed_file_sends_nothing_after_it() {
+        cancel_while_sending(true, Peer::Answering).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn cancel_in_the_middle_of_a_plain_file_sends_nothing_after_it() {
+        cancel_while_sending(false, Peer::Answering).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn cancel_while_compressing_does_not_wait_for_a_silent_receiver() {
+        cancel_while_sending(true, Peer::Silent).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn cancel_with_a_full_window_does_not_wait_for_a_silent_receiver() {
+        cancel_while_sending(false, Peer::Silent).await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

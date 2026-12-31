@@ -10,6 +10,9 @@
 //! A frame is at most [`MAX_FRAME_BYTES`] long, which is the most one data
 //! channel message may carry (`MAX_DATA_MESSAGE_BYTES` in `openplay-pipeline`).
 //!
+//! A third type, `0x03`, holds compressed file bytes and is read by
+//! `block.rs`, only after both ends agreed to it. Here it stays unknown.
+//!
 //! Anything this module cannot read is an error, and the caller closes the
 //! channel: an unknown type byte, an unknown control name, a body that is not
 //! what its type says. There is one exception. The reason in a `fail` from the
@@ -52,6 +55,8 @@ pub enum FrameError {
     BadControl,
     #[error("the frame format version is not supported")]
     Version,
+    #[error("a compressed block frame is not valid")]
+    BadBlock,
 }
 
 /// One frame, as read from or written to the channel.
@@ -134,12 +139,20 @@ pub enum Control {
         v: u32,
         seq: u32,
         files: Vec<FileEntry>,
+        /// The compressed formats the sender can write, in part 0 only.
+        /// Left out when it does not offer compression.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        z: Vec<String>,
     },
     /// Sender: the list is complete. `count` and `total` are checked against
     /// the parts that arrived.
     OfferEnd { count: u32, total: u64 },
     /// Receiver: a person accepted the offer. File bytes may follow now.
-    Accept,
+    /// `z` names the compressed format the sender may use, one it offered.
+    Accept {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        z: Option<String>,
+    },
     /// Receiver: a person declined. Nothing was written.
     Decline,
     /// Sender: data frames for file `index` follow.
@@ -166,7 +179,7 @@ impl Control {
         match self {
             Control::OfferPart { .. } => "offer_part",
             Control::OfferEnd { .. } => "offer_end",
-            Control::Accept => "accept",
+            Control::Accept { .. } => "accept",
             Control::Decline => "decline",
             Control::FileBegin { .. } => "file_begin",
             Control::FileEnd { .. } => "file_end",
@@ -207,6 +220,8 @@ pub enum FailCode {
     Disk,
     /// The sender broke the order of messages.
     Protocol,
+    /// A compressed block could not be restored.
+    BadCompressedBlock,
     /// A reason this build does not know, from a newer receiver.
     #[serde(other)]
     Other,
@@ -299,9 +314,13 @@ mod tests {
                     entry(&["a.txt"], 5, 0xab),
                     entry(&["Photos", "2026", "b.jpg"], 0, 0x00),
                 ],
+                z: Vec::new(),
             },
             Control::OfferEnd { count: 2, total: 5 },
-            Control::Accept,
+            Control::Accept { z: None },
+            Control::Accept {
+                z: Some("ppmo2".into()),
+            },
             Control::Decline,
             Control::FileBegin { index: 0 },
             Control::FileEnd { index: 0 },
@@ -332,7 +351,13 @@ mod tests {
         let json = |control: Control| {
             String::from_utf8(Frame::Control(control).encode().unwrap()[1..].to_vec()).unwrap()
         };
-        assert_eq!(json(Control::Accept), r#"{"t":"accept"}"#);
+        assert_eq!(json(Control::Accept { z: None }), r#"{"t":"accept"}"#);
+        assert_eq!(
+            json(Control::Accept {
+                z: Some("ppmo2".into())
+            }),
+            r#"{"t":"accept","z":"ppmo2"}"#
+        );
         assert_eq!(
             json(Control::FileBegin { index: 3 }),
             r#"{"t":"file_begin","index":3}"#
@@ -357,6 +382,7 @@ mod tests {
                 v: 1,
                 seq: 0,
                 files: vec![entry(&["Photos", "a.jpg"], 5, 0xab)],
+                z: Vec::new(),
             }),
             format!(
                 r#"{{"t":"offer_part","v":1,"seq":0,"files":[{{"path":["Photos","a.jpg"],"size":5,"sha256":"{digest}"}}]}}"#
@@ -395,6 +421,7 @@ mod tests {
             v: FRAME_VERSION,
             seq: 0,
             files,
+            z: Vec::new(),
         };
         assert_eq!(Frame::Control(part).encode(), Err(FrameError::TooLong));
     }
@@ -471,6 +498,7 @@ mod tests {
             v: FRAME_VERSION,
             seq: 0,
             files: vec![entry(&["secret-plans.txt"], 5, 0xab)],
+            z: Vec::new(),
         };
         let shown = format!(
             "{:?} {:?} {:?} {:?}",
