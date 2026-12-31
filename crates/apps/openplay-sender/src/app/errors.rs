@@ -211,6 +211,13 @@ static TABLE: &[Row] = &[
         "No screen was chosen, so nothing was shared.",
         "Share again and choose what to share.",
     ),
+    // Before "Capture failed": this is not about the permission.
+    row(
+        "cannot make an extra screen",
+        "This Mac could not make the extra screen for Second Screen.",
+        "Switch Second Screen off under More options, then share again. A macOS update may \
+         have taken away what it needs.",
+    ),
     row(
         "Capture failed",
         "OpenPlay could not take the picture of this screen.",
@@ -784,7 +791,7 @@ mod tests {
     use super::*;
 
     /// The sources whose texts end up in this window.
-    const SOURCES: [&str; 26] = [
+    const SOURCES: [&str; 27] = [
         include_str!("add_dialog.rs"),
         include_str!("casts.rs"),
         include_str!("clipboard.rs"),
@@ -805,6 +812,7 @@ mod tests {
         include_str!("../casting/openplay/session.rs"),
         // Other crates whose texts a cast passes on.
         include_str!("../../../../media/openplay-capture/src/lib.rs"),
+        include_str!("../../../../media/openplay-capture/src/virtual_display.rs"),
         include_str!("../../../../media/openplay-pipeline/src/lib.rs"),
         include_str!("../../../../media/openplay-pipeline/src/webrtc.rs"),
         include_str!("../../../../protocols/openplay-airplay/src/lib.rs"),

@@ -36,8 +36,10 @@ cannot be used:
 - Quality presets: Automatic, Smooth, Balanced, Sharp, Save data (720p, 20 fps, 2 Mbps)
 - "Sound Only" (Linux; OpenPlay and AirPlay): sends the computer's sound, not
   the screen
-- "Second Screen" (Linux, OpenPlay only): an extra screen on the receiver;
-  never tried with a real cast
+- "Second Screen" (Linux, and EXPERIMENTAL on a Mac; OpenPlay only): an extra
+  screen on the receiver. On a Mac the display is made with classes Apple
+  does not document, in the size picked (1920 x 1080 for "Automatic"), and is
+  removed when the cast is over; never cast to a receiver from a Mac
 - "Send files..." and "Send a folder..." (Quick Send) with nothing shared
 - "Stop by itself after a time" (off by default, so casts have no time limit)
 - "Compress files while sending" (off by default, `compress_files`): Quick Send offers the receiver compressed files ([design](../../../docs/quick-send-compression.md)).

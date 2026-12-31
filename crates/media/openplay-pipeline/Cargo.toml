@@ -33,3 +33,8 @@ serde_json = { workspace = true }
 # examples/cast_to_android.rs: the sender's handshake over real TLS signaling.
 openplay-signaling = { workspace = true }
 url = { workspace = true }
+
+# The by-hand test of a "Second Screen" on a Mac makes the extra display
+# with the capture crate, then captures it (src/encoder.rs).
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+openplay-capture = { workspace = true }

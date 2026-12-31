@@ -25,3 +25,8 @@ tempfile = "3"
 # Win32 display metrics (GetSystemMetrics) — Windows only
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { workspace = true }
+
+# Objective-C messages to the classes that make the extra display of a
+# "Second Screen" (src/virtual_display.rs) — macOS only. Already in the tree.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { workspace = true }

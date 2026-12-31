@@ -118,6 +118,10 @@ impl ScreenSize {
     }
 }
 
+/// Said under "Second Screen" on a Mac, whether it is ticked or not.
+const SECOND_SCREEN_ON_A_MAC: &str = "Experimental on a Mac: uses a part of macOS that Apple \
+    does not document, and may stop working after a macOS update.";
+
 /// A box to tick, and under it a line of text: what it does. One that cannot be
 /// used now has no box, and the line says why. Text and not a hint on hover, since
 /// a finger cannot hover.
@@ -213,8 +217,9 @@ impl SenderApp {
             "Sound Only",
             "Send this computer's sound and not its screen.",
         );
-        let why = if !linux {
-            Some("Works only from a Linux computer so far.")
+        let mac = cfg!(target_os = "macos");
+        let why = if !(linux || mac) {
+            Some("Works from a Linux computer or a Mac so far.")
         } else if !openplay {
             Some("Only to a device with OpenPlay.")
         } else if self.sound_only {
@@ -227,9 +232,16 @@ impl SenderApp {
             why,
             &mut self.second_screen,
             "Second Screen",
-            "Show an extra, empty screen there instead of a copy of this one. Works on \
-             desktops that can make one, such as GNOME.",
+            if mac {
+                "Show an extra, empty screen there instead of a copy of this one."
+            } else {
+                "Show an extra, empty screen there instead of a copy of this one. Works on \
+                 desktops that can make one, such as GNOME."
+            },
         );
+        if mac {
+            remark(ui, SECOND_SCREEN_ON_A_MAC);
+        }
         if self.second_screen && why.is_none() {
             ui.label("Size of the extra screen");
             ui.horizontal_wrapped(|ui| {
@@ -242,6 +254,9 @@ impl SenderApp {
                 "Choose the size of the other screen, and the picture is sharp there. It \
                  shows its size under Second Screen in its controls.",
             );
+            if mac {
+                remark(ui, "On a Mac, Automatic is 1920 x 1080.");
+            }
         }
         ui.separator();
 

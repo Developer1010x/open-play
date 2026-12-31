@@ -1,8 +1,9 @@
 # Roadmap
 
 Mostly planned, **not built**. "Second Screen" is partly built: capture of a
-virtual monitor and a sender option exist on Linux (GNOME) for OpenPlay
-receivers, and it has never been tried with a real cast.
+virtual monitor and a sender option exist on Linux (GNOME) and, EXPERIMENTAL,
+on a Mac, for OpenPlay receivers. From Linux one hand run to an Android tablet
+is on record; from a Mac no cast has been made.
 
 ## Sound Only
 
@@ -12,7 +13,10 @@ without a video track, and the receiver a page without video.
 ## Second Screen
 
 Use another computer as an extra display, not a mirror. It needs a virtual
-monitor from the desktop (compositor specific), which is the hard part.
+monitor from the desktop (compositor specific), which is the hard part. A Mac
+has one only through classes Apple does not document (`CGVirtualDisplay`,
+used by `openplay-capture/src/virtual_display.rs`); Windows would need a
+display driver and has none.
 Remote input must wait till it has its own permission.
 
 ## Shared Keyboard and Mouse
@@ -41,7 +45,7 @@ Control, Continuity); they are trademarks.
 
 | OpenPlay name | Does what | Mac name it matches | State |
 |---|---|---|---|
-| Second Screen | Use another device as an extra monitor | Sidecar | Capture and sender option built (Linux, GNOME); not tried with a real cast |
+| Second Screen | Use another device as an extra monitor | Sidecar | Capture and sender option built (Linux with GNOME; a Mac, experimental, through private Apple classes); from a Mac never cast to a receiver |
 | Shared Keyboard and Mouse | One mouse and keyboard across two computers | Universal Control | Planned (section above) |
 | Shared Clipboard | Copy on one device, paste on the other | Universal Clipboard | Planned |
 | Quick Send | Send files and folders to a nearby device | AirDrop | Planned |
