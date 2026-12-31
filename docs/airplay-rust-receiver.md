@@ -334,7 +334,7 @@ the software one, and with both refusing it says undecodable.
 ### Slice 8: wiring into openplay-receiver (23 Dec 2026)
 
 `crates/apps/openplay-receiver/src/airplay_rx.rs` and
-`src/window/apple_rx.rs`. A second switch on the waiting page, "Receive from
+`src/window/apple_rx.rs`. A second switch under "More" on the waiting page, "Receive from
 iPhone, iPad or Mac with OpenPlay's own receiver (beta)", off at every start,
 on every platform. The UxPlay switch (Linux) stays the default; only one of
 the two can be on. On: the control port is 7000, or any free port if 7000 is
@@ -466,7 +466,7 @@ Wi-Fi as the iPhone, with TCP 7000 (or the port the switch shows) and mDNS
 
 1. `cargo run -p openplay-receiver` (or the PC app's Receive page). On Linux,
    leave the UxPlay switch off.
-2. Tick "Receive from iPhone, iPad or Mac with OpenPlay's own receiver
+2. Open **More** and tick "Receive from iPhone, iPad or Mac with OpenPlay's own receiver
    (beta)". The text under it names the port.
 3. On the iPhone: Control Centre, Screen Mirroring, the receiver's name.
 4. Press Allow on the receiver, then type the 4-digit code it shows into the

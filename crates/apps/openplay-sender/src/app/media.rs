@@ -8,14 +8,12 @@ use std::path::PathBuf;
 use std::sync::mpsc as std_mpsc;
 use std::time::Duration;
 
-use egui::{Color32, RichText};
+use egui::RichText;
 use openplay_dlna::{mime_for_path, Command, MediaSession, Phase, Renderer};
 use openplay_ui as theme;
 
-use super::SenderApp;
+use super::{errors, SenderApp};
 
-const BADGE: &str = "TV (media)";
-const BADGE_COLOUR: Color32 = Color32::from_rgb(190, 120, 255);
 /// How long each SSDP search listens, and how often one runs.
 const SEARCH_WAIT: Duration = Duration::from_secs(3);
 const SEARCH_EVERY: Duration = Duration::from_secs(30);
@@ -27,7 +25,7 @@ pub(super) struct MediaState {
     /// UDN of the TV whose controls are open.
     open: Option<String>,
     path_input: String,
-    error: Option<String>,
+    error: Option<&'static str>,
     /// The file playing now, and on which TV (by UDN).
     session: Option<(String, MediaSession)>,
 }
@@ -36,6 +34,7 @@ impl MediaState {
     /// Starts searching for renderers in the background, every 30 seconds.
     pub(super) fn start(rt: &tokio::runtime::Runtime) -> Self {
         let (tx, found_rx) = std_mpsc::channel();
+        let state = Self::with(Vec::new(), found_rx);
         rt.spawn(async move {
             loop {
                 let found = openplay_dlna::discover_renderers(SEARCH_WAIT).await;
@@ -45,8 +44,16 @@ impl MediaState {
                 tokio::time::sleep(SEARCH_EVERY).await;
             }
         });
+        state
+    }
+
+    /// With these TVs, and whatever comes later on `found_rx`.
+    pub(super) fn with(
+        renderers: Vec<Renderer>,
+        found_rx: std_mpsc::Receiver<Vec<Renderer>>,
+    ) -> Self {
         Self {
-            renderers: Vec::new(),
+            renderers,
             found_rx,
             open: None,
             path_input: String::new(),
@@ -95,19 +102,13 @@ impl SenderApp {
                     ui.set_width(ui.available_width());
                     // Only the name line toggles the row; a click on the whole
                     // frame would also swallow clicks on the buttons inside it.
-                    let header = ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 2.0;
-                            ui.label(RichText::new(&renderer.name).strong());
-                            ui.label(
-                                RichText::new("Plays a video or music file")
-                                    .small()
-                                    .color(theme::MUTED),
-                            );
-                        });
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            theme::badge(ui, BADGE, BADGE_COLOUR);
-                        });
+                    let header = ui.vertical(|ui| {
+                        ui.set_width(ui.available_width());
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.label(RichText::new(&renderer.name).size(18.0).strong());
+                        ui.label(
+                            RichText::new("TV: plays a video or music file").color(theme::MUTED),
+                        );
                     });
                     // Its own id, as for a receiver's row, to keep the focus.
                     let id = header.response.id.with("toggle");
@@ -159,14 +160,14 @@ fn controls(
     renderer: &Renderer,
     rt: &tokio::runtime::Handle,
     path_input: &mut String,
-    error: &mut Option<String>,
+    error: &mut Option<&'static str>,
     session: &mut Option<(String, MediaSession)>,
 ) {
     let mut close = false;
     if let Some((udn, s)) = session.as_ref() {
         if *udn == renderer.udn {
             let phase = s.phase();
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(phase_text(&phase));
                 if phase.is_over() {
                     close = ui.button("Close").clicked();
@@ -197,14 +198,15 @@ fn controls(
         }
     }
 
-    ui.label(RichText::new("File to play (type a path, or drop a file here)").small());
-    ui.add(egui::TextEdit::singleline(path_input).desired_width(f32::INFINITY));
+    let label = ui.label("File to play. Drop it on this window, or type where it is:");
+    ui.add(egui::TextEdit::singleline(path_input).desired_width(f32::INFINITY))
+        .labelled_by(label.id);
     if ui.button("Play a file…").clicked() {
         let path = PathBuf::from(path_input.trim());
         if !path.is_file() {
-            *error = Some("That file does not exist.".into());
+            *error = Some("That file does not exist.");
         } else if mime_for_path(&path).is_none() {
-            *error = Some("That is not a video, music or picture file this can send.".into());
+            *error = Some("That is not a video, music or picture file this can send.");
         } else {
             *error = None;
             let s = MediaSession::spawn(rt, renderer.clone(), path);
@@ -212,7 +214,7 @@ fn controls(
         }
     }
     if let Some(e) = error {
-        ui.label(RichText::new(e.as_str()).color(theme::DANGER));
+        ui.label(RichText::new(errors::line(e)).color(theme::DANGER));
     }
 }
 
@@ -223,6 +225,6 @@ fn phase_text(phase: &Phase) -> String {
         Phase::Playing => "Playing".into(),
         Phase::Paused => "Paused".into(),
         Phase::Ended(why) => why.clone(),
-        Phase::Failed(why) => format!("Could not play: {why}"),
+        Phase::Failed(why) => errors::line(why),
     }
 }

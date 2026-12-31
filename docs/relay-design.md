@@ -480,7 +480,7 @@ HTTP proxy which it must use cannot connect.
 ## 20. Reach in the apps, as built
 
 **Receiver** (`crates/apps/openplay-receiver/src/net/reach.rs`, `window/reach.rs`).
-Off at every start. The button on the waiting page opens the notice of section 9
+Off at every start. The button under "More" on the waiting page opens the notice of section 9
 with two empty fields, relay and STUN server; `reach_relay` and
 `reach_stun_server` in `config.toml` only fill them in. It is not offered in room
 mode, where a passer-by could press it.
@@ -521,7 +521,7 @@ mode, where a passer-by could press it.
   through the relay carries on, and the window says so.
 
 **Sender** (`crates/apps/openplay-sender/src/casting/openplay/reach.rs`,
-`app/reach_dialog.rs`). "Reach ID..." asks for the ID, the relay and optionally a
+`app/reach_dialog.rs`). "Not listed?", "On another network" asks for the ID, the relay and optionally a
 STUN server, and casts once. A typing mistake is found before anything is sent.
 
 - `CastRoute::Reach` is a type of its own, made only from typed text. It has no

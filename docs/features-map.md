@@ -242,7 +242,7 @@ is selected (also OpenPlay, see below; disabled elsewhere, with a hover text).
 **To OpenPlay receivers: built, tier-2 tested, never tried between two
 machines.** Linux sender only. The **Sound Only** checkbox (the same one, now
 named exactly "Sound Only") is enabled for AirPlay and OpenPlay receivers; for
-OpenPlay it forces "Share computer sound" on and ignores Second Screen, crop and
+OpenPlay it forces "Share sound too" on and ignores Second Screen, crop and
 quality. It is disabled for Miracast and off Linux (the CLI-level start reports
 "Sound Only needs Linux").
 
@@ -251,7 +251,7 @@ quality. It is disabled for Miracast and off Linux (the CLI-level start reports
   portal, no encoder probe), so its SDP offer has an `m=audio` line and no
   `m=video` line. The receiver reads that (`offer_has_video` in
   `net/session.rs`) and shows a "Sound Only" card on the tile: sender name,
-  volume slider, Mute, Disconnect. It needed no `PROTOCOL_VERSION` change, and the sender
+  volume slider, Mute, Stop. It needed no `PROTOCOL_VERSION` change, and the sender
   still advertises `video_codecs: ["h264"]` plus `audio_codecs: ["opus"]`, so
   the receiver's gate is untouched.
 - **Consent is unchanged:** Allow, then the 6-digit code (or the remembered
@@ -313,7 +313,7 @@ The same OpenPlay session carried across the internet.
 - **R1** — the receiver side is **built**: it detects a VPN address
   (Tailscale CGNAT `100.64.0.0/10`, or a `tailscale*`/`tun*`/`wg*`/`utun*`/`zt*`
   interface) in `crates/apps/openplay-receiver/src/window/netaddr.rs` and shows
-  it on the waiting page (`window/waiting.rs`). Not confirmed across real
+  it on the waiting page, under "Not listed there?" (`window/waiting.rs`). Not confirmed across real
   networks. Still to do: label a VPN-reached receiver in
   `crates/apps/openplay-sender`. See [reach.md](reach.md).
 - **R2** is **built, EXPERIMENTAL**, and never tried between two networks:
@@ -428,7 +428,7 @@ a real cast from the command line has not.
   `start_*_cast` functions and `CastControl` as the window. The security rules
   hold unchanged: a discovered OpenPlay receiver is pinned to its published
   fingerprint and refused without one; one given by address is unpinned and
-  relies on the 6-digit code, the same as "Add receiver"; Allow is still
+  relies on the 6-digit code, the same as "Not listed?"; Allow is still
   pressed on the receiver.
 - **Not yet:** `openplay stop` (needs a way to reach a running instance),
   Wi-Fi Direct Miracast (the command line browses mDNS only), and the window's

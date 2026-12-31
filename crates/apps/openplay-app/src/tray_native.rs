@@ -21,7 +21,7 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 use openplay_ui::icon;
 
-use crate::tray_model::{
+use super::tray_model::{
     self, native_label, parse_menu_id, MenuEntry, MenuTable, TrayCommand, TrayLink, TrayState,
 };
 

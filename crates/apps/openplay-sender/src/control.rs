@@ -22,6 +22,16 @@ pub struct CastStats {
     pub round_trip_ms: Option<u64>,
 }
 
+impl CastStats {
+    /// What `encoder` says when no picture is sent.
+    pub(crate) const SOUND_ONLY: &'static str = "Sound only";
+
+    /// Whether only sound is sent, and no picture.
+    pub fn sound_only(&self) -> bool {
+        self.encoder == Self::SOUND_ONLY
+    }
+}
+
 #[derive(Debug, Default)]
 enum Code {
     #[default]
@@ -131,6 +141,8 @@ struct Live {
     files: Files,
     code: Code,
     stats: Option<CastStats>,
+    /// The screen or the sound went out at least once.
+    streaming: bool,
     limit: Option<Duration>,
     deadline: Option<Instant>,
     /// The cast goes through a relay, so what it carries crosses the internet.
@@ -208,6 +220,7 @@ impl CastControl {
     pub fn mark_streaming(&self) {
         let deadline = {
             let mut live = self.live();
+            live.streaming = true;
             let Some(limit) = live.limit else { return };
             if live.deadline.is_some() {
                 return;
@@ -229,6 +242,11 @@ impl CastControl {
                 std::thread::sleep(left.min(Duration::from_millis(250)));
             }
         });
+    }
+
+    /// Whether the screen or the sound has gone out, by [`Self::mark_streaming`].
+    pub fn is_streaming(&self) -> bool {
+        self.live().streaming
     }
 
     /// Time remaining, once the clock has started.

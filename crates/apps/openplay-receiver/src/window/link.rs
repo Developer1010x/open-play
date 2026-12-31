@@ -14,10 +14,18 @@ use openplay_abilities::{validate_link, Ability, MAX_LINK_CHARS};
 use openplay_signaling::ConnectionId;
 use openplay_ui as theme;
 
-use super::files::{question_window, two_buttons};
+use super::files::two_buttons;
+use super::page::{answer_size, answers, free_height, name_in_rows, question_window, sized};
 use super::question::Question;
 use super::ReceiverWindow;
 use crate::net::{LinkPeer, LinkShown, NetHandle, PhoneView};
+
+/// What `theme::show_link` says on the sender's page, in the same words (a test
+/// compares them). Here they stand outside everything that scrolls.
+const LOOK_ALIKE: &str = "This name has letters of other alphabets and may imitate \
+     another site. It is shown in its xn-- form.";
+const LOCAL: &str = "This address is on this computer or its own network, not on the internet.";
+const NOT_LOADED: &str = "Open hands it to this computer's browser. Nothing was loaded yet.";
 
 /// What is typed for each device and not sent yet.
 pub(super) type Drafts = HashMap<ConnectionId, String>;
@@ -34,33 +42,82 @@ impl ReceiverWindow {
             return;
         };
         if shown.offer.id == id {
-            question_window(ctx, "link-open", |ui| self.link_question(ui, shown));
+            let room = self.room.is_some();
+            question_window(ctx, "link-open", room, |ui| self.link_question(ui, shown));
         }
     }
 
     fn link_question(&mut self, ui: &mut egui::Ui, shown: &LinkShown) {
-        ui.label(RichText::new("Open this link?").size(22.0).strong());
-        ui.label(
-            RichText::new(format!(
-                "From {} (name chosen by the sender)",
-                shown.sender_name
-            ))
-            .color(theme::MUTED),
-        );
-        theme::show_link(
-            ui,
-            &theme::ShownLink {
-                host: &shown.offer.host,
-                url: &shown.offer.url,
-                look_alike: shown.offer.look_alike_warning,
-                local: shown.offer.local_network_warning,
-                via_internet: shown.via_internet,
-                height: ui.ctx().screen_rect().height(),
-            },
-        );
-        ui.add_space(4.0);
+        // The window's height in letters: a room's are larger.
+        let height = free_height(ui.ctx()) / sized(ui, 1.0);
+        // The smallest window, with the bar of a device in control over it.
+        let tight = height < 280.0;
+        let heading = sized(ui, if tight { 18.0 } else { 22.0 });
+        ui.label(RichText::new("Open this link?").size(heading).strong());
+        let small = |ui: &mut egui::Ui, text: &str, colour| {
+            ui.label(RichText::new(text).small().color(colour));
+        };
+        const FROM: &str = "From (name chosen by the sender):";
+        let name = &shown.sender_name;
+        if tight {
+            // The name last: it is what is cut when it is long.
+            let from = RichText::new(format!("{FROM} {name}")).small();
+            ui.add(egui::Label::new(from).truncate());
+        } else {
+            small(ui, FROM, theme::MUTED);
+            let rows = if height < 480.0 { 1 } else { 4 };
+            // Not in the colour of the host below it.
+            name_in_rows(ui, name, 18.0, theme::TEXT, rows);
+        }
+
+        let offer = &shown.offer;
+        let question = self.questions.number();
+        // Never cut short like a name: the end of a host says whose it is, so
+        // a long one is scrolled to its end.
+        let host = sized(ui, 24.0);
+        let line = ui.fonts(|f| f.row_height(&egui::FontId::proportional(host)));
+        egui::ScrollArea::vertical()
+            .id_salt(("link-host", question))
+            .auto_shrink([false, true])
+            .max_height(line * if tight { 1.0 } else { 2.0 })
+            .min_scrolled_height(line)
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                let text = RichText::new(&offer.host).size(host).strong();
+                ui.vertical_centered(|ui| ui.label(text.color(theme::ACCENT)));
+            });
+        for (said, warning) in [
+            (shown.via_internet, theme::RELAYED_CAST),
+            (offer.look_alike_warning, LOOK_ALIKE),
+            (offer.local_network_warning, LOCAL),
+        ] {
+            if said {
+                small(ui, warning, theme::WARNING);
+            }
+        }
+        let whole = |ui: &mut egui::Ui| {
+            ui.label(RichText::new(&offer.url).monospace());
+            small(ui, NOT_LOADED, theme::MUTED);
+        };
+        // The whole link scrolls in what the buttons leave, or with them.
+        let gaps = 2.0 * ui.spacing().item_spacing.y;
+        let left = ui.available_height() - answer_size(ui).y - gaps;
+        let apart = left >= 20.0;
+        if apart {
+            egui::ScrollArea::vertical()
+                .id_salt(("link-url", question))
+                .auto_shrink([false, true])
+                .max_height(left.min(sized(ui, 200.0)))
+                .min_scrolled_height(20.0)
+                .show(ui, |ui| ui.vertical_centered(whole));
+        }
         let armed = self.questions.armed(Instant::now());
-        let (open, dismiss) = two_buttons(ui, "Open", "Dismiss", armed);
+        let (open, dismiss) = answers(ui, |ui| {
+            if !apart {
+                whole(ui);
+            }
+            two_buttons(ui, "Open", "Dismiss", armed)
+        });
         if let Some(net) = &self.net {
             if open || dismiss {
                 net.answer_link(shown.connection, shown.offer.id, open);
@@ -313,6 +370,30 @@ mod tests {
             _ => false,
         });
         assert!(end_of_host, "the end of the host is out of view");
+    }
+
+    /// One device's page must not say less than the other's.
+    #[test]
+    fn the_warnings_are_those_of_the_senders_page() {
+        let ctx = egui::Context::default();
+        let texts = frame(&ctx, vec![], |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                theme::show_link(
+                    ui,
+                    &theme::ShownLink {
+                        host: "a.local",
+                        url: "https://a.local/",
+                        look_alike: true,
+                        local: true,
+                        via_internet: true,
+                        height: 800.0,
+                    },
+                );
+            });
+        });
+        for said in [theme::RELAYED_CAST, LOOK_ALIKE, LOCAL, NOT_LOADED] {
+            assert!(texts.iter().any(|(t, _)| t == said), "{said:?}: {texts:?}");
+        }
     }
 
     #[test]

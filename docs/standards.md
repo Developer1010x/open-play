@@ -8,7 +8,7 @@ What every change has to meet.
 |---|---|
 | RAM | 4 GB and above |
 | CPU / GPU | Hardware H.264 where present, x264 and `avdec_h264` otherwise |
-| Old or weak machine, slow Wi-Fi | Use the **Light** preset (720p, 20 fps, 2 Mbps) |
+| Old or weak machine, slow Wi-Fi | Use the **Save data** preset (720p, 20 fps, 2 Mbps) |
 | GStreamer | 1.22 or newer |
 | Rust | 1.88 or newer |
 | Linux desktop | XDG Desktop Portal and PipeWire. Old portals can share only full screens |

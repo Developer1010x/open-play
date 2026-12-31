@@ -114,8 +114,8 @@ find it without being told. AirPlay uses 7000 and Miracast RTSP uses 7236;
 neither is configurable here. Port 0 is rejected — it means "any free port" to
 the OS, which makes a receiver effectively undiscoverable.
 
-**`max_bitrate_kbps` and `framerate`** are what the sender's "My config" quality
-preset uses. The other presets (Light, Low latency, Balanced, Sharp) use their
+**`max_bitrate_kbps` and `framerate`** are what the sender's "Automatic" quality
+preset uses. The other presets (Smooth, Balanced, Sharp, Save data) use their
 own values for that cast. Both keys are also read on the receiver of an OpenPlay
 session, but only the sender's values actually take effect. The receiver caps the
 sender's requested framerate at its own and returns both in `NegotiatedParams`;
@@ -133,6 +133,11 @@ or its driver, not in OpenPlay's pipeline construction.
 
 **`reduce_motion`** turns off the opening animation and egui's own small
 movements. The desktop's reduced-motion setting is not read yet.
+
+**The text size and the page last open** are not in `config.toml`. The window keeps
+them by itself in a file beside it with `.window` in its name (`config.window.toml`).
+Deleting that file, or damaging it, only brings back the normal size and the first
+page.
 
 **`icon_colour`** chooses one of the seven pictures in `data/icons/variants/`.
 It changes the picture in the window, the opening animation, the window icon
@@ -276,7 +281,7 @@ normal user profile limits to the user, SYSTEM and Administrators (see
 The last two are in the folder that stays on this computer. It is the same one
 on Linux and macOS; on Windows it is `%LOCALAPPDATA%\openplay\OpenPlay\data\`.
 
-To forget remembered devices, use **Forget remembered devices** on the receiver,
+To forget remembered devices, use **More**, **Forget remembered devices** on the receiver,
 or delete the paired file. The next cast will ask for a code again.
 
 If you delete the certificate, the receiver makes a new one with a new

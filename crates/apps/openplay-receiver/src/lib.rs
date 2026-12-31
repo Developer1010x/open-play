@@ -31,4 +31,6 @@ pub use captions_whisper::WhisperProvider;
 pub use net::probe;
 pub use net::{start, NetHandle, ReachSettings, ReachView};
 pub use openplay_signaling::ConnectionId;
+#[cfg(feature = "probe")]
+pub use window::scenes;
 pub use window::ReceiverWindow;

@@ -129,7 +129,7 @@ pub fn run(command: Command, config: AppConfig) -> anyhow::Result<()> {
             Ok(())
         }
         Command::Cast(args) => cast(&rt, &config, args),
-        Command::View(args) => crate::remote_view::run_window(args.address, args.allow_no_password),
+        Command::View(args) => super::remote_view::run_window(args.address, args.allow_no_password),
     }
 }
 
