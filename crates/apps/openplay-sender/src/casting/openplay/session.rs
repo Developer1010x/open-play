@@ -82,6 +82,14 @@ pub(super) async fn run_openplay_pipeline(
             preferred_size = ?capture_config.preferred_size,
             "Picture fitted to the receiver's screen"
         );
+    } else if !settings.second_screen {
+        // A desktop receiver does not say its screen. A whole Retina screen
+        // sent as it is (3420x2224) came out green on a laptop.
+        capture_config.fit_unsaid_screen();
+        info!(
+            max_height = ?capture_config.max_height,
+            "The receiver did not say its screen; picture kept within 1920x1080"
+        );
     }
 
     // Use the GPU only now, after we are let in. Sound Only never does, and
