@@ -3,7 +3,7 @@
   "id": "org.openplay.quick-send",
   "name": "OpenPlay Quick Send",
   "description": "Shows the OpenPlay receivers on your network as devices and passes files on to them through the OpenPlay app of this PC. OpenPlay asks you before each send.",
-  "version": "0.3.0",
+  "version": "1.0.0",
   "kind": "transport",
   "category": "protocol",
   "minNekodrop": "2.8.0",

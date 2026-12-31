@@ -57,7 +57,7 @@ body:
     attributes:
       label: OpenPlay version
       description: "Output of `openplay --version`, or the commit (`git rev-parse --short HEAD`) if you built it yourself."
-      placeholder: "0.3.0-beta, or commit 400852c"
+      placeholder: "1.0.0, or commit 400852c"
     validations:
       required: true
 

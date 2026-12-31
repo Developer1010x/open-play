@@ -11,6 +11,8 @@ line as something a person who does not read the code can understand.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-31
+
 Everything below is on `master` and is **not in any release yet**. When the
 version is chosen, move these lines under `## [x.y.z] - date` (see
 `docs/releasing.md`).
