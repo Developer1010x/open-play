@@ -94,6 +94,28 @@ An Android file whose name ends in `-debug.apk` is signed with a throwaway key. 
 
 The Flatpak and the Windows installer are new and have been tried very little. [Tell us what you find](https://github.com/Developer1010x/open-play/issues/new/choose).
 
+### The first start on macOS and Windows
+
+> The macOS and Windows builds are not signed with a paid certificate yet, so each system warns you the first time. The app is fine — the warning is the operating system doing its job with any unsigned binary. Continue only if the file came from the release page above.
+
+**macOS** shows: *"Apple could not verify 'OpenPlay.app' is free of malware that may harm your Mac or compromise your privacy."* This is the standard Gatekeeper dialog for unsigned apps. To get past it:
+
+1. Drag OpenPlay to Applications, then double-click it. The warning appears — press **Done** (do not press Move to Trash).
+2. Open **System Settings → Privacy & Security**, scroll to Security, press **Open Anyway** beside the line about OpenPlay, and confirm with your password. The button is there only after the first blocked start.
+3. Double-click OpenPlay again. The warning now has an **Open** button — press it. macOS remembers the choice from then on.
+
+Or, one line in Terminal after dragging to Applications:
+
+```sh
+xattr -cr /Applications/OpenPlay.app && open /Applications/OpenPlay.app
+```
+
+**Windows** may say *"Windows protected your PC"*. Choose **More info**, then **Run anyway**. In the installer, leave the firewall box ticked if this computer will receive. "Only for me" cannot set the firewall.
+
+**Linux** (`.deb`, `.flatpak`, tarball) shows no such warning and needs no step.
+
+**Android**: the APK is signed with a throwaway debug key, so Android warns about an unknown source. Open the file and allow your browser or file app to install apps when Android asks.
+
 ### Check the file
 
 `SHA256SUMS`, on the same page, tells whether your file arrived whole. Put it in the same folder as your file, and open a terminal there.
@@ -105,13 +127,6 @@ The Flatpak and the Windows installer are new and have been tried very little. [
 - **Windows** (PowerShell): `Get-FileHash .\OpenPlay-<version>-windows-x64-setup.exe -Algorithm SHA256`
 
   The long number must be the one beside that name in `SHA256SUMS`. Capital and small letters do not matter.
-
-### The first start on macOS and Windows
-
-The files are not signed with a paid certificate, so both systems warn you. Continue only if the file came from the release page above.
-
-- **macOS** blocks the first start. Open **System Settings > Privacy & Security**, scroll to Security, press **Open Anyway** beside the line about OpenPlay, and confirm with your password. The button is there only after the first blocked start. To do the same in Terminal: `xattr -dr com.apple.quarantine /Applications/OpenPlay.app`
-- **Windows** may say "Windows protected your PC". Choose **More info**, then **Run anyway**. In the installer, leave the firewall box ticked if this computer will receive. "Only for me" cannot set the firewall.
 
 ## Quick start
 
