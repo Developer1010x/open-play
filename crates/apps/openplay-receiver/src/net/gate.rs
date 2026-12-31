@@ -211,7 +211,7 @@ impl SessionLoop {
         };
 
         if !decision.accept {
-            info!(sender = %pending.display_name, "User denied the cast");
+            info!(sender = %pending.display_name, "{}", denied_words(pending.files_only));
             self.reject(connection, RejectReason::Denied);
             return;
         }
@@ -488,5 +488,15 @@ impl SessionLoop {
         });
         self.reset_status();
         self.publish();
+    }
+}
+
+/// The log line for a request the person refused. A request for files only
+/// is not a cast, and is not called one.
+pub(super) fn denied_words(files_only: bool) -> &'static str {
+    if files_only {
+        "User refused the request to send files"
+    } else {
+        "User denied the cast"
     }
 }

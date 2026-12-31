@@ -628,6 +628,8 @@ impl Transfer {
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
         loop {
+            // Whether this end, and not the sender, is ending the transfer now.
+            let mut ended_here = false;
             let event = tokio::select! {
                 frame = frames.next() => match frame {
                     // The transfer is over and the sender is about to close
@@ -676,12 +678,17 @@ impl Transfer {
                                 "The files were accepted"
                             );
                             self.show(TransferStage::Receiving { written: 0, total });
+                        } else if !allow {
+                            info!("{}", Unfinished::DeclinedHere.words());
+                            ended_here = true;
                         }
                         event
                     }
                     // Cancel on a transfer that is already over changes nothing.
                     Some(TransferCommand::Cancel) if receiver.is_over() => None,
                     Some(TransferCommand::Cancel) => {
+                        info!("{}", Unfinished::CancelledHere.words());
+                        ended_here = true;
                         self.with_transfers(|transfers| receiver.cancel(transfers));
                         Some(ReceiverEvent::Cancelled)
                     }
@@ -725,6 +732,9 @@ impl Transfer {
                 }
                 Some(ReceiverEvent::Cancelled) => {
                     // Declined here, or cancelled on either device.
+                    if !ended_here {
+                        info!("{}", Unfinished::CancelledBySender.words());
+                    }
                     if receiver.written() > 0 {
                         self.show(TransferStage::Ended {
                             text: "Cancelled. Files that had fully arrived are kept.".into(),
@@ -793,11 +803,41 @@ impl Transfer {
     fn end(&self, receiver: &mut Receiver, text: &str) {
         let was_running = !receiver.is_over();
         let had_bytes = receiver.written() > 0;
+        if was_running {
+            // `text` is a fixed sentence of this file: no file name.
+            info!(why = text, had_bytes, "{}", Unfinished::Interrupted.words());
+        }
         self.with_transfers(|transfers| receiver.end(transfers));
         if was_running && had_bytes {
             self.show(TransferStage::Ended { text: text.into() });
         } else {
             self.clear_offer();
+        }
+    }
+}
+
+/// A transfer that did not finish, for the log. A failed one is logged with
+/// its code where it fails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Unfinished {
+    /// The person here said no to the offered files.
+    DeclinedHere,
+    /// The person here pressed Cancel while files were arriving or offered.
+    CancelledHere,
+    /// The sender withdrew its files.
+    CancelledBySender,
+    /// The connection closed or the session was stopped before the end.
+    Interrupted,
+}
+
+impl Unfinished {
+    /// The log line. It never holds a file name or anything from a file.
+    pub(super) fn words(self) -> &'static str {
+        match self {
+            Self::DeclinedHere => "The offered files were declined here",
+            Self::CancelledHere => "The file transfer was cancelled here",
+            Self::CancelledBySender => "The sender cancelled the file transfer",
+            Self::Interrupted => "The file transfer was interrupted before all files arrived",
         }
     }
 }

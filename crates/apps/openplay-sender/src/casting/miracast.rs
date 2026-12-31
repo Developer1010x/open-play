@@ -138,7 +138,7 @@ async fn run_miracast_pipeline(
 async fn stream_until_done(session: &mut MiracastSession, control: &CastControl) -> Option<String> {
     loop {
         if control.is_stopped() {
-            info!("Miracast casting stopped by user");
+            info!(why = why_stopped(control), "Miracast cast is over");
             return None;
         }
         tokio::select! {

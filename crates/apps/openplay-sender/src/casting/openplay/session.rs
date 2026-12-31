@@ -465,7 +465,7 @@ async fn drive_session(
 
     loop {
         if control.is_stopped() {
-            info!("OpenPlay casting stopped by user");
+            info!(why = why_stopped(control), "OpenPlay cast is over");
             return Err(anyhow::anyhow!("Casting stopped by user"));
         }
         // Quick Send: take a new request or a Cancel, and send what can go now.
