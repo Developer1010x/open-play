@@ -1,94 +1,104 @@
 # OpenPlay documentation
 
-## What it is
-
-- **[REQUIREMENTS.md](REQUIREMENTS.md)** — purpose, users and requirements with
-  their implementation status
-- **[DESIGN.md](DESIGN.md)** — short design overview and the main trade-offs
-- **[standards.md](standards.md)** — standards
-- **[roadmap.md](roadmap.md)** — roadmap
-
-## Using it
-
-- **[install.md](install.md)** — prerequisites, building, running, and what
-  works on which platform
-- **[configuration.md](configuration.md)** — every `config.toml` key, its valid
-  range, CLI overrides, and logging
-- **[local-send.md](local-send.md)** — letting another program on the same
-  computer ask to Quick Send files: the switch, the question, the wire protocol
-  and what it cannot protect against
-- **[troubleshooting.md](troubleshooting.md)** — capture, encoder, discovery and
-  per-protocol failures, starting with the symptoms that are unimplemented
-  features rather than bugs
-- **[two-machine-test.md](two-machine-test.md)** — how to run one OpenPlay cast
-  between two Linux machines and report it (issue #55), with
-  `scripts/two-machine-test` for the environment and log summary
-
-## Working on it
-
-- **[architecture.md](architecture.md)** — crate graph, how the three casting
-  paths fit together, and the conventions that are easy to break by accident
-- **[protocols.md](protocols.md)** — Miracast RTSP M1–M7, the AirPlay handshake,
-  and the OpenPlay/WebRTC message set and state machines
-- **[crypto.md](crypto.md)** — what is fixed, what is not, and why the tests are
-  shaped the way they are. Read this before touching `openplay-airplay`
-- **[../AGENTS.md](../AGENTS.md)** — the workflow rules for people and AI tools, and
-  the grounding rules; points to `CLAUDE.md` for code quality
-- **[releasing.md](releasing.md)** — how a version gets out; **[qa/](qa/v0.2.0-go-no-go.md)** — the go/no-go sheet and the beta's feature labels (drafts); **[the 0.3.0-beta sheet](qa/v0.3.0-beta-go-no-go.md)**.
-- **[formats/README.md](formats/README.md)** — plan, test-report, go/no-go and PR shapes;
-  **[../.claude/agents/README.md](../.claude/agents/README.md)** — the agent set
-- **[contributing.md](contributing.md)** — the commands CI runs, platform
-  gating, and how to test crypto without fooling yourself
-- **[packaging.md](packaging.md)** — what lives in `data/` and `flatpak/`, and
-  the D-Bus setup Wi-Fi Direct needs
-
-- **[testing.md](testing.md)** — the four test tiers, the commands, and what has never been tried
-
-## Planned work
-
-- **[features-map.md](features-map.md)** — where each planned feature goes, what it must not touch, and how to change one crate without breaking the rest
-- **[reach.md](reach.md)** — casting across networks: over a VPN (the receiver shows its VPN address), or through a relay you run (EXPERIMENTAL)
-
-"Sound Only" casting to OpenPlay receivers is built and tested in-process on one machine (Linux sender), never tried between two machines; to AirPlay it is built and not tried on real hardware. "Second Screen" (extend the
-desktop) has capture and a sender option on Linux (GNOME) and, EXPERIMENTAL
-(private Apple classes), on a Mac; from a Mac it has never been cast to a
-receiver. See [roadmap.md](roadmap.md).
-
-- **[live-captions-design.md](live-captions-design.md)** — design for opt-in, on-device live captions of a cast's sound (issue #117). Partly built (`openplay-captions`), off by default, in no release build
-- **[airplay-receiver-design.md](airplay-receiver-design.md)** — the earlier
-  design for receiving AirPlay on Linux (iPhone or Mac casting *to* this
-  machine), kept for its protocol value. The receiver is now being built in Rust
-  (decision of 22 December 2026): see
-  [airplay-rust-receiver.md](airplay-rust-receiver.md)
-- **[relay-design.md](relay-design.md)** — design and threat model for the Reach relay (R2, card #99): a rendezvous server that forwards bytes it cannot read, and what was built. EXPERIMENTAL, never tried between two networks
-- **[vnc-design.md](vnc-design.md)** — design for viewing a VNC screen (and what
-  "a VNC server in the receiver" would and would not mean). Slices 0, 1 and 2a
-  (the `openplay-vnc` client core and the view-only Remote View window) are built,
-  tested in-process only and never against a real VNC server; the rest is design
-- **[android-receiver-design.md](android-receiver-design.md)** — design for an Android app that both receives (all devices, with a touch UI and touch sent back) and sends (phones and tablets only; boards are a receive-only build). The app is now under `android/` and is EXPERIMENTAL (see [its README](../android/README.md))
-
-## Start here
-
-Depending on what you are doing:
+Three groups: [using OpenPlay](#using-openplay), [working on
+OpenPlay](#working-on-openplay), and [design notes and
+records](#design-notes-and-records). The first two describe version 1.0.0. The
+third keeps what was planned, measured or tried at a date, and is not rewritten.
 
 | If you want to… | Read |
 |---|---|
-| Cast something | [install.md](install.md) |
-| Test a cast between two machines | [two-machine-test.md](two-machine-test.md) |
-| Work out why it will not cast | [troubleshooting.md](troubleshooting.md) |
-| Understand the codebase | [architecture.md](architecture.md) |
-| Implement a protocol feature | [protocols.md](protocols.md) |
-| Touch anything cryptographic | [crypto.md](crypto.md) |
-| Package it, or fix Wi-Fi Direct permissions | [packaging.md](packaging.md) |
-| Receive AirPlay on Linux | [airplay-rust-receiver.md](airplay-rust-receiver.md) |
+| Share a screen, sound or files | [user-guide.md](user-guide.md) |
+| Install it | [install.md](install.md) |
+| Find out why it does not connect or shows nothing | [troubleshooting.md](troubleshooting.md) |
+| Understand the code | [architecture.md](architecture.md) |
 | Send a pull request | [contributing.md](contributing.md) |
+| Package it, or cut a release | [packaging.md](packaging.md), [releasing.md](releasing.md) |
+| Touch anything cryptographic | [crypto.md](crypto.md) |
 
-The [README](../README.md) Status section is the authority on what currently
-works, and its Security model section is worth reading before you point a
-receiver at an untrusted network.
+**What works is said in one place:** the Status section of the
+[README](../README.md). *Built*
+means the code is there and tested in one process. *Tried* means a person ran it,
+and the text says on what. Read the README's
+[Security model](../README.md) before you use a receiver on a
+network you do not trust.
 
-Read every "works" here carefully. All three casting paths are now connected to
-the binaries, so the interesting distinction is no longer *wired* versus
-*unwired* but **wired versus verified** — and none of them has a confirmed
-success against the hardware or second machine it aims at. Where a claim rests
-only on an in-process test, these documents say so.
+## Using OpenPlay
+
+- **[user-guide.md](user-guide.md)**: every feature, step by step.
+- **[install.md](install.md)**: what to install on each system, building from
+  source, and what each system can do.
+- **[configuration.md](configuration.md)**: every `config.toml` key, the command
+  line options that override it, and logging.
+- **[troubleshooting.md](troubleshooting.md)**: capture, encoder, discovery and
+  per-protocol problems.
+- **[reach.md](reach.md)**: sharing between two networks, over a VPN or through a
+  relay you run (experimental).
+- **[local-send.md](local-send.md)**: letting another program on the same computer
+  ask to Quick Send files: the switch, the question, and the protocol.
+- **[two-machine-test.md](two-machine-test.md)**: how to try a cast between two
+  machines and report it.
+
+## Working on OpenPlay
+
+- **[contributing.md](contributing.md)**: setup, the commands, the CI jobs and the
+  conventions. Issues, pull requests and the rules for AI tools are in
+  [CONTRIBUTING.md](../CONTRIBUTING.md); the workflow is in
+  [AGENTS.md](../AGENTS.md).
+- **[standards.md](standards.md)**: what every change has to meet.
+- **[architecture.md](architecture.md)**: the crates, the casting paths, and the
+  patterns that are easy to break.
+- **[protocols.md](protocols.md)**: Miracast, AirPlay, and the OpenPlay messages
+  and data channels.
+- **[crypto.md](crypto.md)**: the certificate, the code, pairing with AirPlay
+  devices, and the dated FairPlay decisions.
+- **[testing.md](testing.md)**: the four test tiers and the commands.
+- **[features-map.md](features-map.md)**: for each feature, where its code lives,
+  what it must not touch, and what is proven.
+- **[packaging.md](packaging.md)**: the `.deb`, Flatpak, `.dmg` and Windows
+  installer, and the D-Bus setup of Wi-Fi Direct.
+- **[releasing.md](releasing.md)**: how a version gets out.
+- **[roadmap.md](roadmap.md)**: what is done, and what is open after 1.0.0.
+- **[REQUIREMENTS.md](REQUIREMENTS.md)**: purpose, users, and each requirement with
+  its state.
+- **[DESIGN.md](DESIGN.md)**: a one-page overview and the main trade-offs.
+- **[formats/](formats/README.md)**: the shape of a plan, a test report and a
+  go/no-go sheet.
+
+The Android app has its own guide: [android/README.md](../android/README.md).
+
+## Design notes and records
+
+Read the status line at the top of each file first. A note may describe parts that
+were built differently, or not at all.
+
+- **[airplay-rust-receiver.md](airplay-rust-receiver.md)**: OpenPlay's own AirPlay
+  receiver in Rust: the plan and the record of what is done.
+- **[airplay-receiver-design.md](airplay-receiver-design.md)**: the earlier design
+  for receiving AirPlay on Linux, kept for its protocol notes.
+- **[uxplay-wiring.md](uxplay-wiring.md)**: how the receiver starts the vendored
+  UxPlay, and the runs with an iPhone.
+- **[android-receiver-design.md](android-receiver-design.md)**: the design of the
+  Android phone and board apps.
+- **[browser-sender.md](browser-sender.md)**: presenting from a web browser. A
+  spike only, not built.
+- **[live-captions-design.md](live-captions-design.md)**: on-device captions of a
+  cast's sound. In no release build.
+- **[quick-send-design.md](quick-send-design.md)**: the frames and rules of Quick
+  Send.
+- **[quick-send-compression.md](quick-send-compression.md)**: sending files
+  compressed.
+- **[relay-design.md](relay-design.md)**: the Reach relay, its threat model, and
+  the limits as built.
+- **[shared-input-threat-model.md](shared-input-threat-model.md)**: the threats of
+  one device typing on another.
+- **[vnc-design.md](vnc-design.md)**: Remote view over VNC.
+- **[ci-image-switch.md](ci-image-switch.md)**: moving CI jobs to a prebuilt image.
+  Not applied.
+- **[restructure-plan.md](restructure-plan.md)**: the plan that gave the crates
+  their folders.
+- **[status-2026-12-23.md](status-2026-12-23.md)**: the state of the project on 23
+  December 2026.
+- **[qa/](qa/README.md)**: test plans, go/no-go sheets, the feature labels and the
+  regression list.
+- **[evidence/](evidence/README.md)**: logs and screenshots kept from real runs.
+- **[images/](images/README.md)**: the screenshots in the README.
