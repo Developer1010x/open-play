@@ -389,6 +389,71 @@ fn the_client_tells_a_false_server_nothing() {
     }
 }
 
+/// A server that proves the token and then never reads again.
+fn deaf_server(token: Token) -> (u16, std::thread::JoinHandle<TcpStream>) {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(PATIENCE)).unwrap();
+        let mut raw = Raw {
+            stream,
+            got: Vec::new(),
+        };
+        let hello = raw.line().unwrap();
+        let (ours, theirs) = (random_hex(), hello["nonce"].as_str().unwrap());
+        let proof = auth_proof(
+            token.expose(),
+            Side::Receiver,
+            &ours,
+            theirs,
+            &port.to_string(),
+        );
+        raw.tell(&json!({"hello": 1, "nonce": ours, "proof": proof}));
+        raw.line().unwrap();
+        // Kept open, and never read.
+        raw.stream
+    });
+    (port, server)
+}
+
+#[test]
+fn a_server_that_stops_reading_cannot_hold_the_client() {
+    // Hanging up is not kept waiting by a write that is stuck.
+    let token = Token::generate();
+    let (port, server) = deaf_server(token.clone());
+    let (writer, _reader) = client::connect(port, &token).unwrap();
+    let writer = std::sync::Arc::new(writer);
+    let stuck = {
+        let writer = std::sync::Arc::clone(&writer);
+        std::thread::spawn(move || while writer.data(1, 0, &[0; 65536]).is_ok() {})
+    };
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!stuck.is_finished(), "the write was not stuck");
+    let (done, hung_up) = std::sync::mpsc::channel();
+    {
+        let writer = std::sync::Arc::clone(&writer);
+        std::thread::spawn(move || {
+            writer.disconnect();
+            let _ = done.send(());
+        });
+    }
+    hung_up
+        .recv_timeout(Duration::from_secs(3))
+        .expect("disconnect waited for the stuck write");
+    drop(server.join().unwrap());
+    stuck.join().unwrap();
+
+    // And a write gives up by itself.
+    let (port, server) = deaf_server(token.clone());
+    let (writer, _reader) = client::connect_with(port, &token, Duration::from_millis(200)).unwrap();
+    let started = Instant::now();
+    while writer.data(1, 0, &[0; 65536]).is_ok() {
+        assert!(started.elapsed() < PATIENCE, "the write never gave up");
+    }
+    drop(server.join().unwrap());
+}
+
 #[test]
 fn a_slow_hello_is_cut_off() {
     let rig = rig_with(Timing {

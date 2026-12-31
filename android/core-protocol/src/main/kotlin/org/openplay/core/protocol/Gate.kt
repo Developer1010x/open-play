@@ -43,7 +43,7 @@ sealed interface GateStatus {
         val senderName: String,
         val connection: ConnectionId,
         val prompt: PromptId,
-        val viaRelay: Boolean = false,
+        val viaRelay: Boolean,
     ) : GateStatus
 
     /**
@@ -55,7 +55,7 @@ sealed interface GateStatus {
         val code: String,
         val connection: ConnectionId,
         val prompt: PromptId,
-        val viaRelay: Boolean = false,
+        val viaRelay: Boolean,
     ) : GateStatus {
         /** Never the code: a status written to a log or an exception must not give it away. */
         override fun toString() =

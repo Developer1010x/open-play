@@ -34,11 +34,11 @@ issues #184 A1, #185 A2, #186 A3, #187 A4).
 | `core-input` | Pure Kotlin/JVM, no Android classes (issue #199), depends on `core-abilities` and `core-links`. The phone's half of touch control: `SenderInput` ported from `input/sender.rs`, the host's limits (`InputLimits`, `checkButton`), `TouchTrackpad` (touches to relative motion, left click, long-press drag and two-finger scroll), and `TouchControl`, which releases everything on Stop, on revoke and when the link drops. Section "Touch control (core-input)" below. |
 | `core-camera` | Pure Kotlin/JVM, no Android classes (issue #191). Camera Link, the phone as the computer's webcam, ported from `crates/abilities/openplay-abilities/src/camera_link`: `StreamParams` with the same limits, `FrameQueue` and `Watchdog`, the computer's `CameraLink` session, and `CameraShare`, the phone's end, which opens the camera only after the computer's Allow and never sends a frame the computer would refuse. The camera is the `CameraCapture` interface. Section "Camera Link (core-camera)" below. |
 | `core-drawing` | Pure Kotlin/JVM, no library beyond the JDK (issue #193). Presenter drawing over the video, ported from the receiver window (`crates/apps/openplay-receiver/src/window/annotate.rs`, `annotate/tidy.rs`, `layout.rs`): `Board` (strokes per sender, the five pens, undo on any tile, clear, the stroke and point limits, the 1-pixel step), `Tidy` (a finished stroke snapped to a line, arrow, box or ellipse), `Mapping` (where the picture goes in a view, letterboxed on whole pixels, and a touch to 0..1 across the picture and back) and `Presenter` (two fingers make no ink, Draw needs a sender, the spotlight order). Local only: nothing is sent or saved. Section "Drawing (core-drawing)" below. |
-| `core-reach` | Pure Kotlin/JVM, no library beyond the JDK (issue #200, EXPERIMENTAL). The client side of Reach, ported from `crates/net/openplay-reach`: `ReachId` (generate, parse with the same forgiving typing, the same check character), `RelayAddress` (`wss://`, `ws://` only for a loopback IP), the relay's control messages (`RelayMessage`, `ConnectRequest`, read by its own copy of `StrictJson`), and `ReachClient`: `park()` as a receiver (then `Parked.paired()`), `connect(id)` as a sender, each giving a `RelayPipe` (binary WebSocket frames as a byte stream) over JDK TLS and its own WebSocket client. `ReachTarget.typed` is the only way to make a sender's target, and connects once. See "Reach (core-reach)" below. |
+| `core-reach` | Pure Kotlin/JVM, no library beyond the JDK (issue #200, EXPERIMENTAL). The client side of Reach, ported from `crates/net/openplay-reach`: `ReachId` (generate, parse with the same forgiving typing, the same check character), `RelayAddress` (`wss://`, `ws://` only for a loopback IP), the relay's control messages (`RelayMessage`, `ConnectRequest`, read by its own copy of `StrictJson`), and `ReachClient`: `park()` as a receiver (then `Parked.paired()`), `connect(id)` as a sender, each giving a `RelayPipe` (binary WebSocket frames as a byte stream) over JDK TLS and its own WebSocket client. `ReachTarget.typed` is the only way to make a sender's target, and connects once. Also `ReachReceiver`, the app's receiving switch, the typed STUN server and the wording on screen. Depends on `core-net`; `core-sender` depends on it. See "Reach (core-reach)" below. |
 | `core-airplay` | Pure Kotlin/JVM, no library beyond the JDK. `AirPlayNative`: the native methods of `crates/protocols/openplay-airplay-rx-jni` (OpenPlay's Rust AirPlay receiver; no AirPlay, pairing or FairPlay code is written in Kotlin), and `AirPlayEvent`, the lines it reports. The app's `airplay/` package (both builds) is the "Receive from Apple devices" page: `AirPlayReceiver` (Allow, the code, remembered devices only when ticked, files 0600), `AirPlayDecoder` (`MediaCodec` hardware H.264 onto a surface, low-latency options tried from most to least, each frame released at the time Rust gives) and `AirPlayActivity`. Runs only while the page is open. One real Apple device mirrored to a Lenovo TB-X304L (Android 8.1) on 25 Dec 2026 (`docs/evidence/android-airplay/`); no sound. `./gradlew :core-airplay:test -Popenplay.airplayJniLib=<path>` calls the real Rust library. |
 | `core-media` | Android library (needs the SDK, built only where one is found, like `app`), issue #183/#188. The one WebRTC dependency, `io.github.webrtc-sdk:android` (libwebrtc m150, BSD-3; checks in the design note, section 17). `ReceiverMedia` answers the sender's offer for one admitted sender, held to H.264 and Opus (and the answer checked by core-protocol's `SdpCodecs`), trickle ICE both ways as `SignalingMessage`s, video to a `VideoSink`, and `stats()`. Instrumented tests only (`am instrument`, JUnit 3, no AndroidX); `InteropTest` answers the real Rust sender pipeline (`openplay-pipeline` example `offer_to_android`) and decoded 1280x720 H.264 at 30 fps on the emulator. Used by `app` in both flavours (#188); the board build is shrunk by R8 so libwebrtc's `ScreenCapturerAndroid` is not in it (see "The board cannot capture"). Never run on a phone. |
 | `core-sender` | Pure Kotlin/JVM (issues #190, #192). The phone as a **sender**: `ReceiverTarget` with two types, `Discovered` (from `_openplay._tcp`, TLS pinned to its `fp`, no fallback) and `Manual` (typed address, unpinned, the code binds the certificate this connection saw); the TLS pin; a WebSocket client; and `SenderHandshake`, the port of `handshake.rs`: a `session_accept` before the receiver proved the code or the remembered secret is refused, no timeout that accepts, Stop checked every 200 ms. `ShareSender` connects, sends `SessionRequest` (H.264, Opus only with sound on, the name sanitised) and runs the handshake; pairing is `JniSenderPairing` over core-crypto's JNI. See "Share screen (core-sender and the phone app)" below. |
-| `core-captions` | Pure Kotlin/JVM: live captions logic, replaying `fixtures/captions/`. Not used by `app`. |
+| `core-captions` | Pure Kotlin/JVM, depends on `core-protocol` (issue #194): live captions logic, replaying `fixtures/captions/`. Used by `app` in both flavours. Section "Live captions" below. |
 
 The Rust originals: `crates/core/openplay-protocol/src/message.rs` (wire format and
 limits) and `crates/apps/openplay-receiver/src/net/gate.rs` (the gate).
@@ -86,6 +86,7 @@ export ANDROID_HOME=$HOME/Android/Sdk      # or put sdk.dir in local.properties
 ./gradlew :app:assemblePhoneDebug :app:assembleBoardDebug
 # app/build/outputs/apk/{phone,board}/debug/app-{phone,board}-debug.apk
 ./gradlew :app:check                       # lint and the board check below
+./gradlew :app:lintPhoneDebug :app:lintBoardDebug   # lint of both flavours, as CI runs it
 ```
 
 On a small machine add `--max-workers=2`. CI runs the same in
@@ -515,8 +516,35 @@ ported Rust unit tests are `BoardTest`, `TidyTest` and `MappingAndPresenterTest`
 
 ## Reach (core-reach)
 
-EXPERIMENTAL, like Reach on the computer (`docs/relay-design.md`). What is ported,
-and the rules an app built on it must keep:
+EXPERIMENTAL, like Reach on the computer (`docs/relay-design.md`). **Tested in one
+computer only, never between two networks, never on a phone.**
+
+In the app:
+
+- **Receiving** (phone build only; the board has no button and no page for it, and
+  its build check refuses one): "Reach (EXPERIMENTAL): receive over the internet" on
+  the waiting page opens `ReachActivity`: the notice, the relay, an optional STUN
+  server and a switch that is off at every app start (nothing is saved). While on,
+  the waiting page shows the one-shot ID and its countdown, and "Turn Reach off".
+  The prompt says that the request came through a relay and has no "Remember this
+  device". Reach is on only while the receiving page is shown: leaving it (another
+  app or page, the screen off; not a rotation) turns it off. A relayed cast already
+  on screen carries on. Questions for a relayed sender (files, clipboard, a link)
+  say that the cast comes over the internet.
+- **Turning it off** ends the parked place and withdraws a relayed prompt or code.
+  A relayed cast already let in carries on, as on the computer; every other relayed
+  connection is closed, at once or after its refusal has gone out. Losing the relay
+  ends the ID.
+- **Sending** (phone build): "Reach ID..." on "Share screen" takes the ID, the
+  relay and an optional STUN server, for one cast. No reconnect, the code is typed
+  every time, and the ID is not put in an Intent.
+- **STUN** is used only for a relayed session and only the server the user typed
+  (`stun://host:port`, handed to libwebrtc as `stun:host:port`). Every other cast
+  has no ICE server, pinned by a test. No relay or STUN address is built in. If no
+  direct way is found (30 s on the sender, 40 s on the receiver), the cast ends
+  with the computer's wording that points to a VPN.
+
+The rules `core-reach` keeps:
 
 - **Only from an ID the user typed.** `ReachTarget.typed(relay, id)` checks both
   before anything goes on the network, with Rust's texts for the user. Nothing from
@@ -566,16 +594,30 @@ These are pinned by `fixtures/reach/gate.json` (scripts run on the real Rust
 session loop, replayed by `ReachGateFixturesTest`) and `fixtures/reach/backoff.json`
 (`ReachBackoffFixturesTest`), both written by the Rust receiver's tests.
 
+**TLS over the pipe.** Android's TLS (Conscrypt, at least on API 27) cannot be
+laid over a `Socket` that is only a pair of streams, although the JDK's can. So
+both ends put a loopback socket between the pipe and TLS (`core-net`'s
+`bridge`): it listens for one connection, takes it only from the bridge's own
+other end, and copies ciphertext.
+
 Interop (`scripts/android-reach-interop`, loopback, one Mac): the real Rust relay
-binary runs. A Kotlin receiver holds a place with `ReachPlace`; three Rust
-`reach_probe` senders in turn use its IDs, and their pipes are fed to `core-net`'s
-`SignalingServer` (no bridge) in front of the real `Gate` with the real pairing
-library (JNI): the prompt says "relay", Allow with Remember ticked gives a code
-and remembers nothing, Deny refuses, the three have three addresses, and the
-wait for the next ID doubles after each refusal. A Rust receiver (the real
-`SignalingServer`, fed the pipe) parks and a Kotlin sender, running TLS straight
-over its pipe, reaches it. The JDK lays TLS over the pipe through a `Socket`
-that wraps it; whether Conscrypt does the same on Android is not known yet.
+binary runs. A Kotlin receiver is the app's own `ReachReceiver`; Rust
+`reach_probe` senders use its IDs, and their pipes are fed to `core-net`'s
+`SignalingServer` in front of the real `Gate` with the real pairing library (JNI):
+the prompt says "relay", Allow with Remember ticked gives a code and remembers
+nothing, Deny refuses, addresses differ, the wait for the next ID doubles, and
+turning Reach off or killing the relay takes a prompt away. A Rust receiver (the
+real `SignalingServer`, fed the pipe) parks and the app's `ShareSender` reaches
+it and remembers nothing.
+
+On an Android 8.1 (API 27) emulator on 30 December 2026: `ReachPipeTest`
+(`app/src/androidTestPhone`) ran TLS and signaling over a pipe in both roles, and
+libwebrtc took the `stun:host:port` form. By hand, with the real relay and
+`reach_probe` on the same Mac through `adb reverse`, the app showed an ID, the
+relay prompt, and lost the ID when the relay was killed; a Rust sender got the
+pairing challenge; and the app's "Reach ID..." reached a Rust receiver, which
+answered busy. **Not run:** a code typed to the end over a relay on Android, any
+picture or sound over Reach, a real STUN server, a real network, a phone, API 26.
 
 ## The receiver in the app
 
@@ -776,10 +818,9 @@ board is the receiver of a computer's cast; the Rust originals are the receiver'
   marked sensitive is refused (`SourceHints.concealed`), as is anything over
   64 KiB, not plain text, or with control characters; 5 items per 10 s.
   Rust's 60 s "waited too long" rule is not needed: text is written as it comes.
-- **Pick Up**: Rust has no transport for it yet. This app reads a `link` channel
-  (the ability's name, as protocol 3 says), one link per message as UTF-8 text;
-  that framing is this app's and the `cast_to_android` example's only, and the
-  desktop receiver answers `link` with `unsupported`. Each link goes through
+- **Pick Up**: this app reads a `link` channel (the ability's name, as protocol 3
+  says), one link per message as UTF-8 text. The desktop apps use the same
+  channel (`docs/protocols.md`), never tried with this app. Each link goes through
   core-links' `LinkPrompt` (a hostile one is refused before any prompt; three
   refused in a row close the channel and stop the grant) and is shown with the
   host and the full link, Open and Dismiss. Open starts an `ACTION_VIEW` Intent;
@@ -790,11 +831,55 @@ board is the receiver of a computer's cast; the Rust originals are the receiver'
 Tested: `LinksHubTest`, `ReceivedFilesTest`, `StagingSinkTest` (JVM), and on the
 emulator with the real Rust sender (`docs/evidence/android-links/`).
 
+## Live captions
+
+Issue #194; design in [`docs/live-captions-design.md`](../docs/live-captions-design.md),
+"Android (#194)". **Built, never run with a speech recogniser.** Both flavours.
+
+- A "Turn captions on" button in the cast's top bar. Off at every start and for every
+  new cast; nothing is remembered. While on, a band over the picture says
+  "Captions on: automatic captions by this device's speech recognition, may be
+  wrong" above at most two lines.
+  While a question covers the picture they pause, and come back with it.
+  Leaving the screen turns them off. A cast that came through Reach (phone
+  build) is captioned like any other; its sound is recognised on this device
+  and its questions, which say it comes over the internet, pause captions too.
+- The sound is the cast's, tapped from libwebrtc's decoded track
+  (`ReceiverMedia.setAudioSink`) on its way to the speaker: copied into a 10 s
+  queue that drops the oldest, so playback never waits.
+- Only `createOnDeviceSpeechRecognizer`, fed through `EXTRA_AUDIO_SOURCE`. The
+  button is greyed out, with the reason under it, when the cast has no sound,
+  before **Android 13**, without on-device recognition, or while OpenPlay holds
+  `RECORD_AUDIO`.
+- **Captions ask for no permission.** A recogniser that does not take the fed
+  sound may open the microphone instead; without `RECORD_AUDIO` Android should
+  refuse that for this app. The board build never declares it. The phone build
+  does, for "Share phone sound" (#192): once that was granted, captions stay off
+  until it is taken away in Android's settings.
+- **Not known** (needs a device with Android 13 or newer): whether a
+  recogniser service accepts the fed sound without `RECORD_AUDIO` (if it asks
+  for it, captions turn off saying so; asking for the permission is an owner
+  decision, not taken), whether it takes `EXTRA_AUDIO_SOURCE` at all, which
+  language it uses (the request names none), its delay, speed and battery use,
+  and whether it takes audio focus or makes sounds.
+- Text and sound are not logged, stored, sent or put in saved state by OpenPlay,
+  and the recents picture of the app is turned off once captions were on. An
+  accessibility service or assistant the person has enabled can read the words
+  on screen.
+  What the device's own recognition service does with them is not OpenPlay's to
+  say.
+
+Tested: `core-captions` and `CaptionsAdapterTest` on a JVM; the sound tap on an
+API 27 emulator (`LoopbackTest.testSoundSinkIsFedOnlyWhileSet`), where a cast
+with sound from the Rust sender example also showed the button greyed out with
+"Captions need Android 13 or newer". Never run: any recogniser, the band on a
+screen, real speech, a real phone.
+
 ## What is missing
 
-- **Reach in the app (#200).** TLS over a pipe on Android (Conscrypt; only the
-  JDK was used), STUN, the Reach screens (the app shows neither `ReachText` nor
-  an ID yet), and phone media. Never tried between two networks, nor on a device.
+- **Reach tried for real (#200).** The screens exist; no cast has crossed two
+  networks, no picture or sound has gone over a relayed session on Android, and
+  no phone has run it.
 - **The cast on a real phone or tablet (#188, #189).** The evidence kept in the
   repo is from the emulator, from a Rust sender on the same laptop through
   `adb forward` (`docs/evidence/android-video/`). By hand on 25 December 2026 a
@@ -814,8 +899,7 @@ emulator with the real Rust sender (`docs/evidence/android-links/`).
 - **Quick Send, Shared Clipboard and Pick Up on a phone (#195-#197).** Run on the
   emulator only, from a Rust sender on the same laptop. Not done: a 1 GB folder
   both ways, the phone as the sender of files, clipboard text or links, a
-  password manager's copy on a real phone, and Pick Up from the desktop apps
-  (they have no Pick Up transport).
+  password manager's copy on a real phone, and Pick Up from the desktop apps.
 - **mDNS seen from a computer.** `NsdReceiverAdvertiser` registers (the log says
   so on the emulator), but a Linux `openplay list` finding a phone needs a real
   phone on the same Wi-Fi: issue #186's "done when" is **not** met yet.

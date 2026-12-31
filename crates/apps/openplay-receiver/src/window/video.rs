@@ -9,11 +9,15 @@ use openplay_signaling::ConnectionId;
 use openplay_ui::{self as theme, Action};
 
 use super::annotate::{PENS, PEN_NAMES};
+use super::page::panel_width;
 use super::{is_fullscreen, layout, overlay, toggle_fullscreen, ReceiverWindow};
 use crate::net::Tile;
 
 /// Controls stay over the video for this long after the mouse stops.
 pub(super) const CONTROLS_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The button that ends one sender's cast.
+pub(super) const STOP: &str = "Stop";
 
 /// Live numbers of one incoming cast.
 #[derive(Default)]
@@ -83,6 +87,9 @@ impl ReceiverWindow {
         self.board.end_stroke_unless_shown(&ids);
         if controls {
             self.control_bar(&ctx, tiles);
+        } else {
+            // The bar comes up short the next time.
+            self.bar_more = false;
         }
     }
 
@@ -148,13 +155,14 @@ impl ReceiverWindow {
                 } else {
                     "Connecting to"
                 };
-                painter.text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
+                // A long name takes more lines instead of leaving the tile.
+                let galley = painter.layout(
                     format!("{state} {}...", tile.sender_name),
                     egui::FontId::proportional(18.0),
                     theme::MUTED,
+                    (rect.width() - 32.0).max(0.0),
                 );
+                painter.galley(rect.center() - galley.size() / 2.0, galley, theme::MUTED);
             }
         }
         #[cfg(feature = "captions")]
@@ -175,11 +183,19 @@ impl ReceiverWindow {
             lines.insert(0, tile.sender_name.clone());
         }
         if !lines.is_empty() {
-            let galley = painter.layout_no_wrap(
+            // It ends before the tile's own buttons, when they are up.
+            let (first, second) = layout::tile_buttons(rect);
+            let buttons = second.or(first).filter(|_| many && controls);
+            let right = buttons.map_or(rect.right(), |b| b.left());
+            let mut job = egui::text::LayoutJob::simple(
                 lines.join("\n"),
                 egui::FontId::proportional(14.0),
                 theme::TEXT,
+                (right - rect.left() - 26.0).max(0.0),
             );
+            // The name takes up to three lines, the stats one each.
+            job.wrap.max_rows = lines.len() + 2;
+            let galley = painter.layout_job(job);
             let at = rect.left_top() + Vec2::splat(10.0);
             painter.rect_filled(
                 egui::Rect::from_min_size(at, galley.size()).expand(6.0),
@@ -206,7 +222,7 @@ impl ReceiverWindow {
             // can never land on another sender's button.
             let (disconnect, large) = layout::tile_buttons(rect);
             if let Some(at) = disconnect {
-                if ui.put(at, egui::Button::new("Disconnect")).clicked() {
+                if ui.put(at, egui::Button::new(STOP)).clicked() {
                     self.disconnect(tile.id);
                 }
             }
@@ -237,7 +253,7 @@ impl ReceiverWindow {
     }
 
     /// What a Sound Only tile shows instead of a picture: who is casting, the
-    /// volume, Mute and Disconnect. These are always on screen, not behind the
+    /// volume, Mute and Stop. These are always on screen, not behind the
     /// controls which fade out, because they are the only way to use the tile.
     ///
     /// Like the buttons of a video tile: what does not fit inside the tile is
@@ -246,7 +262,7 @@ impl ReceiverWindow {
     fn sound_card(&mut self, ui: &mut egui::Ui, tile: &Tile, rect: egui::Rect) {
         let card = egui::Rect::from_center_size(
             rect.center(),
-            egui::vec2(rect.width().min(520.0), rect.height().min(260.0)),
+            egui::vec2((rect.width() - 32.0).min(520.0), rect.height().min(260.0)),
         );
         // Room kept for the label, the value box and the gaps of the slider row.
         let slider_width = (card.width() - 140.0).min(220.0);
@@ -282,7 +298,7 @@ impl ReceiverWindow {
                             }
                             #[cfg(feature = "captions")]
                             self.sound_caption_buttons(ui, tile);
-                            if ui.button("Disconnect").clicked() {
+                            if ui.button(STOP).clicked() {
                                 self.disconnect(tile.id);
                             }
                         });
@@ -298,7 +314,7 @@ impl ReceiverWindow {
     fn files_card(&mut self, ui: &mut egui::Ui, tile: &Tile, rect: egui::Rect) {
         let card = egui::Rect::from_center_size(
             rect.center(),
-            egui::vec2(rect.width().min(520.0), rect.height().min(200.0)),
+            egui::vec2((rect.width() - 32.0).min(520.0), rect.height().min(200.0)),
         );
         let live = !self.board.drawing;
         ui.allocate_new_ui(egui::UiBuilder::new().max_rect(card), |ui| {
@@ -319,7 +335,7 @@ impl ReceiverWindow {
                 };
                 ui.label(RichText::new(state).color(theme::MUTED));
                 ui.add_enabled_ui(live, |ui| {
-                    if ui.button("Disconnect").clicked() {
+                    if ui.button(STOP).clicked() {
                         self.disconnect(tile.id);
                     }
                 });
@@ -355,13 +371,21 @@ impl ReceiverWindow {
             egui::Align2::CENTER_BOTTOM,
             [0.0, -16.0],
             |ui| {
-                ui.horizontal(|ui| {
+                // More rows in a narrow window, instead of leaving it.
+                ui.set_max_width(panel_width(ctx, 1200.0));
+                let wide = ctx.screen_rect().width() >= 900.0;
+                let name = |only: &Tile| RichText::new(short_name(&only.sender_name)).strong();
+                if let ([only], false) = (tiles, wide) {
+                    ui.add(egui::Label::new(name(only)).truncate());
+                }
+                ui.horizontal_wrapped(|ui| {
                     if let [only] = tiles {
-                        ui.label(RichText::new(&only.sender_name).strong());
-                        if ui.button("Disconnect").clicked() {
+                        if wide {
+                            ui.label(name(only));
+                        }
+                        if ui.button(STOP).clicked() {
                             self.disconnect(only.id);
                         }
-                        ui.separator();
                     } else if self.focused.is_some() && ui.button("Show all").clicked() {
                         self.focused = None;
                         self.second_screen = None;
@@ -381,15 +405,14 @@ impl ReceiverWindow {
                     }
                     // Nothing to draw on or to extend when only files are sent.
                     let picture = tiles.iter().any(|tile| !tile.files_only);
-                    if picture && ui.selectable_label(self.board.drawing, "Draw").clicked() {
+                    let draw = egui::Button::new("Draw").selected(self.board.drawing);
+                    if picture && ui.add(draw).clicked() {
                         self.board.set_drawing(!self.board.drawing);
                     }
                     if self.board.drawing {
                         self.pens(ui);
-                        if ui
-                            .selectable_label(self.board.tidy, "Tidy shapes")
-                            .clicked()
-                        {
+                        let tidy = egui::Button::new("Tidy shapes").selected(self.board.tidy);
+                        if ui.add(tidy).clicked() {
                             self.board.tidy = !self.board.tidy;
                         }
                     }
@@ -401,17 +424,24 @@ impl ReceiverWindow {
                             self.board.clear();
                         }
                     }
-                    ui.separator();
-                    if picture {
-                        self.second_screen_button(ui, tiles);
-                    }
                     let fullscreen = theme::with_key(ui.ctx(), "Fullscreen", Action::Fullscreen);
                     if ui.button(fullscreen).clicked() {
                         toggle_fullscreen(ui.ctx());
                     }
-                    let stats = theme::with_key(ui.ctx(), "Stats", Action::Stats);
-                    if ui.selectable_label(self.show_stats, stats).clicked() {
-                        self.show_stats = !self.show_stats;
+                    // On, it says how it ends, so it is not hidden.
+                    if picture && (self.bar_more || self.second_screen.is_some()) {
+                        self.second_screen_button(ui, tiles);
+                    }
+                    if self.bar_more {
+                        let stats = theme::with_key(ui.ctx(), "Show stats", Action::Stats);
+                        let stats = egui::Button::new(stats).selected(self.show_stats);
+                        if ui.add(stats).clicked() {
+                            self.show_stats = !self.show_stats;
+                        }
+                    }
+                    let more = if self.bar_more { "Less" } else { "More" };
+                    if ui.button(more).clicked() {
+                        self.bar_more = !self.bar_more;
                     }
                 });
             },
@@ -454,7 +484,7 @@ impl ReceiverWindow {
         };
         let on = self.second_screen.is_some();
         let clicked = ui
-            .selectable_label(on, "Second screen")
+            .add(egui::Button::new("Second screen").selected(on))
             .on_hover_text(
                 "Show this sender full screen and sharp, at its own size, as an extra monitor. \
                  For a sender casting with Second Screen on. Esc ends it.",
@@ -475,7 +505,6 @@ impl ReceiverWindow {
                     .color(theme::MUTED),
             );
         }
-        ui.separator();
     }
 
     pub(super) fn disconnect(&self, connection: ConnectionId) {
@@ -497,7 +526,9 @@ fn volume_slider(
     let slider = egui::Slider::new(&mut percent, 0..=100)
         .suffix("%")
         .show_value(show_value);
-    if ui.add(slider).changed() {
+    let slider = ui.add(slider);
+    slider.widget_info(|| egui::WidgetInfo::slider(true, f64::from(percent), "Volume"));
+    if slider.changed() {
         audio.set_volume_percent(percent);
     }
 }
@@ -510,6 +541,11 @@ const NAME_SHOWN_CHARS: usize = 32;
 /// is chosen by the sender. The protocol already limits its length and refuses
 /// control characters; this is a second guard at the place it is drawn.
 fn display_name_line(name: &str) -> String {
+    format!("\u{201c}{}\u{201d}", short_name(name))
+}
+
+/// The name on one line, cut short.
+fn short_name(name: &str) -> String {
     let one_line = name
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -521,7 +557,7 @@ fn display_name_line(name: &str) -> String {
     if one_line.chars().count() > NAME_SHOWN_CHARS {
         shown.push('\u{2026}');
     }
-    format!("\u{201c}{shown}\u{201d}")
+    shown
 }
 
 /// Size of the window in physical pixels; the screen's size when fullscreen.
@@ -1098,7 +1134,7 @@ mod tests {
             "Sound Only",
             "Volume",
             "Mute",
-            "Disconnect",
+            "Stop",
         ] {
             text_at(&texts, wanted);
         }
@@ -1226,7 +1262,7 @@ mod tests {
         let t = sound_tile(1, &audio);
         let tiny = egui::Rect::from_min_size(pos2(400.0, 100.0), egui::vec2(120.0, 80.0));
         let texts = card_texts(&mut w, &ctx, &t, tiny);
-        for gone in ["Volume", "Mute", "Disconnect"] {
+        for gone in ["Volume", "Mute", "Stop"] {
             assert!(
                 !texts.iter().any(|(text, ..)| text == gone),
                 "{gone} in {texts:?}"
@@ -1242,7 +1278,7 @@ mod tests {
         }
         let roomy = egui::Rect::from_min_size(pos2(400.0, 100.0), egui::vec2(500.0, 300.0));
         let texts = card_texts(&mut w, &ctx, &t, roomy);
-        for wanted in ["Volume", "Mute", "Disconnect"] {
+        for wanted in ["Volume", "Mute", "Stop"] {
             text_at(&texts, wanted);
         }
     }

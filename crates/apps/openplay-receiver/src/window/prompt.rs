@@ -5,10 +5,11 @@
 
 use std::time::Instant;
 
-use egui::{RichText, Vec2};
+use egui::RichText;
 use openplay_signaling::ConnectionId;
 use openplay_ui::{self as theme, Mark};
 
+use super::page::{answer_size, answers, device_name, question_window, sized};
 use super::ReceiverWindow;
 use crate::net::Status;
 
@@ -46,28 +47,19 @@ impl ReceiverWindow {
         } else {
             ("Allow this device to cast?", None)
         };
-        ui.label(RichText::new(question).size(24.0).strong());
+        ui.label(RichText::new(question).size(sized(ui, 24.0)).strong());
         if let Some(detail) = detail {
             ui.label(RichText::new(detail).color(theme::MUTED));
         }
         theme::card(ui, |ui| {
             ui.vertical_centered(|ui| {
-                ui.label(
-                    RichText::new(sender_name)
-                        .size(26.0)
-                        .strong()
-                        .color(theme::ACCENT),
-                );
-                // Read from across a meeting room in room mode.
+                device_name(ui, sender_name, 26.0);
+                // Read from across a meeting room in room mode: `page` makes
+                // it larger there.
                 let warning = RichText::new(
                     "The name is chosen by the sender. Allow only a device you know.",
                 );
-                let warning = if self.room.is_some() {
-                    warning.size(20.0)
-                } else {
-                    warning.small()
-                };
-                ui.label(warning.color(theme::MUTED));
+                ui.label(warning.small().color(theme::MUTED));
             });
         });
         if via_relay {
@@ -77,27 +69,31 @@ impl ReceiverWindow {
             // A sender over Reach never keeps a secret, so there is nothing to
             // remember it by: it needs the code each time.
             self.remember = false;
-        } else {
-            ui.checkbox(
-                &mut self.remember,
-                "Remember this device (no code next time)",
-            );
         }
-        ui.add_space(4.0);
-        let armed = self.questions.armed(Instant::now());
-        ui.horizontal(|ui| {
-            let button = Vec2::new(140.0, theme::TOUCH_TARGET);
-            ui.add_space(((ui.available_width() - 2.0 * button.x - 16.0) / 2.0).max(0.0));
-            if theme::marked_button(ui, Mark::Check, "Allow", theme::SUCCESS, button, armed)
-                .clicked()
-            {
-                self.decide(connection, true);
+        answers(ui, |ui| {
+            if !via_relay {
+                ui.checkbox(
+                    &mut self.remember,
+                    "Remember this device (no code next time)",
+                );
             }
-            ui.add_space(8.0);
-            if theme::marked_button(ui, Mark::Cross, "Deny", theme::DANGER, button, armed).clicked()
-            {
-                self.decide(connection, false);
-            }
+            ui.add_space(4.0);
+            let armed = self.questions.armed(Instant::now());
+            ui.horizontal_top(|ui| {
+                let button = answer_size(ui);
+                ui.add_space(((ui.available_width() - 2.0 * button.x - 16.0) / 2.0).max(0.0));
+                if theme::marked_button(ui, Mark::Check, "Allow", theme::SUCCESS, button, armed)
+                    .clicked()
+                {
+                    self.decide(connection, true);
+                }
+                ui.add_space(8.0);
+                if theme::marked_button(ui, Mark::Cross, "Deny", theme::DANGER, button, armed)
+                    .clicked()
+                {
+                    self.decide(connection, false);
+                }
+            });
         });
     }
 
@@ -109,7 +105,7 @@ impl ReceiverWindow {
         connection: ConnectionId,
         via_relay: bool,
     ) {
-        ui.label(RichText::new(format!("Type this code on {sender_name}")).size(20.0));
+        ui.label(RichText::new(format!("Type this code on {sender_name}")).size(sized(ui, 20.0)));
         if via_relay {
             ui.label(RichText::new(CODE_VIA_RELAY).color(theme::WARNING));
         }
@@ -117,7 +113,8 @@ impl ReceiverWindow {
             ui.vertical_centered(|ui| {
                 // Space in the middle so the code is easy to read from a distance.
                 let (first, second) = code.split_at(code.len() / 2);
-                let size = if self.room.is_some() { 128.0 } else { 64.0 };
+                // About 128 on a board in room mode.
+                let size = sized(ui, 68.0);
                 ui.label(
                     RichText::new(format!("{first} {second}"))
                         .monospace()
@@ -126,10 +123,9 @@ impl ReceiverWindow {
                 );
             });
         });
-        let cancel = ui.add_sized(
-            Vec2::new(140.0, theme::TOUCH_TARGET),
-            egui::Button::new("Cancel"),
-        );
+        let cancel = answers(ui, |ui| {
+            ui.add_sized(answer_size(ui), egui::Button::new("Cancel"))
+        });
         // Saying no works from the keyboard too.
         theme::refusal(&cancel);
         if cancel.clicked() {
@@ -149,29 +145,21 @@ impl ReceiverWindow {
 
     /// The prompt or the code, floating over the videos already on screen.
     pub(super) fn floating_question(&mut self, ctx: &egui::Context, status: &Status) {
-        egui::Window::new("question")
-            .title_bar(false)
-            .resizable(false)
-            .collapsible(false)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
-                // Room for the large code of room mode.
-                ui.set_width(if self.room.is_some() { 640.0 } else { 460.0 });
-                ui.vertical_centered(|ui| match status {
-                    Status::PendingConsent {
-                        sender_name,
-                        connection,
-                        via_relay,
-                        files_only,
-                    } => self.consent(ui, sender_name, *connection, *via_relay, *files_only),
-                    Status::ShowingCode {
-                        sender_name,
-                        code,
-                        connection,
-                        via_relay,
-                    } => self.code(ui, sender_name, code, *connection, *via_relay),
-                    _ => {}
-                });
-            });
+        let room = self.room.is_some();
+        question_window(ctx, "question", room, |ui| match status {
+            Status::PendingConsent {
+                sender_name,
+                connection,
+                via_relay,
+                files_only,
+            } => self.consent(ui, sender_name, *connection, *via_relay, *files_only),
+            Status::ShowingCode {
+                sender_name,
+                code,
+                connection,
+                via_relay,
+            } => self.code(ui, sender_name, code, *connection, *via_relay),
+            _ => {}
+        });
     }
 }

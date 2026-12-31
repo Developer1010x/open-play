@@ -1,12 +1,19 @@
 package org.openplay.core.sender
 
+import org.openplay.core.net.FedStream
+import org.openplay.core.net.bridge
 import org.openplay.core.protocol.SignalingCodec
 import org.openplay.core.protocol.ValidationException
 import org.openplay.core.protocol.SignalingMessage
 import java.io.Closeable
+import java.io.FilterInputStream
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.Timer
+import kotlin.concurrent.schedule
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -28,6 +35,8 @@ class SignalingConnection private constructor(
     /** The fingerprint of the certificate this connection was given. The code is bound to it. */
     val fingerprint: String,
     private val log: (String) -> Unit,
+    /** Run before each ping: a pipe has no socket timeout of its own to do the silence limit. */
+    private val whileIdle: () -> Unit = {},
 ) : SignalingLink, Closeable {
     /** What [poll] can give. */
     sealed interface Incoming {
@@ -108,6 +117,7 @@ class SignalingConnection private constructor(
                 return
             }
             if (closed.get()) return
+            whileIdle()
             try {
                 ws.send(ClientWebSocket.OP_PING, ByteArray(0))
             } catch (_: IOException) {
@@ -141,12 +151,15 @@ class SignalingConnection private constructor(
          * @throws IOException naming the last address's failure (never a certificate).
          */
         fun connect(target: ReceiverTarget, log: (String) -> Unit = {}): SignalingConnection {
+            // The ID is used up here, whatever happens next; a ReachException says why it failed.
+            if (target is ReceiverTarget.Reach) return over(target.reach.connect(), log)
             if (target.addresses.isEmpty()) throw IOException("the receiver has no reachable address")
             var last: String? = null
             for (address in target.addresses) {
                 val (context, seen) = when (target) {
                     is ReceiverTarget.Discovered -> SenderTls.pinned(target.fingerprint)
                     is ReceiverTarget.Manual -> SenderTls.unpinned()
+                    is ReceiverTarget.Reach -> error("handled above")
                 }
                 var raw: Socket? = null
                 try {
@@ -173,5 +186,67 @@ class SignalingConnection private constructor(
             }
             throw IOException("could not reach the receiver on any address ($last)")
         }
+
+        /**
+         * TLS and the WebSocket upgrade over a pipe through a relay
+         * (`SignalingClient::connect_over`): unpinned, so only for a
+         * [ReceiverTarget.Reach], where the code bound to the certificate seen here
+         * is the check. [stream] is aborted on any failure, and after
+         * [silenceMs] with nothing from the receiver.
+         */
+        fun over(
+            stream: FedStream,
+            log: (String) -> Unit = {},
+            handshakeMs: Long = HANDSHAKE_TIMEOUT_MS.toLong(),
+            silenceMs: Long = SILENCE_LIMIT_MS.toLong(),
+        ): SignalingConnection {
+            val (context, seen) = SenderTls.unpinned()
+            val heard = Heard(stream)
+            var raw: Socket? = null
+            val timer = Timer("openplay-reach-handshake", true)
+            try {
+                raw = bridge(heard)
+                timer.schedule(handshakeMs) { stream.abort() }
+                // The name is for nobody: any certificate is taken and noted.
+                val tls = context.socketFactory.createSocket(raw, PIPE_HOST, ReceiverTarget.DEFAULT_PORT, true) as SSLSocket
+                tls.startHandshake()
+                val fingerprint = seen.fingerprint ?: throw IOException("the receiver showed no certificate")
+                val ws = ClientWebSocket.open(tls, tls.inputStream, tls.outputStream, PIPE_HOST, "/", MAX_MESSAGE_BYTES)
+                log("connected to the receiver through the relay")
+                return SignalingConnection(ws, fingerprint, log) {
+                    if (heard.silentForMs() > silenceMs) stream.abort()
+                }.start()
+            } catch (e: Exception) {
+                // Not only IOException: a TLS provider may throw what it likes.
+                stream.abort()
+                try {
+                    raw?.close()
+                } catch (_: IOException) {
+                }
+                throw IOException("could not reach the receiver through the relay (${e.javaClass.simpleName})")
+            } finally {
+                timer.cancel()
+            }
+        }
+
+        private const val PIPE_HOST = "openplay.invalid"
     }
+}
+
+/** A pipe which knows how long nothing has come out of it. */
+private class Heard(private val stream: FedStream) : FedStream {
+    @Volatile
+    private var lastRead = System.nanoTime()
+
+    override val inputStream: InputStream = object : FilterInputStream(stream.inputStream) {
+        override fun read(): Int = super.read().also { lastRead = System.nanoTime() }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { lastRead = System.nanoTime() }
+    }
+
+    override val outputStream: OutputStream get() = stream.outputStream
+
+    override fun abort() = stream.abort()
+
+    fun silentForMs(): Long = (System.nanoTime() - lastRead) / 1_000_000
 }

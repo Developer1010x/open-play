@@ -8,6 +8,10 @@ every time, in its own window.
 (`cargo test -p openplay-local-send -p openplay-app`), never with a real helper
 program. Never run on Windows.
 
+The first helper program is in this repository: a plugin for the Windows app
+NekoDrop, [`tools/openplay-nekodrop-plugin`](../tools/openplay-nekodrop-plugin/README.md).
+It was never run under NekoDrop.
+
 ## Using it
 
 1. In the app: **Settings**, "Quick Send from other programs", switch on "Let
@@ -39,6 +43,8 @@ cargo run -p openplay-local-send --example send_files -- "Board" a.txt
 
 - Only a click on Send says yes. No key does, no timer, not the status icon,
   and there is no "always".
+- Send is locked while another device controls this computer (touch control).
+  "Do not send" is not.
 - The buttons do nothing for the first 800 ms in a window that has the focus.
   Send also waits until the end of the list was on screen. "Do not send" does
   not wait for that.

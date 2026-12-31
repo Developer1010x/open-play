@@ -19,7 +19,8 @@ use openplay_ui as theme;
 use tokio::runtime::Handle;
 use tracing::{info, warn};
 
-use crate::local_send_question::QuestionWindow;
+use super::errors;
+use super::local_send_question::QuestionWindow;
 
 /// The token's file, in the local data folder.
 const TOKEN_FILE: &str = "local-send-token";
@@ -103,7 +104,8 @@ impl LocalSend {
         Self::in_folder(ctx, runtime, config, config_path, local_data_dir())
     }
 
-    fn in_folder(
+    /// [`Self::new`] with its files in `folder`.
+    pub(crate) fn in_folder(
         ctx: &egui::Context,
         runtime: Handle,
         config: &AppConfig,
@@ -339,14 +341,20 @@ impl LocalSend {
     }
 
     /// Draws the question, if there is one and nothing else asks. Returns
-    /// `true` when Send was clicked.
-    pub(crate) fn question(&mut self, ctx: &egui::Context, covered: bool) -> bool {
+    /// `true` when Send was clicked, which it cannot be while this computer is
+    /// `controlled` by another device.
+    pub(crate) fn question(
+        &mut self,
+        ctx: &egui::Context,
+        covered: bool,
+        controlled: bool,
+    ) -> bool {
         let question = self.endpoint.as_ref().and_then(Endpoint::question);
         let (Some(question), false) = (question, covered) else {
             self.window.hide();
             return false;
         };
-        let answer = self.window.show(ctx, &question, Instant::now());
+        let answer = self.window.show(ctx, &question, controlled, Instant::now());
         if let (Some(send), Some(endpoint)) = (answer, &self.endpoint) {
             endpoint.answer(question.ticket, send);
         }
@@ -362,8 +370,8 @@ impl LocalSend {
         else {
             return;
         };
-        ui.horizontal(|ui| {
-            ui.spinner();
+        ui.horizontal_wrapped(|ui| {
+            ui.add(egui::Spinner::new().size(20.0));
             ui.label(
                 RichText::new(format!(
                     "Quick Send: taking files from a program, {} of {}",
@@ -396,14 +404,23 @@ impl LocalSend {
         }
         ui.label(
             RichText::new(
-                "A program with the token below can see the names of the OpenPlay receivers on \
-                 this network, and ask to send them files. OpenPlay asks you each time and sends \
+                "A program with the token below can see the names of the screens with OpenPlay \
+                 on this network, and ask to send them files. OpenPlay asks you each time and sends \
                  nothing until you press Send. Give the token only to a program you trust.",
             )
             .color(theme::MUTED),
         );
         if let Some(problem) = &self.problem {
-            ui.label(RichText::new(problem).color(theme::DANGER));
+            let problem = errors::programs(problem);
+            ui.label(RichText::new(&problem.what).color(theme::DANGER));
+            ui.label(&problem.next);
+            ui.collapsing("Details", |ui| {
+                ui.label(
+                    RichText::new(problem.details.unwrap_or_default())
+                        .small()
+                        .color(theme::MUTED),
+                );
+            });
         }
         if let Some(token) = &self.token {
             ui.label(format!("On this computer only, port {}", self.port));
@@ -424,7 +441,7 @@ impl LocalSend {
         ui.horizontal_wrapped(|ui| {
             if let Some(token) = &self.token {
                 let label = if self.token_shown { "Hide" } else { "Show" };
-                if ui.add_enabled(!casting, egui::Button::new(label)).clicked() {
+                if theme::small_button(ui, label, !casting).clicked() {
                     self.token_shown = !self.token_shown;
                 }
                 if ui.button("Copy").clicked() && theme::clipboard_free(ui.ctx()) {
@@ -595,7 +612,9 @@ mod tests {
             };
             let mut sent = false;
             let ctx = self.ctx.clone();
-            let output = ctx.run(input, |ctx| sent |= self.local.question(ctx, covered));
+            let output = ctx.run(input, |ctx| {
+                sent |= self.local.question(ctx, covered, false)
+            });
             let mut texts = Vec::new();
             for shape in &output.shapes {
                 crate::local_send_question::tests::collect(&shape.shape, &mut texts);
@@ -819,6 +838,22 @@ mod tests {
         assert!(rig.frame(vec![], false).1.iter().any(|(t, _)| t == "Send"));
         assert!(rig.frame(vec![], true).1.iter().all(|(t, _)| t != "Send"));
         assert!(rig.local.has_question(), "it waits");
+    }
+
+    #[test]
+    fn a_question_is_not_drawn_while_a_link_waits() {
+        let mut rig = rig();
+        rig.local.switch(true);
+        let _program = rig.program();
+        for (link_waits, drawn) in [(true, false), (false, true)] {
+            let covered = crate::another_question(false, link_waits, false);
+            let mut texts = Vec::new();
+            for _ in 0..3 {
+                texts = rig.frame(vec![], covered).1;
+            }
+            assert_eq!(texts.iter().any(|(t, _)| t == "Send"), drawn);
+            assert!(rig.local.has_question(), "it waits");
+        }
     }
 
     /// Runs a send up to its session. The answer goes straight to the endpoint.

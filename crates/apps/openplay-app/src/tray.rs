@@ -17,7 +17,7 @@ use tracing::{info, warn};
 
 use openplay_ui::icon;
 
-use crate::tray_model::{self, escape_label, MenuEntry, TrayCommand, TrayLink, TrayState};
+use super::tray_model::{self, escape_label, MenuEntry, TrayCommand, TrayLink, TrayState};
 
 /// The installed icon name, from `data/icons/hicolor/scalable/apps`.
 const ICON_NAME: &str = "org.openplay.OpenPlay";

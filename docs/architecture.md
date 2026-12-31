@@ -1,9 +1,11 @@
 # Architecture
 
-OpenPlay is a flat Cargo workspace of twenty-four crates. Four are programs (one of
-them, `openplay-relay` in `tools/`, is a relay you host yourself) and each
+OpenPlay is a flat Cargo workspace of twenty-six crates. Five are programs (two of
+them are in `tools/`: `openplay-relay`, a relay you host yourself, and
+`openplay-nekodrop-plugin`, which the Windows app NekoDrop runs) and each
 library is used by at least one of them, except `openplay-crypto-jni` and
-`openplay-airplay-rx-jni`, which are for the Android app, and
+`openplay-airplay-rx-jni`, which are for the Android app,
+`openplay-airdrop`, which no program calls yet, and
 `uxplay-ref` in `tools/`, which only tests compile. `openplay-app` (binary `openplay`, the PC
 app) uses `openplay-sender` and `openplay-receiver` as libraries.
 
@@ -58,10 +60,12 @@ The two sides are not the same. Only the sender depends on `openplay-capture`,
 | `uxplay-ref` | In `tools/`, test-only: UxPlay's C compiled so the Rust port can be compared with it byte for byte. Never linked into a program |
 | `openplay-miracast` | Miracast/WFD: RTSP, WFD params, Wi-Fi Direct (Linux) |
 | `openplay-dlna` | Play a file on a UPnP/DLNA TV: SSDP search, device description, AVTransport SOAP, and a one-file HTTP server with Range support. Used by the sender's `app/media.rs`. Not tried on a real TV |
+| `openplay-airdrop` | Receiving files from Apple devices over AirDrop, above the radio link, "Everyone" mode only: mDNS on one named interface, HTTPS, bounded readers, a one-question consent gate. A library and a hand-run example; used by no program. Tested in one process only, never tried with an Apple device. See its [README](../crates/protocols/openplay-airdrop/README.md) |
 | `openplay-pipeline` | GStreamer pipeline construction, encoder probing, and `webrtc.rs` — SDP and trickle ICE over `webrtcbin` |
 | `openplay-signaling` | TLS WebSocket signalling client and server |
 | `openplay-reach` | Reach (EXPERIMENTAL): pairing with a receiver on another network through a relay. Reach ID, relay messages, `ReachClient` |
 | `openplay-local-send` | Quick Send for helper programs on the same computer: the endpoint on 127.0.0.1, its rules, and the client. Used by `openplay-app`; never tried with a real helper program. See [local-send.md](local-send.md) |
+| `openplay-nekodrop-plugin` | In `tools/`: a plugin for the Windows app NekoDrop. A bridge between NekoDrop's plugin lines and the client of `openplay-local-send`; never run under NekoDrop. See its [README](../tools/openplay-nekodrop-plugin/README.md) |
 | `openplay-relay` | In `tools/`: the self-hosted Reach relay. Pairs by ID and copies bytes it cannot read. See `docs/relay-design.md` |
 | `openplay-discovery` | mDNS advertisement and browsing |
 | `openplay-protocol` | `SignalingMessage` wire format and connection state machines. The messages are used; **the state machines still have no callers** |

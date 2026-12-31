@@ -88,6 +88,17 @@ class LinksHubTest {
     }
 
     @Test
+    fun `a question from a sender that came through a relay says so`() {
+        val hub = hub()
+        hub.admittedChanged(listOf(alice, bob, Admitted(3, "Far laptop", 30u, false, true)))
+        ask(hub, 1, "clipboard")
+        assertFalse(hub.current.question!!.viaRelay)
+        hub.decideAbility(1, hub.current.question!!.prompt, false)
+        ask(hub, 3, "clipboard")
+        assertTrue(hub.current.question!!.viaRelay)
+    }
+
+    @Test
     fun `nothing is granted and no channel is kept until a person allows`() {
         val hub = hub()
         ask(hub, 1, "files")

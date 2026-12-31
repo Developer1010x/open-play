@@ -15,6 +15,7 @@
 //! Needs the `nice` plugin, and `sctpenc`/`sctpdec` from `gst-plugins-bad`.
 
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -84,7 +85,12 @@ async fn connect() -> Cast {
     let (incoming_tx, mut incoming) = mpsc::unbounded_channel::<OpenedChannel>();
     accept_data_channels(
         receiver.webrtcbin(),
-        |label| label == BASE_CHANNEL_LABEL || label == FILES_CHANNEL_LABEL,
+        |label| {
+            // `extra…` is for `many_casts_with_many_channels_stop`.
+            label == BASE_CHANNEL_LABEL
+                || label == FILES_CHANNEL_LABEL
+                || label.starts_with("extra")
+        },
         incoming_tx,
     );
     let (rx_tx, mut rx_events) = mpsc::unbounded_channel::<WebRtcEvent>();
@@ -716,4 +722,212 @@ async fn a_refused_channel_finishes_closing_at_the_receiver() {
     }
     cast.sender.stop().ok();
     cast.receiver.stop().ok();
+}
+
+/// Stopping a cast in the middle of a file comes back, at both ends.
+///
+/// Set to Null directly, the sender sometimes never did: `dtlsenc` was stopped
+/// before `sctpenc`, refused its packets, and tried the same one again for ever
+/// while memory filled up (on a Mac, GStreamer 1.28.9; see `stop_pipeline` in
+/// `webrtc.rs`). It is a race, so several casts are stopped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn casts_stopped_while_a_file_is_going_out_all_stop() {
+    for round in 0..12u64 {
+        let Cast {
+            sender_files,
+            sender,
+            receiver,
+            _peers,
+            _held,
+            ..
+        } = connect().await;
+        // Data keeps coming until the channel refuses it because of the stop.
+        let feeding = std::thread::spawn(move || {
+            let chunk = pattern(16_000, 9);
+            while !matches!(
+                Channel::send(&sender_files, &chunk),
+                Err(ChannelError::Closed)
+            ) {}
+        });
+        // Not always at the same point of the transfer.
+        tokio::time::sleep(Duration::from_millis(10 + round * 3)).await;
+
+        let (stopped_tx, stopped_rx) = std::sync::mpsc::channel();
+        // Not on a runtime thread: a stop that hangs would hang the test too.
+        std::thread::spawn(move || {
+            sender.stop().expect("stop the sender");
+            receiver.stop().expect("stop the receiver");
+            let _ = stopped_tx.send(());
+        });
+        let stopped = tokio::task::spawn_blocking(move || {
+            stopped_rx.recv_timeout(Duration::from_secs(10)).is_ok()
+        })
+        .await
+        .unwrap();
+        if !stopped {
+            // The stuck stop takes memory by the gigabyte: end it here.
+            // Straight to stderr: the harness would keep it to itself.
+            let _ = writeln!(
+                std::io::stderr(),
+                "round {round}: stopping with data on its way did not finish"
+            );
+            std::process::exit(1);
+        }
+        drop(feeding);
+    }
+}
+
+/// `sctpenc` is stopped on `webrtcbin`'s own thread, the one that closes data
+/// channels, and before `dtlsenc`.
+///
+/// Stopped on the caller's thread instead, it frees the SCTP association while
+/// a channel being closed still uses it, and the program crashes (#228). That
+/// is a race and shows only once in many stops, so this test checks the order
+/// that rules it out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_data_transport_is_stopped_first_and_on_the_thread_that_closes_channels() {
+    use gst::glib::object::Cast as _;
+    use std::sync::{Arc, Mutex};
+
+    let cast = connect().await;
+    for (end, pipeline) in [
+        ("sender", cast.sender.pipeline()),
+        ("receiver", cast.receiver.pipeline()),
+    ] {
+        let webrtcbin = pipeline
+            .children()
+            .into_iter()
+            .find(|e| e.factory().is_some_and(|f| f.name() == "webrtcbin"))
+            .expect("a webrtcbin");
+        // A reply to a request comes on the thread that closes channels.
+        let (id_tx, id_rx) = std::sync::mpsc::channel();
+        let promise = gst::Promise::with_change_func(move |_| {
+            let _ = id_tx.send(std::thread::current().id());
+        });
+        webrtcbin.emit_by_name::<()>("get-stats", &[&None::<gst::Pad>, &promise]);
+        let own_thread = id_rx.recv_timeout(DEADLINE).expect("a reply");
+
+        // The bus handler runs on the thread that changes the state.
+        let stops = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&stops);
+        pipeline
+            .bus()
+            .expect("a bus")
+            .set_sync_handler(move |_, message| {
+                if let gst::MessageView::StateChanged(change) = message.view() {
+                    let factory = message
+                        .src()
+                        .and_then(|src| src.downcast_ref::<gst::Element>())
+                        .and_then(|element| element.factory())
+                        .map(|factory| factory.name().to_string());
+                    if let Some(name @ ("sctpenc" | "dtlsenc")) = factory.as_deref() {
+                        if change.current() == gst::State::Ready {
+                            seen.lock()
+                                .unwrap()
+                                .push((name.to_string(), std::thread::current().id()));
+                        }
+                    }
+                }
+                gst::BusSyncReply::Pass
+            });
+        match end {
+            "sender" => cast.sender.stop().expect("stop the sender"),
+            _ => cast.receiver.stop().expect("stop the receiver"),
+        }
+        let stops = stops.lock().unwrap();
+        assert_eq!(
+            stops.first(),
+            Some(&("sctpenc".to_string(), own_thread)),
+            "at the {end}: {stops:?}"
+        );
+        assert!(
+            stops.iter().any(|(name, _)| name == "dtlsenc"),
+            "at the {end}: {stops:?}"
+        );
+    }
+}
+
+/// How long each stress run below takes: `OPENPLAY_STOP_SECS`, or a minute.
+fn stress_time() -> Duration {
+    let secs = std::env::var("OPENPLAY_STOP_SECS")
+        .ok()
+        .and_then(|secs| secs.parse().ok())
+        .unwrap_or(60);
+    Duration::from_secs(secs)
+}
+
+/// Stops hundreds of casts, five at a time, each with twelve channels open: the
+/// way to see the crash of #228, which about one stop in a few thousand hits
+/// without `stop_pipeline` in `webrtc.rs`. Not part of a normal run:
+/// `cargo test -p openplay-pipeline --test quick_send_loopback -- --ignored many_casts`.
+/// `OPENPLAY_STOP_SECS` sets another length.
+#[ignore = "a stress run of a minute, not a check for every change"]
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn many_casts_with_many_channels_stop() {
+    let end = Instant::now() + stress_time();
+    let lanes: Vec<_> = (0..5)
+        .map(|_| {
+            tokio::spawn(async move {
+                let mut stopped = 0u32;
+                while Instant::now() < end {
+                    let mut cast = connect().await;
+                    let mut held = Vec::new();
+                    for i in 0..10 {
+                        let label = format!("extra{i}");
+                        let (channel, mut events) =
+                            create_data_channel(cast.sender.webrtcbin(), &label)
+                                .expect("an extra channel");
+                        assert_eq!(
+                            next_event(&mut events, &label).await,
+                            DataChannelEvent::Open
+                        );
+                        held.push((channel, events));
+                        held.push(cast.incoming.recv().await.expect("the same channel"));
+                    }
+                    cast.sender.stop().expect("stop the sender");
+                    cast.receiver.stop().expect("stop the receiver");
+                    stopped += 1;
+                }
+                stopped
+            })
+        })
+        .collect();
+    let mut stopped = 0;
+    for lane in lanes {
+        stopped += lane.await.expect("a lane");
+    }
+    println!("{stopped} casts stopped");
+}
+
+/// Stops six casts at the same moment and starts six more, over and over, so
+/// that every round leaves the SCTP library with no user while sockets are
+/// still being freed. Without `keep_sctp_running` in `data_channel.rs` its
+/// timer thread crashes, in about one run of 25 seconds in three. Run it like
+/// the test above, with `casts_stopped_together`.
+#[ignore = "a stress run of a minute, not a check for every change"]
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn casts_stopped_together_can_be_started_again() {
+    let end = Instant::now() + stress_time();
+    let mut rounds = 0;
+    while Instant::now() < end {
+        let starting: Vec<_> = (0..6).map(|_| tokio::spawn(connect())).collect();
+        let mut casts = Vec::new();
+        for cast in starting {
+            casts.push(cast.await.expect("a cast"));
+        }
+        let stopping: Vec<_> = casts
+            .into_iter()
+            .map(|cast| {
+                std::thread::spawn(move || {
+                    cast.sender.stop().expect("stop the sender");
+                    cast.receiver.stop().expect("stop the receiver");
+                })
+            })
+            .collect();
+        for stop in stopping {
+            stop.join().expect("a stop");
+        }
+        rounds += 1;
+    }
+    println!("{rounds} rounds");
 }

@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.openplay.core.protocol.Gate
@@ -19,6 +20,7 @@ import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -145,6 +147,73 @@ class SignalingServerFeedTest {
         assertFalse(server.feed(fed))
         assertEquals(1, fed.aborts.get())
         local.close()
+    }
+
+    @Test
+    fun `closing the fed ones keeps those named and every TCP sender`() {
+        start()
+        val (kept, keptStream) = fedClient()
+        val (dropped, droppedStream) = fedClient()
+        val tcp = TestClient(server.port, identity.fingerprint).also { clients += it }
+        kept.sendText(SignalingServerTest.REQUEST)
+        val a = nextMessage()
+        dropped.sendText(SignalingServerTest.REQUEST)
+        val b = nextMessage()
+        tcp.sendText(SignalingServerTest.REQUEST)
+        val c = nextMessage()
+        server.transport.send(b.connection, SignalingMessage.SessionReject(RejectReason.BUSY))
+
+        server.closeFed { it == a.connection }
+        // What was already queued, a refusal among it, still goes out first.
+        assertEquals("""{"type":"session_reject","reason":"busy"}""", dropped.nextNotPing()!!.text())
+        val closed = generateSequence { events.poll(5, TimeUnit.SECONDS) }.filterIsInstance<ServerEvent.Closed>().first()
+        assertEquals(b.connection, closed.connection)
+        awaitAbort(droppedStream)
+        assertEquals(0, keptStream.aborts.get())
+        assertTrue(server.handle(a.connection)!!.isConnected)
+        assertTrue(server.handle(c.connection)!!.isConnected)
+    }
+
+    @Test
+    fun `turning Reach off ends a relayed connection that never asked anything`() {
+        start()
+        val engine = java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(PairingEngine::class.java)) { _, _, _ ->
+            error("nothing is asked of the pairing library")
+        } as PairingEngine
+        val remembered = object : RememberedSenders {
+            override fun secret(senderId: String): ByteArray? = null
+            override fun remember(senderId: String, secret: ByteArray) = Unit
+        }
+        val gate = Gate(GateConfig("Phone"), engine, remembered, identity.fingerprint, server.transport)
+        ReceiverSession(server, events, gate).start().use { session ->
+            session.setReach(true)
+            val (_, stream) = fedClient()
+            assertEquals(0, stream.aborts.get())
+            session.setReach(false)
+            awaitAbort(stream)
+        }
+    }
+
+    private fun awaitAbort(stream: Pair) {
+        val by = System.nanoTime() + 8_000_000_000
+        while (stream.aborts.get() == 0 && System.nanoTime() < by) Thread.sleep(20)
+        assertTrue(stream.aborts.get() > 0, "the stream was not aborted")
+    }
+
+    @Test
+    fun `the bridge gives up at its deadline and takes no other program's connection`() {
+        val loopback = InetAddress.getLoopbackAddress()
+        ServerSocket(0, 4, loopback).use { port ->
+            val stranger = Socket(loopback, port.localPort)
+            val near = Socket(loopback, port.localPort)
+            val own = ownConnection(port, near, System.nanoTime() + 5_000_000_000)
+            assertEquals(near.localPort, own.port)
+            // Nothing of its own left to come: the deadline ends it, strangers or not.
+            val second = Socket(loopback, port.localPort)
+            val absent = Socket()
+            assertThrows(SocketTimeoutException::class.java) { ownConnection(port, absent, System.nanoTime() + 200_000_000) }
+            listOf(stranger, near, own, second, absent).forEach { it.close() }
+        }
     }
 
     @Test

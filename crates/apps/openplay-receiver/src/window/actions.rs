@@ -68,7 +68,7 @@ impl ReceiverWindow {
         tiles.into_iter().map(|t| (t.id, t.sender_name)).collect()
     }
 
-    /// Ends one sender's cast, like its Disconnect button.
+    /// Ends one sender's cast, like its Stop button.
     pub fn disconnect_sender(&self, connection: ConnectionId) {
         self.disconnect(connection);
     }
@@ -103,10 +103,14 @@ impl ReceiverWindow {
         }
     }
 
-    pub(super) fn settings_button(&mut self, ui: &mut egui::Ui) {
+    /// Settings and the list of shortcuts. The PC app has its own.
+    pub(super) fn settings_buttons(&mut self, ui: &mut egui::Ui) {
         if let Some(shell) = &mut self.shell {
             if ui.button("Settings").clicked() {
                 shell.open_settings();
+            }
+            if ui.button("Keyboard shortcuts").clicked() {
+                shell.open_shortcuts();
             }
         }
     }
@@ -141,6 +145,11 @@ impl ReceiverWindow {
                     if let Some(ask) = ask {
                         net.decide_phone(&ask, false);
                     }
+                }
+            }
+            Question::LinkOpen(connection, link) => {
+                if let Some(net) = &self.net {
+                    net.answer_link(connection, link, false);
                 }
             }
             Question::AppleCast(id) | Question::AppleCode(id) => self.refuse_apple(id),

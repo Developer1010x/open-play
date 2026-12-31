@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 use openplay_ui as theme;
 
+use crate::pick_up::PickUp;
+
 /// Live figures of a running cast.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CastStats {
@@ -18,6 +20,16 @@ pub struct CastStats {
     /// Signaling round trip time. It shows how far the receiver is on the network,
     /// it is not the screen-to-screen delay.
     pub round_trip_ms: Option<u64>,
+}
+
+impl CastStats {
+    /// What `encoder` says when no picture is sent.
+    pub(crate) const SOUND_ONLY: &'static str = "Sound only";
+
+    /// Whether only sound is sent, and no picture.
+    pub fn sound_only(&self) -> bool {
+        self.encoder == Self::SOUND_ONLY
+    }
 }
 
 #[derive(Debug, Default)]
@@ -127,13 +139,32 @@ impl std::fmt::Debug for Clip {
 #[derive(Debug, Default)]
 struct Live {
     clip: Clip,
+    pick_up: PickUp,
     files: Files,
     code: Code,
     stats: Option<CastStats>,
+    /// The screen or the sound went out at least once.
+    streaming: bool,
     limit: Option<Duration>,
     deadline: Option<Instant>,
     /// The cast goes through a relay, so what it carries crosses the internet.
     via_internet: bool,
+}
+
+/// [`CastControl::pick_up`]'s view into the lock.
+struct PickUpGuard<'a>(MutexGuard<'a, Live>);
+
+impl std::ops::Deref for PickUpGuard<'_> {
+    type Target = PickUp;
+    fn deref(&self) -> &PickUp {
+        &self.0.pick_up
+    }
+}
+
+impl std::ops::DerefMut for PickUpGuard<'_> {
+    fn deref_mut(&mut self) -> &mut PickUp {
+        &mut self.0.pick_up
+    }
 }
 
 /// Handle of one cast. All clones point to the same cast.
@@ -155,6 +186,12 @@ impl CastControl {
 
     fn live(&self) -> MutexGuard<'_, Live> {
         self.live.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Pick Up of this cast. Holds the lock of the whole handle: let go of it
+    /// before calling another method.
+    pub(crate) fn pick_up(&self) -> impl std::ops::DerefMut<Target = PickUp> + '_ {
+        PickUpGuard(self.live())
     }
 
     /// Whether `other` is a handle of the same cast.
@@ -185,6 +222,7 @@ impl CastControl {
     pub fn mark_streaming(&self) {
         let deadline = {
             let mut live = self.live();
+            live.streaming = true;
             let Some(limit) = live.limit else { return };
             if live.deadline.is_some() {
                 return;
@@ -206,6 +244,11 @@ impl CastControl {
                 std::thread::sleep(left.min(Duration::from_millis(250)));
             }
         });
+    }
+
+    /// Whether the screen or the sound has gone out, by [`Self::mark_streaming`].
+    pub fn is_streaming(&self) -> bool {
+        self.live().streaming
     }
 
     /// Time remaining, once the clock has started.

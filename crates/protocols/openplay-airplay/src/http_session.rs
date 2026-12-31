@@ -386,7 +386,9 @@ fn parse_info_response(body: &[u8]) -> Result<ServerInfo, AirPlayError> {
         return Ok(ServerInfo::default());
     }
 
-    let value: plist::Value = match plist::from_bytes(body) {
+    // The body is the receiver's and arrives before any pairing: its shape is
+    // checked before anything is built from it (`plist_guard`).
+    let value = match crate::plist_guard::parse(body) {
         Ok(v) => v,
         Err(e) => {
             warn!("Failed to parse /info plist: {e} — using default ServerInfo");

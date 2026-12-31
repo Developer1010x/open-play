@@ -10,6 +10,7 @@ use super::connect::Connection;
 use super::files::FileSender;
 use super::handshake::{wait_for_session_accept, Admission, Handshake};
 use super::identity::{sanitise_display_name, sender_id, PAIRED_FILE, SENDER_ID_FILE};
+use super::link::LinkSharer;
 use super::reach::{no_way_found, DIRECT_LIMIT, NO_DIRECT};
 
 pub(super) async fn run_openplay_pipeline(
@@ -134,6 +135,7 @@ pub(super) async fn run_openplay_pipeline(
     let mut files = FileSender::new(can_carry_data, &control);
     // Nothing but the files is shared in a files-only session.
     let mut clipboard = ClipboardSharer::new(can_carry_data && !settings.files_only);
+    let mut link = LinkSharer::new(can_carry_data && !settings.files_only);
     info!("OpenPlay pipeline started — negotiating");
 
     let mut meter = StatsMeter::new(pipeline.counters(), pipeline.label());
@@ -146,6 +148,7 @@ pub(super) async fn run_openplay_pipeline(
         &mut meter,
         &mut files,
         &mut clipboard,
+        &mut link,
         &control,
         &status,
         target
@@ -156,6 +159,7 @@ pub(super) async fn run_openplay_pipeline(
     control.set_stats(None);
     files.session_ended(&control);
     clipboard.session_ended(&control);
+    link.session_ended(&control);
 
     let reason = match &outcome {
         Ok(SessionOutcome::Lost(_)) => SessionEndReason::NetworkLost,
@@ -324,7 +328,7 @@ impl Media {
     fn label(&self) -> &'static str {
         match self {
             Media::Screen(p) => p.encoder_type().label(),
-            Media::Sound(_) => "Sound only",
+            Media::Sound(_) => CastStats::SOUND_ONLY,
             Media::Files(_) => "Files only",
         }
     }
@@ -415,6 +419,7 @@ async fn drive_session(
     meter: &mut StatsMeter,
     files: &mut FileSender,
     clipboard: &mut ClipboardSharer,
+    link: &mut LinkSharer,
     control: &CastControl,
     status: &mpsc::UnboundedSender<&'static str>,
     // Reach only: when to give up on a direct connection. `None` once there is one.
@@ -447,6 +452,7 @@ async fn drive_session(
             return Ok(SessionOutcome::Ended);
         }
         clipboard.step(control, outgoing);
+        link.step(control, outgoing);
         // Short while frames wait for a busy files channel, else 250 ms.
         let look_again = files.retry_after();
 
@@ -455,6 +461,7 @@ async fn drive_session(
                 files.on_event(event, control, outgoing, pipeline.webrtcbin());
             }
             event = clipboard.next() => clipboard.on_event(event, control),
+            event = link.next() => link.on_event(event, control),
 
             event = webrtc_rx.recv() => {
                 let Some(event) = event else {
@@ -579,6 +586,12 @@ async fn drive_session(
                     if ClipboardSharer::handles(&ability.kind, &ability.action) =>
                 {
                     clipboard.on_ability(&ability.action, control, pipeline.webrtcbin());
+                }
+                // The receiver's answer about Pick Up, or its Stop.
+                Some(SignalingMessage::Ability(ability))
+                    if LinkSharer::handles(&ability.kind, &ability.action) =>
+                {
+                    link.on_ability(&ability.action, control, pipeline.webrtcbin());
                 }
                 // Nothing may be asked of this sender: a request from the
                 // receiver gets "unsupported", so it is not left waiting.
@@ -844,6 +857,7 @@ mod tests {
         ) -> anyhow::Result<SessionOutcome> {
             let mut meter = StatsMeter::new(self.pipeline.counters(), self.pipeline.label());
             let mut clipboard = ClipboardSharer::new(false);
+            let mut link = LinkSharer::new(false);
             let session = drive_session(
                 &self.pipeline,
                 &self.peer,
@@ -853,6 +867,7 @@ mod tests {
                 &mut meter,
                 &mut self.files,
                 &mut clipboard,
+                &mut link,
                 &self.control,
                 &self.status,
                 None,

@@ -2,8 +2,13 @@
 //! command line instead (`cli.rs`), and no window opens.
 
 mod cli;
-mod local_send;
+pub(crate) mod errors;
+#[cfg(test)]
+mod layout_tests;
+pub(crate) mod local_send;
 mod local_send_question;
+#[cfg(test)]
+mod made_up;
 mod remote_view;
 mod remote_view_model;
 mod shortcut_actions;
@@ -43,39 +48,91 @@ struct Args {
     pick_screen: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Page {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Page {
+    /// "What do you want to do?", till one of the others was opened once.
+    Welcome,
     Share,
     Receive,
     RemoteView,
 }
 
-struct App {
-    config: AppConfig,
+/// The page last open, among what the window remembers by itself.
+const PAGE: &str = "page";
+
+impl Page {
+    /// The word a page is remembered by. The welcome page is not.
+    fn id(self) -> Option<&'static str> {
+        match self {
+            Page::Welcome => None,
+            Page::Share => Some("share"),
+            Page::Receive => Some("receive"),
+            Page::RemoteView => Some("remote_view"),
+        }
+    }
+
+    /// The page to open on. Anything not known is taken as a first start.
+    fn from_remembered(word: Option<&str>) -> Self {
+        [Page::Share, Page::Receive, Page::RemoteView]
+            .into_iter()
+            .find(|page| word.is_some() && page.id() == word)
+            .unwrap_or(Page::Welcome)
+    }
+}
+
+pub(crate) struct App {
+    pub(crate) config: AppConfig,
     /// Shortcuts, settings page and opening animation, around all pages.
-    shell: theme::Shell,
-    page: Page,
-    sender: SenderApp,
+    pub(crate) shell: theme::Shell,
+    pub(crate) page: Page,
+    pub(crate) sender: SenderApp,
     /// `None` till the user starts receiving.
-    receiver: Option<ReceiverWindow>,
+    pub(crate) receiver: Option<ReceiverWindow>,
+    /// Whether a device waits for an answer on the Receive page, in this frame.
+    pub(crate) device_asks: bool,
     /// Why receiving could not be started.
-    receive_error: Option<String>,
-    remote: remote_view::RemoteView,
+    pub(crate) receive_error: Option<theme::Problem>,
+    pub(crate) remote: remote_view::RemoteView,
     /// Quick Send for other programs on this computer. Off by default.
-    local_send: local_send::LocalSend,
+    pub(crate) local_send: local_send::LocalSend,
     /// The app's end of the status icon: Linux tray, macOS menu bar or Windows
     /// task bar. `None` on any other system.
-    tray: Option<TrayLink>,
+    pub(crate) tray: Option<TrayLink>,
     /// The macOS or Windows icon itself, which must stay on this thread.
     #[cfg(any(target_os = "macos", target_os = "windows"))]
-    native_tray: Option<tray_native::NativeTray>,
+    pub(crate) native_tray: Option<tray_native::NativeTray>,
     /// Whether this window system can hide the window and show it again.
-    can_hide: bool,
+    pub(crate) can_hide: bool,
     /// Set by the tray's Quit, so the close that follows is not cancelled.
-    quitting: bool,
+    pub(crate) quitting: bool,
 }
 
 impl App {
+    /// The window on the page it was last on, with no status icon.
+    pub(crate) fn new(
+        config: AppConfig,
+        shell: theme::Shell,
+        sender: SenderApp,
+        local_send: local_send::LocalSend,
+    ) -> Self {
+        App {
+            page: Page::from_remembered(shell.remembered(PAGE)),
+            config,
+            shell,
+            sender,
+            receiver: None,
+            device_asks: false,
+            receive_error: None,
+            local_send,
+            remote: remote_view::RemoteView::new(None, false),
+            tray: None,
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            native_tray: None,
+            can_hide: false,
+            quitting: false,
+        }
+    }
+
     fn start_receiving(&mut self, ctx: &egui::Context) {
         match openplay_receiver::start(&self.config) {
             Ok(net) => {
@@ -88,7 +145,7 @@ impl App {
             }
             Err(e) => {
                 error!("Could not start receiving: {e:#}");
-                self.receive_error = Some(format!("Could not start receiving: {e:#}"));
+                self.receive_error = Some(errors::receiving(&format!("{e:#}")));
             }
         }
     }
@@ -189,10 +246,7 @@ impl App {
         let state = TrayState {
             casts: self.sender.running_casts(),
             receiving: self.receiver.is_some(),
-            cast_request: self
-                .receiver
-                .as_ref()
-                .is_some_and(ReceiverWindow::wants_attention),
+            cast_request: self.receiver_asks(),
             send_request: self.local_send.has_question(),
             screens: self.sender.receiver_choices(),
             senders: self
@@ -202,7 +256,8 @@ impl App {
                 .unwrap_or_default(),
             muted: self.receiver.as_ref().and_then(ReceiverWindow::muted),
             quality: self.sender.quality_choices(),
-            share_sound: self.sender.shares_sound(),
+            share_sound: openplay_pipeline::system_audio_supported()
+                .then(|| self.sender.shares_sound()),
             pause_notifications: self.sender.pauses_notifications(),
             icon: self.shell.icon(),
         };
@@ -219,12 +274,17 @@ impl App {
 
     fn tabs(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.page, Page::Share, "Share my screen");
-            ui.selectable_value(&mut self.page, Page::Receive, "Receive");
-            ui.selectable_value(&mut self.page, Page::RemoteView, "Remote view");
-            if ui.button("Settings").clicked() {
-                self.shell.open_settings();
+            for (page, label) in [(Page::Share, "Share"), (Page::Receive, "Receive")] {
+                let label = egui::RichText::new(label).size(18.0);
+                let tab = ui.selectable_value(&mut self.page, page, label);
+                if self.page == page {
+                    // Known by a line too, and not by its colour alone.
+                    let line = egui::Stroke::new(3.0_f32, theme::TEXT);
+                    let across = tab.rect.shrink(12.0).x_range();
+                    ui.painter().hline(across, tab.rect.bottom() - 6.0, line);
+                }
             }
+            self.more_menu(ui);
             if self.page == Page::Receive
                 && self.receiver.is_some()
                 && ui.button("Stop receiving").clicked()
@@ -232,42 +292,159 @@ impl App {
                 // Dropping it ends all sessions and removes the mDNS entry.
                 self.receiver = None;
             }
-            if self.page == Page::Share && self.receiver.is_some() {
-                theme::badge(ui, "Receiving is on", theme::SUCCESS);
-            }
         });
+        // Nothing comes or goes above an open prompt: its buttons must not move.
+        if self.prompt_is_shown() {
+            return;
+        }
+        self.waiting_device(ui);
+        self.local_send.incoming_row(ui);
+        if self.page != Page::Receive && self.receiver.is_some() {
+            ui.label(egui::RichText::new("Receiving is on").color(theme::SUCCESS));
+        }
+        if self.page != Page::Share && self.sender.is_casting() {
+            ui.label(egui::RichText::new("You are sharing your screen now").color(theme::WARNING));
+        }
+    }
+
+    fn more_menu(&mut self, ui: &mut egui::Ui) {
+        ui.menu_button(egui::RichText::new("More").size(18.0), |ui| {
+            if ui.button("Remote view").clicked() {
+                self.page = Page::RemoteView;
+                ui.close_menu();
+            }
+            self.shell.menu_items(ui);
+        });
+    }
+
+    /// Whether the receiver's prompt is on screen now.
+    fn prompt_is_shown(&self) -> bool {
+        self.page == Page::Receive && self.device_asks
+    }
+
+    /// The button that leads to an open question, on every page but the one it is
+    /// on.
+    fn waiting_device(&mut self, ui: &mut egui::Ui) {
         // The page is never changed for the user. A prompt which appears under a
         // finger could be approved by mistake.
-        let asking = self
-            .receiver
-            .as_ref()
-            .is_some_and(ReceiverWindow::wants_attention);
+        let asking = self.device_asks;
         if asking
-            && self.page == Page::Share
+            && self.page != Page::Receive
             && ui
                 .button("A device is waiting for an answer — show")
                 .clicked()
         {
             self.page = Page::Receive;
         }
-        self.local_send.incoming_row(ui);
-        if self.page == Page::Receive && self.sender.is_casting() {
-            ui.label(
-                egui::RichText::new("You are sharing your screen also")
-                    .small()
-                    .color(theme::WARNING),
-            );
+        if self.page != Page::Share
+            && self.sender.link_waits()
+            && ui.button("A link is waiting — show").clicked()
+        {
+            self.page = Page::Share;
         }
+        if self.page != Page::Share
+            && self.sender.wants_code()
+            && ui.button("The other screen shows a code — show").clicked()
+        {
+            self.page = Page::Share;
+        }
+        let to = program_waits_behind(
+            self.page,
+            self.local_send.has_question(),
+            self.sender.wants_code() || self.sender.link_waits(),
+            asking,
+        );
+        if let Some(page) = to {
+            if ui
+                .button("A program is waiting for an answer — show")
+                .on_hover_text("Its question comes after the one that is open now")
+                .clicked()
+            {
+                self.page = page;
+            }
+        }
+    }
+
+    /// The same buttons over a video that fills the screen, where there are no tabs.
+    /// Not while the receiver asks something: nothing may lie over that.
+    fn over_video(&mut self, ctx: &egui::Context) {
+        let waits = self.sender.wants_code() || self.sender.link_waits();
+        if !waits || self.device_asks {
+            return;
+        }
+        // On the left: in the middle and on the right the receiver says who
+        // controls this computer.
+        egui::Area::new(egui::Id::new("waits-over-video"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::LEFT_TOP, egui::vec2(16.0, 16.0))
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| self.waiting_device(ui));
+            });
+    }
+
+    /// The very first page: which of the two things OpenPlay is for.
+    fn welcome_page(&mut self, ctx: &egui::Context) {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                theme::follow_focus(ui);
+                theme::column(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let right = egui::Layout::right_to_left(egui::Align::Center);
+                        ui.with_layout(right, |ui| self.more_menu(ui));
+                    });
+                    self.waiting_device(ui);
+                    self.local_send.incoming_row(ui);
+                    ui.add_space((ctx.screen_rect().height() * 0.06).min(80.0));
+                    ui.vertical_centered(|ui| {
+                        theme::icon::picture(ui, 64.0);
+                        ui.label(
+                            egui::RichText::new("What do you want to do?")
+                                .size(24.0)
+                                .strong(),
+                        );
+                    });
+                    ui.add_space(12.0);
+                    for (page, title, about) in [
+                        (
+                            Page::Share,
+                            "Share this screen",
+                            "Others see it on their screen.",
+                        ),
+                        (
+                            Page::Receive,
+                            "Show another screen here",
+                            "This computer shows what somebody else shares.",
+                        ),
+                    ] {
+                        if theme::choice_button(ui, title, about).clicked() {
+                            self.page = page;
+                        }
+                        ui.add_space(4.0);
+                    }
+                });
+            });
+        });
+    }
+
+    fn receiver_asks(&self) -> bool {
+        let receiver = self.receiver.as_ref();
+        receiver.is_some_and(ReceiverWindow::wants_attention)
     }
 
     /// Whether another question is open. A program's question waits for it:
     /// two at once would have their buttons in the same place.
     fn asks_something_else(&self) -> bool {
-        self.sender.wants_code()
-            || self
-                .receiver
-                .as_ref()
-                .is_some_and(ReceiverWindow::wants_attention)
+        another_question(
+            self.sender.wants_code(),
+            self.sender.link_waits(),
+            self.receiver_asks(),
+        )
+    }
+
+    /// Whether another device controls this computer now.
+    fn is_controlled(&self) -> bool {
+        let receiver = self.receiver.as_ref();
+        receiver.is_some_and(ReceiverWindow::is_controlled)
     }
 
     /// Whether a program's question is on screen.
@@ -276,36 +453,96 @@ impl App {
     }
 
     fn start_page(&mut self, ctx: &egui::Context) {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.vertical_centered(|ui| {
-                ui.add_space(ui.available_height() * 0.25);
-                ui.label("Show other people's screens on this computer.");
-                ui.label(
-                    egui::RichText::new(
-                        "Others on this network can see this computer only while receiving is on.",
-                    )
-                    .small()
-                    .color(theme::MUTED),
-                );
-                ui.add_space(12.0);
-                let size = egui::vec2(220.0, theme::TOUCH_TARGET);
-                if theme::marked_button(
-                    ui,
-                    theme::Mark::Play,
-                    "Start receiving",
-                    theme::SUCCESS,
-                    size,
-                    true,
-                )
-                .clicked()
+        // In a bar of its own, so that it is in sight at every window size.
+        egui::TopBottomPanel::bottom("start").show(ctx, |ui| {
+            ui.add_space(8.0);
+            theme::column(ui, |ui| {
+                let size = egui::vec2(ui.available_width(), 56.0);
+                let text = "Start receiving";
+                if theme::marked_button(ui, theme::Mark::Play, text, theme::SUCCESS, size, true)
+                    .clicked()
                 {
                     self.start_receiving(ctx);
                 }
-                if let Some(error) = &self.receive_error {
-                    ui.label(egui::RichText::new(error).color(theme::DANGER));
-                }
+            });
+            ui.add_space(8.0);
+        });
+        egui::CentralPanel::default().show(ctx, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                theme::follow_focus(ui);
+                theme::column(ui, |ui| {
+                    if self.receive_error.as_ref().is_some_and(|e| e.show(ui)) {
+                        self.receive_error = None;
+                    }
+                    ui.add_space((ctx.screen_rect().height() * 0.15).min(160.0));
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            egui::RichText::new("Show another screen here")
+                                .size(22.0)
+                                .strong(),
+                        );
+                        ui.label("Press Start receiving. Then share from the other device.");
+                        ui.label("Others can find this computer only while receiving is on.");
+                    });
+                });
             });
         });
+    }
+
+    /// Everything in the window. `receive` draws the receiving half, which needs
+    /// the window's own frame.
+    pub(crate) fn show(
+        &mut self,
+        ctx: &egui::Context,
+        receive: &mut dyn FnMut(&mut ReceiverWindow, &egui::Context),
+    ) {
+        let fullscreen_video = self.page == Page::Receive
+            && ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))
+            && self
+                .receiver
+                .as_ref()
+                .is_some_and(ReceiverWindow::is_showing_video);
+        if !fullscreen_video {
+            // The first page asks one question, so it has no tabs.
+            if self.page != Page::Welcome {
+                egui::TopBottomPanel::top("pages").show(ctx, |ui| {
+                    ui.add_space(6.0);
+                    self.tabs(ui);
+                    ui.add_space(6.0);
+                });
+            }
+            if !self.prompt_is_shown() {
+                self.remote.banner(ctx);
+            }
+        }
+
+        match self.page {
+            Page::Welcome => self.welcome_page(ctx),
+            Page::RemoteView => self.remote.page(ctx),
+            Page::Share => {
+                self.sender.show(ctx);
+                // A sender may ask at any time, so keep looking.
+                ctx.request_repaint_after(std::time::Duration::from_millis(250));
+            }
+            Page::Receive => match &mut self.receiver {
+                Some(receiver) => receive(receiver, ctx),
+                None => self.start_page(ctx),
+            },
+        }
+        if fullscreen_video {
+            self.over_video(ctx);
+        }
+        // Whoever opened it: the welcome page, a tab, the status icon or a key.
+        if let Some(page) = self.page.id() {
+            self.shell.remember(PAGE, page);
+        }
+        self.show_shell(ctx);
+        let covered = self.asks_something_else();
+        let controlled = self.is_controlled();
+        if self.local_send.question(ctx, covered, controlled) {
+            // Where the session is shown, and the receiver's code is typed.
+            self.page = Page::Share;
+        }
     }
 }
 
@@ -335,46 +572,31 @@ impl eframe::App for App {
         if let Some(receiver) = &mut self.receiver {
             receiver.poll_background(ctx);
         }
+        self.sender.set_controlled(self.is_controlled());
         self.handle_shortcuts(ctx);
-
-        let fullscreen_video = self.page == Page::Receive
-            && ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))
-            && self
-                .receiver
-                .as_ref()
-                .is_some_and(ReceiverWindow::is_showing_video);
-        if !fullscreen_video {
-            egui::TopBottomPanel::top("pages").show(ctx, |ui| {
-                ui.add_space(6.0);
-                self.tabs(ui);
-                ui.add_space(6.0);
-            });
-        }
-
-        if !fullscreen_video {
-            self.remote.banner(ctx);
-        }
-
-        match self.page {
-            Page::RemoteView => self.remote.page(ctx),
-            Page::Share => {
-                self.sender.update(ctx, frame);
-                // A sender may ask at any time, so keep looking.
-                ctx.request_repaint_after(std::time::Duration::from_millis(250));
-            }
-            Page::Receive => match &mut self.receiver {
-                Some(receiver) => receiver.update(ctx, frame),
-                None => self.start_page(ctx),
-            },
-        }
-        self.show_shell(ctx);
-        let covered = self.asks_something_else();
-        if self.local_send.question(ctx, covered) {
-            // Where the session is shown, and the receiver's code is typed.
-            self.page = Page::Share;
-        }
+        self.device_asks = self.receiver_asks();
+        self.show(ctx, &mut |receiver, ctx| receiver.update(ctx, frame));
         self.publish_tray_state(ctx);
     }
+}
+
+/// A program's question is over every page, but it waits for one that is open
+/// already. Gives the page of that one, to be answered first. Nothing on that page
+/// itself: a new line there would move its buttons under a finger.
+fn program_waits_behind(page: Page, program: bool, code: bool, device: bool) -> Option<Page> {
+    let first = match (device, code) {
+        (true, _) => Page::Receive,
+        (false, true) => Page::Share,
+        (false, false) => return None,
+    };
+    let answering = (page == Page::Receive && device) || (page == Page::Share && code);
+    (program && !answering).then_some(first)
+}
+
+/// Whether a question of the two sides is open: a code to type, a link that
+/// waits for Open, or anything the receiver asks.
+fn another_question(code: bool, link: bool, receiver: bool) -> bool {
+    code || link || receiver
 }
 
 fn main() -> anyhow::Result<()> {
@@ -416,7 +638,7 @@ fn main() -> anyhow::Result<()> {
             .with_title("OpenPlay")
             .with_icon(theme::window_icon(&config))
             .with_inner_size([560.0, 800.0])
-            .with_min_inner_size([460.0, 560.0]),
+            .with_min_inner_size([420.0, 560.0]),
         ..Default::default()
     };
     eframe::run_native(
@@ -425,6 +647,7 @@ fn main() -> anyhow::Result<()> {
         Box::new(|cc| {
             let sender = SenderApp::new(cc, config.clone());
             theme::apply_touch_sizes(&cc.egui_ctx);
+            theme::use_system_clipboard(&cc.egui_ctx);
             let local_send = local_send::LocalSend::new(
                 &cc.egui_ctx,
                 sender.runtime(),
@@ -452,19 +675,11 @@ fn main() -> anyhow::Result<()> {
                 );
             }
             Ok(Box::new(App {
-                config,
-                shell,
-                page: Page::Share,
-                sender,
-                receiver: None,
-                remote: remote_view::RemoteView::new(None, false),
-                receive_error: None,
-                local_send,
                 tray,
                 #[cfg(any(target_os = "macos", target_os = "windows"))]
                 native_tray,
                 can_hide,
-                quitting: false,
+                ..App::new(config, shell, sender, local_send)
             }))
         }),
     )
@@ -550,6 +765,32 @@ mod tests {
         std::fs::write(&path, "this is not toml = = =").unwrap();
         assert!(AppConfig::load_or_create_at(&path).is_err());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn the_last_page_is_opened_again_and_anything_odd_is_a_first_start() {
+        for page in [Page::Share, Page::Receive, Page::RemoteView] {
+            assert_eq!(Page::from_remembered(page.id()), page);
+        }
+        for odd in [None, Some(""), Some("shared"), Some("welcome")] {
+            assert_eq!(Page::from_remembered(odd), Page::Welcome, "{odd:?}");
+        }
+    }
+
+    #[test]
+    fn a_program_that_waits_is_said_on_every_page_but_that_of_the_open_question() {
+        let to = program_waits_behind;
+        for page in [Page::Welcome, Page::Share, Page::RemoteView] {
+            assert_eq!(to(page, true, false, true), Some(Page::Receive));
+            assert_eq!(to(page, false, false, true), None);
+            // Nothing else is open: the question itself is on screen.
+            assert_eq!(to(page, true, false, false), None);
+        }
+        for page in [Page::Welcome, Page::Receive, Page::RemoteView] {
+            assert_eq!(to(page, true, true, false), Some(Page::Share));
+        }
+        assert_eq!(to(Page::Receive, true, false, true), None);
+        assert_eq!(to(Page::Share, true, true, true), None);
     }
 
     #[test]

@@ -1,0 +1,45 @@
+[package]
+name = "openplay-airdrop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "Receiving side of the AirDrop file protocol above the radio link, open \"Everyone\" mode only"
+
+[dependencies]
+thiserror = { workspace = true }
+tokio = { workspace = true }
+rustls = { workspace = true }
+tokio-rustls = "0.26"
+# The request and answer bodies are binary property lists.
+plist = { workspace = true }
+# The uploaded archive is gzip (upload.rs).
+flate2 = { workspace = true }
+# The HTTP request head (http.rs).
+httparse = { workspace = true }
+# The addresses of the interface the caller names (server.rs). `link-local`:
+# an AWDL interface has only an IPv6 link-local address, which if-addrs
+# leaves out without it. mdns-sd already turns the same feature on, so no
+# program that has mdns-sd sees a change.
+if-addrs = { workspace = true, features = ["link-local"] }
+# The service id and the temporary file mark.
+rand = { workspace = true }
+# Quick Send's file-name rule and its never-overwrite destination rules.
+openplay-abilities = { workspace = true }
+# `check_name`: the one rule for a name shown on a prompt.
+openplay-protocol = { workspace = true }
+
+# mDNS with our own sockets, bound to the one interface. Not on macOS: there
+# only the system's DNS-SD can publish over AWDL (advertise.rs).
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+mdns-sd = { workspace = true }
+
+# `setsockopt` for the option that lets a socket take AWDL traffic (server.rs).
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = { workspace = true }
+
+[dev-dependencies]
+# The self-signed certificate of the tests and the probe, and the tests' client.
+openplay-crypto = { workspace = true }
+tempfile = { workspace = true }
