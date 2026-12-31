@@ -744,6 +744,9 @@ pub(super) fn over(name: &str, raw: &str) -> Over {
     let news = match raw {
         "Casting stopped" | "Casting stopped by user" => format!("No longer sharing to {name}."),
         "Casting ended" | "Sound ended" => format!("Sharing to {name} is over."),
+        "The receiver ended the cast" => {
+            format!("Sharing to {name} is over. It was closed on that screen.")
+        }
         "Casting ended: time limit reached" => {
             format!("Sharing to {name} is over: the time you set is up.")
         }
@@ -988,6 +991,10 @@ mod tests {
             ("Casting stopped", "No longer sharing to TV."),
             ("Casting ended", "Sharing to TV is over."),
             (
+                "The receiver ended the cast",
+                "Sharing to TV is over. It was closed on that screen.",
+            ),
+            (
                 "Casting ended: time limit reached",
                 "Sharing to TV is over: the time you set is up.",
             ),
@@ -1094,6 +1101,7 @@ mod tests {
         let news = [
             "Casting stopped",
             "Casting ended",
+            "The receiver ended the cast",
             "Casting ended: time limit reached",
             "Quick Send stopped",
             "Quick Send ended",

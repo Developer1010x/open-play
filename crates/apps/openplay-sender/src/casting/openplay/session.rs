@@ -5,6 +5,8 @@
 
 use super::*;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use super::clipboard::ClipboardSharer;
 use super::connect::Connection;
 use super::files::FileSender;
@@ -114,8 +116,12 @@ pub(super) async fn run_openplay_pipeline(
     let (webrtc_tx, mut webrtc_rx) = mpsc::unbounded_channel::<WebRtcEvent>();
     // A pipeline error or end-of-stream (shared window closed, encoder died)
     // arrives as WebRtcEvent::Failed, so the cast ends and can reconnect.
-    if let Err(e) = pipeline.setup_bus_watch(openplay_pipeline::bus_handler_with_events(
+    // Set once the end of the session has been told by either end. What the
+    // connection says while it is taken apart is then no fault.
+    let end_told = Arc::new(AtomicBool::new(false));
+    if let Err(e) = pipeline.setup_bus_watch(openplay_pipeline::bus_handler_with_events_until(
         webrtc_tx.clone(),
+        Arc::clone(&end_told),
     )) {
         warn!(%e, "Could not watch the sender pipeline bus");
     }
@@ -168,6 +174,11 @@ pub(super) async fn run_openplay_pipeline(
             .then(|| std::time::Instant::now() + FIRST_PICTURE_LIMIT),
     )
     .await;
+    // The receiver said the session is over, or Stop was pressed here and
+    // the receiver is told just below.
+    if matches!(outcome, Ok(SessionOutcome::Ended)) || control.is_stopped() {
+        end_told.store(true, Ordering::Relaxed);
+    }
     control.set_stats(None);
     files.session_ended(&control);
     clipboard.session_ended(&control);
