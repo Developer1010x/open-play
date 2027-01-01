@@ -115,7 +115,15 @@ xattr -cr /Applications/OpenPlay.app && open /Applications/OpenPlay.app
 
 **Linux** (`.deb`, `.flatpak`, tarball) shows no such warning and needs no step.
 
-**Android**: the APK is signed with a throwaway debug key, so Android warns about an unknown source. Open the file and allow your browser or file app to install apps when Android asks.
+**Android** shows two warnings. First Android asks for permission to install from your browser or file app — allow it. Then Google Play Protect may show: *"App blocked to protect your device. This app can request access to sensitive data. This can increase the risk of identity theft or financial fraud."* The **OK** button in that dialog only closes it without installing. To get past it:
+
+1. In the "App blocked to protect your device" dialog, tap **Learn more** (the underlined link), not OK.
+2. On the next screen, scroll to the bottom and tap **Install anyway**. If you don't see it, tap the three-dot menu (⋮) in the top right and pick **Install anyway** from there.
+3. Confirm once more if Android asks, and the install proceeds.
+
+If Play Protect won't show "Install anyway" at all (some carrier builds of Android enforce scanning), turn it off for the install and back on after: **Settings → Security → Google Play Protect → gear icon (top right) → turn off "Scan apps with Play Protect"**, install the APK, then turn it back on.
+
+The warning is because the APK is sideloaded, not because anything is wrong with it. It is signed with a throwaway debug key, so Android treats it as from an unknown source; and OpenPlay asks for screen capture and network permissions, which Play Protect treats as sensitive by default.
 
 ### Check the file
 
