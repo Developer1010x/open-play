@@ -104,12 +104,16 @@ The Flatpak and the Windows installer are new and have been tried very little. [
 1. Drag OpenPlay to Applications, then double-click it. The warning appears — press **Done** (do not press Move to Trash).
 2. Open **System Settings → Privacy & Security**, scroll to Security, press **Open Anyway** beside the line about OpenPlay, and confirm with your password. The button is there only after the first blocked start.
 3. Double-click OpenPlay again. The warning now has an **Open** button — press it. macOS remembers the choice from then on.
+4. The first time you start sharing the screen, macOS asks for **Screen Recording** — open **System Settings → Privacy & Security → Screen & System Audio Recording**, turn OpenPlay on, and start it again. Without this macOS hands OpenPlay a black picture.
+5. To send the computer's sound, grant **Microphone** the same way. To let a phone's touches move the pointer (touch control), grant **Accessibility**. Each of these is asked only when the feature is used for the first time.
 
-Or, one line in Terminal after dragging to Applications:
+Or, one line in Terminal after dragging to Applications, which removes the quarantine flag macOS added when your browser saved the file and lets the app open without the warning:
 
 ```sh
 xattr -cr /Applications/OpenPlay.app && open /Applications/OpenPlay.app
 ```
+
+On older macOS (12 Monterey and earlier), the path is **System Preferences → Security & Privacy → General → Open Anyway**; the dialog wording is *"'OpenPlay.app' cannot be opened because the developer cannot be verified."* The steps are otherwise the same.
 
 **Windows** shows: *"Windows protected your PC. Microsoft Defender SmartScreen prevented an unrecognized app from starting. Running this app might put your PC at risk."* with only a **Don't run** button in sight. To get past it:
 
