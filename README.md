@@ -111,7 +111,12 @@ Or, one line in Terminal after dragging to Applications:
 xattr -cr /Applications/OpenPlay.app && open /Applications/OpenPlay.app
 ```
 
-**Windows** may say *"Windows protected your PC"*. Choose **More info**, then **Run anyway**. In the installer, leave the firewall box ticked if this computer will receive. "Only for me" cannot set the firewall.
+**Windows** shows: *"Windows protected your PC. Microsoft Defender SmartScreen prevented an unrecognized app from starting. Running this app might put your PC at risk."* with only a **Don't run** button in sight. To get past it:
+
+1. In the "Windows protected your PC" dialog, click the small **More info** link above the button (it is easy to miss).
+2. A **Run anyway** button appears below the app name — click it, and the installer starts.
+3. In the installer, leave the firewall box ticked if this computer will receive. "Only for me" cannot set the firewall.
+4. The first time you open OpenPlay, Windows Defender Firewall may ask which networks OpenPlay can use — tick **Private networks** (and Public if you need it) and press **Allow access**. Without this, other devices on the network won't see the receiver.
 
 **Linux** (`.deb`, `.flatpak`, tarball) shows no such warning and needs no step.
 
