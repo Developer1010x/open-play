@@ -59,6 +59,7 @@ It speaks its own protocol (WebRTC) between devices with OpenPlay. It can also s
 - [Testing](#testing)
 - [Documentation](#documentation)
 - [Contributing](#contributing)
+- [Maintainers and contributors](#maintainers-and-contributors)
 - [Credits](#credits) and [licence](#licence)
 
 ## What it is
@@ -381,6 +382,21 @@ Contributions are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md), or go 
 | Trying [iPhone and Mac receiving](docs/airplay-rust-receiver.md) with real Apple devices | Easy |
 
 Open an issue before a large change. Small fixes can go straight to a pull request. No CLA.
+
+## Maintainers and contributors
+
+Maintainers:
+
+- [Prajwall Narayana](https://github.com/Developer1010x)
+- Nikhil
+- Bhavana
+- Karthik
+
+Contributors:
+
+- Nikhil
+- Bhavana
+- Karthik
 
 ## Credits
 
